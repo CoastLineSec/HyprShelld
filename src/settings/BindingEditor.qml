@@ -355,7 +355,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 objectName: "bindingEnabledSwitch"
                 checked: root.binding && root.binding.enabled === true
                 enabled: root.controlsEnabled && ((root.binding && root.binding.enabled === true) || root.selectedActionUnavailableReason().length === 0)
@@ -366,7 +366,7 @@ Frame {
                 })
             }
 
-            Button {
+            ShellButton {
                 text: qsTr("Done")
                 enabled: root.controlsEnabled && root.issue.length === 0 && root.argumentsIssue.length === 0 && root.deviceIssue.length === 0
                 onClicked: root.closeRequested()
@@ -462,7 +462,7 @@ Frame {
                     Repeater {
                         model: root.modifierOrder
 
-                        delegate: CheckBox {
+                        delegate: ShellCheckBox {
                             id: modifierCheck
                             required property string modelData
                             text: root.humanize(modelData)
@@ -483,7 +483,7 @@ Frame {
                         font.weight: Font.Medium
                     }
 
-                    TextField {
+                    ShellTextField {
                         Layout.fillWidth: true
                         implicitHeight: root.minimumTargetSize
                         text: root.binding ? root.binding.key || "" : ""
@@ -496,7 +496,7 @@ Frame {
                         })
                     }
 
-                    ComboBox {
+                    ShellComboBox {
                         Layout.preferredWidth: 180
                         implicitHeight: root.minimumTargetSize
                         model: root.submapNames()
@@ -535,7 +535,7 @@ Frame {
                     Layout.fillWidth: true
                     spacing: 10
 
-                    ComboBox {
+                    ShellComboBox {
                         Layout.preferredWidth: 170
                         implicitHeight: root.minimumTargetSize
                         model: [qsTr("Hyprland action"), qsTr("Default application"), qsTr("HyprShelld action")]
@@ -545,7 +545,7 @@ Frame {
                         onActivated: index => root.setActionType(["dispatcher", "defaultApp", "hyprshelld"][index])
                     }
 
-                    ComboBox {
+                    ShellComboBox {
                         id: actionControl
                         objectName: "bindingActionControl"
                         Layout.fillWidth: true
@@ -595,7 +595,7 @@ Frame {
                     wrapMode: Text.Wrap
                 }
 
-                TextArea {
+                ShellTextArea {
                     id: argumentsField
                     Layout.fillWidth: true
                     Layout.preferredHeight: 96
@@ -605,11 +605,12 @@ Frame {
                     wrapMode: TextEdit.NoWrap
                     font.family: "monospace"
                     Accessible.name: qsTr("Shortcut action arguments")
-                    background: Rectangle {
-                        radius: 10
-                        color: root.palette.base
-                        border.width: 1
-                        border.color: root.argumentsIssue.length > 0 ? ShellTheme.error : root.palette.mid
+                    background: ControlSurface {
+                        field: true
+                        focused: argumentsField.activeFocus
+                        hovered: argumentsField.hovered
+                        border.color: root.argumentsIssue.length > 0 ? ShellTheme.error
+                            : focused || (ControlMetrics.precise && hovered) ? ShellTheme.primary : root.palette.mid
                     }
                 }
 
@@ -627,7 +628,7 @@ Frame {
                         Accessible.name: text
                     }
 
-                    Button {
+                    ShellButton {
                         text: qsTr("Apply Arguments")
                         enabled: root.controlsEnabled
                         onClicked: root.commitArguments(argumentsField.text)
@@ -649,7 +650,7 @@ Frame {
                 Repeater {
                     model: root.optionDefinitions
 
-                    delegate: CheckBox {
+                    delegate: ShellCheckBox {
                         id: optionCheck
                         required property var modelData
                         Layout.fillWidth: true
@@ -681,7 +682,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                TextField {
+                ShellTextField {
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize
                     text: root.binding ? root.binding.description || "" : ""
@@ -710,7 +711,7 @@ Frame {
                     Layout.fillWidth: true
                     spacing: 6
 
-                    ComboBox {
+                    ShellComboBox {
                         Layout.preferredWidth: 112
                         implicitHeight: root.minimumTargetSize
                         model: [qsTr("Only"), qsTr("Except")]
@@ -723,7 +724,7 @@ Frame {
                             })
                     }
 
-                    TextField {
+                    ShellTextField {
                         Layout.fillWidth: true
                         implicitHeight: root.minimumTargetSize
                         text: root.deviceListText()
@@ -752,7 +753,7 @@ Frame {
         RowLayout {
             Layout.fillWidth: true
 
-            Button {
+            ShellButton {
                 text: root.bindingOrigin === "custom" ? qsTr("Remove Shortcut") : root.bindingOrigin === "disabled" ? qsTr("Default Disabled") : qsTr("Disable Default")
                 enabled: root.controlsEnabled && root.binding && root.bindingOrigin !== "disabled"
                 onClicked: {
@@ -761,7 +762,7 @@ Frame {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "resetBindingButton"
                 visible: root.canReset
                 text: qsTr("Reset to Default")

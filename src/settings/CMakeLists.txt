@@ -59,6 +59,7 @@ qt_add_qml_module(
         ComponentReviewDialog.qml
         ComponentsPage.qml
         ColorsPage.qml
+        ControlStylePicker.qml
         DisplayAdoptionDialog.qml
         DisplaysPage.qml
         DisplaySettingsCard.qml

@@ -313,7 +313,7 @@ Rectangle {
                 }
             }
 
-            Button {
+            ShellButton {
                 visible: root.differsFromDefault && root.writable
                 text: qsTr("Reset")
                 flat: true
@@ -361,7 +361,7 @@ Rectangle {
                     wrapMode: Text.Wrap
                 }
 
-                Button {
+                ShellButton {
                     text: qsTr("Override")
                     enabled: root.controlsEnabled && root.writable
                     onClicked: root.beginOverride()
@@ -379,7 +379,7 @@ Rectangle {
             textFormat: Text.PlainText
         }
 
-        Switch {
+        ShellSwitch {
             visible: root.settingType === "boolean" && !root.inherited
             Layout.alignment: Qt.AlignRight
             implicitHeight: root.minimumTargetSize
@@ -393,7 +393,7 @@ Rectangle {
             }
         }
 
-        ComboBox {
+        ShellComboBox {
             id: enumControl
 
             visible: root.settingType === "enum" && !root.inherited
@@ -414,7 +414,7 @@ Rectangle {
             }
         }
 
-        TextField {
+        ShellTextField {
             visible: (root.settingType === "integer" || root.settingType === "number" || root.settingType === "fontWeight") && !root.inherited
             Layout.fillWidth: true
             Layout.maximumWidth: 260
@@ -428,7 +428,7 @@ Rectangle {
             onEditingFinished: root.commitNumber(text, root.settingType !== "number")
         }
 
-        TextField {
+        ShellTextField {
             visible: root.settingType === "string" && !root.inherited
             Layout.fillWidth: true
             implicitHeight: root.minimumTargetSize
@@ -458,7 +458,7 @@ Rectangle {
                 border.color: root.palette.mid
             }
 
-            TextField {
+            ShellTextField {
                 Layout.preferredWidth: 200
                 implicitHeight: root.minimumTargetSize
                 text: root.settingValue === undefined || root.settingValue === null ? "" : String(root.settingValue)
@@ -483,7 +483,7 @@ Rectangle {
                 text: "X"
                 color: root.palette.placeholderText
             }
-            TextField {
+            ShellTextField {
                 id: vectorX
                 Layout.preferredWidth: 112
                 implicitHeight: root.minimumTargetSize
@@ -497,7 +497,7 @@ Rectangle {
                 text: "Y"
                 color: root.palette.placeholderText
             }
-            TextField {
+            ShellTextField {
                 id: vectorY
                 Layout.preferredWidth: 112
                 implicitHeight: root.minimumTargetSize
@@ -536,7 +536,7 @@ Rectangle {
                         font.pixelSize: 10
                     }
 
-                    TextField {
+                    ShellTextField {
                         id: gapField
                         Layout.preferredWidth: 78
                         implicitHeight: root.minimumTargetSize
@@ -575,7 +575,7 @@ Rectangle {
                     font.pixelSize: 10
                 }
 
-                TextField {
+                ShellTextField {
                     id: gradientColors
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize
@@ -598,7 +598,7 @@ Rectangle {
                     font.pixelSize: 10
                 }
 
-                TextField {
+                ShellTextField {
                     id: gradientAngle
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize

@@ -459,7 +459,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "installComponent"
                     text: root.inspectionBusy
                         ? qsTr("Inspecting…") : qsTr("Install from file…")
@@ -684,7 +684,7 @@ Page {
         onInstallRequested: root.installInspectedPackageRequested()
     }
 
-    Dialog {
+    ShellDialog {
         id: componentSettingsDialog
 
         objectName: "componentSettingsDialog"
@@ -732,7 +732,7 @@ Page {
         onClosed: root.settingsComponent = null
     }
 
-    Dialog {
+    ShellDialog {
         id: componentRemovalDialog
 
         objectName: "componentRemovalDialog"
@@ -769,14 +769,14 @@ Page {
 
                 Item { Layout.fillWidth: true }
 
-                Button {
+                ShellButton {
                     objectName: "cancelComponentRemoval"
                     text: qsTr("Cancel")
                     enabled: !root.packageOperationBusy
                     onClicked: componentRemovalDialog.close()
                 }
 
-                Button {
+                ShellButton {
                     objectName: "confirmComponentRemoval"
                     text: root.packageOperationBusy
                         ? qsTr("Removing…") : qsTr("Remove")

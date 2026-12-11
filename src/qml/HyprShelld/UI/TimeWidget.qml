@@ -93,12 +93,13 @@ Item {
         onClicked: root.requested()
 
         background: Rectangle {
-            radius: Math.min(12, height / 2)
+            radius: ControlMetrics.radius(Math.min(width, height))
             color: button.down ? ShellTheme.surfacePressed
                 : root.selected || button.hovered || button.visualFocus
                     ? ShellTheme.surfaceHover : "transparent"
-            border.width: button.visualFocus || root.selected ? 1 : 0
-            border.color: button.visualFocus ? ShellTheme.primary : ShellTheme.outline
+            border.width: button.visualFocus || root.selected || (ControlMetrics.precise && button.hovered) ? 1 : 0
+            border.color: button.visualFocus || (ControlMetrics.precise && button.hovered)
+                ? ShellTheme.primary : ShellTheme.outline
             Behavior on color {
                 enabled: root.animationsEnabled
                 ColorAnimation { duration: ShellTheme.transitionDuration }

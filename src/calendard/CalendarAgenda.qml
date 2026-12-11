@@ -49,7 +49,7 @@ Item {
             keyNavigationEnabled: true
             highlightMoveDuration: 0
             highlightResizeDuration: 0
-            highlight: Rectangle { radius: 14; color: "transparent"; border.width: list.activeFocus ? 2 : 0; border.color: ShellTheme.primary }
+            highlight: Rectangle { radius: ControlMetrics.fieldRadius; color: "transparent"; border.width: list.activeFocus ? 2 : 0; border.color: ShellTheme.primary }
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Calendar agenda")
             Accessible.description: qsTr("Use Up and Down to choose an event, then Enter to open it.")
@@ -81,7 +81,7 @@ Item {
                     enabled: root.interactionEnabled
                     onClicked: root.daySelected(row.modelData.key)
                 }
-                ItemDelegate {
+                ShellItemDelegate {
                     id: eventRow
                     readonly property var event: row.modelData.event
                     readonly property color sourceColor: event.color || ShellTheme.primary
@@ -93,9 +93,10 @@ Item {
                     Accessible.name: event.title + " · " + event.sourceName + " · "
                         + (event.allDay ? qsTr("All day") : ShellTime.formatAccessibleTime(event.start, false))
                     background: Rectangle {
-                        radius: 14
+                        radius: ControlMetrics.fieldRadius
                         color: eventRow.hovered ? ShellTheme.surfaceHover : ShellTheme.card
-                        border.width: eventRow.activeFocus ? 2 : 0
+                        border.width: eventRow.activeFocus ? 2
+                            : ControlMetrics.precise && eventRow.hovered ? 1 : 0
                         border.color: ShellTheme.primary
                     }
                     contentItem: RowLayout {

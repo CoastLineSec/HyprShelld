@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 Frame {
@@ -280,7 +281,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 objectName: "displayEnabledSwitch"
                 text: checked ? qsTr("Enabled") : qsTr("Disabled")
                 checked: root.output ? root.output.enabled === true : false
@@ -311,7 +312,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayModeComboBox"
                     Layout.fillWidth: true
                     model: root.availableModes
@@ -335,7 +336,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayScaleComboBox"
                     Layout.fillWidth: true
                     model: root.availableScales
@@ -359,7 +360,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     id: orientationControl
 
                     objectName: "displayOrientationComboBox"
@@ -418,7 +419,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                CheckBox {
+                ShellCheckBox {
                     objectName: "displayAutomaticPositionCheckBox"
                     text: qsTr("Arrange automatically")
                     checked: root.automaticPosition
@@ -431,7 +432,7 @@ Frame {
                     }
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayAutomaticPositionComboBox"
                     Layout.fillWidth: true
                     visible: root.automaticPosition
@@ -475,7 +476,7 @@ Frame {
                 font.pixelSize: 12
             }
 
-            SpinBox {
+            ShellSpinBox {
                 objectName: "displayPositionXSpinBox"
                 from: -1000000
                 to: 1000000
@@ -491,7 +492,7 @@ Frame {
                 color: root.palette.placeholderText
             }
 
-            SpinBox {
+            ShellSpinBox {
                 objectName: "displayPositionYSpinBox"
                 from: -1000000
                 to: 1000000
@@ -516,7 +517,7 @@ Frame {
             color: root.palette.mid
         }
 
-        Button {
+        ShellButton {
             id: advancedButton
 
             objectName: "displayAdvancedButton"
@@ -568,7 +569,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayMirrorComboBox"
                     Layout.fillWidth: true
                     model: root.availableMirrors
@@ -592,7 +593,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayBitDepthComboBox"
                     Layout.fillWidth: true
                     model: [
@@ -625,7 +626,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayVrrComboBox"
                     Layout.fillWidth: true
                     model: [
@@ -670,7 +671,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     id: colorManagementControl
 
                     objectName: "displayColorManagementComboBox"
@@ -733,7 +734,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayWideColorComboBox"
                     Layout.fillWidth: true
                     model: [
@@ -770,7 +771,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "displayHdrComboBox"
                     Layout.fillWidth: true
                     model: [
@@ -807,7 +808,7 @@ Frame {
                     font.weight: Font.Medium
                 }
 
-                TextField {
+                ShellTextField {
                     objectName: "displayIccProfileTextField"
                     Layout.fillWidth: true
                     text: root.output ? String(root.output.icc || "") : ""
@@ -1202,7 +1203,7 @@ Frame {
                 wrapMode: Text.Wrap
             }
 
-            Button {
+            ShellButton {
                 objectName: "resetDisplayButton"
                 text: qsTr("Reset this display")
                 enabled: root.controlsEnabled && root.output

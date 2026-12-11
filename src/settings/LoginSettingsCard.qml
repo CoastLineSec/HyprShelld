@@ -76,7 +76,7 @@ Frame {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }
-        ComboBox {
+        ShellComboBox {
             objectName: "loginPublicationMode"
             Layout.fillWidth: true
             Layout.minimumHeight: 44
@@ -104,7 +104,7 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "enrollLoginAutomatic"
                 height: 44
                 text: qsTr("Share automatically")
@@ -112,7 +112,7 @@ Frame {
                 enabled: !root.busy
                 onClicked: root.confirm("enroll", "automatic")
             }
-            Button {
+            ShellButton {
                 objectName: "enrollLoginManual"
                 height: 44
                 text: qsTr("Share manually")
@@ -120,7 +120,7 @@ Frame {
                 enabled: !root.busy
                 onClicked: root.confirm("enroll", "manual")
             }
-            Button {
+            ShellButton {
                 objectName: "publishLoginAppearance"
                 height: 44
                 text: root.publishing ? qsTr("Publishing…") : qsTr("Publish saved appearance")
@@ -129,7 +129,7 @@ Frame {
                     && root.runtime.publicationStatus !== "unavailable"
                 onClicked: root.runtime.publishNow()
             }
-            Button {
+            ShellButton {
                 objectName: "revokeLoginSharing"
                 height: 44
                 text: qsTr("Stop sharing")
@@ -185,7 +185,7 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "enableLoginAtBoot"
                 height: 44
                 text: qsTr("Use at next boot…")
@@ -193,7 +193,7 @@ Frame {
                 enabled: !root.busy && root.runtime.activationState !== "conflict"
                 onClicked: root.confirm("enable")
             }
-            Button {
+            ShellButton {
                 objectName: "restorePreviousLogin"
                 height: 44
                 text: qsTr("Restore previous login…")
@@ -201,7 +201,7 @@ Frame {
                 enabled: !root.busy && root.runtime.activationState !== "conflict"
                 onClicked: root.confirm("restore")
             }
-            Button {
+            ShellButton {
                 objectName: "refreshLoginStatus"
                 height: 44
                 text: qsTr("Refresh status")
@@ -227,7 +227,7 @@ Frame {
             Accessible.role: Accessible.AlertMessage
         }
     }
-    Dialog {
+    ShellDialog {
         id: confirmation
         objectName: "loginConfirmation"
         parent: Overlay.overlay
@@ -279,7 +279,7 @@ Frame {
             }
         }
         footer: DialogButtonBox {
-            Button {
+            ShellButton {
                 id: cancel
                 objectName: "cancelLoginChange"
                 text: qsTr("Cancel")
@@ -287,7 +287,7 @@ Frame {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: confirmation.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "confirmLoginChange"
                 text: qsTr("Continue")
                 implicitHeight: 44

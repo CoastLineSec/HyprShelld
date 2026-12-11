@@ -60,7 +60,7 @@ ColumnLayout {
     onValueChanged: root.synchronizeText()
     Component.onCompleted: root.synchronizeText()
 
-    TextField {
+    ShellTextField {
         id: integerField
 
         objectName: root.controlObjectName

@@ -459,7 +459,7 @@ Page {
                 Layout.fillWidth: true
                 spacing: 12
 
-                ToolButton {
+                ShellToolButton {
                     objectName: "environmentBackButton"
                     implicitWidth: root.minimumTargetSize
                     implicitHeight: root.minimumTargetSize
@@ -496,7 +496,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshEnvironmentButton"
                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                     text: qsTr("Refresh")
@@ -540,7 +540,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 8
 
-                        Button {
+                        ShellButton {
                             objectName: "environmentOpenDisplaysButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.serviceAvailable && root.managementState === "unmanaged"
@@ -551,7 +551,7 @@ Page {
                             onClicked: root.openDisplaysRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "loadCurrentEnvironmentButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.externalChangeWhileEditing
@@ -562,7 +562,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "retryApplyEnvironmentButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.retryApplyAvailable
@@ -573,7 +573,7 @@ Page {
                             onClicked: root.retryApplyRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "recoverEnvironmentButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.recoveryAvailable
@@ -734,7 +734,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "addEnvironmentVariableButton"
                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                     text: qsTr("Add variable")
@@ -831,7 +831,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "editEnvironmentVariableButton" + variableCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Edit")
@@ -841,7 +841,7 @@ Page {
                                 onClicked: root.openVariable(String(variableCard.modelData.id))
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveEnvironmentVariableUpButton" + variableCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Move up")
@@ -851,7 +851,7 @@ Page {
                                 onClicked: root.moveVariable(String(variableCard.modelData.id), -1)
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveEnvironmentVariableDownButton" + variableCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Move down")
@@ -861,7 +861,7 @@ Page {
                                 onClicked: root.moveVariable(String(variableCard.modelData.id), 1)
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "removeEnvironmentVariableButton" + variableCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Remove")
@@ -896,7 +896,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                TextField {
+                                ShellTextField {
                                     objectName: "environmentVariableNameField" + variableCard.index
                                     Layout.fillWidth: true
                                     text: String(variableCard.modelData.name)
@@ -917,7 +917,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                TextField {
+                                ShellTextField {
                                     objectName: "environmentVariableValueField" + variableCard.index
                                     Layout.fillWidth: true
                                     text: String(variableCard.modelData.value)
@@ -938,7 +938,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                ComboBox {
+                                ShellComboBox {
                                     objectName: "environmentVariableScopeSelect" + variableCard.index
                                     Layout.fillWidth: true
                                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
@@ -971,7 +971,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "doneEditingEnvironmentVariableButton" + variableCard.index
                                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                     text: qsTr("Done")
@@ -1013,7 +1013,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "discardEnvironmentDraftButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: qsTr("Discard draft")
@@ -1024,7 +1024,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "resetEnvironmentDefaultsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: qsTr("Reset to defaults")
@@ -1034,7 +1034,7 @@ Page {
                             onClicked: root.resetDraftToDefaults()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "saveEnvironmentButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: root.busyOperation === "environment-save" ? qsTr("Saving…") : (root.busyOperation === "compositor-apply" || root.busyOperation === "environment-apply") ? qsTr("Applying…") : qsTr("Save & apply")

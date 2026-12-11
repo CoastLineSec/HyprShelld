@@ -390,6 +390,25 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchResultSection.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SearchSourcePicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTheme.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ControlMetrics.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ControlSurface.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ChoiceIndicator.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellSwitchIndicator.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellChoice.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellSwitch.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellSwitchDelegate.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellSlider.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellComboBox.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTextField.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellCheckBox.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellRadioButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellSpinBox.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTextArea.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellTabButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellToolButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellItemDelegate.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ShellDialog.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ColorPicker.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WorkspaceSwitcher.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/Main.qml"
@@ -461,6 +480,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/ShellHealthWarning.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeAutomationCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeModeSelector.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/ControlStylePicker.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WindowsLayoutPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleSummaryList.qml"
@@ -2909,7 +2929,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

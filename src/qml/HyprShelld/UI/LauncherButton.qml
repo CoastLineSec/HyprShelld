@@ -42,13 +42,13 @@ Item {
         onClicked: root.requested()
 
         background: Rectangle {
-            radius: Math.min(12, height / 2)
+            radius: ControlMetrics.radius(height)
             color: button.down
                 ? ShellTheme.surfacePressed
                 : button.hovered || button.visualFocus
                     ? ShellTheme.surfaceHover
                     : "transparent"
-            border.width: button.visualFocus ? 1 : 0
+            border.width: button.visualFocus || (ControlMetrics.precise && button.hovered) ? 1 : 0
             border.color: ShellTheme.primary
 
             Behavior on color {

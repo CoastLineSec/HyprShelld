@@ -95,7 +95,7 @@ Frame {
             wrapMode: Text.Wrap
         }
         Label { text: qsTr("Font family"); color: ShellTheme.onSurface }
-        ComboBox {
+        ShellComboBox {
             objectName: "sharedFontChoice"
             Layout.fillWidth: true
             Layout.minimumHeight: 44
@@ -109,7 +109,7 @@ Frame {
             onActivated: root.draftFont = currentValue
         }
         Label { text: qsTr("Icon theme"); color: ShellTheme.onSurface }
-        ComboBox {
+        ShellComboBox {
             objectName: "sharedIconChoice"
             Layout.fillWidth: true
             Layout.minimumHeight: 44
@@ -131,21 +131,21 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "saveSharedTypography"
                 text: qsTr("Save typography and icons")
                 height: 44
                 enabled: root.editable && root.dirty
                 onClicked: root.save()
             }
-            Button {
+            ShellButton {
                 text: root.conflict ? qsTr("Load saved") : qsTr("Discard")
                 height: 44
                 visible: root.dirty || root.conflict
                 enabled: root.supported && !root.configuration.busy
                 onClicked: root.load()
             }
-            Button {
+            ShellButton {
                 objectName: "resetSharedTypography"
                 text: qsTr("Use desktop defaults")
                 height: 44

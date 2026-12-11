@@ -658,7 +658,7 @@ Page {
                     color: ShellTheme.onSurfaceMuted
                     Accessible.role: Accessible.StaticText
                 }
-                Button {
+                ShellButton {
                     objectName: "onlineAccountsReload"
                     visible: !root.serviceAvailable || !root.storeReady
                     text: qsTr("Reload accounts")
@@ -718,7 +718,7 @@ Page {
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.StaticText
                     }
-                    Button {
+                    ShellButton {
                         objectName: "onlineAccountsCancelOperation"
                         visible: root.operation.length > 0 && root.operation !== "remove"
                             && root.operation !== "disconnect-calendars"
@@ -773,7 +773,7 @@ Page {
                     }
                     Repeater {
                         model: root.accounts
-                        delegate: ItemDelegate {
+                        delegate: ShellItemDelegate {
                             id: accountRow
                             required property var modelData
                             Layout.fillWidth: true
@@ -786,9 +786,10 @@ Page {
                             Accessible.name: qsTr("%1 account %2. %3").arg(root.providerName(modelData.provider)).arg(modelData.displayName || modelData.identity).arg(root.statusText(modelData.status))
                             onClicked: root.selectedAccountId = modelData.id
                             background: Rectangle {
-                                radius: 10
+                                radius: ControlMetrics.fieldRadius
                                 color: accountRow.checked ? ShellTheme.primaryContainer : accountRow.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: accountRow.activeFocus ? 2 : 0
+                                border.width: accountRow.activeFocus ? 2
+                                    : ControlMetrics.precise && accountRow.hovered ? 1 : 0
                                 border.color: ShellTheme.primary
                             }
                             contentItem: RowLayout {
@@ -822,7 +823,7 @@ Page {
                             }
                         }
                     }
-                    Button {
+                    ShellButton {
                         objectName: "onlineAccountsAdd"
                         text: qsTr("Add account")
                         implicitHeight: 44
@@ -962,7 +963,7 @@ Page {
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
                             }
-                            CheckBox {
+                            ShellCheckBox {
                                 objectName: "onlineAccountsEmaildBackground"
                                 Layout.fillWidth: true
                                 visible: Boolean(root.emailConsumerAvailable && root.selectedEmailService
@@ -980,7 +981,7 @@ Page {
                                 spacing: 8
                                 visible: Boolean(root.emailConsumerAvailable && root.selectedAccount
                                     && root.selectedAccount.email && root.selectedEmailService)
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmaildEnable"
                                     visible: Boolean(root.selectedEmailService
                                         && root.selectedEmailService.activationState !== "active"
@@ -995,7 +996,7 @@ Page {
                                     onClicked: if (enabled) root.emailConsumerStateRequested(
                                         root.selectedAccountId, "active", false)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmaildPause"
                                     visible: Boolean(root.selectedEmailService
                                         && (root.selectedEmailService.activationState === "active"
@@ -1009,7 +1010,7 @@ Page {
                                     onClicked: if (enabled) root.emailConsumerStateRequested(
                                         root.selectedAccountId, "paused", false)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmaildRemove"
                                     visible: Boolean(root.selectedEmailService
                                         && root.selectedEmailService.activationState !== "off"
@@ -1027,7 +1028,7 @@ Page {
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsCalendarConnect"
                                     visible: Boolean(root.selectedAccount && !root.selectedAccount.calendarOnly
                                         && (root.selectedAccount.provider === "nextcloud" || root.selectedAccount.provider === "fastmail"
@@ -1043,7 +1044,7 @@ Page {
                                         else root.openCalendars();
                                     }
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsCalendarCheck"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.calendar)
                                     text: qsTr("Check calendars")
@@ -1052,7 +1053,7 @@ Page {
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.calendarsCheckRequested(root.selectedAccountId)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsCalendarDisconnect"
                                     visible: Boolean(root.selectedAccount && root.providerApi(root.selectedAccount.calendar)
                                         && !root.selectedAccount.calendarOnly)
@@ -1089,7 +1090,7 @@ Page {
                                 spacing: 8
                                 visible: Boolean(root.calendarCollections(root.selectedAccount).length > 0
                                     && root.calendarSharingAvailable)
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsSharingEnable"
                                     visible: {
                                         const sharing = root.selectedAccount ? root.selectedAccount.calendarSharing : null;
@@ -1103,7 +1104,7 @@ Page {
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: root.openSharing(true)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsSharingPause"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.calendarSharing
                                         && (root.selectedAccount.calendarSharing.enabled || root.selectedAccount.calendarSharing.status === "pause-unconfirmed"))
@@ -1164,7 +1165,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 visible: root.serviceImplemented(root.selectedEmailService)
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmailConnect"
                                     text: root.selectedAccount && root.selectedAccount.email
                                         ? root.officialCompanion(root.selectedAccount.email) ? qsTr("Relink Bridge") : qsTr("Reauthorize Email")
@@ -1178,7 +1179,7 @@ Page {
                                         else root.openEmail(root.selectedAccount);
                                     }
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmailCheck"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.email)
                                     text: qsTr("Check email")
@@ -1187,7 +1188,7 @@ Page {
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.emailCheckRequested(root.selectedAccountId)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsEmailDisconnect"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.email)
                                     text: qsTr("Disconnect")
@@ -1269,7 +1270,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 visible: root.serviceImplemented(root.selectedFilesService)
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsFilesOpen"
                                     text: root.selectedAccount && root.selectedAccount.files
                                         ? root.experimentalAdapter(root.selectedAccount.files) ? qsTr("Reconnect iCloud Drive")
@@ -1285,7 +1286,7 @@ Page {
                                         else root.openFiles(root.selectedAccount);
                                     }
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsFilesCheck"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.files)
                                     text: root.selectedAccount && root.selectedAccount.provider === "icloud"
@@ -1298,7 +1299,7 @@ Page {
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.filesCheckRequested(root.selectedAccountId)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsFilesDisconnect"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.files)
                                     text: qsTr("Disconnect")
@@ -1417,7 +1418,7 @@ Page {
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsCheck"
                                     visible: Boolean(root.selectedAccount && !root.selectedAccount.calendarOnly)
                                     text: qsTr("Check connection")
@@ -1426,7 +1427,7 @@ Page {
                                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                     onClicked: if (enabled) root.checkRequested(root.selectedAccountId)
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "onlineAccountsReconnect"
                                     visible: Boolean(root.selectedAccount && root.selectedAccount.server)
                                     text: qsTr("Reconnect")
@@ -1490,7 +1491,7 @@ Page {
                                 color: ShellTheme.onSurfaceMuted
                                 wrapMode: Text.Wrap
                             }
-                            Button {
+                            ShellButton {
                                 objectName: "onlineAccountsRemove"
                                 text: root.selectedAccount && root.selectedAccount.removalPending ? qsTr("Retry removal") : qsTr("Remove from this computer")
                                 implicitHeight: 44
@@ -1510,7 +1511,7 @@ Page {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: addDialog
         objectName: "onlineAccountsAddDialog"
         parent: Overlay.overlay
@@ -1645,7 +1646,7 @@ Page {
                         spacing: 8
                         Repeater {
                             model: root.providerKinds(providerPicker.currentProvider, false)
-                            delegate: Button {
+                            delegate: ShellButton {
                                 required property string modelData
                                 objectName: "onlineAccountsKind-" + modelData
                                 text: root.kindName(modelData)
@@ -1711,7 +1712,7 @@ Page {
                     Layout.fillWidth: true
                     visible: addDialog.fastmail && addDialog.reconnectId.length === 0 && addDialog.calendarAccountId.length === 0
                     spacing: 4
-                    RadioButton {
+                    ShellRadioButton {
                         objectName: "onlineAccountsFastmailCalendarMode"
                         text: qsTr("Calendar connection")
                         implicitHeight: 44
@@ -1719,7 +1720,7 @@ Page {
                         onClicked: addDialog.selectedKind = "calendar"
                         onActiveFocusChanged: if (activeFocus) addDialog.revealFocused(this)
                     }
-                    RadioButton {
+                    ShellRadioButton {
                         objectName: "onlineAccountsFastmailAccountMode"
                         text: qsTr("Account sign-in only")
                         implicitHeight: 44
@@ -1779,7 +1780,7 @@ Page {
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: serverField
                     objectName: "onlineAccountsServerInput"
                     Layout.fillWidth: true
@@ -1809,7 +1810,7 @@ Page {
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
-                Button {
+                ShellButton {
                     objectName: "onlineAccountsAppPasswordHelpLink"
                     property string helpUrl: addDialog.appPasswordHelpUrl
                     Layout.fillWidth: true
@@ -1833,7 +1834,7 @@ Page {
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: loginField
                     objectName: "onlineAccountsCalDavLogin"
                     Layout.fillWidth: true
@@ -1853,7 +1854,7 @@ Page {
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: passwordField
                     objectName: "onlineAccountsCalDavPassword"
                     Layout.fillWidth: true
@@ -1910,7 +1911,7 @@ Page {
                 anchors.fill: parent
                 anchors.margins: 12
                 spacing: 8
-            Button {
+            ShellButton {
                 id: addCancel
                 objectName: "onlineAccountsAddCancel"
                 text: qsTr("Cancel")
@@ -1918,14 +1919,14 @@ Page {
                 onClicked: addDialog.reject()
             }
             Item { Layout.fillWidth: true }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsAddBack"
                 text: qsTr("Back")
                 implicitHeight: 44
                 visible: addDialog.reviewing && addDialog.reconnectId.length === 0 && addDialog.calendarAccountId.length === 0
                 onClicked: { addDialog.clearCredentials(); addDialog.reviewing = false; }
             }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsReview"
                 text: addDialog.selectedKind === "email" ? qsTr("Set up email")
                     : addDialog.selectedKind === "files" ? qsTr("Set up files") : qsTr("Review access")
@@ -1951,7 +1952,7 @@ Page {
                     } else addDialog.reviewing = true;
                 }
             }
-            Button {
+            ShellButton {
                 id: continueButton
                 objectName: "onlineAccountsContinue"
                 text: addDialog.caldav ? qsTr("Connect") : qsTr("Continue")
@@ -2049,7 +2050,7 @@ Page {
             root.filesConnectRequested(accountId, provider, server, loginName, appPassword)
     }
 
-    Dialog {
+    ShellDialog {
         id: serviceAuthorizationDialog
         objectName: "onlineAccountsServiceAuthorizationDialog"
         parent: Overlay.overlay
@@ -2142,7 +2143,7 @@ Page {
         footer: DialogButtonBox {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
-            Button {
+            ShellButton {
                 id: serviceAuthorizationCancel
                 objectName: "onlineAccountsServiceAuthorizationCancel"
                 text: qsTr("Cancel")
@@ -2150,7 +2151,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: serviceAuthorizationDialog.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsServiceAuthorizationContinue"
                 text: qsTr("Continue in browser")
                 implicitHeight: 44
@@ -2168,7 +2169,7 @@ Page {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: disconnectDialog
         objectName: "onlineAccountsServiceDisconnectDialog"
         parent: Overlay.overlay
@@ -2212,7 +2213,7 @@ Page {
         footer: DialogButtonBox {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
-            Button {
+            ShellButton {
                 id: disconnectCancel
                 objectName: "onlineAccountsServiceDisconnectCancel"
                 text: qsTr("Cancel")
@@ -2220,7 +2221,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: disconnectDialog.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsServiceDisconnectConfirm"
                 text: qsTr("Disconnect")
                 implicitHeight: 44
@@ -2239,7 +2240,7 @@ Page {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: removeDialog
         objectName: "onlineAccountsRemoveDialog"
         parent: Overlay.overlay
@@ -2277,7 +2278,7 @@ Page {
         footer: DialogButtonBox {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
-            Button {
+            ShellButton {
                 id: removeCancel
                 objectName: "onlineAccountsRemoveCancel"
                 text: qsTr("Cancel")
@@ -2285,7 +2286,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: removeDialog.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsRemoveConfirm"
                 text: qsTr("Remove")
                 implicitHeight: 44
@@ -2301,7 +2302,7 @@ Page {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: sharingDialog
         objectName: "onlineAccountsSharingDialog"
         parent: Overlay.overlay
@@ -2338,7 +2339,7 @@ Page {
         footer: DialogButtonBox {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
-            Button {
+            ShellButton {
                 id: sharingCancel
                 objectName: "onlineAccountsSharingCancel"
                 text: qsTr("Cancel")
@@ -2346,7 +2347,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: sharingDialog.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "onlineAccountsSharingConfirm"
                 text: sharingDialog.enableSharing ? qsTr("Enable sharing") : qsTr("Pause sharing")
                 implicitHeight: 44

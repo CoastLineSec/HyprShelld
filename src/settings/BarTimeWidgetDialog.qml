@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import HyprShelld.Client
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
 
     required property var definitions
@@ -190,7 +190,7 @@ Dialog {
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }
-                    Button {
+                    ShellButton {
                         objectName: "clockClearMissingCalendars"
                         visible: calendarPicker.missing > 0
                         enabled: root.editable
@@ -222,7 +222,7 @@ Dialog {
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                             }
-                            Switch {
+                            ShellSwitch {
                                 objectName: "clockSharedCalendar-" + choiceRow.index
                                 Accessible.name: choiceLabel.text
                                 checked: calendarPicker.selected.includes(choiceRow.modelData.sourceId)
@@ -255,12 +255,12 @@ Dialog {
     }
 
     footer: DialogButtonBox {
-        Button {
+        ShellButton {
             text: qsTr("Cancel")
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             onClicked: root.close()
         }
-        Button {
+        ShellButton {
             objectName: "saveBarTimeWidget"
             text: root.busy && root.saveAttempted ? qsTr("Saving…") : qsTr("Save")
             DialogButtonBox.buttonRole: DialogButtonBox.ApplyRole

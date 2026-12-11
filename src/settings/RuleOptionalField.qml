@@ -74,7 +74,7 @@ Frame {
         anchors.fill: parent
         spacing: 10
 
-        CheckBox {
+        ShellCheckBox {
             objectName: root.definition.includeObjectName || ""
             Layout.fillWidth: true
             implicitHeight: Math.max(
@@ -121,7 +121,7 @@ Frame {
     Component {
         id: preservedValue
 
-        TextField {
+        ShellTextField {
             objectName: root.definition.controlObjectName || ""
             Layout.fillWidth: true
             implicitHeight: root.minimumTargetSize
@@ -245,7 +245,7 @@ Frame {
     Component {
         id: textEditor
 
-        TextField {
+        ShellTextField {
             objectName: root.definition.controlObjectName || ""
             implicitHeight: root.minimumTargetSize
             maximumLength: Number(root.definition.maximumLength || 512)
@@ -310,7 +310,7 @@ Frame {
         ColumnLayout {
             spacing: 10
 
-            TextField {
+            ShellTextField {
                 objectName: (root.definition.controlObjectName || "") + "Target"
                 Layout.fillWidth: true
                 implicitHeight: root.minimumTargetSize
@@ -377,7 +377,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "") + "ClientInclude"
                 implicitHeight: Math.max(
@@ -443,7 +443,7 @@ Frame {
                     { value: "x11configurerequest", label: qsTr("X11 configure request") }
                 ]
 
-                CheckBox {
+                ShellCheckBox {
                     required property var modelData
 
                     objectName: (root.definition.controlObjectName || "")
@@ -558,7 +558,7 @@ Frame {
                 root.valueModified(next);
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "")
                     + "OrientationInclude"
@@ -610,7 +610,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "")
                     + "DirectionInclude"
@@ -769,7 +769,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "")
                     + "PercentageInclude"
@@ -925,7 +925,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "") + "PercentInclude"
                 implicitHeight: Math.max(
@@ -1032,7 +1032,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "") + "InactiveInclude"
                 implicitHeight: Math.max(
@@ -1121,7 +1121,7 @@ Frame {
                 }
             }
 
-            CheckBox {
+            ShellCheckBox {
                 objectName:
                     (root.definition.controlObjectName || "") + "FullscreenInclude"
                 implicitHeight: Math.max(
@@ -1243,7 +1243,7 @@ Frame {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    TextField {
+                    ShellTextField {
                         objectName: (root.definition.controlObjectName || "")
                             + "Color" + colorRow.index
                         Layout.fillWidth: true
@@ -1263,7 +1263,7 @@ Frame {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: (root.definition.controlObjectName || "")
                             + "RemoveColor" + colorRow.index
                         implicitHeight: Math.max(
@@ -1289,7 +1289,7 @@ Frame {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName:
                     (root.definition.controlObjectName || "") + "AddColor"
                 implicitHeight: Math.max(

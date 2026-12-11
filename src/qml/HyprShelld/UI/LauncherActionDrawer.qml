@@ -165,7 +165,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        radius: 16
+        radius: ControlMetrics.menuRadius
         color: ShellTheme.card
         border.width: 1
         border.color: ShellTheme.outline
@@ -216,7 +216,9 @@ FocusScope {
                 onClicked: root.closeRequested()
 
                 background: Rectangle {
-                    radius: 12
+                    radius: ControlMetrics.radius(height)
+                    border.width: ControlMetrics.precise && closeButton.hovered ? 1 : 0
+                    border.color: ShellTheme.primary
                     color: closeButton.down
                         ? ShellTheme.surfacePressed
                         : closeButton.hovered
@@ -295,7 +297,7 @@ FocusScope {
                     onClicked: root.activateIndex(0)
 
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.radius(height)
                         color: primaryAction.down
                             ? ShellTheme.surfacePressed
                             : primaryAction.isCurrentAction
@@ -303,8 +305,9 @@ FocusScope {
                                 : primaryAction.hovered
                                     ? ShellTheme.surfaceHover
                                     : ShellTheme.floating
-                        border.width: primaryAction.isCurrentAction ? 2 : 1
+                        border.width: primaryAction.isCurrentAction ? 2 : ControlMetrics.borderWidth
                         border.color: primaryAction.isCurrentAction
+                            || (ControlMetrics.precise && primaryAction.hovered)
                             ? ShellTheme.primary : ShellTheme.outline
                     }
 
@@ -364,7 +367,7 @@ FocusScope {
                         onClicked: root.activateIndex(index + 1)
 
                         background: Rectangle {
-                            radius: 12
+                            radius: ControlMetrics.radius(height)
                             color: actionButton.down
                                 ? ShellTheme.surfacePressed
                                 : actionButton.isCurrentAction
@@ -372,8 +375,9 @@ FocusScope {
                                     : actionButton.hovered
                                         ? ShellTheme.surfaceHover
                                         : ShellTheme.floating
-                            border.width: actionButton.isCurrentAction ? 2 : 1
+                            border.width: actionButton.isCurrentAction ? 2 : ControlMetrics.borderWidth
                             border.color: actionButton.isCurrentAction
+                                || (ControlMetrics.precise && actionButton.hovered)
                                 ? ShellTheme.primary : ShellTheme.outline
                         }
 

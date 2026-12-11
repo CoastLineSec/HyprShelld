@@ -200,7 +200,7 @@ Item {
                     }
                     Repeater {
                         model: root.allDayEvents
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: allDayEvent
                             required property var modelData
                             readonly property color sourceColor: modelData.event.color || ShellTheme.primary
@@ -214,7 +214,13 @@ Item {
                             text: (modelData.continuesBefore ? "‹ " : "") + modelData.event.title + (modelData.continuesAfter ? " ›" : "")
                             Accessible.name: modelData.event.title + " · " + qsTr("All day") + " · " + modelData.event.sourceName
                             Accessible.description: qsTr("Open to edit. Alt+Left or Alt+Right moves by one day, then review and save.")
-                            background: Rectangle { radius: 8; color: ShellTheme.overlay(allDayEvent.sourceColor, 0.15, ShellTheme.card); border.width: allDayEvent.activeFocus ? 2 : 1; border.color: allDayEvent.activeFocus ? ShellTheme.primary : ShellTheme.overlay(allDayEvent.sourceColor, 0.5, ShellTheme.card) }
+                            background: Rectangle {
+                                radius: ControlMetrics.fieldRadius
+                                color: ShellTheme.overlay(allDayEvent.sourceColor, 0.15, ShellTheme.card)
+                                border.width: allDayEvent.activeFocus ? 2 : 1
+                                border.color: allDayEvent.activeFocus || (ControlMetrics.precise && allDayEvent.hovered)
+                                    ? ShellTheme.primary : ShellTheme.overlay(allDayEvent.sourceColor, 0.5, ShellTheme.card)
+                            }
                             contentItem: Label { text: allDayEvent.text; textFormat: Text.PlainText; elide: Text.ElideRight; color: ShellTheme.onSurface; verticalAlignment: Text.AlignVCenter; font.pixelSize: 12 }
                             onClicked: root.eventSelected(modelData.event)
                             Keys.onPressed: event => {
@@ -313,11 +319,11 @@ Item {
                     color: "transparent"
                     border.color: ShellTheme.primary
                     border.width: 2
-                    radius: 6
+                    radius: ControlMetrics.fieldRadius
                 }
                 Repeater {
                     model: root.timedEvents
-                    ItemDelegate {
+                    ShellItemDelegate {
                         id: timedEvent
                         required property var modelData
                         readonly property color sourceColor: modelData.event.color || ShellTheme.primary
@@ -337,10 +343,11 @@ Item {
                         ToolTip.delay: 600
                         ToolTip.text: Accessible.name
                         background: Rectangle {
-                            radius: 8
+                            radius: ControlMetrics.fieldRadius
                             color: ShellTheme.overlay(timedEvent.sourceColor, timedEvent.hovered ? 0.25 : 0.15, ShellTheme.card)
                             border.width: timedEvent.activeFocus ? 2 : 1
-                            border.color: timedEvent.activeFocus ? ShellTheme.primary : ShellTheme.overlay(timedEvent.sourceColor, 0.5, ShellTheme.card)
+                            border.color: timedEvent.activeFocus || (ControlMetrics.precise && timedEvent.hovered)
+                                ? ShellTheme.primary : ShellTheme.overlay(timedEvent.sourceColor, 0.5, ShellTheme.card)
                         }
                         contentItem: Column {
                             spacing: 2

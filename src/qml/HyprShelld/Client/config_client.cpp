@@ -125,6 +125,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
       syncHyprlandWindowSpacing_(
           ConfigValues::defaultSyncHyprlandWindowSpacing),
       appearanceMode_(ConfigValues::defaultAppearanceMode),
+      controlStyle_(ConfigValues::defaultControlStyle),
       appearanceAutomationSource_(
           ConfigValues::defaultAppearanceAutomationSource),
       appearanceScheduleMode_(ConfigValues::defaultScheduleMode),
@@ -278,6 +279,8 @@ bool ConfigClient::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigClient::appearanceMode() const { return appearanceMode_; }
+QString ConfigClient::controlStyle() const { return controlStyle_; }
+bool ConfigClient::controlStyleSupported() const { return available_ && controlStyleSupported_; }
 
 QString ConfigClient::timeHourCycle() const { return timeHourCycle_; }
 QString ConfigClient::timeLocale() const { return timeLocale_; }
@@ -874,6 +877,24 @@ void ConfigClient::setAppearanceMode(const QString &mode) {
 void ConfigClient::resetAppearanceMode() {
   beginMutation(interface_->ResetAppearanceMode(),
                 QStringLiteral("appearance-mode"));
+}
+
+void ConfigClient::setControlStyle(const QString &style) {
+  if (!controlStyleSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             tr("Control styles are unavailable"), QStringLiteral("control-style"));
+    return;
+  }
+  beginMutation(interface_->SetControlStyle(style), QStringLiteral("control-style"));
+}
+
+void ConfigClient::resetControlStyle() {
+  if (!controlStyleSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             tr("Control styles are unavailable"), QStringLiteral("control-style"));
+    return;
+  }
+  beginMutation(interface_->ResetControlStyle(), QStringLiteral("control-style"));
 }
 
 void ConfigClient::setTimePreferences(const QString &hourCycle,
@@ -1733,6 +1754,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("BarAttachmentMode")) ||
        sharedBorderSupplied || sharedSpacingSupplied ||
        properties.contains(QStringLiteral("AppearanceMode")) ||
+       properties.contains(QStringLiteral("ControlStyle")) ||
        *appearanceAutomationSupplied || *nightLightSupplied ||
        properties.contains(QStringLiteral("LauncherFavoriteDesktopIds")) ||
        properties.contains(QStringLiteral("WallpaperJson")) ||
@@ -2133,6 +2155,19 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextShellOuterSpacing = shellOuterSpacing_;
   auto nextSyncHyprlandWindowSpacing = syncHyprlandWindowSpacing_;
   auto nextAppearanceMode = appearanceMode_;
+  auto nextControlStyle = controlStyle_;
+  bool nextControlStyleSupported = controlStyleSupported_;
+  const auto style = properties.constFind(QStringLiteral("ControlStyle"));
+  if (style != properties.cend()) {
+    if (style->metaType().id() != QMetaType::QString ||
+        !ConfigValues::isValidControlStyle(style->toString()))
+      return false;
+    nextControlStyle = style->toString();
+    nextControlStyleSupported = true;
+  } else if (requireComplete) {
+    nextControlStyle = ConfigValues::defaultControlStyle;
+    nextControlStyleSupported = false;
+  }
   auto nextEffectiveAppearanceMode = effectiveAppearanceMode_;
   const auto effective = properties.constFind(QStringLiteral("EffectiveAppearanceMode"));
   if (effective != properties.cend()) {
@@ -2667,6 +2702,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextShellOuterSpacing != shellOuterSpacing_ ||
       nextSyncHyprlandWindowSpacing != syncHyprlandWindowSpacing_;
   const auto appearanceModeChanged = nextAppearanceMode != appearanceMode_;
+  const bool styleChanged = nextControlStyle != controlStyle_;
+  const bool styleSupportChanged = nextControlStyleSupported != controlStyleSupported_;
   const auto appearanceAutomationChanged =
       nextAppearanceAutomationSource != appearanceAutomationSource_ ||
       nextAppearanceScheduleMode != appearanceScheduleMode_ ||
@@ -2766,6 +2803,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (connectedFrameOutputSupported_ && nextConnectedFrameOutputSupported && frameOutputChanged) ||
          (barAttachmentModeSupported_ && nextBarAttachmentModeSupported && attachmentChanged) ||
          appearanceModeChanged || appearanceAutomationChanged ||
+         (controlStyleSupported_ && nextControlStyleSupported && styleChanged) ||
          nightLightChanged || launcherFavoritesChanged ||
          searchExperienceChanged || searchFilesystemChanged ||
          (timePreferencesSupported_ && nextTimePreferencesSupported && timeValueChanged) ||
@@ -2849,6 +2887,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   shellOuterSpacing_ = nextShellOuterSpacing;
   syncHyprlandWindowSpacing_ = nextSyncHyprlandWindowSpacing;
   appearanceMode_ = nextAppearanceMode;
+  controlStyle_ = nextControlStyle;
+  controlStyleSupported_ = nextControlStyleSupported;
   effectiveAppearanceMode_ = nextEffectiveAppearanceMode;
   appearanceAutomationSource_ = nextAppearanceAutomationSource;
   appearanceScheduleMode_ = nextAppearanceScheduleMode;
@@ -2970,6 +3010,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (appearanceModeChanged) {
     emit this->appearanceModeChanged();
   }
+  if (styleChanged) emit controlStyleChanged();
+  if (styleSupportChanged && available_) emit controlStyleSupportedChanged();
   if (appearanceAutomationChanged) {
     emit this->appearanceAutomationChanged();
   }
@@ -3039,7 +3081,8 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto connectedFrameMutation = operation == QStringLiteral("connected-frame-enabled");
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
-            const auto ownerChanged = (radiusMutation || thicknessMutation || connectedFrameMutation ||
+            const auto ownerChanged = (operation == QStringLiteral("control-style") ||
+                                       radiusMutation || thicknessMutation || connectedFrameMutation ||
                                        dockMutation || dockPinMutation || attachmentMutation || outputMutation || barVisibilityMutation ||
                                        wallpaperMutation ||
                                        colorsMutation || recentMutation || timeMutation ||
@@ -3110,6 +3153,7 @@ void ConfigClient::setAvailable(bool available) {
   if (timePreferencesSupported_ || timeShowSecondsSupported_)
     emit timePreferencesChanged();
   if (sharedTypographySupported_) emit sharedTypographyChanged();
+  if (controlStyleSupported_) emit controlStyleSupportedChanged();
   if (lockLoginSettingsSupported_) emit lockLoginSettingsChanged();
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
   if (dockSupported_) emit dockSupportChanged();

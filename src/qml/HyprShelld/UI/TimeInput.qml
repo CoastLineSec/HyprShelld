@@ -63,7 +63,7 @@ FocusScope {
         anchors.fill: parent
         columns: root.twelveHour ? 4 : 3
         columnSpacing: 4
-        ComboBox {
+        ShellComboBox {
             id: hours
             objectName: root.objectName + "Hour"
             Layout.row: 0
@@ -86,7 +86,7 @@ FocusScope {
             color: ShellTheme.onSurfaceMuted
             Accessible.ignored: true
         }
-        ComboBox {
+        ShellComboBox {
             id: minutes
             objectName: root.objectName + "Minute"
             Layout.row: 0
@@ -100,7 +100,7 @@ FocusScope {
             Accessible.name: root.accessibleLabel + qsTr(" · Minute")
             onActivated: root.selectTime(hours.currentIndex, currentIndex, Math.floor(root.safeMinute / 720))
         }
-        ComboBox {
+        ShellComboBox {
             objectName: root.objectName + "Period"
             Layout.row: 0
             Layout.column: root.periodFirst ? 0 : 3

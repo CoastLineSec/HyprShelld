@@ -461,12 +461,13 @@ FocusScope {
                 onClicked: root.dismissRequested()
 
                 background: Rectangle {
-                    radius: 13
+                    radius: ControlMetrics.radius(height)
                     color: closeButton.down
                         ? ShellTheme.surfacePressed
                         : closeButton.hovered || closeButton.activeFocus
                             ? ShellTheme.surfaceHover : "transparent"
-                    border.width: closeButton.activeFocus ? 2 : 0
+                    border.width: closeButton.activeFocus ? 2
+                        : ControlMetrics.precise && closeButton.hovered ? 1 : 0
                     border.color: ShellTheme.primary
                 }
 
@@ -498,7 +499,7 @@ FocusScope {
             onSourceRequested: sourceId => root.sourceRequested(sourceId)
         }
 
-        TextField {
+        ShellTextField {
             font.family: ShellTheme.fontFamily
             id: filterInput
 
@@ -550,22 +551,6 @@ FocusScope {
                 }
             }
 
-            background: Rectangle {
-                radius: 14
-                color: ShellTheme.well
-                border.width: filterInput.activeFocus ? 2 : 1
-                border.color: filterInput.activeFocus
-                    ? ShellTheme.primary : ShellTheme.outline
-
-                Behavior on border.color {
-                    enabled: root.animationsEnabled
-
-                    ColorAnimation {
-                        duration: ShellTheme.transitionDuration
-                    }
-                }
-            }
-
             AbstractButton {
                 font.family: ShellTheme.fontFamily
                 id: filterClearButton
@@ -589,13 +574,14 @@ FocusScope {
                 }
 
                 background: Rectangle {
-                    radius: 12
+                    radius: ControlMetrics.radius(height)
                     color: filterClearButton.down
                         ? ShellTheme.surfacePressed
                         : filterClearButton.hovered
                             || filterClearButton.activeFocus
                             ? ShellTheme.surfaceHover : "transparent"
-                    border.width: filterClearButton.activeFocus ? 2 : 0
+                    border.width: filterClearButton.activeFocus ? 2
+                        : ControlMetrics.precise && filterClearButton.hovered ? 1 : 0
                     border.color: ShellTheme.primary
                 }
 
@@ -1154,7 +1140,7 @@ FocusScope {
             onClicked: root.retryRequested()
 
             background: Rectangle {
-                radius: 12
+                radius: ControlMetrics.radius(height)
                 color: retryButton.down
                     ? ShellTheme.surfacePressed
                     : retryButton.hovered || retryButton.activeFocus
@@ -1162,8 +1148,9 @@ FocusScope {
                         : root.catalogStatus === "degraded"
                             ? ShellTheme.warningContainer
                             : ShellTheme.neutralButton
-                border.width: retryButton.activeFocus ? 2 : 1
-                border.color: retryButton.activeFocus
+                border.width: retryButton.activeFocus ? 2
+                    : root.catalogStatus === "degraded" ? 1 : ControlMetrics.borderWidth
+                border.color: retryButton.activeFocus || (ControlMetrics.precise && retryButton.hovered)
                     ? ShellTheme.primary
                     : root.catalogStatus === "degraded"
                         ? ShellTheme.warningOutline : ShellTheme.outline

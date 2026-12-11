@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
 
     property var review: ({})
@@ -296,7 +296,7 @@ Dialog {
     }
 
     footer: DialogButtonBox {
-        Button {
+        ShellButton {
             objectName: "cancelComponentInstallation"
             text: qsTr("Cancel")
             enabled: !root.operationBusy
@@ -304,7 +304,7 @@ Dialog {
             onClicked: root.cancelRequested()
         }
 
-        Button {
+        ShellButton {
             objectName: "confirmComponentInstallation"
             text: root.operationBusy ? qsTr("Installing…")
                 : root.actionLabel()

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 RowLayout {
@@ -77,7 +78,7 @@ RowLayout {
             Accessible.ignored: true
         }
 
-        Slider {
+        ShellSlider {
             objectName: root.controlObjectName
             Layout.fillWidth: true
             implicitHeight: Math.max(

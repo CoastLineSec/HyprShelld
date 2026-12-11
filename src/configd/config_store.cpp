@@ -22,7 +22,9 @@
 namespace HyprShelld {
 namespace {
 
-constexpr auto formatVersion = 38;
+constexpr auto controlStyleFormatVersion = 39;
+constexpr auto formatVersion = controlStyleFormatVersion;
+constexpr auto timeFormatSharingFormatVersion = 38;
 constexpr auto automaticTimeZoneFormatVersion = 37;
 constexpr auto standaloneBarVisibilityFormatVersion = 36;
 constexpr auto standaloneBarAutoHideFormatVersion = 35;
@@ -239,6 +241,7 @@ QByteArray serialize(
   object.insert(QStringLiteral("syncHyprlandWindowSpacing"),
                 state.syncHyprlandWindowSpacing);
   object.insert(QStringLiteral("appearanceMode"), state.appearanceMode);
+  object.insert(QStringLiteral("controlStyle"), state.controlStyle);
   object.insert(QStringLiteral("timeHourCycle"), state.timeHourCycle);
   object.insert(QStringLiteral("timeLocale"), state.timeLocale);
   object.insert(QStringLiteral("timeLeadingZero"), state.timeLeadingZero);
@@ -676,7 +679,8 @@ ReadResult readSnapshot(const QString &path) {
       version != standaloneDockEdgeFormatVersion && version != fourEdgePanelFormatVersion &&
       version != standaloneBarAutoHideFormatVersion &&
       version != standaloneBarVisibilityFormatVersion &&
-      version != automaticTimeZoneFormatVersion && version != formatVersion) {
+      version != automaticTimeZoneFormatVersion &&
+      version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -752,7 +756,7 @@ ReadResult readSnapshot(const QString &path) {
               .error = QStringLiteral("Invalid automatic time zone preference in %1").arg(path)};
     state.automaticTimeZone = automatic.toBool();
   }
-  if (version >= formatVersion) {
+  if (version >= timeFormatSharingFormatVersion) {
     const auto sharing = object.value(QStringLiteral("timeFormatSharing"));
     if (!sharing.isBool())
       return {.status = FileStatus::Damaged,
@@ -980,6 +984,14 @@ ReadResult readSnapshot(const QString &path) {
       };
     }
     state.appearanceMode = appearanceModeValue.toString();
+  }
+
+  if (version >= controlStyleFormatVersion) {
+    const auto style = object.value(QStringLiteral("controlStyle"));
+    if (!style.isString() || !ConfigValues::isValidControlStyle(style.toString()))
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid control style in %1").arg(path)};
+    state.controlStyle = style.toString();
   }
 
   if (version >= automationFormatVersion) {
@@ -1337,6 +1349,11 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid bar attachment mode");
     return false;
   }
+  if (!ConfigValues::isValidControlStyle(current.controlStyle) ||
+      !ConfigValues::isValidControlStyle(next.controlStyle)) {
+    error = QStringLiteral("Invalid control style");
+    return false;
+  }
   if (!isValidSharedTypographyName(current.fontFamily) || !isValidSharedTypographyName(next.fontFamily) ||
       !isValidSharedTypographyName(current.iconTheme) || !isValidSharedTypographyName(next.iconTheme) ||
       !isValidLockLoginConfig(current.lockLogin) || !isValidLockLoginConfig(next.lockLogin)) {
@@ -1412,6 +1429,10 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
     return false;
   if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
+    return false;
+  }
+  if (!ConfigValues::isValidControlStyle(state.controlStyle)) {
+    error = QStringLiteral("Invalid control style");
     return false;
   }
   if (!TimePreferences::isValidHourCycle(state.timeHourCycle) ||

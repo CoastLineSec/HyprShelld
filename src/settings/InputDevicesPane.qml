@@ -183,7 +183,7 @@ ColumnLayout {
             }
         }
 
-        Button {
+        ShellButton {
             objectName: "refreshConnectedInputDevicesButton"
             implicitHeight: Math.max(
                 root.minimumTargetSize,
@@ -210,7 +210,7 @@ ColumnLayout {
         Accessible.name: text
     }
 
-    Button {
+    ShellButton {
         objectName: "manageInputDeviceProfilesButton"
         Layout.alignment: Qt.AlignRight
         implicitHeight: Math.max(

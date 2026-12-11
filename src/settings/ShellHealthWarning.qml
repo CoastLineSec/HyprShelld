@@ -302,7 +302,7 @@ Frame {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         id: restartButton
 
                         objectName: "restartButton-" + componentRow.modelData

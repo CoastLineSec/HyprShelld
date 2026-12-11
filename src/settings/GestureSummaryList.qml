@@ -127,7 +127,7 @@ ColumnLayout {
         }
     }
 
-    Button {
+    ShellButton {
         objectName: "addGestureButton"
         Layout.fillWidth: true
         implicitHeight: Math.max(
@@ -285,7 +285,7 @@ ColumnLayout {
                     Layout.preferredHeight: childrenRect.height
                     spacing: 8
 
-                    Button {
+                    ShellButton {
                         objectName: "editGestureButton" + gestureCard.index
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -305,7 +305,7 @@ ColumnLayout {
                         )
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "moveGestureUpButton" + gestureCard.index
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -324,7 +324,7 @@ ColumnLayout {
                         )
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "moveGestureDownButton" + gestureCard.index
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -343,7 +343,7 @@ ColumnLayout {
                         )
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "removeGestureButton" + gestureCard.index
                         implicitHeight: Math.max(
                             root.minimumTargetSize,

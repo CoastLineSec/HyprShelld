@@ -10,6 +10,7 @@ colors does not require taking over your Hyprland configuration.
 
 | I want to… | Open |
 | --- | --- |
+| Change the look of buttons, switches, menus and fields | [Control style](#choose-a-control-style) |
 | Use light or dark mode, or switch automatically | [Appearance schedules](appearance-automation.md) |
 | Choose an accent, extract wallpaper colors, or use the picker | [Appearance → Colors](colors.md) |
 | Warm the display at night | [Night Light](appearance-automation.md#configure-night-light) |
@@ -20,6 +21,31 @@ colors does not require taking over your Hyprland configuration.
 Light/dark mode selects which palette to use. Colors supplies that palette.
 Wallpaper can follow the same mode or rotate independently. Night Light changes
 display warmth, not the saved palette or wallpaper image.
+
+## Choose a control style
+
+Open **Settings → Appearance → Control style** and select a preview.
+Each preview shows a switch in both positions. You can also focus a preview
+and use the arrow keys to choose another style.
+
+| Style | What changes |
+| --- | --- |
+| **Simple** (default) | Soft corners, filled switches and quiet buttons |
+| **Fluid** | Rounded buttons, subtle highlights and wider switch handles |
+| **Structured** | Defined fields and slim switches with On and Off labels where space allows |
+| **Precise** | Fine outlines, compact switches and distinct hover borders |
+
+The saved choice updates the running shell, Settings, Calendar and Email.
+Try **Settings → Time → Hour format** to see how the same choice can appear
+as two adjoining buttons, a menu or radio buttons. Narrow controls use a menu
+when both labels would not fit.
+
+**Reset** restores Simple. Your colors, light or dark mode, fonts and desktop
+layout stay the same. Other applications and the separate native lock and
+login screens keep their own controls. Fluid works without a compositor plugin.
+
+If saving fails, the previous style stays selected. If the settings service
+disconnects, open windows keep their last confirmed style until it reconnects.
 
 ## Shared fonts and icons
 

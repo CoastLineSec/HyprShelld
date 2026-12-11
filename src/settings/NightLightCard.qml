@@ -595,7 +595,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 objectName: "nightLightEnabledSwitch"
                 Layout.alignment: root.compact
                     ? Qt.AlignLeft : Qt.AlignRight | Qt.AlignVCenter
@@ -731,7 +731,7 @@ Frame {
                             }
                         }
 
-                        Slider {
+                        ShellSlider {
                             id: nightTemperatureSlider
 
                             property int draftValue: root.nightTemperature
@@ -824,7 +824,7 @@ Frame {
                             }
                         }
 
-                        Slider {
+                        ShellSlider {
                             id: dayTemperatureSlider
 
                             property int draftValue: root.dayTemperature
@@ -926,7 +926,7 @@ Frame {
                         }
                     }
 
-                    Switch {
+                    ShellSwitch {
                         objectName: "nightLightAutomaticSwitch"
                         implicitHeight: root.minimumTargetSize
                         checked: root.automatic
@@ -1011,7 +1011,7 @@ Frame {
                             }
 
                             background: Rectangle {
-                                radius: 10
+                                radius: ControlMetrics.fieldRadius
                                 color: scheduleModeButton.down
                                     ? ShellTheme.surfacePressed
                                     : scheduleModeButton.hovered
@@ -1023,7 +1023,7 @@ Frame {
                                 border.color:
                                     scheduleModeButton.activeFocus
                                     ? ShellTheme.onSurface
-                                    : scheduleModeButton.checked
+                                    : scheduleModeButton.checked || (ControlMetrics.precise && scheduleModeButton.hovered)
                                         ? ShellTheme.primary
                                         : ShellTheme.outline
                             }
@@ -1232,7 +1232,7 @@ Frame {
                                 }
 
                                 background: Rectangle {
-                                    radius: 10
+                                    radius: ControlMetrics.fieldRadius
                                     color: locationSourceButton.down
                                         ? ShellTheme.surfacePressed
                                         : locationSourceButton.hovered
@@ -1245,7 +1245,7 @@ Frame {
                                     border.color:
                                         locationSourceButton.activeFocus
                                         ? ShellTheme.onSurface
-                                        : locationSourceButton.checked
+                                        : locationSourceButton.checked || (ControlMetrics.precise && locationSourceButton.hovered)
                                             ? ShellTheme.primary
                                             : ShellTheme.outline
                                 }
@@ -1322,7 +1322,7 @@ Frame {
                                     font.weight: Font.Medium
                                 }
 
-                                TextField {
+                                ShellTextField {
                                     id: latitudeField
 
                                     objectName: "nightLightLatitudeField"
@@ -1380,7 +1380,7 @@ Frame {
                                     font.weight: Font.Medium
                                 }
 
-                                TextField {
+                                ShellTextField {
                                     id: longitudeField
 
                                     objectName: "nightLightLongitudeField"
@@ -1430,7 +1430,7 @@ Frame {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "nightLightUseCoordinatesButton"
                                 implicitHeight: root.minimumTargetSize
                                 text: qsTr("Use coordinates")
@@ -1439,7 +1439,7 @@ Frame {
                                 onClicked: root.commitLocation()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "nightLightClearLocationButton"
                                 visible: root.hasLocation
                                 implicitHeight: root.minimumTargetSize
@@ -1498,7 +1498,7 @@ Frame {
                             }
                         }
 
-                        Switch {
+                        ShellSwitch {
                             objectName: "nightLightGradualSwitch"
                             implicitHeight: root.minimumTargetSize
                             checked: root.gradual
@@ -1538,7 +1538,7 @@ Frame {
             contentItem: ColumnLayout {
                 spacing: 10
 
-                Button {
+                ShellButton {
                     objectName: "nightLightRetryLocationButton"
                     visible: root.locationRetryVisible
                     enabled: root.serviceAvailable && !root.busy

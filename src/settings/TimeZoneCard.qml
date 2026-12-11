@@ -151,7 +151,7 @@ Frame {
 
         RowLayout {
             Layout.fillWidth: true
-            TextField {
+            ShellTextField {
                 id: search
                 objectName: "timeZoneSearch"
                 Layout.fillWidth: true
@@ -163,12 +163,6 @@ Frame {
                 placeholderTextColor: ShellTheme.onSurfaceMuted
                 leftPadding: 12
                 rightPadding: 12
-                background: Rectangle {
-                    radius: 9
-                    color: ShellTheme.well
-                    border.color: search.activeFocus ? ShellTheme.primary : ShellTheme.outline
-                    border.width: search.activeFocus ? 2 : 1
-                }
                 Accessible.name: qsTr("Search time zones")
                 enabled: !root.zones.busy
                 onTextEdited: { root.selection = ""; root.approximate = false; }
@@ -177,7 +171,7 @@ Frame {
                 Keys.onUpPressed: { if (matches.count) matches.decrementCurrentIndex(); }
                 Keys.onEscapePressed: root.clearSelection()
             }
-            Button {
+            ShellButton {
                 visible: search.text.length > 0
                 text: qsTr("Clear")
                 onClicked: root.clearSelection()
@@ -206,7 +200,7 @@ Frame {
             Keys.onReturnPressed: selectCurrent()
             Keys.onEnterPressed: selectCurrent()
             Keys.onEscapePressed: root.clearSelection()
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: option
                 required property var modelData
                 required property int index
@@ -264,7 +258,7 @@ Frame {
             Flow {
                 Layout.fillWidth: true
                 spacing: 8
-                Button {
+                ShellButton {
                     id: apply
                     objectName: "applyTimeZone"
                     text: qsTr("Apply time zone")
@@ -273,7 +267,7 @@ Frame {
                         && (root.zones.automatic || root.selection !== root.zones.currentZone)
                     onClicked: root.zones.applyZone(root.selection)
                 }
-                Button {
+                ShellButton {
                     objectName: "cancelTimeZone"
                     text: qsTr("Cancel")
                     enabled: !root.zones.busy
@@ -293,7 +287,7 @@ Frame {
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
             }
-            Switch {
+            ShellSwitch {
                 objectName: "automaticTimeZone"
                 Accessible.name: qsTr("Set time zone automatically using location")
                 checked: root.zones.automatic
@@ -351,7 +345,7 @@ Frame {
             color: ShellTheme.error
             Accessible.role: Accessible.AlertMessage
         }
-        Button {
+        ShellButton {
             objectName: "confirmDetectedZone"
             visible: root.needsApproval && !root.previewing
             enabled: root.canChange && root.hasFix
@@ -359,7 +353,7 @@ Frame {
             text: qsTr("Approve detected zone")
             onClicked: root.zones.confirmDetectedZone()
         }
-        Button {
+        ShellButton {
             objectName: "timeZoneRetry"
             visible: !root.zones.systemAvailable || !root.zones.automaticAvailable
                 || (root.zones.automatic && root.retryable)

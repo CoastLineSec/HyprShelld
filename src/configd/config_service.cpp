@@ -174,6 +174,7 @@ bool ConfigService::syncHyprlandWindowSpacing() const {
 }
 
 QString ConfigService::appearanceMode() const { return state_.appearanceMode; }
+QString ConfigService::controlStyle() const { return state_.controlStyle; }
 
 QString ConfigService::timeHourCycle() const { return state_.timeHourCycle; }
 QString ConfigService::timeLocale() const { return state_.timeLocale; }
@@ -809,6 +810,21 @@ qulonglong ConfigService::SetAppearanceMode(const QString &mode) {
 
 qulonglong ConfigService::ResetAppearanceMode() {
   return setAppearanceMode(ConfigValues::defaultAppearanceMode);
+}
+
+qulonglong ConfigService::SetControlStyle(const QString &style) {
+  if (!ConfigValues::isValidControlStyle(style)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidControlStyle"),
+                QStringLiteral("Control style must be simple, fluid, structured, or precise"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.controlStyle = style;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetControlStyle() {
+  return SetControlStyle(ConfigValues::defaultControlStyle);
 }
 
 qulonglong ConfigService::SetTimePreferences(const QString &hourCycle,
@@ -2125,6 +2141,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.appearanceMode != previous.appearanceMode) {
     changed.insert(QStringLiteral("AppearanceMode"), state_.appearanceMode);
   }
+  if (state_.controlStyle != previous.controlStyle)
+    changed.insert(QStringLiteral("ControlStyle"), state_.controlStyle);
   if (state_.timeHourCycle != previous.timeHourCycle ||
       state_.timeLocale != previous.timeLocale ||
       state_.timeLeadingZero != previous.timeLeadingZero ||

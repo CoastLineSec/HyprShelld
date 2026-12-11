@@ -1200,8 +1200,9 @@ Page {
         if (!root.statusIsDanger)
             return;
         Qt.callLater(function() {
-            if (root.statusIsDanger)
-                workspacesOptionsScrollView.contentItem.contentY = 0;
+            const view = workspacesOptionsScrollView.contentItem as Flickable;
+            if (root.statusIsDanger && view)
+                view.contentY = 0;
         });
     }
     Component.onCompleted: root.scheduleProjectionReview()
@@ -1257,7 +1258,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshWorkspacesButton"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -1308,7 +1309,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "workspacesOpenDisplaysButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1325,7 +1326,7 @@ Page {
                             onClicked: root.openDisplaysRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "loadCurrentWorkspacesButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1347,7 +1348,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "retryApplyWorkspacesButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1368,7 +1369,7 @@ Page {
                             onClicked: root.retryApplyRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "recoverWorkspacesButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1402,7 +1403,7 @@ Page {
                         root.closeWorkspaceRuleEditor();
                 }
 
-                TabButton {
+                ShellTabButton {
                     objectName: "workspacesBehaviorTab"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -1413,7 +1414,7 @@ Page {
                     Accessible.name: qsTr("Workspace behavior settings")
                 }
 
-                TabButton {
+                ShellTabButton {
                     objectName: "workspaceRulesTab"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -2123,7 +2124,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "discardWorkspacesDraftButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -2144,7 +2145,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "resetWorkspacesDefaultsButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -2162,7 +2163,7 @@ Page {
                             onClicked: root.resetDraftToDefaults()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "saveWorkspacesButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,

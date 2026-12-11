@@ -420,6 +420,15 @@ revision, and combined-notification semantics as the border tuple.
 not. `SetAppearanceMode` persists a real change before publishing it, while
 `ResetAppearanceMode` restores `dark`.
 
+`ControlStyle` is a per-user preference independent of `AppearanceMode`.
+`SetControlStyle(style)` accepts exactly `simple`, `fluid`, `structured` or
+`precise`. `ResetControlStyle()` selects `simple`. Both methods return the
+configuration revision. A real change persists before `ControlStyle` and
+`Revision` are published together. Repeating the current choice is a no-op.
+Snapshot version 39 adds `controlStyle`. Older snapshots use `simple`.
+Clients keep their last validated value during an outage and disable editing
+when the connected service lacks this property.
+
 Shared presentation preferences also expose `FontFamily`, `IconTheme`, and
 `LockLoginSettingsJson`. Typography and layout setters/resets use an expected
 configuration revision. Layout JSON publishes a closed version-2 shape with
@@ -628,6 +637,7 @@ Configuration errors have these meanings:
   outer spacing is outside the accepted range;
 - `org.hyprshelld.Config1.Error.InvalidAppearanceMode`: the requested mode is
   not `automatic`, `light`, or `dark`;
+- `org.hyprshelld.Config1.Error.InvalidControlStyle` indicates an unknown control style.
 - `org.hyprshelld.Config1.Error.InvalidTimePreferences`: the hour cycle or
   regional formatting locale is unsupported;
 - `org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable`: enabling or

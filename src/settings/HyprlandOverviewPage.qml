@@ -591,7 +591,7 @@ Page {
                         onClicked: root.activateCategory(modelData.id)
 
                         background: Rectangle {
-                            radius: 18
+                            radius: ControlMetrics.menuRadius
                             color: categoryCard.hovered ? root.translucent(categoryCard.categoryAccent, 0.09) : root.palette.base
                             border.width: categoryCard.activeFocus ? 2 : 1
                             border.color: categoryCard.activeFocus

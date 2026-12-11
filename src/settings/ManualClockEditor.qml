@@ -30,7 +30,7 @@ ColumnLayout {
 
     // Keep the selection tied to the draft when a locale or hour-cycle change
     // replaces the model. Only user activation edits the clock.
-    component Choice: ComboBox {
+    component Choice: ShellComboBox {
         required property int selection
         Layout.fillWidth: true
         Layout.minimumWidth: 60
@@ -44,7 +44,7 @@ ColumnLayout {
         visible: !root.editing
         columns: root.width >= 480 ? 2 : 1
         columnSpacing: 12
-        Button {
+        ShellButton {
             objectName: "manualClockOpen"
             text: qsTr("Set time manually…")
             implicitHeight: 40
@@ -114,7 +114,7 @@ ColumnLayout {
                     Accessible.name: qsTr("Day")
                     onActivated: index => root.controller.setDate(root.controller.year, root.controller.month, index + 1)
                 }
-                SpinBox {
+                ShellSpinBox {
                     objectName: "manualClockYear"
                     Layout.preferredWidth: 118
                     implicitHeight: 42
@@ -242,7 +242,7 @@ ColumnLayout {
     RowLayout {
         visible: root.editing
         spacing: 8
-        Button {
+        ShellButton {
             objectName: "manualClockApply"
             text: qsTr("Apply")
             implicitHeight: 42
@@ -250,7 +250,7 @@ ColumnLayout {
             enabled: root.available && root.controller.canApply && !root.controller.busy
             onClicked: root.controller.apply()
         }
-        Button {
+        ShellButton {
             objectName: "manualClockCancel"
             text: qsTr("Cancel")
             implicitHeight: 42

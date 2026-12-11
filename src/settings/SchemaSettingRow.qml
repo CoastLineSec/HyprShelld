@@ -203,7 +203,7 @@ ColumnLayout {
             }
         }
 
-        Switch {
+        ShellSwitch {
             objectName: "componentSettingBoolean-" + root.settingKey
             visible: root.settingType === "boolean"
             enabled: root.controlsEnabled
@@ -217,7 +217,7 @@ ColumnLayout {
             }
         }
 
-        TextField {
+        ShellTextField {
             objectName: "componentSettingNumber-" + root.settingKey
             Layout.preferredWidth: 180
             visible: root.settingType === "integer"
@@ -234,7 +234,7 @@ ColumnLayout {
             )
         }
 
-        TextField {
+        ShellTextField {
             objectName: "componentSettingString-" + root.settingKey
             Layout.preferredWidth: 240
             visible: root.settingType === "string"
@@ -248,7 +248,7 @@ ColumnLayout {
             onEditingFinished: root.commitString(text)
         }
 
-        ComboBox {
+        ShellComboBox {
             id: enumControl
 
             objectName: "componentSettingEnum-" + root.settingKey
@@ -269,7 +269,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: optionDelegate
 
                 required property int index
@@ -277,7 +277,8 @@ ColumnLayout {
 
                 objectName: "componentSettingEnumOption-"
                     + root.settingKey + "-" + index
-                width: enumControl.width
+                width: ListView.view.width
+                selectedOption: index === enumControl.currentIndex
                 text: String(optionDelegate.modelData)
                 highlighted: enumControl.highlightedIndex === index
                 Accessible.name: text
@@ -314,7 +315,7 @@ ColumnLayout {
                 border.color: root.palette.mid
             }
 
-            TextField {
+            ShellTextField {
                 objectName: "componentSettingColor-" + root.settingKey
                 Layout.preferredWidth: 148
                 enabled: root.controlsEnabled
@@ -327,7 +328,7 @@ ColumnLayout {
             }
         }
 
-        TextField {
+        ShellTextField {
             objectName: "componentSettingKeybinding-" + root.settingKey
             Layout.preferredWidth: 220
             visible: root.settingType === "keybinding"
@@ -356,7 +357,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentSettingChoose-" + root.settingKey
                 text: qsTr("Choose…")
                 enabled: root.controlsEnabled
@@ -368,7 +369,7 @@ ColumnLayout {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentSettingClear-" + root.settingKey
                 text: qsTr("Clear")
                 enabled: root.controlsEnabled

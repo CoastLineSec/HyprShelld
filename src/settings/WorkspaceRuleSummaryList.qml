@@ -83,7 +83,7 @@ ListView {
             textFormat: Text.PlainText
         }
 
-        Button {
+        ShellButton {
             objectName: "addWorkspaceRuleButton"
             Layout.fillWidth: true
             implicitHeight: Math.max(
@@ -148,7 +148,7 @@ ListView {
                     }
                 }
 
-                Switch {
+                ShellSwitch {
                     objectName: "workspaceRuleEnabled" + ruleCard.index
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -173,7 +173,7 @@ ListView {
                 Layout.preferredHeight: childrenRect.height
                 spacing: 8
 
-                Button {
+                ShellButton {
                     objectName: "editWorkspaceRuleButton" + ruleCard.index
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -191,7 +191,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: "moveWorkspaceRuleUpButton" + ruleCard.index
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -209,7 +209,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: "moveWorkspaceRuleDownButton" + ruleCard.index
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -228,7 +228,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: "removeWorkspaceRuleButton" + ruleCard.index
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -278,7 +278,7 @@ ListView {
             Layout.preferredHeight: childrenRect.height
             spacing: 10
 
-            Button {
+            ShellButton {
                 objectName: "discardWorkspacesDraftFromRulesButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -293,7 +293,7 @@ ListView {
                 onClicked: root.discardRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: "resetWorkspacesDefaultsFromRulesButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -307,7 +307,7 @@ ListView {
                 onClicked: root.resetRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: "saveWorkspacesFromRulesButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,

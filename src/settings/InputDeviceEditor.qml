@@ -83,7 +83,7 @@ ScrollView {
             Layout.fillWidth: true
             spacing: 10
 
-            Button {
+            ShellButton {
                 objectName: "closeInputDeviceEditorButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -170,7 +170,7 @@ ScrollView {
                     textFormat: Text.PlainText
                 }
 
-                TextField {
+                ShellTextField {
                     objectName: "inputDeviceSelectorField"
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize
@@ -194,7 +194,7 @@ ScrollView {
                     textFormat: Text.PlainText
                 }
 
-                ComboBox {
+                ShellComboBox {
                     objectName: "inputDeviceKindSelect"
                     Layout.fillWidth: true
                     implicitHeight: Math.max(
@@ -400,7 +400,7 @@ ScrollView {
                     Layout.preferredHeight: childrenRect.height
                     spacing: 10
 
-                    Button {
+                    ShellButton {
                         objectName: "doneEditingInputDeviceButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -413,7 +413,7 @@ ScrollView {
                         onClicked: root.closeRequested()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "removeEditedInputDeviceButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,

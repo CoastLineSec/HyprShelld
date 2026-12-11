@@ -370,10 +370,11 @@ FocusScope {
                         required property var modelData
                         width: Math.max(0, agendaList.width - scrollbar.implicitWidth - 4)
                         height: details.implicitHeight + 12
-                        radius: 8
+                        radius: ControlMetrics.menuRadius
                         color: eventMouse.containsMouse ? ShellTheme.surfaceHover : ShellTheme.card
                         border.color: ShellTheme.primary
-                        border.width: agendaList.activeFocus && ListView.isCurrentItem ? 1 : 0
+                        border.width: (agendaList.activeFocus && ListView.isCurrentItem)
+                            || (ControlMetrics.precise && eventMouse.containsMouse) ? 1 : 0
                         readonly property bool editable: root.canDelete(modelData)
                         readonly property bool shared: !!modelData.sourceId
                         Accessible.role: editable ? Accessible.Button : Accessible.ListItem
@@ -490,10 +491,11 @@ FocusScope {
                         enabled: !root.handoffBusy
                         onClicked: root.defaultAppRequested(modelData.id)
                         background: Rectangle {
-                            radius: 8
+                            radius: ControlMetrics.radius(height)
                             color: candidate.hovered || candidate.down ? ShellTheme.surfaceHover : "transparent"
                             border.color: ShellTheme.primary
-                            border.width: candidates.activeFocus && candidates.currentIndex === candidate.index ? 1 : 0
+                            border.width: (candidates.activeFocus && candidates.currentIndex === candidate.index)
+                                || (ControlMetrics.precise && candidate.hovered) ? 1 : 0
                         }
                     }
                     Label {

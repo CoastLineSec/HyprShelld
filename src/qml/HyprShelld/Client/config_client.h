@@ -101,6 +101,8 @@ class ConfigClient final : public QObject {
                  NOTIFY sharedSpacingChanged)
   Q_PROPERTY(
       QString appearanceMode READ appearanceMode NOTIFY appearanceModeChanged)
+  Q_PROPERTY(QString controlStyle READ controlStyle NOTIFY controlStyleChanged)
+  Q_PROPERTY(bool controlStyleSupported READ controlStyleSupported NOTIFY controlStyleSupportedChanged)
   Q_PROPERTY(QString timeHourCycle READ timeHourCycle NOTIFY timePreferencesChanged)
   Q_PROPERTY(QString timeLocale READ timeLocale NOTIFY timePreferencesChanged)
   Q_PROPERTY(bool timeLeadingZero READ timeLeadingZero NOTIFY timePreferencesChanged)
@@ -341,6 +343,8 @@ public:
   [[nodiscard]] uint shellOuterSpacing() const;
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
+  [[nodiscard]] QString controlStyle() const;
+  [[nodiscard]] bool controlStyleSupported() const;
   [[nodiscard]] QString timeHourCycle() const;
   // A validated snapshot, including legacy defaults, survives owner loss.
   [[nodiscard]] bool timePreferencesReady() const { return projectionEstablished_; }
@@ -487,6 +491,8 @@ public:
   Q_INVOKABLE void resetSharedSpacing();
   Q_INVOKABLE void setAppearanceMode(const QString &mode);
   Q_INVOKABLE void resetAppearanceMode();
+  Q_INVOKABLE void setControlStyle(const QString &style);
+  Q_INVOKABLE void resetControlStyle();
   Q_INVOKABLE void setTimePreferences(const QString &hourCycle, const QString &localeName,
                                      bool leadingZero, bool showPeriod);
   Q_INVOKABLE void resetTimePreferences();
@@ -579,6 +585,8 @@ signals:
   void sharedBorderChanged();
   void sharedSpacingChanged();
   void appearanceModeChanged();
+  void controlStyleChanged();
+  void controlStyleSupportedChanged();
   void timePreferencesChanged();
   void sharedTypographyChanged();
   void sharedTypographyMutationFinished(bool success, const QString &revisionToken);
@@ -700,6 +708,8 @@ private:
   uint shellOuterSpacing_ = 0;
   bool syncHyprlandWindowSpacing_ = true;
   QString appearanceMode_;
+  QString controlStyle_;
+  bool controlStyleSupported_ = false;
   QString timeHourCycle_ = QStringLiteral("12h");
   QString timeLocale_;
   bool timeLeadingZero_ = false;

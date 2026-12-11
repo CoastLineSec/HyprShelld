@@ -1,4 +1,5 @@
 set_source_files_properties(
+    ControlMetrics.qml
     ShellTheme.qml
     ShellTime.qml
     FrameGeometry.qml
@@ -24,6 +25,25 @@ qt_add_qml_module(
         time_clock.cpp
         time_clock.h
     QML_FILES
+        ControlMetrics.qml
+        ShellChoice.qml
+        ControlSurface.qml
+        ChoiceIndicator.qml
+        ShellSwitchIndicator.qml
+        ShellButton.qml
+        ShellSwitch.qml
+        ShellSwitchDelegate.qml
+        ShellSlider.qml
+        ShellComboBox.qml
+        ShellTextField.qml
+        ShellCheckBox.qml
+        ShellRadioButton.qml
+        ShellSpinBox.qml
+        ShellTextArea.qml
+        ShellTabButton.qml
+        ShellToolButton.qml
+        ShellItemDelegate.qml
+        ShellDialog.qml
         ShellTheme.qml
         ShellTime.qml
         DockGeometry.qml

@@ -53,7 +53,7 @@ Frame {
             font.pixelSize: 12
             wrapMode: Text.Wrap
         }
-        Button {
+        ShellButton {
             objectName: "wallpaperTransitionPlayButton"
             text: preview.playing ? qsTr("Stop preview") : qsTr("Play preview")
             implicitHeight: 44
@@ -105,7 +105,7 @@ Frame {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }
-        Button {
+        ShellButton {
             objectName: "wallpaperTransitionResetButton"
             text: qsTr("Reset transitions")
             implicitHeight: 44

@@ -183,7 +183,7 @@ Frame {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "closeGestureEditorButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -226,7 +226,7 @@ Frame {
                 }
             }
 
-            SpinBox {
+            ShellSpinBox {
                 objectName: "gestureFingers"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -352,7 +352,7 @@ Frame {
                         {value: "mod5", label: qsTr("Mod5")}
                     ]
 
-                    delegate: CheckBox {
+                    delegate: ShellCheckBox {
                         id: modifierCheck
 
                         required property int index
@@ -556,7 +556,7 @@ Frame {
                 }
             }
 
-            TextField {
+            ShellTextField {
                 id: specialWorkspaceField
                 objectName: "gestureSpecialWorkspace"
                 Layout.fillWidth: true
@@ -586,7 +586,7 @@ Frame {
             Layout.fillWidth: true
             spacing: 6
 
-            CheckBox {
+            ShellCheckBox {
                 objectName: "gestureDisableInhibit"
                 Layout.fillWidth: true
                 implicitHeight: Math.max(
@@ -626,7 +626,7 @@ Frame {
             Accessible.name: text
         }
 
-        Button {
+        ShellButton {
             objectName: "removeGestureFromEditorButton"
             Layout.fillWidth: true
             implicitHeight: Math.max(

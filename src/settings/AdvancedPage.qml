@@ -658,8 +658,9 @@ Page {
         if (!root.statusIsDanger)
             return;
         Qt.callLater(function() {
-            if (root.statusIsDanger)
-                advancedOptionsScrollView.contentItem.contentY = 0;
+            const view = advancedOptionsScrollView.contentItem as Flickable;
+            if (root.statusIsDanger && view)
+                view.contentY = 0;
         });
     }
     Component.onCompleted: root.scheduleProjectionReview()
@@ -717,7 +718,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshAdvancedButton"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -766,7 +767,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "advancedOpenDisplaysButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -782,7 +783,7 @@ Page {
                             onClicked: root.openDisplaysRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "loadCurrentAdvancedButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -800,7 +801,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "retryApplyAdvancedButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -820,7 +821,7 @@ Page {
                             onClicked: root.retryApplyRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "recoverAdvancedButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1697,7 +1698,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "discardAdvancedDraftButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1715,7 +1716,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "resetAdvancedDefaultsButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1730,7 +1731,7 @@ Page {
                             onClicked: root.resetDraftToDefaults()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "saveAdvancedButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,

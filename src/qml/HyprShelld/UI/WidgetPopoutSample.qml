@@ -50,11 +50,12 @@ Item {
                 color: ShellTheme.onSurface
             }
             background: Rectangle {
-                radius: 8
+                radius: ControlMetrics.radius(height)
                 color: closeButton.down ? ShellTheme.surfacePressed
                     : closeButton.hovered ? ShellTheme.neutralButtonHover : ShellTheme.neutralButton
-                border.width: 1
-                border.color: closeButton.visualFocus ? ShellTheme.primary : ShellTheme.outline
+                border.width: closeButton.visualFocus ? 1 : ControlMetrics.borderWidth
+                border.color: closeButton.visualFocus || (ControlMetrics.precise && closeButton.hovered)
+                    ? ShellTheme.primary : ShellTheme.outline
             }
         }
     }

@@ -194,7 +194,7 @@ Page {
             Accessible.role: Accessible.AlertMessage
         }
 
-        TextField {
+        ShellTextField {
             id: shortcutSearch
 
             objectName: "keyboardShortcutSearch"

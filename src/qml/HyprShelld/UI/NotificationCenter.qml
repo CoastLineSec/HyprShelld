@@ -55,10 +55,10 @@ FocusScope {
                 : button.text === "×" ? ShellTheme.onSurface : ShellTheme.primary
         }
         background: Rectangle {
-            radius: 7
+            radius: ControlMetrics.radius(height)
             color: button.down ? ShellTheme.surfacePressed : button.hovered ? ShellTheme.surfaceHover : "transparent"
             border.color: ShellTheme.primary
-            border.width: button.visualFocus ? 1 : 0
+            border.width: button.visualFocus || (ControlMetrics.precise && button.hovered) ? 1 : 0
         }
     }
 
@@ -209,7 +209,7 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             color: ShellTheme.well
-            radius: 8
+            radius: ControlMetrics.menuRadius
             border.color: ShellTheme.primary
             border.width: list.activeFocus && list.currentIndex === row.index ? 1 : 0
         }

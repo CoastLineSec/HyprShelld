@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
 
     property bool recoveryAvailable: false
@@ -108,7 +108,7 @@ Dialog {
     }
 
     footer: DialogButtonBox {
-        Button {
+        ShellButton {
             id: cancelButton
 
             objectName: root.cancelObjectName
@@ -125,7 +125,7 @@ Dialog {
             onClicked: root.reject()
         }
 
-        Button {
+        ShellButton {
             objectName: root.confirmObjectName
             implicitHeight: Math.max(
                 root.minimumTargetSize,

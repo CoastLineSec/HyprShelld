@@ -421,7 +421,7 @@ Item {
                             : Math.max(0, parent.width - root.workspaceHitCellWidth + 2)
                         height: root.vertical ? Math.max(0, parent.height - root.workspaceHitCellWidth + 2)
                             : root.trailingHeight
-                        radius: Math.min(width, height) / 2
+                        radius: ControlMetrics.radius(Math.min(width, height))
                         visible: workspaceIndicator.hasTrailingContent
                             && (workspaceButton.hovered
                                 || workspaceButton.down)
@@ -731,15 +731,14 @@ Item {
                                 }
 
                                 background: Rectangle {
-                                    radius: height / 2
+                                    radius: ControlMetrics.radius(height)
                                     color: applicationButton.down
                                         ? ShellTheme.surfacePressed
                                         : (applicationButton.hovered
                                             ? ShellTheme.surfaceHover
                                             : "transparent")
                                     border.width: applicationButton.activeFocus
-                                        ? 1
-                                        : 0
+                                        || (ControlMetrics.precise && applicationButton.hovered) ? 1 : 0
                                     border.color: root.activeEdgeColor
 
                                     Behavior on color {

@@ -44,7 +44,10 @@ Item {
         background: Rectangle {
             anchors.fill: parent
             anchors.margins: root.hoverMargin
-            radius: Math.max(0, root.cornerRadius - root.hoverMargin)
+            radius: Math.min(Math.max(0, root.cornerRadius - root.hoverMargin),
+                ControlMetrics.radius(Math.min(width, height)))
+            border.width: ControlMetrics.precise && root.hovered && button.enabled ? 1 : 0
+            border.color: ShellTheme.primary
             color: !button.enabled && !root.held ? "transparent" : button.down || root.held ? ShellTheme.surfacePressed
                 : root.hovered ? ShellTheme.surfaceHover : "transparent"
         }

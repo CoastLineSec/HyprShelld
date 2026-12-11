@@ -1102,13 +1102,13 @@ ColumnLayout {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "keepSearchdFilesystemDraftButton"
                 text: qsTr("Keep draft")
                 onClicked: root.keepDraftAgainstExternal()
             }
 
-            Button {
+            ShellButton {
                 objectName: "loadSearchdFilesystemExternalButton"
                 text: qsTr("Load newer")
                 onClicked: root.loadExternalState()
@@ -1195,7 +1195,7 @@ ColumnLayout {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "addSearchdFilesystemRootButton"
                     Layout.alignment: root.compact
                         ? Qt.AlignLeft : Qt.AlignRight
@@ -1258,7 +1258,7 @@ ColumnLayout {
                                         .arg(rootRow.index + 1).arg(text)
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "moveSearchdFilesystemRootUp-"
                                         + rootRow.index
                                     text: "↑"
@@ -1272,7 +1272,7 @@ ColumnLayout {
                                     )
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "moveSearchdFilesystemRootDown-"
                                         + rootRow.index
                                     text: "↓"
@@ -1287,7 +1287,7 @@ ColumnLayout {
                                     )
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "removeSearchdFilesystemRoot-"
                                         + rootRow.index
                                     text: "×"
@@ -1316,7 +1316,7 @@ ColumnLayout {
                                     model: rootRow.modelData
                                         .excludedRelativePathPrefixes
 
-                                    delegate: Button {
+                                    delegate: ShellButton {
                                         required property int index
                                         required property string modelData
                                         objectName: "removeSearchdFilesystemExclusion-"
@@ -1336,7 +1336,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
 
-                                TextField {
+                                ShellTextField {
                                     id: exclusionField
 
                                     objectName: "searchdFilesystemExclusionInput-"
@@ -1356,7 +1356,7 @@ ColumnLayout {
                                     }
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "addSearchdFilesystemExclusion-"
                                         + rootRow.index
                                     text: qsTr("Exclude")
@@ -2030,7 +2030,7 @@ ColumnLayout {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "resetSearchdFilesystemButton"
                 text: qsTr("Restore all defaults")
                 enabled: root.resetEnabled
@@ -2040,7 +2040,7 @@ ColumnLayout {
                 onClicked: root.submitReset()
             }
 
-            Button {
+            ShellButton {
                 id: saveButton
 
                 objectName: "saveSearchdFilesystemButton"
@@ -2052,16 +2052,7 @@ ColumnLayout {
                 Accessible.description: qsTr("Save selected roots, exclusions, and traversal choices together")
                 onClicked: root.submitSave()
 
-                background: Rectangle {
-                    radius: 11
-                    color: saveButton.enabled
-                        ? saveButton.down
-                            ? ShellTheme.primaryContainer
-                            : ShellTheme.primary
-                        : ShellTheme.neutralButton
-                    border.width: saveButton.activeFocus ? 2 : 0
-                    border.color: ShellTheme.primary
-                }
+                highlighted: true
 
                 contentItem: Label {
                     text: saveButton.text
@@ -2074,7 +2065,7 @@ ColumnLayout {
                 }
             }
 
-            Button {
+            ShellButton {
                 id: saveIndexingButton
 
                 objectName: "saveSearchdFilesystemIndexingButton"
@@ -2086,16 +2077,7 @@ ColumnLayout {
                 Accessible.description: qsTr("Save all extracted content, document property, media metadata, location, user extended-attribute, file-size, and matched-excerpt choices together")
                 onClicked: root.submitIndexingSave()
 
-                background: Rectangle {
-                    radius: 11
-                    color: saveIndexingButton.enabled
-                        ? saveIndexingButton.down
-                            ? ShellTheme.primaryContainer
-                            : ShellTheme.primary
-                        : ShellTheme.neutralButton
-                    border.width: saveIndexingButton.activeFocus ? 2 : 0
-                    border.color: ShellTheme.primary
-                }
+                highlighted: true
 
                 contentItem: Label {
                     text: saveIndexingButton.text

@@ -38,7 +38,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 12
-        ComboBox {
+        ShellComboBox {
             id: picker
             objectName: root.pickerName
             Layout.fillWidth: true
@@ -49,12 +49,13 @@ ColumnLayout {
             palette.highlightedText: ShellTheme.onSurface
             model: root.choices.map(value => root.labels[value])
             currentIndex: root.choices.indexOf(root.savedValue)
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: option
                 required property int index
                 required property string modelData
                 readonly property string reason: root.conflicts[root.choices[index]] || ""
-                width: picker.width
+                width: ListView.view.width
+                selectedOption: index === picker.currentIndex
                 text: reason ? qsTr("%1 — %2").arg(modelData).arg(reason) : modelData
                 enabled: !reason
                 highlighted: picker.highlightedIndex === index
@@ -84,7 +85,7 @@ ColumnLayout {
             onVisualFocusChanged: { if (visualFocus) root.keyboardFocusRequested(picker); }
             onVisibleChanged: { if (!visible && popup?.visible) popup.close(); }
         }
-        Button {
+        ShellButton {
             id: reset
             objectName: root.resetName
             text: qsTr("Reset")

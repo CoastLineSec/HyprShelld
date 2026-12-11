@@ -51,7 +51,7 @@ ListView {
             textFormat: Text.PlainText
         }
 
-        Button {
+        ShellButton {
             objectName: root.ruleKind === "window"
                 ? "addWindowRuleButton" : "addLayerRuleButton"
             Layout.fillWidth: true
@@ -129,7 +129,7 @@ ListView {
                     }
                 }
 
-                Switch {
+                ShellSwitch {
                     objectName: (root.ruleKind === "window"
                         ? "windowRuleEnabled" : "layerRuleEnabled")
                         + ruleCard.index
@@ -157,7 +157,7 @@ ListView {
                 Layout.preferredHeight: childrenRect.height
                 spacing: 8
 
-                Button {
+                ShellButton {
                     objectName: (root.ruleKind === "window"
                         ? "editWindowRuleButton" : "editLayerRuleButton")
                         + ruleCard.index
@@ -177,7 +177,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: (root.ruleKind === "window"
                         ? "moveWindowRuleUpButton" : "moveLayerRuleUpButton")
                         + ruleCard.index
@@ -197,7 +197,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: (root.ruleKind === "window"
                         ? "moveWindowRuleDownButton" : "moveLayerRuleDownButton")
                         + ruleCard.index
@@ -218,7 +218,7 @@ ListView {
                     )
                 }
 
-                Button {
+                ShellButton {
                     objectName: (root.ruleKind === "window"
                         ? "removeWindowRuleButton" : "removeLayerRuleButton")
                         + ruleCard.index
@@ -270,7 +270,7 @@ ListView {
             Layout.preferredHeight: childrenRect.height
             spacing: 10
 
-            Button {
+            ShellButton {
                 objectName: root.ruleKind === "window"
                     ? "discardRulesDraftFromWindowButton"
                     : "discardRulesDraftFromLayerButton"
@@ -287,7 +287,7 @@ ListView {
                 onClicked: root.discardRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: root.ruleKind === "window"
                     ? "resetRulesDefaultsFromWindowButton"
                     : "resetRulesDefaultsFromLayerButton"
@@ -303,7 +303,7 @@ ListView {
                 onClicked: root.resetRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: root.ruleKind === "window"
                     ? "saveRulesFromWindowButton"
                     : "saveRulesFromLayerButton"

@@ -182,7 +182,7 @@ ColumnLayout {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "editAnimationCurveButton"
                                     + curveCard.index
                                 implicitHeight: Math.max(
@@ -201,7 +201,7 @@ ColumnLayout {
                                 )
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveAnimationCurveUpButton"
                                     + curveCard.index
                                 implicitHeight: Math.max(
@@ -221,7 +221,7 @@ ColumnLayout {
                                 )
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveAnimationCurveDownButton"
                                     + curveCard.index
                                 implicitHeight: Math.max(
@@ -284,7 +284,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            Button {
+            ShellButton {
                 objectName: "addAnimationRuleButton"
                 Layout.fillWidth: true
                 implicitHeight: Math.max(
@@ -375,7 +375,7 @@ ColumnLayout {
                                 }
                             }
 
-                            Switch {
+                            ShellSwitch {
                                 objectName: "animationRuleEnabled"
                                     + animationCard.index
                                 implicitHeight: Math.max(
@@ -403,7 +403,7 @@ ColumnLayout {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "editAnimationRuleButton"
                                     + animationCard.index
                                 implicitHeight: Math.max(
@@ -424,7 +424,7 @@ ColumnLayout {
                                 )
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveAnimationRuleUpButton"
                                     + animationCard.index
                                 implicitHeight: Math.max(
@@ -446,7 +446,7 @@ ColumnLayout {
                                 )
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "moveAnimationRuleDownButton"
                                     + animationCard.index
                                 implicitHeight: Math.max(
@@ -469,7 +469,7 @@ ColumnLayout {
                                 )
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "removeAnimationRuleButton"
                                     + animationCard.index
                                 implicitHeight: Math.max(

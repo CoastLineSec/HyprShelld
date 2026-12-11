@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
 
     required property var preferences
@@ -88,7 +88,7 @@ Dialog {
                 text: qsTr("Message list density")
                 color: ShellTheme.onSurface
             }
-            ComboBox {
+            ShellComboBox {
                 objectName: "emailDensity"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -104,7 +104,7 @@ Dialog {
                 text: qsTr("Reading pane")
                 color: ShellTheme.onSurface
             }
-            ComboBox {
+            ShellComboBox {
                 objectName: "emailReadingPane"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -179,7 +179,7 @@ Dialog {
         onActivated: root.requestClose()
     }
 
-    Dialog {
+    ShellDialog {
         id: discardDialog
         parent: root.parent
         anchors.centerIn: parent

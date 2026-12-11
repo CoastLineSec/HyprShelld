@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 38;
+constexpr int expectedSnapshotVersion = 39;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -761,7 +761,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 49);
+    QCOMPARE(persisted.size(), 50);
+    QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
@@ -1686,6 +1687,9 @@ private slots:
     auto failedAppearance = proxy.SetAppearanceMode(QStringLiteral("light"));
     failedAppearance.waitForFinished();
 
+    auto failedStyle = proxy.SetControlStyle(QStringLiteral("fluid"));
+    failedStyle.waitForFinished();
+
     auto failedFavorites = proxy.SetLauncherFavoriteDesktopIds(
         QStringList{QStringLiteral("missing.desktop")});
     failedFavorites.waitForFinished();
@@ -1715,6 +1719,10 @@ private slots:
     QVERIFY(failedAppearance.isError());
     QCOMPARE(failedAppearance.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(failedStyle.isError());
+    QCOMPARE(failedStyle.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QCOMPARE(proxy.controlStyle(), QStringLiteral("simple"));
     QVERIFY(failedFavorites.isError());
     QCOMPARE(failedFavorites.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
@@ -2075,6 +2083,47 @@ private slots:
     QCOMPARE(readFile(activeFile_), saved);
     QCOMPARE(readFile(recoveryFile_), saved);
     QCOMPARE(proxy.revision(), revision);
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 4);
+  }
+
+  void controlStyleChangesOnlyAfterPersistenceAndResetsIndependently() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.controlStyle(), QStringLiteral("simple"));
+    const auto original = readFile(activeFile_);
+    for (const auto &style : {QString(), QStringLiteral("Fluid"), QStringLiteral("../custom")}) {
+      auto invalid = proxy.SetControlStyle(style);
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidControlStyle"));
+    }
+    QCOMPARE(readFile(activeFile_), original);
+    QCOMPARE(proxy.revision(), 0ULL);
+
+    qulonglong revision = 0;
+    for (const auto &style : {QStringLiteral("fluid"), QStringLiteral("structured"),
+                              QStringLiteral("precise"), QStringLiteral("simple")}) {
+      auto change = style == QStringLiteral("simple") ? proxy.ResetControlStyle() : proxy.SetControlStyle(style);
+      change.waitForFinished();
+      QVERIFY2(!change.isError(), qPrintable(change.error().message()));
+      QCOMPARE(change.value(), ++revision);
+      QTRY_COMPARE_WITH_TIMEOUT(signalCount_, static_cast<int>(revision), 1000);
+      QCOMPARE(lastChanged_, (QVariantMap{{"ControlStyle", style}, {"Revision", revision}}));
+      QVERIFY(lastInvalidated_.isEmpty());
+      QCOMPARE(proxy.controlStyle(), style);
+      auto expected = QJsonDocument::fromJson(original).object();
+      expected.insert("controlStyle", style);
+      expected.insert("revision", QString::number(revision));
+      QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object(), expected);
+      QCOMPARE(readFile(recoveryFile_), bytesSeenAtSignal_);
+      auto unchanged = proxy.SetControlStyle(style);
+      unchanged.waitForFinished();
+      QVERIFY(!unchanged.isError());
+      QCOMPARE(unchanged.value(), revision);
+    }
     QTest::qWait(50);
     QCOMPARE(signalCount_, 4);
   }

@@ -300,7 +300,7 @@ Page {
             Layout.fillWidth: true
             spacing: 12
 
-            ToolButton {
+            ShellToolButton {
                 objectName: "hyprlandCatalogBackButton"
                 text: "‹"
                 font.pixelSize: 28
@@ -373,13 +373,13 @@ Page {
                     Accessible.name: text
                 }
 
-                Button {
+                ShellButton {
                     visible: root.externalChangeWhileEditing
                     text: qsTr("Load Current")
                     onClicked: root.synchronizeProjection(true)
                 }
 
-                Button {
+                ShellButton {
                     objectName: "catalogRetryApplyButton"
                     visible: root.retryApplyAvailable && !root.externalChangeWhileEditing
                     enabled: root.retryApplyAvailable && !root.busy
@@ -391,7 +391,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     visible: !root.busy && !root.externalChangeWhileEditing && (!root.allOptionsAvailable || root.applyState !== "current")
                     text: qsTr("Refresh")
                     onClicked: root.refreshRequested()
@@ -416,7 +416,7 @@ Page {
                     id: moduleRow
                     spacing: 8
 
-                    Button {
+                    ShellButton {
                         text: qsTr("All  %1").arg(root.categoryOptions.length)
                         checkable: true
                         checked: root.selectedModule.length === 0
@@ -426,7 +426,7 @@ Page {
                     Repeater {
                         model: root.modules
 
-                        delegate: Button {
+                        delegate: ShellButton {
                             id: moduleButton
                             required property string modelData
                             text: "%1  %2".arg(root.humanize(modelData)).arg(root.moduleCount(modelData))
@@ -438,7 +438,7 @@ Page {
                 }
             }
 
-            Button {
+            ShellButton {
                 visible: root.guideTarget.length > 0
                 text: qsTr("Open Guided Page")
                 enabled: root.guideTarget !== "bindings" || root.allOptionsAvailable
@@ -450,7 +450,7 @@ Page {
             Layout.fillWidth: true
             spacing: 10
 
-            TextField {
+            ShellTextField {
                 objectName: "hyprlandCatalogSearch"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -461,7 +461,7 @@ Page {
                 onTextEdited: root.searchText = text
             }
 
-            ComboBox {
+            ShellComboBox {
                 objectName: "hyprlandCatalogTierFilter"
                 Layout.preferredWidth: 154
                 implicitHeight: 44
@@ -537,7 +537,7 @@ Page {
                     textFormat: Text.PlainText
                 }
 
-                Button {
+                ShellButton {
                     objectName: "hyprlandCatalogDiscardButton"
                     text: qsTr("Discard")
                     visible: root.draftDirty
@@ -545,7 +545,7 @@ Page {
                     onClicked: root.synchronizeProjection(true)
                 }
 
-                Button {
+                ShellButton {
                     objectName: "hyprlandCatalogSaveButton"
                     text: root.busy && root.busyOperation === "options-save" ? qsTr("Saving…") : qsTr("Save Category")
                     highlighted: true

@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     required property var calendar
     property bool lifecycleBlocked: false
@@ -284,7 +284,7 @@ Dialog {
                 font.pixelSize: 12
             }
             Label { visible: !root.original.uid; text: qsTr("Calendar"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 id: sourceSelector
                 objectName: "calendarEventSource"
                 Layout.fillWidth: true
@@ -315,7 +315,7 @@ Dialog {
                 color: ShellTheme.primary
             }
             Label { visible: root.scopeAvailable; text: qsTr("Edit"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarEventScope"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -342,7 +342,7 @@ Dialog {
                 font.pixelSize: 12
             }
             Label { text: qsTr("Title"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 id: titleInput
                 objectName: "calendarEventTitle"
                 Layout.fillWidth: true
@@ -354,7 +354,7 @@ Dialog {
                 Accessible.name: qsTr("Event title")
                 onTextEdited: root.setField("title", text)
             }
-            Switch {
+            ShellSwitch {
                 objectName: "calendarEventAllDay"
                 text: qsTr("All day")
                 checked: root.draft.allDay
@@ -407,7 +407,7 @@ Dialog {
                 wrapMode: Text.WordWrap
             }
             Label { visible: !root.draft.allDay; text: qsTr("Event time zone"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 id: zoneSearch
                 objectName: "calendarEventTimeZoneSearch"
                 Layout.fillWidth: true
@@ -418,7 +418,7 @@ Dialog {
                 Accessible.name: qsTr("Find an event time zone")
                 maximumLength: 128
             }
-            ComboBox {
+            ShellComboBox {
                 id: zoneSelector
                 objectName: "calendarEventTimeZone"
                 Layout.fillWidth: true
@@ -430,7 +430,7 @@ Dialog {
                 displayText: root.draft.timeZone === "floating" ? qsTr("Floating local time")
                     : root.draft.timeZone.replace(/_/g, " ") || qsTr("Computer time zone")
                 Accessible.name: qsTr("Event time zone")
-                delegate: ItemDelegate {
+                delegate: ShellItemDelegate {
                     required property string modelData
                     required property int index
                     width: parent ? parent.width : 200
@@ -447,7 +447,7 @@ Dialog {
                 wrapMode: Text.WordWrap
             }
             Label { text: qsTr("Repeat"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarEventRepeat"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -463,7 +463,7 @@ Dialog {
                 Layout.fillWidth: true
                 visible: root.draft.recurrence.frequency !== "none" && root.draft.recurrence.frequency !== "custom"
                 Label { text: qsTr("Every"); color: ShellTheme.onSurface }
-                SpinBox {
+                ShellSpinBox {
                     objectName: "calendarEventRepeatInterval"
                     Layout.preferredWidth: 120
                     implicitHeight: 44
@@ -489,7 +489,7 @@ Dialog {
                 visible: root.draft.recurrence.frequency === "weekly"
                 Repeater {
                     model: [1, 2, 3, 4, 5, 6, 7]
-                    CheckBox {
+                    ShellCheckBox {
                         required property int modelData
                         objectName: "calendarEventRepeatDay" + modelData
                         text: Qt.locale(ShellTime.localeName).dayName(modelData % 7, Locale.ShortFormat)
@@ -506,7 +506,7 @@ Dialog {
                 text: qsTr("Repeat ends")
                 color: ShellTheme.onSurface
             }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarEventRepeatEnd"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -518,7 +518,7 @@ Dialog {
                 Accessible.name: qsTr("When the event stops repeating")
                 onActivated: index => root.setRepeatField("end", root.endingChoices[index].value)
             }
-            SpinBox {
+            ShellSpinBox {
                 objectName: "calendarEventRepeatCount"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -540,7 +540,7 @@ Dialog {
                 onEdited: value => root.setRepeatField("until", value)
             }
             Label { text: qsTr("Location"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 objectName: "calendarEventLocation"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -551,7 +551,7 @@ Dialog {
                 onTextEdited: root.setField("location", text)
             }
             Label { text: qsTr("Notes"); color: ShellTheme.onSurface }
-            TextArea {
+            ShellTextArea {
                 objectName: "calendarEventNotes"
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(100, implicitHeight)
@@ -561,7 +561,6 @@ Dialog {
                 wrapMode: TextEdit.Wrap
                 Accessible.name: qsTr("Event notes")
                 onTextChanged: if (activeFocus && root.editable) root.setField("notes", text)
-                background: Rectangle { color: ShellTheme.card; radius: 8; border.color: ShellTheme.outline }
             }
             Label {
                 Layout.fillWidth: true
@@ -622,7 +621,7 @@ Dialog {
     }
     Shortcut { sequence: "Escape"; enabled: root.visible && !discardDialog.visible && !deleteDialog.visible && !scopeDialog.visible; onActivated: root.requestClose() }
     Shortcut { sequence: "Ctrl+Return"; enabled: root.visible && !discardDialog.visible && !deleteDialog.visible && !scopeDialog.visible; onActivated: root.save() }
-    Dialog {
+    ShellDialog {
         id: scopeDialog
         objectName: "calendarEventScopeDialog"
         parent: root.parent
@@ -641,7 +640,7 @@ Dialog {
         onDiscarded: { root.applyScope(root.pendingScope); root.pendingScope = ""; }
         onRejected: root.pendingScope = ""
     }
-    Dialog {
+    ShellDialog {
         id: discardDialog
         objectName: "calendarDiscardDialog"
         parent: root.parent
@@ -655,7 +654,7 @@ Dialog {
         contentItem: Label { text: qsTr("Your unsaved changes will be lost."); wrapMode: Text.WordWrap; color: ShellTheme.onSurface }
         onDiscarded: { root.close(); root.discardConfirmed(); }
     }
-    Dialog {
+    ShellDialog {
         id: deleteDialog
         objectName: "calendarDeleteDialog"
         parent: root.parent
@@ -667,7 +666,7 @@ Dialog {
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Yes
         contentItem: ColumnLayout {
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarEventDeleteScope"
                 Layout.fillWidth: true
                 implicitHeight: 44

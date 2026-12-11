@@ -14,8 +14,8 @@
 
 HyprShelld brings a desktop shell, application launcher, local search, and visual
 configuration together around Hyprland. Its bar, launcher, and independent
-Settings application share a design language, with coordinated colors, spacing,
-and controls that make the desktop feel like one place.
+Settings application share colors, spacing and [control styles](docs/appearance.md#choose-a-control-style)
+with Calendar and Email.
 
 [![Searchd's full launcher and floating workspace bar over the Quiet Peaks night wallpaper](docs/assets/showcase/hero.png)](docs/assets/showcase/hero.png)
 

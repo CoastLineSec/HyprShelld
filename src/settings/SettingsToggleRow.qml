@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 RowLayout {
@@ -43,7 +44,7 @@ RowLayout {
         }
     }
 
-    Switch {
+    ShellSwitch {
         objectName: root.controlObjectName
         implicitHeight: Math.max(
             root.minimumTargetSize,

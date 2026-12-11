@@ -82,7 +82,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 6
 
-                        Button {
+                        ShellButton {
                             id: profileButton
                             objectName: "emailProfile-" + profileGroup.modelData.profileId
                             Layout.fillWidth: true
@@ -93,12 +93,13 @@ Rectangle {
                             Accessible.name: qsTr("Account %1").arg(profileGroup.modelData.accountName)
                             onClicked: root.profileSelected(profileGroup.modelData.profileId)
                             background: Rectangle {
-                                radius: 13
+                                radius: ControlMetrics.fieldRadius
                                 color: root.selectedProfileId === profileGroup.modelData.profileId
                                     ? ShellTheme.primaryContainer
                                     : profileButton.down ? ShellTheme.surfacePressed
                                     : profileButton.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: profileButton.visualFocus ? 2 : 0
+                                border.width: profileButton.visualFocus ? 2
+                                    : ControlMetrics.precise && profileButton.hovered ? 1 : 0
                                 border.color: ShellTheme.primary
                             }
                             contentItem: RowLayout {
@@ -154,7 +155,7 @@ Rectangle {
                             Repeater {
                                 model: root.profileFolders(profileGroup.modelData.profileId)
 
-                                Button {
+                                ShellButton {
                                     id: folderButton
                                     required property var modelData
                                     objectName: "emailFolder-" + modelData.folderId
@@ -165,12 +166,13 @@ Rectangle {
                                     rightPadding: 12
                                     onClicked: root.folderSelected(modelData.profileId, modelData.folderId)
                                     background: Rectangle {
-                                        radius: 10
+                                        radius: ControlMetrics.fieldRadius
                                         color: root.selectedFolderId === folderButton.modelData.folderId
                                             ? ShellTheme.surfacePressed
                                             : folderButton.down ? ShellTheme.surfacePressed
                                             : folderButton.hovered ? ShellTheme.surfaceHover : "transparent"
-                                        border.width: folderButton.visualFocus ? 2 : 0
+                                        border.width: folderButton.visualFocus ? 2
+                                            : ControlMetrics.precise && folderButton.hovered ? 1 : 0
                                         border.color: ShellTheme.primary
                                     }
                                     contentItem: RowLayout {

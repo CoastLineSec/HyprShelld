@@ -152,7 +152,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 10
 
-        Button {
+        ShellButton {
             objectName: "closeAnimationRuleEditorButton"
             implicitHeight: Math.max(
                 root.minimumTargetSize,
@@ -219,7 +219,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            ComboBox {
+            ShellComboBox {
                 id: animationLeafControl
 
                 objectName: "animationRuleLeaf"
@@ -328,7 +328,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            ComboBox {
+            ShellComboBox {
                 id: animationCurveControl
 
                 objectName: "animationRuleCurve"
@@ -402,7 +402,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            ComboBox {
+            ShellComboBox {
                 id: animationStyleBaseControl
 
                 objectName: "animationRuleStyleBase"
@@ -439,7 +439,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            ComboBox {
+            ShellComboBox {
                 id: animationStyleDirectionControl
 
                 objectName: "animationRuleStyleDirection"
@@ -521,7 +521,7 @@ ColumnLayout {
             border.color: root.palette.mid
         }
 
-        Button {
+        ShellButton {
             objectName: "removeEditedAnimationRuleButton"
             anchors.left: parent.left
             implicitHeight: Math.max(
