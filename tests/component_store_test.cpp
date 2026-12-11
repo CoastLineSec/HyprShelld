@@ -30,6 +30,8 @@ const QString trayId = QString::fromLatin1(Components::systemTrayComponentId);
 const QString trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
 const QString audioId = QString::fromLatin1(Components::audioComponentId);
 const QString audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
+const QString microphoneId = QString::fromLatin1(Components::microphoneComponentId);
+const QString microphoneInstanceId = QString::fromLatin1(Components::microphoneDefaultInstanceId);
 const QString timeId = QString::fromLatin1(Components::timeComponentId);
 const QString timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
 const QString workspaceInstanceId = QString::fromLatin1(
@@ -67,9 +69,18 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
     return *parsed.value;
 }
 
-Components::ComponentConfiguration preAudioConfiguration()
+Components::ComponentConfiguration preMicrophoneConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(microphoneId);
+    state.instances.remove(microphoneInstanceId);
+    state.bars[mainLayoutId].end.removeAll(microphoneInstanceId);
+    return state;
+}
+
+Components::ComponentConfiguration preAudioConfiguration()
+{
+    auto state = preMicrophoneConfiguration();
     state.components.remove(audioId);
     state.instances.remove(audioInstanceId);
     state.bars[mainLayoutId].end.removeAll(audioInstanceId);
@@ -392,10 +403,10 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 8);
-        QCOMPARE(loaded.state.instances.size(), 6);
+        QCOMPARE(loaded.state.components.size(), 9);
+        QCOMPARE(loaded.state.instances.size(), 7);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
-        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, audioInstanceId, bellInstanceId}));
+        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId}));
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -518,6 +529,7 @@ private slots:
         expected.bars[mainLayoutId].center.append(timeInstanceId);
         addDormantWidget(expected, trayId, trayInstanceId);
         addDormantWidget(expected, audioId, audioInstanceId);
+        addDormantWidget(expected, microphoneId, microphoneInstanceId);
         expected.revision = 1;
         QCOMPARE(reloaded.state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile),
@@ -574,6 +586,7 @@ private slots:
         } else if (expected.bars.contains(mainLayoutId)) {
             addDormantWidget(expected, trayId, trayInstanceId);
             addDormantWidget(expected, audioId, audioInstanceId);
+            addDormantWidget(expected, microphoneId, microphoneInstanceId);
             ++expected.revision;
         }
         QCOMPARE(loaded.state, expected);
@@ -585,32 +598,41 @@ private slots:
 
     void statusWidgetUpgradeRespectsExistingChoices_data()
     {
-        QTest::addColumn<bool>("audio");
+        QTest::addColumn<QString>("componentId");
         QTest::addColumn<QString>("scenario");
         for (const auto *name : {"stock", "reordered", "custom-settings", "disabled-bell",
                                  "disabled-widget", "named-output", "different-bar", "removed",
                                  "disabled-component", "disabled-instance", "moved", "occupied-id",
                                  "exhausted-revision", "unknown-digest", "unsupported"}) {
-            QTest::addRow("tray-%s", name) << false << QString::fromLatin1(name);
-            QTest::addRow("audio-%s", name) << true << QString::fromLatin1(name);
+            QTest::addRow("tray-%s", name) << trayId << QString::fromLatin1(name);
+            QTest::addRow("audio-%s", name) << audioId << QString::fromLatin1(name);
+            QTest::addRow("microphone-%s", name) << microphoneId << QString::fromLatin1(name);
         }
-        QTest::newRow("audio-disabled-tray") << true << QStringLiteral("disabled-tray");
-        QTest::newRow("audio-custom-end") << true << QStringLiteral("custom-end");
+        QTest::newRow("audio-disabled-tray") << audioId << QStringLiteral("disabled-tray");
+        QTest::newRow("microphone-disabled-audio") << microphoneId << QStringLiteral("disabled-audio");
+        QTest::newRow("microphone-moved-audio") << microphoneId << QStringLiteral("moved-audio");
+        QTest::newRow("audio-custom-end") << audioId << QStringLiteral("custom-end");
     }
 
     void statusWidgetUpgradeRespectsExistingChoices()
     {
-        QFETCH(bool, audio);
+        QFETCH(QString, componentId);
         QFETCH(QString, scenario);
-        const auto &componentId = audio ? audioId : trayId;
-        const auto &widgetId = audio ? audioInstanceId : trayInstanceId;
+        const auto &widgetId = componentId == trayId ? trayInstanceId
+            : componentId == audioId ? audioInstanceId : microphoneInstanceId;
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
-        auto previous = audio ? preAudioConfiguration() : preTrayConfiguration();
+        auto previous = componentId == trayId ? preTrayConfiguration()
+            : componentId == audioId ? preAudioConfiguration() : preMicrophoneConfiguration();
         previous.revision = 23;
         auto live = catalog();
-        if (scenario == QStringLiteral("disabled-tray")) {
+        if (scenario == QStringLiteral("disabled-audio")) {
+            previous.components[audioId].enabled = false;
+        } else if (scenario == QStringLiteral("moved-audio")) {
+            previous.bars[mainLayoutId].end.removeAll(audioInstanceId);
+            previous.bars[mainLayoutId].center.prepend(audioInstanceId);
+        } else if (scenario == QStringLiteral("disabled-tray")) {
             previous.components[trayId].enabled = false;
         } else if (scenario == QStringLiteral("custom-end")) {
             previous.bars[mainLayoutId].end.swapItemsAt(0, 1);
@@ -659,14 +681,19 @@ private slots:
         } else if (scenario == QStringLiteral("reordered") || scenario == QStringLiteral("custom-settings")
                    || scenario == QStringLiteral("disabled-bell") || scenario == QStringLiteral("disabled-widget")
                    || scenario == QStringLiteral("disabled-tray") || scenario == QStringLiteral("custom-end")
+                   || scenario == QStringLiteral("disabled-audio") || scenario == QStringLiteral("moved-audio")
                    || scenario == QStringLiteral("named-output")) {
             addDormantWidget(expected, componentId, widgetId);
             ++expected.revision;
         }
-        // Upgrading from before the tray can introduce both widgets in one revision.
-        if (!audio && scenario != QStringLiteral("stock") && expected.bars.contains(mainLayoutId)
+        // Later widgets are available to enable even when an older migration
+        // preserves an intentionally removed or customized predecessor.
+        if (componentId != microphoneId && scenario != QStringLiteral("stock")
+            && expected.bars.contains(mainLayoutId)
             && previous.revision < std::numeric_limits<quint64>::max()) {
-            addDormantWidget(expected, audioId, audioInstanceId);
+            if (componentId == trayId)
+                addDormantWidget(expected, audioId, audioInstanceId);
+            addDormantWidget(expected, microphoneId, microphoneInstanceId);
             expected.revision = previous.revision + 1;
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
@@ -1084,7 +1111,7 @@ private slots:
         previous.bars[QStringLiteral("main")].start = {numbersId};
         previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
-            namesId, dormantInstanceId, trayInstanceId, audioInstanceId,
+            namesId, dormantInstanceId, trayInstanceId, audioInstanceId, microphoneInstanceId,
         };
 
         const auto bytes = Components::serializeComponentConfiguration(

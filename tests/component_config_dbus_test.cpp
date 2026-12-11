@@ -1159,6 +1159,8 @@ private slots:
                               << QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         QTest::newRow("audio") << QString::fromLatin1(Components::audioComponentId)
                                << QString::fromLatin1(Components::audioDefaultInstanceId);
+        QTest::newRow("microphone") << QString::fromLatin1(Components::microphoneComponentId)
+                               << QString::fromLatin1(Components::microphoneDefaultInstanceId);
     }
 
     void customBarCanEnableStatusWidgetWithoutChangingAnyPlacement()
@@ -1181,7 +1183,10 @@ private slots:
         previous.components.remove(widgetId);
         previous.instances.remove(instanceId);
         previous.bars.first().end.removeAll(instanceId);
-        previous.bars.first().start.swapItemsAt(0, 1);
+        if (widgetId == QLatin1StringView(Components::microphoneComponentId))
+            previous.components[QString::fromLatin1(Components::audioComponentId)].enabled = false;
+        else
+            previous.bars.first().start.swapItemsAt(0, 1);
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
         QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));

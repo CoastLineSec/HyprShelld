@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node name="/org/hyprshelld/Microphone1">
+  <interface name="org.hyprshelld.Microphone1">
+    <!-- Default capture input only. Sink monitors are excluded. Gain is the highest channel in percent and
+         can exceed 100 when another mixer applies amplification. -->
+    <method name="GetState">
+      <arg name="available" type="b" direction="out"/>
+      <arg name="gain" type="u" direction="out"/>
+      <arg name="muted" type="b" direction="out"/>
+    </method>
+    <!-- Parallel lists of live opaque tokens and plain display labels.
+         The selected token is empty if no default input is confirmed.
+         Tokens expire on removal or loss of the audio connection. -->
+    <method name="GetInputs">
+      <arg name="tokens" type="as" direction="out"/>
+      <arg name="labels" type="as" direction="out"/>
+      <arg name="selected" type="s" direction="out"/>
+    </method>
+    <!-- Succeeds after the sound server reports the requested default.
+         A muted default is preserved by muting the destination before switching.
+         InputsChanged may arrive before the reply. -->
+    <method name="SetDefaultInput">
+      <arg name="token" type="s" direction="in"/>
+    </method>
+    <!-- Writes preserve mute and channel proportions and never apply amplification. -->
+    <method name="SetGain">
+      <arg name="gain" type="u" direction="in"/>
+    </method>
+    <method name="AdjustGain">
+      <arg name="delta" type="i" direction="in"/>
+    </method>
+    <method name="SetMuted">
+      <arg name="muted" type="b" direction="in"/>
+    </method>
+    <method name="ToggleMute"/>
+    <signal name="InputsChanged"/>
+    <!-- Only changes observed on the same input request on-screen feedback.
+         Discovery, replacement and loss of an input always clear feedback. -->
+    <signal name="StateChanged">
+      <arg name="available" type="b" direction="out"/>
+      <arg name="gain" type="u" direction="out"/>
+      <arg name="muted" type="b" direction="out"/>
+      <arg name="feedback" type="b" direction="out"/>
+    </signal>
+  </interface>
+</node>

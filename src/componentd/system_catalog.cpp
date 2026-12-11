@@ -367,6 +367,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing Audio"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(microphoneComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Microphone"),
+        };
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(timeComponentId))) {
         return {
             std::nullopt,

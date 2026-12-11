@@ -67,7 +67,7 @@ Use the unit matching the failing part: `hyprshelld.service` for coordination,
 `hyprshelld-searchd.service` for search, `hyprshelld-colord.service` for
 colors, `hyprshelld-bard.service` for the bar and workspace widgets,
 `hyprshelld-dockd.service` for the optional dock,
-`hyprshelld-audiod.service` for default output volume and mute,
+`hyprshelld-audiod.service` for speaker volume, microphone gain, mute and device selection,
 `hyprshelld-trayd.service` for the [on-demand tray host](managing.md),
 `hyprshelld-launcherd.service` for the launcher windows and their shortcuts,
 or `hyprshelld-surfaced.service` for the picker, wallpaper transitions,

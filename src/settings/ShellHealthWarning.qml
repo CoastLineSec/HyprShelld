@@ -193,7 +193,7 @@ Frame {
         if (unitName === "hyprshelld-colord.service")
             return qsTr("Generates shared palettes from colors and wallpaper images.");
         if (unitName === "hyprshelld-audiod.service")
-            return qsTr("Controls volume and mute for the default audio output.");
+            return qsTr("Controls speaker volume, microphone gain, mute and device selection.");
         if (unitName === "hyprshelld-bard.service")
             return qsTr("Displays the bar and its widgets on each screen.");
         if (unitName === "hyprshelld-dockd.service")

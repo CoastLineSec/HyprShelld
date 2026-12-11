@@ -15,6 +15,8 @@ inline constexpr auto systemTrayDefaultInstanceId =
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
 inline constexpr auto audioDefaultInstanceId =
     "04aace8f-d129-44eb-ad36-5114bc1bed9a";
+inline constexpr auto microphoneDefaultInstanceId =
+    "6b6f242a-321d-4bb3-84a7-2db8dfe73f03";
 inline constexpr auto timeDefaultInstanceId =
     "f7a734d1-310f-414f-9d6b-dc316f607534";
 inline constexpr auto defaultBarLayoutId = "main";

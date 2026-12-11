@@ -80,6 +80,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::systemTrayComponentId));
     const auto audioDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::audioComponentId));
+    const auto microphoneDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::microphoneComponentId));
     const auto timeDestination = timeComponentDirectory(catalogRoot);
     const auto calendardDestination = calendardComponentDirectory(catalogRoot);
     const auto emaildDestination = emaildComponentDirectory(catalogRoot);
@@ -88,6 +90,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(notificationsDestination)
         || !QDir().mkpath(trayDestination)
         || !QDir().mkpath(audioDestination)
+        || !QDir().mkpath(microphoneDestination)
         || !QDir().mkpath(timeDestination)
         || !QDir().mkpath(calendardDestination)
         || !QDir().mkpath(emaildDestination)) {
@@ -122,6 +125,10 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::audioComponentId)
                    + QStringLiteral("/manifest.json")),
                audioDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::microphoneComponentId)
+                   + QStringLiteral("/manifest.json")),
+               microphoneDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
                workspaceDestination + QStringLiteral("/manifest.json"),

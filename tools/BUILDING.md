@@ -28,9 +28,9 @@ The build and checks require:
   `libecal-2.0`, `libedataserver-1.2` and `libical-glib` 4.0 or newer for
   Calendard's local event store.
   The Evolution mail application is not required.
-- `libpulse` for the default output service, including the
+- `libpulse` for speaker and microphone controls, including the
   `libpulse-mainloop-glib` pkg-config module. The isolated `audio-dbus`
-  test also uses `pipewire`, `pipewire-pulse`, `wireplumber` and `pactl`
+  test also uses `pipewire`, `pipewire-pulse`, `wireplumber`, `pw-cli` and `pactl`
   with a temporary runtime directory and virtual outputs.
 - libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime
   connections whose credentials are owned by HyprShelld also need a persistent

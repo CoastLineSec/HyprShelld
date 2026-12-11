@@ -56,11 +56,14 @@ class ArchPackageContract(unittest.TestCase):
                     "src/notificationd/main.cpp",
                     "src/audiod/main.cpp",
                     "data/components/io.github.coastlinesec.hyprshelld.audio/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.microphone/manifest.json",
                     "interfaces/dbus/org.hyprshelld.Audio1.xml",
+                    "interfaces/dbus/org.hyprshelld.Microphone1.xml",
                     "data/systemd/hyprshelld-audiod.service.in",
                     "src/surfaced/AudioOsd.qml",
                     "src/qml/HyprShelld/UI/VolumeIndicator.qml",
                     "src/qml/HyprShelld/UI/SpeakerIcon.qml",
+                    "src/qml/HyprShelld/UI/MicrophoneIcon.qml",
                     "src/qml/HyprShelld/UI/BarToolTip.qml",
                     "src/qml/HyprShelld/UI/AudioButton.qml",
                     "src/qml/HyprShelld/UI/AudioPanel.qml",
@@ -147,7 +150,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "qml-audio-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-microphone-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

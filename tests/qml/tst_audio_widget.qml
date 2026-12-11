@@ -17,26 +17,26 @@ TestCase {
         property bool available: true
         property int volume: 45
         property bool muted: false
-        property bool outputPending: false
-        property string outputError: ""
-        property string selectedOutput: "desk"
-        property var outputs: []
+        property bool devicePending: false
+        property string deviceError: ""
+        property string selectedDevice: "desk"
+        property var devices: []
         property var requests: []
         function toggleMute() { requests.push("mute"); }
         function adjustVolume(delta) { requests.push("adjust " + delta); }
         function setVolume(level) { requests.push("volume " + level); }
-        function selectOutput(token) { requests.push("select " + token); }
-        function refreshOutputs() { requests.push("refresh"); }
+        function selectDevice(token) { requests.push("select " + token); }
+        function refreshDevices() { requests.push("refresh"); }
     }
 
     function init() {
         client.available = true;
         client.volume = 45;
         client.muted = false;
-        client.outputPending = false;
-        client.outputError = "";
-        client.selectedOutput = "desk";
-        client.outputs = [{token: "desk", label: "Desk speakers"},
+        client.devicePending = false;
+        client.deviceError = "";
+        client.selectedDevice = "desk";
+        client.devices = [{token: "desk", label: "Desk speakers"},
                           {token: "headphones", label: "Headphones"}];
         client.requests = [];
     }
@@ -112,7 +112,7 @@ TestCase {
         mouseMove(slider, slider.width * 0.7, 20);
         tryVerify(() => client.requests.length > 0);
         const sent = client.requests.length;
-        client.selectedOutput = "headphones";
+        client.selectedDevice = "headphones";
         client.volume = 24;
         mouseMove(slider, slider.width * 0.85, 20);
         mouseRelease(slider, slider.width * 0.85, 20);
@@ -133,19 +133,19 @@ TestCase {
         mouseClick(second);
         compare(client.requests, ["select headphones"]);
         verify(first.checked && !second.checked);
-        client.outputPending = true;
+        client.devicePending = true;
         verify(!findChild(panel, "audioSlider").enabled);
         mouseClick(second);
         compare(client.requests.length, 1);
-        client.outputPending = false;
-        client.selectedOutput = "headphones";
+        client.devicePending = false;
+        client.selectedDevice = "headphones";
         verify(second.checked && !first.checked);
-        client.outputs = [];
-        client.selectedOutput = "";
+        client.devices = [];
+        client.selectedDevice = "";
         client.available = false;
         tryVerify(() => findChild(panel, "audioEmpty").visible);
         verify(!findChild(panel, "audioMute").enabled);
-        client.outputError = "Could not read outputs.";
+        client.deviceError = "Could not read outputs.";
         const retry = findChild(panel, "audioRetry");
         verify(retry.visible);
         mouseClick(retry);
@@ -156,8 +156,8 @@ TestCase {
         const items = [];
         for (let i = 0; i < 12; ++i)
             items.push({token: String(i), label: "<b>Output</b> " + "full name ".repeat(7) + i});
-        client.outputs = items;
-        client.selectedOutput = "9";
+        client.devices = items;
+        client.selectedDevice = "9";
         const panel = createTemporaryObject(popout, testCase, {width: 240});
         const list = findChild(panel, "audioOutputs");
         tryCompare(list, "currentIndex", 9);
@@ -170,9 +170,9 @@ TestCase {
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         compare(client.requests, ["select 10"]);
-        compare(client.selectedOutput, "9");
-        client.outputs = items.slice(0, 1);
-        client.selectedOutput = "0";
+        compare(client.selectedDevice, "9");
+        client.devices = items.slice(0, 1);
+        client.selectedDevice = "0";
         tryCompare(list, "currentIndex", 0);
         tryCompare(list, "contentY", 0);
     }

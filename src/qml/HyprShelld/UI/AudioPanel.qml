@@ -7,15 +7,16 @@ FocusScope {
     id: root
 
     required property var audio
-    readonly property bool adjustable: audio.available && !audio.outputPending
+    property bool microphone: false
+    readonly property bool adjustable: audio.available && !audio.devicePending
     readonly property int level: slider.pressed ? Math.round(slider.value) : audio.volume
     readonly property bool compact: height < 168
-    readonly property int selectedIndex: audio.outputs.findIndex(row => row.token === audio.selectedOutput)
-    readonly property bool showError: audio.outputError.length > 0
+    readonly property int selectedIndex: audio.devices.findIndex(row => row.token === audio.selectedDevice)
+    readonly property bool showError: audio.deviceError.length > 0
 
-    objectName: "audioPanel"
+    objectName: root.microphone ? "microphonePanel" : "audioPanel"
     implicitWidth: FrameGeometry.audioPanelWidth
-    implicitHeight: FrameGeometry.audioPanelHeight(audio.outputs.length, showError)
+    implicitHeight: FrameGeometry.audioPanelHeight(audio.devices.length, showError)
     focus: true
     clip: true
 
@@ -35,13 +36,13 @@ FocusScope {
         anchors.rightMargin: 8
         y: 12
         height: 24
-        text: qsTr("Volume")
+        text: root.microphone ? qsTr("Microphone gain") : qsTr("Volume")
         font.weight: Font.DemiBold
         visible: !root.compact
     }
     Caption {
         id: levelLabel
-        objectName: "audioPercentage"
+        objectName: root.microphone ? "microphonePercentage" : "audioPercentage"
         anchors.right: parent.right
         anchors.rightMargin: 18
         y: 12
@@ -58,6 +59,7 @@ FocusScope {
     AudioButton {
         id: mute
         audio: root.audio
+        microphone: root.microphone
         muteControl: true
         enabled: root.adjustable
         x: 14
@@ -70,7 +72,7 @@ FocusScope {
     ShellSlider {
         id: slider
 
-        objectName: "audioSlider"
+        objectName: root.microphone ? "microphoneSlider" : "audioSlider"
         anchors.left: mute.right
         anchors.leftMargin: 8
         anchors.right: parent.right
@@ -83,30 +85,30 @@ FocusScope {
         snapMode: Slider.SnapAlways
         enabled: root.adjustable
         focus: true
-        Accessible.name: qsTr("Output volume")
+        Accessible.name: root.microphone ? qsTr("Microphone gain") : qsTr("Output volume")
         KeyNavigation.tab: outputs
         KeyNavigation.down: outputs
 
         // Coalesce drag events, but always send the last position on release.
         // A hotplug or external default switch invalidates the ongoing drag.
-        property string dragOutput: ""
+        property string dragDevice: ""
         property int pendingLevel: -1
         function flush() {
             throttle.stop();
-            if (pendingLevel >= 0 && enabled && dragOutput === root.audio.selectedOutput)
+            if (pendingLevel >= 0 && enabled && dragDevice === root.audio.selectedDevice)
                 root.audio.setVolume(pendingLevel);
             pendingLevel = -1;
         }
         onPressedChanged: {
             if (pressed)
-                dragOutput = root.audio.selectedOutput;
+                dragDevice = root.audio.selectedDevice;
             else
                 flush();
         }
         onMoved: {
             if (!pressed) {
                 root.audio.setVolume(Math.round(value));
-            } else if (dragOutput === root.audio.selectedOutput) {
+            } else if (dragDevice === root.audio.selectedDevice) {
                 pendingLevel = Math.round(value);
                 if (!throttle.running)
                     throttle.start();
@@ -142,7 +144,8 @@ FocusScope {
         anchors.rightMargin: 18
         y: mute.y + mute.height + 20
         height: 22
-        text: root.audio.outputPending ? qsTr("Switching output…") : qsTr("Output device")
+        text: root.microphone ? (root.audio.devicePending ? qsTr("Switching input…") : qsTr("Input device"))
+            : root.audio.devicePending ? qsTr("Switching output…") : qsTr("Output device")
         font.pixelSize: 13
         font.weight: Font.Medium
         color: ShellTheme.onSurfaceMuted
@@ -150,7 +153,7 @@ FocusScope {
     ListView {
         id: outputs
 
-        objectName: "audioOutputs"
+        objectName: root.microphone ? "microphoneInputs" : "audioOutputs"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.leftMargin: 10
@@ -159,7 +162,7 @@ FocusScope {
         anchors.topMargin: 6
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.showError ? 52 : 10
-        model: root.audio.outputs
+        model: root.audio.devices
         clip: true
         visible: count > 0
         boundsBehavior: Flickable.StopAtBounds
@@ -189,14 +192,14 @@ FocusScope {
 
             required property var modelData
             required property int index
-            objectName: "audioOutput-" + index
+            objectName: (root.microphone ? "microphoneInput-" : "audioOutput-") + index
             width: outputs.width - (outputs.contentHeight > outputs.height ? 10 : 0)
             height: FrameGeometry.audioOutputRowHeight
             hoverEnabled: true
-            enabled: !root.audio.outputPending
+            enabled: !root.audio.devicePending
             focusPolicy: Qt.NoFocus
             text: modelData.label
-            checked: modelData.token === root.audio.selectedOutput
+            checked: modelData.token === root.audio.selectedDevice
             checkable: false
             Accessible.role: Accessible.RadioButton
             Accessible.name: text
@@ -207,7 +210,7 @@ FocusScope {
             onClicked: {
                 outputs.currentIndex = index;
                 if (!checked && enabled)
-                    root.audio.selectOutput(modelData.token);
+                    root.audio.selectDevice(modelData.token);
             }
             indicator: ChoiceIndicator {
                 control: row
@@ -233,14 +236,14 @@ FocusScope {
         }
     }
     Caption {
-        objectName: "audioEmpty"
+        objectName: root.microphone ? "microphoneEmpty" : "audioEmpty"
         anchors.fill: outputs
         anchors.leftMargin: 8
         visible: outputs.count === 0
-        text: qsTr("No outputs available")
+        text: root.microphone ? qsTr("No microphones available") : qsTr("No outputs available")
     }
     Caption {
-        objectName: "audioError"
+        objectName: root.microphone ? "microphoneError" : "audioError"
         visible: root.showError
         anchors.left: parent.left
         anchors.leftMargin: 18
@@ -249,20 +252,20 @@ FocusScope {
         anchors.verticalCenter: retry.verticalCenter
         maximumLineCount: 2
         wrapMode: Text.Wrap
-        text: root.audio.outputError
+        text: root.audio.deviceError
         color: ShellTheme.error
         font.pixelSize: 12
     }
     ShellButton {
         id: retry
-        objectName: "audioRetry"
+        objectName: root.microphone ? "microphoneRetry" : "audioRetry"
         visible: root.showError
-        enabled: !root.audio.outputPending
+        enabled: !root.audio.devicePending
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 12
         height: 32
         text: qsTr("Retry")
-        onClicked: root.audio.refreshOutputs()
+        onClicked: root.audio.refreshDevices()
     }
 }

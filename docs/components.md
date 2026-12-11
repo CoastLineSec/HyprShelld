@@ -33,6 +33,10 @@ Enable **Audio** in **Bar Widgets** to show the speaker, volume slider and
 default output picker. Disabling the widget keeps the Audio service running.
 [Adjust volume and choose an output](bar.md#adjust-volume-and-choose-an-output).
 
+Enable **Microphone** for input gain, mute and the default microphone picker.
+Its placement and visibility are independent of Audio. Both use the Audio service.
+[Adjust microphone gain and choose an input](bar.md#adjust-microphone-gain-and-choose-an-input).
+
 Enable **Notifications** in **Bar Widgets** to show the bell in its saved
 position. Click the bell to read and dismiss active items from the configured
 notification provider. See the [bar guide](bar.md#read-active-notifications).

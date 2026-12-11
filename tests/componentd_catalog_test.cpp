@@ -86,6 +86,7 @@ private slots:
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
         const auto audioId = QString::fromLatin1(HyprShelld::Components::audioComponentId);
+        const auto microphoneId = QString::fromLatin1(HyprShelld::Components::microphoneComponentId);
         const auto timeId = QString::fromLatin1(
             HyprShelld::Components::timeComponentId
         );
@@ -93,7 +94,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({audioId, QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, notificationsId, trayId, timeId, workspaceId})
+                         launcherId, microphoneId, notificationsId, trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -147,13 +148,14 @@ private slots:
             QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
-        const auto *audio = first.catalog->find(audioId);
-        QVERIFY(audio);
-        QVERIFY(audio->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
-        QCOMPARE(audio->manifest.runtime.factory,
-            QLatin1StringView(HyprShelld::Components::audioComponentFactory));
-        QVERIFY(audio->settingsSchema.isEmpty());
-        QVERIFY(audio->manifest.requestedCapabilities.isEmpty());
+        for (const auto &id : {audioId, microphoneId}) {
+            const auto *entry = first.catalog->find(id);
+            QVERIFY(entry);
+            QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
+            QCOMPARE(entry->manifest.runtime.factory, HyprShelld::Components::statusWidgetFactory(id));
+            QVERIFY(entry->settingsSchema.isEmpty());
+            QVERIFY(entry->manifest.requestedCapabilities.isEmpty());
+        }
         const auto *time = first.catalog->find(timeId);
         QVERIFY(time != nullptr);
         QCOMPARE(time->manifest.id, timeId);
@@ -176,6 +178,8 @@ private slots:
                               << QStringLiteral("missing System Tray");
         QTest::newRow("audio") << QString::fromLatin1(HyprShelld::Components::audioComponentId)
                               << QStringLiteral("missing Audio");
+        QTest::newRow("microphone") << QString::fromLatin1(HyprShelld::Components::microphoneComponentId)
+                              << QStringLiteral("missing Microphone");
     }
 
     void missingProtectedStatusWidgetIsRejected()

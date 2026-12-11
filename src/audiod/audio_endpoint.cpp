@@ -1,0 +1,459 @@
+#include "audio_endpoint.h"
+
+#include <QRegularExpression>
+#include <QUuid>
+
+#include <algorithm>
+#include <utility>
+
+namespace HyprShelld {
+namespace {
+constexpr int initialDelay = 250;
+constexpr int maximumDelay = 5000;
+constexpr int maximumRequests = 32;
+constexpr int maximumDevices = 128;
+constexpr int maximumLabelLength = 96;
+
+QString deviceLabel(const char *name, const char *description)
+{
+    static const QRegularExpression unsafe(QStringLiteral(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>])"));
+    auto label = QString::fromUtf8(description);
+    // Pulse may synthesize a description from an internal device name.
+    if (label.contains(QString::fromUtf8(name)))
+        return {};
+    return label.replace(unsafe, QStringLiteral(" ")).simplified();
+}
+
+QString shortenedLabel(const QString &label, const QString &suffix = {})
+{
+    auto text = label.left(maximumLabelLength - suffix.size());
+    if (!text.isEmpty() && text.back().isHighSurrogate())
+        text.chop(1);
+    return text.trimmed() + suffix;
+}
+}
+
+uint AudioEndpoint::DefaultDevice::percent() const
+{
+    if (!available())
+        return 0;
+    return (quint64(pa_cvolume_max(&levels)) * 100 + PA_VOLUME_NORM / 2) / PA_VOLUME_NORM;
+}
+
+AudioEndpoint::AudioEndpoint(const QDBusConnection &bus, Direction direction)
+    : input_(direction == Direction::Input), bus_(bus)
+{
+    reconnect_.setSingleShot(true);
+    connect(&reconnect_, &QTimer::timeout, this, &AudioEndpoint::connectBackend);
+    deadline_.setSingleShot(true);
+    deadline_.setInterval(3000);
+    connect(&deadline_, &QTimer::timeout, this, &AudioEndpoint::retry);
+    selectionDeadline_.setSingleShot(true);
+    selectionDeadline_.setInterval(2000);
+    connect(&selectionDeadline_, &QTimer::timeout, this, [this] {
+        // Disconnect if an outstanding Pulse callback could still complete a
+        // timed-out request. Otherwise retain the last confirmed route.
+        if (deadline_.isActive()) {
+            retry();
+            return;
+        }
+        while (!pending_.isEmpty())
+            complete(false);
+        refresh();
+    });
+}
+
+AudioEndpoint::~AudioEndpoint()
+{
+    disconnectBackend();
+    if (loop_)
+        pa_glib_mainloop_free(loop_);
+}
+
+bool AudioEndpoint::start(const QString &path)
+{
+    loop_ = pa_glib_mainloop_new(nullptr);
+    if (!loop_ || !bus_.registerObject(path, this,
+            QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals))
+        return false;
+    connectBackend();
+    return true;
+}
+
+void AudioEndpoint::connectBackend()
+{
+    context_ = pa_context_new(pa_glib_mainloop_get_api(loop_), input_ ? "HyprShelld Microphone" : "HyprShelld Audio");
+    if (!context_) {
+        retry();
+        return;
+    }
+    deadline_.start();
+    pa_context_set_state_callback(context_, contextChanged, this);
+    if (pa_context_connect(context_, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0 && context_)
+        retry();
+}
+
+void AudioEndpoint::disconnectBackend()
+{
+    deadline_.stop();
+    if (context_) {
+        pa_context_set_state_callback(context_, nullptr, nullptr);
+        pa_context_set_subscribe_callback(context_, nullptr, nullptr);
+        pa_context_disconnect(context_);
+        pa_context_unref(context_);
+        context_ = nullptr;
+    }
+    dirty_ = false;
+}
+
+void AudioEndpoint::retry()
+{
+    disconnectBackend();
+    publish({}, {});
+    while (!pending_.isEmpty())
+        complete(false);
+    reconnect_.start(std::clamp(reconnect_.interval() * 2, initialDelay, maximumDelay));
+}
+
+void AudioEndpoint::track(pa_operation *operation)
+{
+    if (!operation) {
+        retry();
+        return;
+    }
+    pa_operation_unref(operation);
+    deadline_.start();
+}
+
+void AudioEndpoint::contextChanged(pa_context *context, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    const auto state = pa_context_get_state(context);
+    if (state == PA_CONTEXT_READY) {
+        pa_context_set_subscribe_callback(context, backendChanged, data);
+        const auto mask = pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SERVER
+            | (self.input_ ? PA_SUBSCRIPTION_MASK_SOURCE : PA_SUBSCRIPTION_MASK_SINK));
+        self.track(pa_context_subscribe(context, mask, subscribed, data));
+    } else if (!PA_CONTEXT_IS_GOOD(state)) {
+        self.retry();
+    }
+}
+
+void AudioEndpoint::subscribed(pa_context *context, int success, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    if (!success) {
+        self.retry();
+        return;
+    }
+    self.deadline_.stop();
+    self.reconnect_.setInterval(0);
+    self.refresh();
+}
+
+void AudioEndpoint::backendChanged(pa_context *context, pa_subscription_event_type_t event,
+                                  uint32_t index, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    const auto facility = self.input_ ? PA_SUBSCRIPTION_EVENT_SOURCE : PA_SUBSCRIPTION_EVENT_SINK;
+    if ((event & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == facility
+            && (event & PA_SUBSCRIPTION_EVENT_TYPE_MASK) == PA_SUBSCRIPTION_EVENT_REMOVE) {
+        // Retire the token immediately, even if the next scan sees a replacement
+        // with the same Pulse index and name.
+        auto devices = self.devices_;
+        if (devices.removeIf([index](const Device &device) { return device.index == index; }))
+            self.publish(self.current_.index == index ? DefaultDevice{} : self.current_, std::move(devices));
+    }
+    self.refresh();
+}
+
+// Serialize snapshots and writes. If a subscription fires during a lookup,
+// discard the stale result before it can drive the OSD or the next adjustment.
+void AudioEndpoint::refresh()
+{
+    if (deadline_.isActive()) {
+        dirty_ = true;
+        return;
+    }
+    dirty_ = false;
+    snapshot_ = {};
+    discovered_.clear();
+    mutedInputs_.clear();
+    track(pa_context_get_server_info(context_, receivedServer, this));
+}
+
+void AudioEndpoint::receivedServer(pa_context *context, const pa_server_info *info, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    if (!info) {
+        self.retry();
+        return;
+    }
+    self.defaultName_ = self.input_ ? info->default_source_name : info->default_sink_name;
+    self.track(self.input_ ? pa_context_get_source_info_list(context, receivedInput, data)
+                           : pa_context_get_sink_info_list(context, receivedOutput, data));
+}
+
+void AudioEndpoint::collectDevice(uint32_t index, const char *name, const char *description,
+                                  const pa_cvolume &volume, bool muted)
+{
+    if (!name || !*name || index == PA_INVALID_INDEX || !pa_cvolume_valid(&volume))
+        return;
+    const bool selected = defaultName_ == name;
+    if (discovered_.size() >= maximumDevices) {
+        if (!selected)
+            return;
+        discovered_.removeLast();
+    }
+
+    const auto previous = std::ranges::find(std::as_const(devices_), index, &Device::index);
+    const auto token = previous != devices_.cend() && previous->name == name
+        ? previous->token : QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto displayName = deviceLabel(name, description);
+    if (displayName.isEmpty())
+        displayName = input_ ? tr("Microphone") : tr("Audio output");
+    auto label = shortenedLabel(displayName);
+    for (int n = 2; std::ranges::contains(discovered_, label, &Device::label); ++n)
+        label = shortenedLabel(displayName, QStringLiteral(" (%1)").arg(n));
+    discovered_.append({index, name, token, label});
+    if (input_ && muted)
+        mutedInputs_.insert(index);
+    if (selected)
+        snapshot_ = {index, token, volume, muted};
+}
+
+void AudioEndpoint::receivedOutput(pa_context *context, const pa_sink_info *info, int end, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    if (end)
+        self.finishScan(end);
+    else if (info && !self.dirty_)
+        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0);
+}
+
+void AudioEndpoint::receivedInput(pa_context *context, const pa_source_info *info, int end, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    if (end)
+        self.finishScan(end);
+    else if (info && !self.dirty_ && info->monitor_of_sink == PA_INVALID_INDEX)
+        self.collectDevice(info->index, info->name, info->description, info->volume, info->mute != 0);
+}
+
+void AudioEndpoint::finishScan(int end)
+{
+    if (end < 0) {
+        retry();
+        return;
+    }
+    deadline_.stop();
+    if (dirty_) {
+        refresh();
+        return;
+    }
+    publish(snapshot_, std::move(discovered_));
+    applyNext();
+}
+
+void AudioEndpoint::publish(const DefaultDevice &device, QList<Device> devices)
+{
+    const bool sameDevice = current_.token == device.token;
+    const bool listChanged = !sameDevice || devices_ != devices;
+    const bool changed = !sameDevice || current_.percent() != device.percent() || current_.muted != device.muted;
+    // A zero-volume frame has no proportions. Retain the most recent
+    // balance only while the same device and channel count are present.
+    if (!sameDevice || device.levels.channels != current_.levels.channels
+            || (device.available() && pa_cvolume_max(&device.levels) > 0))
+        balance_ = device.levels;
+    current_ = device;
+    devices_ = std::move(devices);
+    if (listChanged)
+        emit devicesChanged();
+    if (changed)
+        emit stateChanged(device.available(), device.percent(), device.muted, sameDevice && device.available());
+}
+
+void AudioEndpoint::state(bool &available, uint &level, bool &muted) const
+{
+    available = current_.available();
+    level = current_.percent();
+    muted = current_.muted;
+}
+
+void AudioEndpoint::devices(QStringList &tokens, QStringList &labels, QString &selected) const
+{
+    for (const auto &device : devices_) {
+        tokens.append(device.token);
+        labels.append(device.label);
+    }
+    selected = current_.token;
+}
+
+void AudioEndpoint::selectDevice(const QString &token)
+{
+    if (!std::ranges::contains(devices_, token, &Device::token)) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Unknown audio device."));
+        return;
+    }
+    enqueue(Change::Select, 0, token);
+}
+
+void AudioEndpoint::setLevel(uint level)
+{
+    if (level > 100) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Level must be between 0 and 100."));
+        return;
+    }
+    enqueue(Change::Level, int(level));
+}
+
+void AudioEndpoint::adjustLevel(int delta)
+{
+    if (delta == 0 || delta < -100 || delta > 100) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Adjust by 1 to 100 percentage points."));
+        return;
+    }
+    enqueue(Change::Adjust, delta);
+}
+
+void AudioEndpoint::setMuted(bool muted)
+{
+    enqueue(Change::Mute, muted);
+}
+
+void AudioEndpoint::toggleMute()
+{
+    enqueue(Change::Toggle);
+}
+
+void AudioEndpoint::enqueue(Change change, int value, const QString &token)
+{
+    if (change != Change::Select && !current_.available()) {
+        sendErrorReply(QDBusError::Failed, QStringLiteral("No audio device is available."));
+        return;
+    }
+    if (pending_.size() >= maximumRequests) {
+        sendErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Too many pending audio changes."));
+        return;
+    }
+    setDelayedReply(true);
+    pending_.enqueue({message(), change == Change::Select ? token : current_.token,
+                      change, value, input_ && current_.muted});
+    if (pending_.size() == 1) {
+        if (change == Change::Select)
+            selectionDeadline_.start();
+        refresh();
+    }
+}
+
+void AudioEndpoint::applyNext()
+{
+    while (!pending_.isEmpty()) {
+        auto &request = pending_.head();
+        if (request.change == Change::Select) {
+            const auto device = std::ranges::find(std::as_const(devices_), request.token, &Device::token);
+            if (device == devices_.cend()) {
+                complete(false);
+                continue;
+            }
+            if (selectionAcknowledged_) {
+                if (current_.token != request.token)
+                    return;
+                // Another mixer can change mute independently during routing.
+                complete(!request.preserveMute || current_.muted);
+                continue;
+            }
+            if (!selectionDeadline_.isActive())
+                selectionDeadline_.start();
+            // Muting a destination and changing the default are separate sound
+            // server operations. Verify its mute before exposing it as default.
+            request.preserveMute = request.preserveMute
+                || (input_ && (current_.muted || mutedInputs_.contains(device->index)));
+            if (request.preserveMute && !mutedInputs_.contains(device->index)) {
+                if (!protectionRequested_) {
+                    protectionRequested_ = true;
+                    track(pa_context_set_source_mute_by_index(context_, device->index, true, protectionFinished, this));
+                }
+                return;
+            }
+            track(input_ ? pa_context_set_default_source(context_, device->name.constData(), writeFinished, this)
+                         : pa_context_set_default_sink(context_, device->name.constData(), writeFinished, this));
+            return;
+        }
+        if (request.token != current_.token) {
+            complete(false);
+            continue;
+        }
+
+        if (request.change == Change::Mute || request.change == Change::Toggle) {
+            const bool muted = request.change == Change::Toggle ? !current_.muted : bool(request.value);
+            track(input_ ? pa_context_set_source_mute_by_index(context_, current_.index, muted, writeFinished, this)
+                         : pa_context_set_sink_mute_by_index(context_, current_.index, muted, writeFinished, this));
+        } else {
+            int target = request.value;
+            if (request.change == Change::Adjust) {
+                const int level = int(current_.percent());
+                if (target > 0 && level >= 100) {
+                    complete(true);
+                    continue;
+                }
+                target = std::clamp(level + target, 0, 100);
+            }
+            auto channels = balance_;
+            pa_cvolume_scale(&channels, (unsigned(target) * PA_VOLUME_NORM + 50) / 100);
+            track(input_ ? pa_context_set_source_volume_by_index(context_, current_.index, &channels, writeFinished, this)
+                         : pa_context_set_sink_volume_by_index(context_, current_.index, &channels, writeFinished, this));
+        }
+        return;
+    }
+}
+
+void AudioEndpoint::protectionFinished(pa_context *context, int success, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    self.deadline_.stop();
+    if (!success)
+        self.complete(false);
+    self.refresh();
+}
+
+void AudioEndpoint::writeFinished(pa_context *context, int success, void *data)
+{
+    auto &self = *static_cast<AudioEndpoint *>(data);
+    if (context != self.context_)
+        return;
+    self.deadline_.stop();
+    // PipeWire-Pulse can acknowledge selection before its policy manager
+    // changes the route. Keep later writes queued until a scan confirms it.
+    if (success && self.pending_.head().change == Change::Select)
+        self.selectionAcknowledged_ = true;
+    else
+        self.complete(success != 0);
+    self.refresh();
+}
+
+void AudioEndpoint::complete(bool success)
+{
+    selectionDeadline_.stop();
+    protectionRequested_ = false;
+    selectionAcknowledged_ = false;
+    const auto request = pending_.dequeue().message;
+    bus_.send(success ? request.createReply()
+                      : request.createErrorReply(QDBusError::Failed, QStringLiteral("Audio device is unavailable.")));
+}
+
+} // namespace HyprShelld

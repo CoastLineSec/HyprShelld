@@ -1082,6 +1082,19 @@ ValidationResult<ComponentManifest> parseComponentManifest(
     return result;
 }
 
+QLatin1StringView statusWidgetFactory(QStringView componentId)
+{
+    if (componentId == QLatin1StringView(notificationsComponentId))
+        return QLatin1StringView(notificationsComponentFactory);
+    if (componentId == QLatin1StringView(systemTrayComponentId))
+        return QLatin1StringView(systemTrayComponentFactory);
+    if (componentId == QLatin1StringView(audioComponentId))
+        return QLatin1StringView(audioComponentFactory);
+    if (componentId == QLatin1StringView(microphoneComponentId))
+        return QLatin1StringView(microphoneComponentFactory);
+    return {};
+}
+
 ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
 {
     ValidationErrors errors;
@@ -1101,26 +1114,14 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory
             == QLatin1StringView(launcherComponentFactory);
-    const auto supportedNotifications = manifest.origin == ComponentOrigin::System
-        && manifest.id == QLatin1StringView(notificationsComponentId)
+    const auto statusFactory = statusWidgetFactory(manifest.id);
+    const auto supportedStatus = !statusFactory.isEmpty()
+        && manifest.origin == ComponentOrigin::System
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
-        && manifest.runtime.factory == QLatin1StringView(notificationsComponentFactory);
-    const auto supportedSystemTray = manifest.origin == ComponentOrigin::System
-        && manifest.id == QLatin1StringView(systemTrayComponentId)
-        && !manifest.settingsSchema.has_value()
-        && manifest.type == ComponentType::BarWidget
-        && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
-        && manifest.runtime.kind == RuntimeKind::BuiltinV1
-        && manifest.runtime.factory == QLatin1StringView(systemTrayComponentFactory);
-    const auto supportedAudio = manifest.origin == ComponentOrigin::System
-        && manifest.id == QLatin1StringView(audioComponentId)
-        && !manifest.settingsSchema.has_value()
-        && manifest.type == ComponentType::BarWidget
-        && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
-        && manifest.runtime.kind == RuntimeKind::BuiltinV1
-        && manifest.runtime.factory == QLatin1StringView(audioComponentFactory);
+        && manifest.runtime.factory == statusFactory
+        && (manifest.id == QLatin1StringView(notificationsComponentId) || !manifest.settingsSchema);
     const auto supportedTime = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(timeComponentId)
         && manifest.type == ComponentType::BarWidget
@@ -1145,7 +1146,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.entrypoint == QLatin1StringView(emaildComponentEntrypoint)
         && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")};
     const auto supportedBuiltin = supportedWorkspace || supportedLauncher
-        || supportedNotifications || supportedSystemTray || supportedAudio || supportedTime
+        || supportedStatus || supportedTime
         || supportedCalendard || supportedEmaild;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
         && manifest.type == ComponentType::BarWidget
@@ -1157,7 +1158,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Audio, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

@@ -6,10 +6,12 @@
 #include <QTest>
 
 using HyprShelld::AudioClient;
+using HyprShelld::MicrophoneClient;
 
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Audio1");
 const QString path = QStringLiteral("/org/hyprshelld/Audio1");
+const QString microphonePath = QStringLiteral("/org/hyprshelld/Microphone1");
 }
 
 class AudioHost final : public QObject, protected QDBusContext {
@@ -102,6 +104,63 @@ signals:
     void StateChanged(bool available, uint level, bool muted, bool feedback);
 };
 
+class MicrophoneHost final : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Microphone1")
+
+public:
+    uint gain = 63;
+    bool muted = true;
+    QStringList tokens{"mic", "usb"};
+    QStringList labels{"Microphone", "USB microphone"};
+    QString selected = "mic";
+    QStringList actions;
+    bool holdInputs = false;
+    bool holdSelection = false;
+    QDBusMessage heldRead;
+    QDBusMessage heldWrite;
+    int reads = 0;
+
+public slots:
+    bool GetState(uint &level, bool &silent) const
+    {
+        level = gain;
+        silent = muted;
+        return true;
+    }
+
+    QStringList GetInputs(QStringList &descriptions, QString &current)
+    {
+        ++reads;
+        descriptions = labels;
+        current = selected;
+        if (holdInputs) {
+            holdInputs = false;
+            setDelayedReply(true);
+            heldRead = message().createReply(QVariantList{tokens, labels, selected});
+        }
+        return tokens;
+    }
+
+    void SetGain(uint level) { actions << QStringLiteral("gain %1").arg(level); }
+    void AdjustGain(int delta) { actions << QStringLiteral("adjust %1").arg(delta); }
+    void SetMuted(bool silent) { actions << (silent ? "mute" : "unmute"); }
+    void ToggleMute() { actions << "toggle"; }
+    void SetDefaultInput(const QString &token)
+    {
+        actions << QStringLiteral("select %1").arg(token);
+        if (holdSelection) {
+            holdSelection = false;
+            setDelayedReply(true);
+            heldWrite = message().createErrorReply(QDBusError::Failed, "stale input");
+        }
+    }
+
+signals:
+    void InputsChanged();
+    void StateChanged(bool available, uint gain, bool muted, bool feedback);
+};
+
 class AudioClientTest final : public QObject {
     Q_OBJECT
 
@@ -126,10 +185,149 @@ private slots:
     void cleanup()
     {
         for (auto *bus : {&first_, &second_}) {
+            bus->unregisterObject(microphonePath);
             bus->unregisterObject(path);
             bus->unregisterService(service);
         }
         QTRY_VERIFY(first_.interface()->serviceOwner(service).value().isEmpty());
+    }
+
+    void inputAndOutputAreIndependent()
+    {
+        AudioHost speaker;
+        MicrophoneHost mic;
+        QVERIFY(first_.registerObject(microphonePath, &mic, QDBusConnection::ExportAllContents));
+        QVERIFY(publish(first_, speaker));
+        AudioClient output;
+        MicrophoneClient input;
+        QSignalSpy osd(&output, &AudioClient::feedbackRequested);
+        QSignalSpy micFeedback(&input, &MicrophoneClient::feedbackRequested);
+        QTRY_COMPARE(input.selectedDevice(), mic.selected);
+        QTRY_COMPARE(output.selectedDevice(), speaker.selected);
+        QTRY_VERIFY(input.available() && output.available());
+        QCOMPARE(output.devices(), output.outputs());
+        QCOMPARE(output.selectedDevice(), output.selectedOutput());
+        QCOMPARE(input.devices().at(1).toMap().value("label").toString(), mic.labels.at(1));
+        QCOMPARE(input.volume(), mic.gain);
+        QVERIFY(input.muted());
+        QCOMPARE(output.volume(), speaker.volume);
+        QVERIFY(!output.muted());
+        QVERIFY(!input.selectDevice("dock"));
+        QVERIFY(input.deviceError().contains("microphone"));
+        QVERIFY(output.deviceError().isEmpty());
+        QVERIFY(!input.setVolume(101));
+        QVERIFY(!input.adjustVolume(-101));
+        QVERIFY(input.setVolume(71));
+        QVERIFY(input.adjustVolume(5));
+        QVERIFY(input.selectDevice("usb"));
+        QVERIFY(input.devicePending());
+        QVERIFY(!output.devicePending());
+        QTRY_COMPARE(mic.actions, QStringList({"gain 71", "adjust 5", "select usb"}));
+        QCOMPARE(input.selectedDevice(), QStringLiteral("mic"));
+        QVERIFY(input.muted());
+        QVERIFY(speaker.actions.isEmpty());
+        QVERIFY(speaker.selections.isEmpty());
+
+        mic.selected = "usb";
+        emit mic.InputsChanged();
+        emit mic.StateChanged(true, 114, true, true);
+        QTRY_COMPARE(input.selectedDevice(), mic.selected);
+        QTRY_COMPARE(input.volume(), 114U);
+        QVERIFY(!input.devicePending());
+        QVERIFY(input.deviceError().isEmpty());
+        QVERIFY(input.muted());
+        QCOMPARE(output.volume(), speaker.volume);
+        QCOMPARE(osd.size(), 0);
+        QCOMPARE(micFeedback.size(), 0);
+
+        QVERIFY(input.setMuted(false));
+        QVERIFY(input.toggleMute());
+        QTRY_COMPARE(mic.actions.mid(3), QStringList({"unmute", "toggle"}));
+        // Mute and gain do not change locally while the server is silent.
+        QVERIFY(input.muted());
+        QVERIFY(output.adjustVolume(-5));
+        QVERIFY(output.selectDevice("dock"));
+        QVERIFY(output.outputPending());
+        QCOMPARE(output.devicePending(), output.outputPending());
+        QTRY_COMPARE(speaker.actions, QStringList{"adjust -5"});
+        QTRY_COMPARE(speaker.selections, QStringList{"dock"});
+        QVERIFY(!input.devicePending());
+        speaker.selected = "dock";
+        emit speaker.OutputsChanged();
+        emit speaker.StateChanged(true, 37, true, true);
+        QTRY_COMPARE(output.selectedOutput(), speaker.selected);
+        QTRY_COMPARE(osd.size(), 1);
+        QCOMPARE(input.selectedDevice(), mic.selected);
+        QCOMPARE(input.volume(), 114U);
+        emit mic.StateChanged(false, 99, false, false);
+        QTRY_VERIFY(!input.available());
+        QVERIFY(!input.toggleMute());
+        QVERIFY(output.available());
+        QCOMPARE(output.volume(), 37U);
+    }
+
+    void oldMicrophoneOwnerCannotReviveADeviceOrASelection()
+    {
+        MicrophoneHost first;
+        AudioHost speaker;
+        QVERIFY(first_.registerObject(microphonePath, &first, QDBusConnection::ExportAllContents));
+        QVERIFY(publish(first_, speaker));
+        MicrophoneClient input;
+        QTRY_COMPARE(input.selectedDevice(), first.selected);
+        first.holdSelection = true;
+        QVERIFY(input.selectDevice("usb"));
+        QTRY_COMPARE(first.actions.size(), 1);
+        first.holdInputs = true;
+        input.refreshDevices();
+        QTRY_COMPARE(first.reads, 2);
+
+        QVERIFY(first_.unregisterService(service));
+        QTRY_VERIFY(!input.devicePending());
+        QVERIFY(!input.available());
+        QVERIFY(input.devices().isEmpty());
+        QVERIFY(!input.deviceError().isEmpty());
+
+        MicrophoneHost replacement;
+        replacement.tokens = {"new"};
+        replacement.labels = {"External microphone"};
+        replacement.selected = "new";
+        replacement.gain = 12;
+        AudioHost replacementSpeaker;
+        QVERIFY(second_.registerObject(microphonePath, &replacement, QDBusConnection::ExportAllContents));
+        QVERIFY(publish(second_, replacementSpeaker));
+        QTRY_COMPARE(input.selectedDevice(), replacement.selected);
+        QVERIFY(first_.send(first.heldRead));
+        QVERIFY(first_.send(first.heldWrite));
+        emit first.StateChanged(true, 81, false, true);
+        emit first.InputsChanged();
+        emit replacement.StateChanged(true, 13, true, false);
+        QTRY_COMPARE(input.volume(), 13U);
+        QCOMPARE(replacement.reads, 1);
+        QCOMPARE(input.selectedDevice(), replacement.selected);
+        QVERIFY(input.muted());
+        QVERIFY(input.deviceError().isEmpty());
+        QVERIFY(!input.selectDevice("usb"));
+        QVERIFY(input.adjustVolume(5));
+        QTRY_COMPARE(replacement.actions, QStringList{"adjust 5"});
+        QCOMPARE(first.actions.size(), 1);
+    }
+
+    void missingInputInterfaceLeavesOutputUntouched()
+    {
+        AudioHost speaker;
+        QVERIFY(publish(first_, speaker));
+        AudioClient output;
+        MicrophoneClient input;
+        QTRY_COMPARE(output.selectedDevice(), speaker.selected);
+        QTRY_VERIFY(!input.deviceError().isEmpty());
+        QVERIFY(input.deviceError().contains("microphone"));
+        QVERIFY(!input.available());
+        QVERIFY(!input.toggleMute());
+        QVERIFY(input.devices().isEmpty());
+        QCOMPARE(output.deviceError(), output.outputError());
+        QVERIFY(output.deviceError().isEmpty());
+        QVERIFY(output.toggleMute());
+        QTRY_COMPARE(speaker.actions, QStringList{"toggle"});
     }
 
     void controlsWaitForConfirmedState()

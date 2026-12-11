@@ -65,6 +65,7 @@ qt_add_qml_module(
         NotificationButton.qml
         VolumeIndicator.qml
         SpeakerIcon.qml
+        MicrophoneIcon.qml
         BarToolTip.qml
         AudioButton.qml
         AudioPanel.qml

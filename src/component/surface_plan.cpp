@@ -287,20 +287,10 @@ bool parseInstance(
             componentId.toString() == QLatin1StringView(timeComponentId)
             && factory == QLatin1StringView(timeComponentFactory)
             && isValidTimeSettings(settingsValue.toObject());
-        const auto notificationsFactory =
-            componentId.toString() == QLatin1StringView(notificationsComponentId)
-            && factory == QLatin1StringView(notificationsComponentFactory)
+        const auto statusFactory = statusWidgetFactory(componentId.toString());
+        const bool status = !statusFactory.isEmpty() && factory == statusFactory
             && settingsValue.toObject().isEmpty();
-        const auto systemTrayFactory =
-            componentId.toString() == QLatin1StringView(systemTrayComponentId)
-            && factory == QLatin1StringView(systemTrayComponentFactory)
-            && settingsValue.toObject().isEmpty();
-        const auto audioFactory =
-            componentId.toString() == QLatin1StringView(audioComponentId)
-            && factory == QLatin1StringView(audioComponentFactory)
-            && settingsValue.toObject().isEmpty();
-        if (!workspaceFactory && !launcherFactory && !timeFactory
-            && !notificationsFactory && !systemTrayFactory && !audioFactory) {
+        if (!workspaceFactory && !launcherFactory && !timeFactory && !status) {
             appendError(
                 errors,
                 path,

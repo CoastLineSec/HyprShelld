@@ -121,6 +121,14 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
         .activationSupported = true,
     });
+    catalog.entries.insert(QString::fromLatin1(Components::microphoneComponentId), {
+        .packageDigest = desired.value(QString::fromLatin1(Components::microphoneComponentId))
+            .toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::BarWidget,
+        .origin = Components::ComponentOrigin::System,
+        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+        .activationSupported = true,
+    });
     catalog.entries.insert(QString::fromLatin1(Components::timeComponentId), {
         .packageDigest = desired.value(QString::fromLatin1(Components::timeComponentId))
             .toObject().value(QStringLiteral("packageDigest")).toString(),

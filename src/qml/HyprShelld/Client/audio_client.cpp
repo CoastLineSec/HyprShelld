@@ -11,18 +11,9 @@
 namespace HyprShelld {
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Audio1");
-const QString path = QStringLiteral("/org/hyprshelld/Audio1");
 
-QDBusMessage request(const QString &owner, const QString &method, const QVariantList &arguments = {})
-{
-    auto call = QDBusMessage::createMethodCall(owner, path, service, method);
-    call.setAutoStartService(false);
-    call.setArguments(arguments);
-    return call;
-}
-
-bool decodeOutputs(const QStringList &tokens, const QStringList &labels, const QString &selected,
-                   QVariantList &outputs)
+bool decodeDevices(const QStringList &tokens, const QStringList &labels, const QString &selected,
+                   QVariantList &devices)
 {
     if (tokens.size() > 128 || labels.size() != tokens.size() || selected.size() > 128)
         return false;
@@ -35,37 +26,47 @@ bool decodeOutputs(const QStringList &tokens, const QStringList &labels, const Q
             || label.size() > 96 || label.trimmed().isEmpty() || label.contains(unsafe))
             return false;
         seen.insert(token);
-        outputs.append(QVariantMap{{"token", token}, {"label", label}});
+        devices.append(QVariantMap{{"token", token}, {"label", label}});
     }
     return selected.isEmpty() || seen.contains(selected);
 }
 
-bool hasToken(const QVariantList &outputs, const QString &token)
+bool hasToken(const QVariantList &devices, const QString &token)
 {
-    return std::any_of(outputs.cbegin(), outputs.cend(), [&token](const QVariant &output) {
-        return output.toMap().value("token").toString() == token;
+    return std::any_of(devices.cbegin(), devices.cend(), [&token](const QVariant &device) {
+        return device.toMap().value("token").toString() == token;
     });
 }
 } // namespace
 
-AudioClient::AudioClient(QObject *parent)
-    : QObject(parent), watcher_(service, bus_, QDBusServiceWatcher::WatchForOwnerChange)
+AudioClient::AudioClient(QObject *parent) : AudioDeviceClient(Direction::Output, parent)
+{
+    connect(this, &AudioDeviceClient::devicesChanged, this, &AudioClient::outputsChanged);
+    connect(this, &AudioDeviceClient::selectedDeviceChanged, this, &AudioClient::selectedOutputChanged);
+    connect(this, &AudioDeviceClient::deviceStatusChanged, this, &AudioClient::outputStatusChanged);
+}
+
+AudioDeviceClient::AudioDeviceClient(Direction direction, QObject *parent)
+    : QObject(parent), input_(direction == Direction::Input),
+      interface_(input_ ? QStringLiteral("org.hyprshelld.Microphone1") : service),
+      path_(input_ ? QStringLiteral("/org/hyprshelld/Microphone1") : QStringLiteral("/org/hyprshelld/Audio1")),
+      watcher_(service, bus_, QDBusServiceWatcher::WatchForOwnerChange)
 {
     retry_.setSingleShot(true);
     retry_.setInterval(1500);
-    connect(&retry_, &QTimer::timeout, this, &AudioClient::fetchState);
+    connect(&retry_, &QTimer::timeout, this, &AudioDeviceClient::fetchState);
     connect(&watcher_, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) { changeOwner(owner); });
-    if (!bus_.connect({}, path, service, QStringLiteral("StateChanged"),
+    if (!bus_.connect({}, path_, interface_, QStringLiteral("StateChanged"),
                       this, SLOT(receiveState(QDBusMessage))))
         return;
 
-    bus_.connect({}, path, service, QStringLiteral("OutputsChanged"),
-                 this, SLOT(receiveOutputsChanged(QDBusMessage)));
+    bus_.connect({}, path_, interface_, input_ ? QStringLiteral("InputsChanged") : QStringLiteral("OutputsChanged"),
+                 this, SLOT(receiveDevicesChanged(QDBusMessage)));
     selectionTimeout_.setSingleShot(true);
     selectionTimeout_.setInterval(3000);
     connect(&selectionTimeout_, &QTimer::timeout, this,
-            [this] { finishSelection(OutputFailure::Selection); });
+            [this] { finishSelection(DeviceFailure::Selection); });
 
     auto query = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
         QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
@@ -80,25 +81,33 @@ AudioClient::AudioClient(QObject *parent)
     });
 }
 
-void AudioClient::changeOwner(const QString &owner)
+QDBusMessage AudioDeviceClient::request(const QString &method, const QVariantList &arguments) const
+{
+    auto call = QDBusMessage::createMethodCall(owner_, path_, interface_, method);
+    call.setAutoStartService(false);
+    call.setArguments(arguments);
+    return call;
+}
+
+void AudioDeviceClient::changeOwner(const QString &owner)
 {
     ++observation_;
     retry_.stop();
     owner_ = owner;
-    outputRead_ = nullptr;
-    outputDirty_ = false;
-    publishOutputs({}, {});
-    finishSelection(outputPending() ? OutputFailure::Selection : OutputFailure::None);
+    deviceRead_ = nullptr;
+    deviceDirty_ = false;
+    publishDevices({}, {});
+    finishSelection(devicePending() ? DeviceFailure::Selection : DeviceFailure::None);
     publish(false, 0, false, false);
     if (!owner.isEmpty()) {
         fetchState();
-        fetchOutputs();
+        fetchDevices();
     }
 }
 
-void AudioClient::fetchState()
+void AudioDeviceClient::fetchState()
 {
-    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request(owner_, "GetState"), 2000), this);
+    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request("GetState"), 2000), this);
     connect(read, &QDBusPendingCallWatcher::finished, this, [this, read, serial = ++observation_] {
         read->deleteLater();
         // A complete event or a replacement owner supersedes an in-flight snapshot.
@@ -114,7 +123,7 @@ void AudioClient::fetchState()
     });
 }
 
-void AudioClient::receiveState(const QDBusMessage &message)
+void AudioDeviceClient::receiveState(const QDBusMessage &message)
 {
     if (owner_.isEmpty() || message.service() != owner_ || message.signature() != "bubb")
         return;
@@ -124,7 +133,7 @@ void AudioClient::receiveState(const QDBusMessage &message)
     publish(fields.at(0).toBool(), fields.at(1).toUInt(), fields.at(2).toBool(), fields.at(3).toBool());
 }
 
-void AudioClient::publish(bool available, uint volume, bool muted, bool feedback)
+void AudioDeviceClient::publish(bool available, uint volume, bool muted, bool feedback)
 {
     const bool wasAvailable = available_;
     volume = available ? volume : 0;
@@ -136,6 +145,9 @@ void AudioClient::publish(bool available, uint volume, bool muted, bool feedback
     if (changed)
         emit stateChanged();
 
+    if (input_)
+        return;
+
     // A silent update can mean the default output changed to another device
     // with identical settings. Never transfer the old indicator to it.
     if (!feedback || !available || !wasAvailable)
@@ -144,13 +156,13 @@ void AudioClient::publish(bool available, uint volume, bool muted, bool feedback
         emit feedbackRequested();
 }
 
-bool AudioClient::send(const QString &method, const QVariantList &arguments)
+bool AudioDeviceClient::send(const QString &method, const QVariantList &arguments)
 {
     if (!available_ || owner_.isEmpty())
         return false;
     // Only the service's observed state drives the meter. A rejected operation
-    // cannot move it or cause a retry against a different default output.
-    auto *write = new QDBusPendingCallWatcher(bus_.asyncCall(request(owner_, method, arguments), 2000), this);
+    // cannot move it or cause a retry against a different device.
+    auto *write = new QDBusPendingCallWatcher(bus_.asyncCall(request(method, arguments), 2000), this);
     connect(write, &QDBusPendingCallWatcher::finished, this, [this, write, serial = observation_] {
         write->deleteLater();
         if (serial == observation_ && write->isError())
@@ -159,145 +171,144 @@ bool AudioClient::send(const QString &method, const QVariantList &arguments)
     return true;
 }
 
-bool AudioClient::setVolume(int percent)
+bool AudioDeviceClient::setVolume(int percent)
 {
-    return percent >= 0 && percent <= 100 && send("SetVolume", {uint(percent)});
+    return percent >= 0 && percent <= 100 && send(input_ ? "SetGain" : "SetVolume", {uint(percent)});
 }
 
-bool AudioClient::adjustVolume(int delta)
+bool AudioDeviceClient::adjustVolume(int delta)
 {
-    return delta != 0 && delta >= -100 && delta <= 100 && send("AdjustVolume", {delta});
+    return delta != 0 && delta >= -100 && delta <= 100 && send(input_ ? "AdjustGain" : "AdjustVolume", {delta});
 }
 
-bool AudioClient::setMuted(bool muted)
+bool AudioDeviceClient::setMuted(bool muted)
 {
     return send("SetMuted", {muted});
 }
 
-bool AudioClient::toggleMute()
+bool AudioDeviceClient::toggleMute()
 {
     return send("ToggleMute", {});
 }
 
-QString AudioClient::outputError() const
+QString AudioDeviceClient::deviceError() const
 {
-    if (outputFailure_ == OutputFailure::Refresh)
-        return tr("Could not load audio outputs.");
-    if (outputFailure_ == OutputFailure::Selection)
-        return tr("Could not switch the audio output.");
+    if (deviceFailure_ == DeviceFailure::Refresh)
+        return input_ ? tr("Could not load microphones.") : tr("Could not load audio outputs.");
+    if (deviceFailure_ == DeviceFailure::Selection)
+        return input_ ? tr("Could not switch the microphone.") : tr("Could not switch the audio output.");
     return {};
 }
 
-void AudioClient::receiveOutputsChanged(const QDBusMessage &message)
+void AudioDeviceClient::receiveDevicesChanged(const QDBusMessage &message)
 {
     if (!owner_.isEmpty() && message.service() == owner_ && message.signature().isEmpty())
-        fetchOutputs();
+        fetchDevices();
 }
 
-void AudioClient::refreshOutputs()
+void AudioDeviceClient::refreshDevices()
 {
     if (owner_.isEmpty()) {
-        finishSelection(OutputFailure::Refresh);
+        finishSelection(DeviceFailure::Refresh);
         return;
     }
-    if (!outputPending())
-        finishSelection(OutputFailure::None);
-    fetchOutputs();
+    if (!devicePending())
+        finishSelection(DeviceFailure::None);
+    fetchDevices();
 }
 
-void AudioClient::fetchOutputs()
+void AudioDeviceClient::fetchDevices()
 {
     // Keep one read in flight. An invalidated snapshot must never revive
     // a device that was unplugged while the request was outstanding.
-    if (outputRead_) {
-        outputDirty_ = true;
+    if (deviceRead_) {
+        deviceDirty_ = true;
         return;
     }
-    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request(owner_, "GetOutputs"), 2000), this);
-    outputRead_ = read;
+    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request(input_ ? "GetInputs" : "GetOutputs"), 2000), this);
+    deviceRead_ = read;
     connect(read, &QDBusPendingCallWatcher::finished, this, [this, read] {
         read->deleteLater();
-        if (read != outputRead_)
+        if (read != deviceRead_)
             return;
-        outputRead_ = nullptr;
-        if (outputDirty_) {
-            outputDirty_ = false;
-            fetchOutputs();
+        deviceRead_ = nullptr;
+        if (deviceDirty_) {
+            deviceDirty_ = false;
+            fetchDevices();
             return;
         }
         const QDBusPendingReply<QStringList, QStringList, QString> reply = *read;
-        QVariantList outputs;
+        QVariantList devices;
         if (reply.isError() || read->reply().signature() != "asass"
-            || !decodeOutputs(reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), outputs)) {
-            publishOutputs({}, {});
-            finishSelection(OutputFailure::Refresh);
+            || !decodeDevices(reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), devices)) {
+            publishDevices({}, {});
+            finishSelection(DeviceFailure::Refresh);
             return;
         }
-        publishOutputs(std::move(outputs), reply.argumentAt<2>());
-        if (outputPending() && !hasToken(outputs_, requestedOutput_))
-            finishSelection(OutputFailure::Selection);
-        else if (outputFailure_ == OutputFailure::Refresh
-                 || (outputPending() && selectedOutput_ == requestedOutput_))
-            finishSelection(OutputFailure::None);
+        publishDevices(std::move(devices), reply.argumentAt<2>());
+        if (devicePending() && !hasToken(devices_, requestedDevice_))
+            finishSelection(DeviceFailure::Selection);
+        else if (deviceFailure_ == DeviceFailure::Refresh
+                 || (devicePending() && selectedDevice_ == requestedDevice_))
+            finishSelection(DeviceFailure::None);
     });
 }
 
-void AudioClient::publishOutputs(QVariantList outputs, const QString &selected)
+void AudioDeviceClient::publishDevices(QVariantList devices, const QString &selected)
 {
-    const bool listChanged = outputs_ != outputs;
-    const bool selectionChanged = selectedOutput_ != selected;
-    outputs_ = std::move(outputs);
-    selectedOutput_ = selected;
+    const bool listChanged = devices_ != devices;
+    const bool selectionChanged = selectedDevice_ != selected;
+    devices_ = std::move(devices);
+    selectedDevice_ = selected;
     if (listChanged)
-        emit outputsChanged();
+        emit devicesChanged();
     if (selectionChanged)
-        emit selectedOutputChanged();
+        emit selectedDeviceChanged();
 }
 
-bool AudioClient::selectOutput(const QString &token)
+bool AudioDeviceClient::selectDevice(const QString &token)
 {
-    if (outputPending())
+    if (devicePending())
         return false;
-    if (owner_.isEmpty() || outputRead_ || !hasToken(outputs_, token)) {
-        finishSelection(OutputFailure::Selection);
+    if (owner_.isEmpty() || deviceRead_ || !hasToken(devices_, token)) {
+        finishSelection(DeviceFailure::Selection);
         return false;
     }
-    if (selectedOutput_ == token) {
-        finishSelection(OutputFailure::None);
+    if (selectedDevice_ == token) {
+        finishSelection(DeviceFailure::None);
         return true;
     }
-    requestedOutput_ = token;
-    outputFailure_ = OutputFailure::None;
+    requestedDevice_ = token;
+    deviceFailure_ = DeviceFailure::None;
     auto *write = new QDBusPendingCallWatcher(
-        bus_.asyncCall(request(owner_, "SetDefaultOutput", {token}), 3000), this);
-    outputWrite_ = write;
+        bus_.asyncCall(request(input_ ? "SetDefaultInput" : "SetDefaultOutput", {token}), 3000), this);
+    deviceWrite_ = write;
     connect(write, &QDBusPendingCallWatcher::finished, this, [this, write] {
         write->deleteLater();
-        if (write != outputWrite_)
+        if (write != deviceWrite_)
             return;
-        outputWrite_ = nullptr;
+        deviceWrite_ = nullptr;
         if (write->isError() || !write->reply().signature().isEmpty()) {
-            finishSelection(OutputFailure::Selection);
+            finishSelection(DeviceFailure::Selection);
             return;
         }
-        // Acceptance precedes the server's route change. Only a snapshot
-        // can confirm it, even if the signal arrived before the reply.
+        // Only a snapshot confirms the route. Its signal may arrive before the reply.
         selectionTimeout_.start();
-        fetchOutputs();
+        fetchDevices();
     });
-    emit outputStatusChanged();
+    emit deviceStatusChanged();
     return true;
 }
 
-void AudioClient::finishSelection(OutputFailure failure)
+void AudioDeviceClient::finishSelection(DeviceFailure failure)
 {
     selectionTimeout_.stop();
-    outputWrite_ = nullptr;
-    if (!outputPending() && failure == outputFailure_)
+    deviceWrite_ = nullptr;
+    if (!devicePending() && failure == deviceFailure_)
         return;
-    requestedOutput_.clear();
-    outputFailure_ = failure;
-    emit outputStatusChanged();
+    requestedDevice_.clear();
+    deviceFailure_ = failure;
+    emit deviceStatusChanged();
 }
 
 } // namespace HyprShelld

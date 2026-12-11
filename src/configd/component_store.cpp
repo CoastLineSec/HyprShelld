@@ -33,6 +33,8 @@ constexpr auto systemTrayInitialPackageDigest =
     "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
+constexpr auto microphoneInitialPackageDigest =
+    "d026d70e10d3f49e6d2b8eba9a75d04fe916b809743e4eaad67bac5dc0c98c32";
 constexpr auto sharedCalendarsPackageDigest =
     "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf";
 constexpr auto calendarAgendaPackageDigest =
@@ -551,11 +553,16 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         introduceWidget(trayId, trayInstanceId, QLatin1StringView(systemTrayInitialPackageDigest),
                         stock && main->end == QStringList{bellId});
-        introduceWidget(QString::fromLatin1(Components::audioComponentId),
-                        QString::fromLatin1(Components::audioDefaultInstanceId),
-                        QLatin1StringView(audioInitialPackageDigest),
-                        stock && main->end == QStringList{trayInstanceId, bellId}
-                            && stockWidget(trayId, trayInstanceId, {}));
+        const auto audioId = QString::fromLatin1(Components::audioComponentId);
+        const auto audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
+        const bool stockTray = stock && stockWidget(trayId, trayInstanceId, {});
+        introduceWidget(audioId, audioInstanceId, QLatin1StringView(audioInitialPackageDigest),
+                        stockTray && main->end == QStringList{trayInstanceId, bellId});
+        introduceWidget(QString::fromLatin1(Components::microphoneComponentId),
+                        QString::fromLatin1(Components::microphoneDefaultInstanceId),
+                        QLatin1StringView(microphoneInitialPackageDigest),
+                        stockTray && stockWidget(audioId, audioInstanceId, {})
+                            && main->end == QStringList{trayInstanceId, audioInstanceId, bellId});
     }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
     const auto calendardCatalog = catalog.entries.constFind(calendardId);
@@ -794,27 +801,21 @@ bool protectedDefaultMatchesCatalog(
     const auto launcherCatalog = catalog.entries.constFind(
         launcherComponentId
     );
-    const auto notificationsId = QString::fromLatin1(Components::notificationsComponentId);
-    const auto bellId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
-    const auto notifications = state.components.constFind(notificationsId);
-    const auto notificationsCatalog = catalog.entries.constFind(notificationsId);
-    const auto bell = state.instances.constFind(bellId);
-    const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
-    const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
-    const auto tray = state.components.constFind(trayId);
-    const auto trayCatalog = catalog.entries.constFind(trayId);
-    const auto trayInstance = state.instances.constFind(trayInstanceId);
-    const auto audioId = QString::fromLatin1(Components::audioComponentId);
-    const auto audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
-    const auto audio = state.components.constFind(audioId);
-    const auto audioCatalog = catalog.entries.constFind(audioId);
-    const auto audioInstance = state.instances.constFind(audioInstanceId);
-    if (audio == state.components.cend() || audioCatalog == catalog.entries.cend()
-        || audio->packageDigest != audioCatalog->packageDigest
-        || tray == state.components.cend() || trayCatalog == catalog.entries.cend()
-        || tray->packageDigest != trayCatalog->packageDigest
-        || notifications == state.components.cend() || notificationsCatalog == catalog.entries.cend()
-        || notifications->packageDigest != notificationsCatalog->packageDigest
+    const auto validStatusWidget = [&](const char *componentId, const char *instanceId) {
+        const auto id = QString::fromLatin1(componentId);
+        const auto entry = catalog.entries.constFind(id);
+        return entry != catalog.entries.cend()
+            && state.components.value(id) == Components::DesiredComponent{
+                .packageDigest = entry->packageDigest, .enabled = true,
+            }
+            && state.instances.value(QString::fromLatin1(instanceId)) == Components::ComponentInstance{
+                .componentId = id, .enabled = true,
+            };
+    };
+    if (!validStatusWidget(Components::notificationsComponentId, Components::notificationsDefaultInstanceId)
+        || !validStatusWidget(Components::systemTrayComponentId, Components::systemTrayDefaultInstanceId)
+        || !validStatusWidget(Components::audioComponentId, Components::audioDefaultInstanceId)
+        || !validStatusWidget(Components::microphoneComponentId, Components::microphoneDefaultInstanceId)
         || calendardDesired == state.components.cend()
         || calendardCatalog == catalog.entries.cend()
         || calendardDesired->packageDigest != calendardCatalog->packageDigest
@@ -850,7 +851,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 8
+    if (state.revision != 0 || state.components.size() != 9
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -870,17 +871,7 @@ bool protectedDefaultMatchesCatalog(
         || !launcherDesired->enabled
         || !launcherDesired->grantedCapabilities.isEmpty()
         || !launcherDesired->settings.isEmpty()
-        || !notifications->enabled || !notifications->settings.isEmpty()
-        || !notifications->grantedCapabilities.isEmpty()
-        || bell == state.instances.cend() || bell->componentId != notificationsId
-        || !bell->enabled || !bell->settings.isEmpty()
-        || !tray->enabled || !tray->settings.isEmpty() || !tray->grantedCapabilities.isEmpty()
-        || trayInstance == state.instances.cend() || trayInstance->componentId != trayId
-        || !trayInstance->enabled || !trayInstance->settings.isEmpty()
-        || !audio->enabled || !audio->settings.isEmpty() || !audio->grantedCapabilities.isEmpty()
-        || audioInstance == state.instances.cend() || audioInstance->componentId != audioId
-        || !audioInstance->enabled || !audioInstance->settings.isEmpty()
-        || state.instances.size() != 6
+        || state.instances.size() != 7
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -895,7 +886,11 @@ bool protectedDefaultMatchesCatalog(
         || layout->start
             != QStringList{launcherInstanceId, workspaceInstanceId}
         || layout->center != QStringList{timeInstanceId}
-        || layout->end != QStringList{trayInstanceId, audioInstanceId, bellId}) {
+        || layout->end != QStringList{
+            QString::fromLatin1(Components::systemTrayDefaultInstanceId),
+            QString::fromLatin1(Components::audioDefaultInstanceId),
+            QString::fromLatin1(Components::microphoneDefaultInstanceId),
+            QString::fromLatin1(Components::notificationsDefaultInstanceId)}) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"
         );

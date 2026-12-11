@@ -1,96 +1,63 @@
 #pragma once
 
-#include <pulse/glib-mainloop.h>
-#include <pulse/pulseaudio.h>
-
-#include <QDBusConnection>
-#include <QDBusContext>
-#include <QDBusMessage>
-#include <QQueue>
-#include <QStringList>
-#include <QTimer>
+#include "audio_endpoint.h"
 
 namespace HyprShelld {
 
-class AudioService final : public QObject, protected QDBusContext {
+class AudioService final : public AudioEndpoint {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Audio1")
 
 public:
-    explicit AudioService(const QDBusConnection &bus);
-    ~AudioService() override;
-    [[nodiscard]] bool start();
+    explicit AudioService(const QDBusConnection &bus) : AudioEndpoint(bus, Direction::Output)
+    {
+        connect(this, &AudioEndpoint::devicesChanged, this, &AudioService::OutputsChanged);
+        connect(this, &AudioEndpoint::stateChanged, this, &AudioService::StateChanged);
+    }
 
 public slots:
-    Q_SCRIPTABLE void GetState(bool &available, uint &volume, bool &muted) const;
-    Q_SCRIPTABLE void GetOutputs(QStringList &tokens, QStringList &labels, QString &selected) const;
-    Q_SCRIPTABLE void SetDefaultOutput(const QString &token);
-    Q_SCRIPTABLE void SetVolume(uint volume);
-    Q_SCRIPTABLE void AdjustVolume(int delta);
-    Q_SCRIPTABLE void SetMuted(bool muted);
-    Q_SCRIPTABLE void ToggleMute();
+    Q_SCRIPTABLE void GetState(bool &available, uint &volume, bool &muted) const { state(available, volume, muted); }
+    Q_SCRIPTABLE void GetOutputs(QStringList &tokens, QStringList &labels, QString &selected) const
+    {
+        devices(tokens, labels, selected);
+    }
+    Q_SCRIPTABLE void SetDefaultOutput(const QString &token) { selectDevice(token); }
+    Q_SCRIPTABLE void SetVolume(uint volume) { setLevel(volume); }
+    Q_SCRIPTABLE void AdjustVolume(int delta) { adjustLevel(delta); }
+    Q_SCRIPTABLE void SetMuted(bool muted) { setMuted(muted); }
+    Q_SCRIPTABLE void ToggleMute() { toggleMute(); }
 
 signals:
     Q_SCRIPTABLE void OutputsChanged();
     Q_SCRIPTABLE void StateChanged(bool available, uint volume, bool muted, bool feedback);
+};
 
-private:
-    struct Device {
-        uint32_t index;
-        QByteArray name;
-        QString token;
-        QString label;
-        bool operator==(const Device &) const = default;
-    };
-    struct Output {
-        uint32_t index = PA_INVALID_INDEX;
-        QString token;
-        pa_cvolume levels{};
-        bool muted = false;
-        bool available() const { return index != PA_INVALID_INDEX; }
-        uint percent() const;
-    };
-    enum class Change { SetDefaultOutput, SetVolume, AdjustVolume, SetMuted, ToggleMute };
-    struct Request {
-        QDBusMessage message;
-        QString token;
-        Change change;
-        int value;
-    };
+class MicrophoneService final : public AudioEndpoint {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Microphone1")
 
-    void connectBackend();
-    void disconnectBackend();
-    void retry();
-    void track(pa_operation *operation);
-    void refresh();
-    void collectOutput(const pa_sink_info &info);
-    void publish(const Output &output, QList<Device> outputs);
-    void enqueue(Change change, int value = 0, const QString &token = {});
-    void applyNext();
-    void complete(bool success);
+public:
+    explicit MicrophoneService(const QDBusConnection &bus) : AudioEndpoint(bus, Direction::Input)
+    {
+        connect(this, &AudioEndpoint::devicesChanged, this, &MicrophoneService::InputsChanged);
+        connect(this, &AudioEndpoint::stateChanged, this, &MicrophoneService::StateChanged);
+    }
 
-    static void contextChanged(pa_context *, void *);
-    static void subscribed(pa_context *, int, void *);
-    static void backendChanged(pa_context *, pa_subscription_event_type_t, uint32_t, void *);
-    static void receivedServer(pa_context *, const pa_server_info *, void *);
-    static void receivedOutput(pa_context *, const pa_sink_info *, int, void *);
-    static void writeFinished(pa_context *, int, void *);
+public slots:
+    Q_SCRIPTABLE void GetState(bool &available, uint &gain, bool &muted) const { state(available, gain, muted); }
+    Q_SCRIPTABLE void GetInputs(QStringList &tokens, QStringList &labels, QString &selected) const
+    {
+        devices(tokens, labels, selected);
+    }
+    Q_SCRIPTABLE void SetDefaultInput(const QString &token) { selectDevice(token); }
+    Q_SCRIPTABLE void SetGain(uint gain) { setLevel(gain); }
+    Q_SCRIPTABLE void AdjustGain(int delta) { adjustLevel(delta); }
+    Q_SCRIPTABLE void SetMuted(bool muted) { setMuted(muted); }
+    Q_SCRIPTABLE void ToggleMute() { toggleMute(); }
 
-    QDBusConnection bus_;
-    pa_glib_mainloop *loop_ = nullptr;
-    pa_context *context_ = nullptr;
-    QTimer reconnect_;
-    QTimer deadline_;
-    QTimer selectionDeadline_;
-    QQueue<Request> pending_;
-    Output current_;
-    QList<Device> outputs_;
-    QByteArray defaultName_;
-    QList<Device> discovered_;
-    Output snapshot_;
-    pa_cvolume balance_{};
-    bool dirty_ = false;
-    bool selectionAcknowledged_ = false;
+signals:
+    Q_SCRIPTABLE void InputsChanged();
+    Q_SCRIPTABLE void StateChanged(bool available, uint gain, bool muted, bool feedback);
 };
 
 } // namespace HyprShelld
