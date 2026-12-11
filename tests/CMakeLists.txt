@@ -376,6 +376,9 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemTrayWidget.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationCenter.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutlinePath.js"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarHeightControl.qml"
@@ -2930,7 +2933,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4048,3 +4051,12 @@ add_test(NAME tray-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-tray-dbus-test>")
 set_tests_properties(tray-dbus PROPERTIES TIMEOUT 45)
+
+qt_add_executable(hyprshelld-tray-client-test tray_client_test.cpp)
+target_include_directories(hyprshelld-tray-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-tray-client-test PRIVATE
+    hyprshelld-client Qt6::Core Qt6::DBus Qt6::Gui Qt6::Test)
+add_test(NAME tray-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-tray-client-test>")
+set_tests_properties(tray-client PROPERTIES TIMEOUT 40)

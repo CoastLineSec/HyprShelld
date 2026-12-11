@@ -22,7 +22,7 @@ public:
     [[nodiscard]] bool start();
     [[nodiscard]] QStringList registrations() const;
     [[nodiscard]] QVariantMap snapshot() const;
-    [[nodiscard]] bool activate(const QString &token, int x, int y) const;
+    [[nodiscard]] TrayItem *item(const QString &token) const;
     bool hasHost() const { return true; }
     int version() const { return 0; }
 
@@ -35,6 +35,7 @@ signals:
     Q_SCRIPTABLE void StatusNotifierItemUnregistered(const QString &service);
     Q_SCRIPTABLE void StatusNotifierHostRegistered();
     void itemsChanged();
+    void menuChanged(const QString &token);
 
 private slots:
     void externalAdded(const QString &registration, const QDBusMessage &signal);

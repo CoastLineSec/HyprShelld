@@ -220,6 +220,9 @@ bool StatusNotifierWatcher::add(const QString &registration, const QString &requ
 
     auto *item = new TrayItem(bus_, service, path, owner, this);
     items_.append(item);
+    connect(&item->menu(), &TrayMenu::changed, this, [this, item] {
+        emit menuChanged(item->token);
+    });
     connect(item, &TrayItem::expired, this, [this, item] { remove(item); });
     connect(item, &TrayItem::changed, this, [this, item](bool first) {
         if (first && local())
@@ -235,6 +238,8 @@ void StatusNotifierWatcher::remove(TrayItem *item)
     if (!items_.removeOne(item))
         return;
     item->disconnect(this);
+    item->menu().disconnect(this);
+    item->menu().setPath({});
     item->deleteLater();
     if (item->ready()) {
         if (local())
@@ -267,12 +272,12 @@ QVariantMap StatusNotifierWatcher::snapshot() const
     return result;
 }
 
-bool StatusNotifierWatcher::activate(const QString &token, int x, int y) const
+TrayItem *StatusNotifierWatcher::item(const QString &token) const
 {
-    for (const auto *item : items_) {
-        if (item->token == token)
-            return item->activate(x, y);
+    for (auto *item : items_) {
+        if (item->token == token && item->ready())
+            return item;
     }
-    return false;
+    return nullptr;
 }
 } // namespace HyprShelld

@@ -84,6 +84,7 @@ private slots:
             HyprShelld::Components::launcherComponentId
         );
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
+        const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
         const auto timeId = QString::fromLatin1(
             HyprShelld::Components::timeComponentId
         );
@@ -91,7 +92,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, notificationsId, timeId, workspaceId})
+                         launcherId, notificationsId, trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -138,6 +139,13 @@ private slots:
             QLatin1StringView(HyprShelld::Components::notificationsComponentFactory));
         QVERIFY(notifications->settingsSchema.isEmpty());
         QVERIFY(notifications->manifest.requestedCapabilities.isEmpty());
+        const auto *tray = first.catalog->find(trayId);
+        QVERIFY(tray);
+        QVERIFY(tray->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
+        QCOMPARE(tray->manifest.runtime.factory,
+            QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
+        QVERIFY(tray->settingsSchema.isEmpty());
+        QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
         const auto *time = first.catalog->find(timeId);
         QVERIFY(time != nullptr);
         QCOMPARE(time->manifest.id, timeId);
@@ -150,21 +158,32 @@ private slots:
         );
     }
 
-    void missingProtectedNotificationsIsRejected()
+    void missingProtectedStatusWidgetIsRejected_data()
     {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("bell") << QString::fromLatin1(HyprShelld::Components::notificationsComponentId)
+                              << QStringLiteral("missing Notifications");
+        QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)
+                              << QStringLiteral("missing System Tray");
+    }
+
+    void missingProtectedStatusWidgetIsRejected()
+    {
+        QFETCH(QString, id);
+        QFETCH(QString, message);
         QTemporaryDir root;
         QVERIFY(root.isValid());
         QString error;
         QVERIFY2(HyprShelld::Tests::createValidCatalog(
             root.path(), sourceComponentDirectory, error
         ), qPrintable(error));
-        const auto id = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         QDir directory(QDir(root.path()).filePath(id));
         QVERIFY(directory.removeRecursively());
 
         const auto loaded = HyprShelld::Components::SystemCatalog::load(root.path());
         QVERIFY(!loaded.ok());
-        QVERIFY(loaded.error.contains(QStringLiteral("missing Notifications")));
+        QVERIFY(loaded.error.contains(message));
     }
 
     void missingProtectedLauncherIsRejected()

@@ -1,4 +1,5 @@
 #include "tray_service.h"
+#include "tray_item.h"
 
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
@@ -23,6 +24,12 @@ TrayService::TrayService(const QDBusConnection &bus)
                     QCoreApplication::quit();
             });
     connect(&watcher_, &StatusNotifierWatcher::itemsChanged, this, &TrayService::ItemsChanged);
+    connect(&watcher_, &StatusNotifierWatcher::menuChanged, this, [this](const QString &token) {
+        auto update = QDBusMessage::createTargetedSignal(renderer, path, tray, QStringLiteral("MenuChanged"));
+        update.setAutoStartService(false);
+        update << token;
+        bus_.send(update);
+    });
 }
 
 bool TrayService::start()
@@ -51,9 +58,49 @@ QVariantMap TrayService::GetItems()
     return authorized() ? watcher_.snapshot() : QVariantMap{};
 }
 
+TrayItem *TrayService::target(const QString &token)
+{
+    if (!authorized())
+        return nullptr;
+    auto *item = watcher_.item(token);
+    if (!item)
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Tray item no longer exists"));
+    return item;
+}
+
 void TrayService::Activate(const QString &token, int x, int y)
 {
-    if (authorized() && !watcher_.activate(token, x, y))
+    if (auto *item = target(token); item && !item->activate(x, y))
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Tray item is unavailable for activation"));
+}
+
+void TrayService::ContextMenu(const QString &token, int x, int y)
+{
+    if (auto *item = target(token); item && !item->activate(x, y, true))
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Tray item has no native context menu"));
+}
+
+QVariantMap TrayService::GetMenu(const QString &token, int parentId)
+{
+    if (auto *item = target(token)) {
+        setDelayedReply(true);
+        item->menu().open(parentId, [bus = bus_, request = message()](const QVariantMap &page) {
+            if (!bus.isConnected())
+                return;
+            if (request.service() != bus.interface()->serviceOwner(renderer).value())
+                bus.send(request.createErrorReply(QDBusError::AccessDenied, QStringLiteral("Renderer changed")));
+            else if (page.isEmpty())
+                bus.send(request.createErrorReply(QDBusError::Failed, QStringLiteral("Tray menu is unavailable")));
+            else
+                bus.send(request.createReply(QVariant::fromValue(page)));
+        });
+    }
+    return {};
+}
+
+void TrayService::ActivateMenuItem(const QString &token, const QString &revision, int id)
+{
+    if (auto *item = target(token); item && !item->menu().activate(revision, id))
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Tray menu action is no longer available"));
 }
 } // namespace HyprShelld

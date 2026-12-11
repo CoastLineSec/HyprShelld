@@ -169,8 +169,17 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 6);
-        QCOMPARE(parsed.value->instances.size(), 4);
+        QCOMPARE(parsed.value->components.size(), 7);
+        QCOMPARE(parsed.value->instances.size(), 5);
+        const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+        const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
+        QVERIFY(parsed.value->components.value(trayId).enabled);
+        QCOMPARE(parsed.value->instances.value(tray).componentId, trayId);
+        QVERIFY(parsed.value->instances.value(tray).enabled);
+        QVERIFY(parsed.value->instances.value(tray).settings.isEmpty());
+        QCOMPARE(parsed.value->bars.first().end, QStringList({
+            tray, QString::fromLatin1(Components::notificationsDefaultInstanceId)
+        }));
         QCOMPARE(parsed.value->instances.value(QString::fromLatin1(
             Components::timeDefaultInstanceId)).settings,
             Components::timeDefaultSettings());
@@ -216,46 +225,15 @@ private slots:
             QStringLiteral(HYPRSHELLD_SOURCE_COMPONENT_DIR)
         );
         QVERIFY2(system.ok(), qPrintable(system.error));
-        const auto *timeEntry = system.catalog->find(QString::fromLatin1(
-            Components::timeComponentId
-        ));
-        QVERIFY(timeEntry != nullptr);
-        const auto timeDesired = QJsonDocument::fromJson(defaultsBytes())
-            .object().value(QStringLiteral("components")).toObject()
-            .value(QString::fromLatin1(Components::timeComponentId)).toObject();
-        QCOMPARE(timeDesired.value(QStringLiteral("packageDigest")).toString(),
-            timeEntry->packageDigest);
-        const auto *entry = system.catalog->find(QString::fromLatin1(
-            Components::workspaceSwitcherId
-        ));
-        QVERIFY(entry != nullptr);
-        const auto desired = QJsonDocument::fromJson(defaultsBytes())
-                                 .object()
-                                 .value(QStringLiteral("components"))
-                                 .toObject()
-                                 .value(QString::fromLatin1(
-                                     Components::workspaceSwitcherId
-                                 ))
-                                 .toObject();
-        QCOMPARE(
-            desired.value(QStringLiteral("packageDigest")).toString(),
-            entry->packageDigest
-        );
-
-        const auto *launcherEntry = system.catalog->find(QString::fromLatin1(
-            Components::launcherComponentId
-        ));
-        QVERIFY(launcherEntry != nullptr);
-        const auto launcherDesired = QJsonDocument::fromJson(defaultsBytes())
-            .object()
-            .value(QStringLiteral("components"))
-            .toObject()
-            .value(QString::fromLatin1(Components::launcherComponentId))
-            .toObject();
-        QCOMPARE(
-            launcherDesired.value(QStringLiteral("packageDigest")).toString(),
-            launcherEntry->packageDigest
-        );
+        const auto defaults = QJsonDocument::fromJson(defaultsBytes()).object()
+                                  .value(QStringLiteral("components")).toObject();
+        QCOMPARE(defaults.keys(), system.catalog->componentIds());
+        for (const auto &id : defaults.keys()) {
+            const auto *entry = system.catalog->find(id);
+            QVERIFY2(entry, qPrintable(id));
+            QCOMPARE(defaults.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
+                     entry->packageDigest);
+        }
     }
 
     void normalizesMatchingSchemaDefaults()

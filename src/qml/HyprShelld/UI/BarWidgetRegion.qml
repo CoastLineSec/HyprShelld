@@ -8,8 +8,11 @@ Item {
     required property var widgetModel
     required property Component widgetDelegate
     required property var canShrink
+    property var isTray: index => false
     property bool verticalBar: false
 
+    // A zero-sized clip can leave old delegate pixels on the software renderer.
+    visible: width > 0 && height > 0
     clip: true
     function scheduleLayout() { Qt.callLater(updateLayout); }
     onWidthChanged: scheduleLayout()
@@ -21,6 +24,8 @@ Item {
     function updateLayout() {
         let total = 0;
         let flexible = 0;
+        let trayLength = 0;
+        let trayCount = 0;
         let count = 0;
         const spacing = 8;
         for (let i = 0; i < widgets.count; ++i) {
@@ -29,18 +34,26 @@ Item {
                 continue;
             total += item.implicitWidth;
             ++count;
-            if (canShrink(i))
+            if (isTray(i)) {
+                trayLength += item.implicitWidth;
+                ++trayCount;
+            } else if (canShrink(i))
                 flexible += item.implicitWidth;
         }
         total += Math.max(0, count - 1) * spacing;
         implicitWidth = total;
-        const ratio = flexible > 0 ? Math.max(0, 1 - Math.max(0, total - width) / flexible) : 1;
+        // Overflow icons before squeezing text. Keep a cell for the chevron
+        // alongside fixed controls, even if the bar can only fit one icon.
+        const fixed = total - trayLength - flexible;
+        const trayBudget = Math.max(0, Math.min(width - fixed, Math.max(FrameGeometry.trayCellSize * trayCount, width - fixed - flexible)));
+        const trayRatio = trayLength > 0 ? Math.min(1, trayBudget / trayLength) : 0;
+        const ratio = flexible > 0 ? Math.max(0, Math.min(1, (width - fixed - trayLength * trayRatio) / flexible)) : 1;
         let end = 0;
         for (let i = 0; i < widgets.count; ++i) {
             const item = widgets.itemAt(i);
             if (!item)
                 continue;
-            const length = item.implicitWidth * (canShrink(i) ? ratio : 1);
+            const length = item.implicitWidth * (isTray(i) ? trayRatio : canShrink(i) ? ratio : 1);
             item.x = end > 0 && length > 0 ? end + spacing : end;
             item.width = length;
             end = item.x + length;

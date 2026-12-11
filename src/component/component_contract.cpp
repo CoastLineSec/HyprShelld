@@ -1107,6 +1107,13 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == QLatin1StringView(notificationsComponentFactory);
+    const auto supportedSystemTray = manifest.origin == ComponentOrigin::System
+        && manifest.id == QLatin1StringView(systemTrayComponentId)
+        && !manifest.settingsSchema.has_value()
+        && manifest.type == ComponentType::BarWidget
+        && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
+        && manifest.runtime.kind == RuntimeKind::BuiltinV1
+        && manifest.runtime.factory == QLatin1StringView(systemTrayComponentFactory);
     const auto supportedTime = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(timeComponentId)
         && manifest.type == ComponentType::BarWidget
@@ -1131,7 +1138,8 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.entrypoint == QLatin1StringView(emaildComponentEntrypoint)
         && manifest.runtime.arguments == QStringList{QStringLiteral("--run-service")};
     const auto supportedBuiltin = supportedWorkspace || supportedLauncher
-        || supportedNotifications || supportedTime || supportedCalendard || supportedEmaild;
+        || supportedNotifications || supportedSystemTray || supportedTime
+        || supportedCalendard || supportedEmaild;
     const auto supportedDeclarative = manifest.origin == ComponentOrigin::User
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
@@ -1142,7 +1150,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

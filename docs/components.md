@@ -23,6 +23,10 @@ also separate the two parts and move or hide either one. The hour format, region
 **Show seconds** live in **Settings → Time** and also apply to lock and login
 clocks. [Date & Time widget](time.md#customize-the-date--time-widget)
 
+Enable **System Tray** in **Bar Widgets** to show status icons from running
+apps. Its position is saved in **Settings → Bar → Widget order**. See
+[Use the system tray](bar.md#use-the-system-tray).
+
 Enable **Notifications** in **Bar Widgets** to show the bell in its saved
 position. Click the bell to read and dismiss active items from the configured
 notification provider. See the [bar guide](bar.md#read-active-notifications).

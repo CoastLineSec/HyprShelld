@@ -355,6 +355,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing Notifications"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(systemTrayComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing System Tray"),
+        };
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(timeComponentId))) {
         return {
             std::nullopt,

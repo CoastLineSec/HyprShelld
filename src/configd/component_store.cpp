@@ -1,6 +1,7 @@
 #include "component_store.h"
 
 #include "component/component_contract.h"
+#include "component/surface_plan.h"
 
 #include <QDebug>
 #include <QDir>
@@ -28,6 +29,8 @@ constexpr auto workspaceSwitcherIdentifierFlagsPackageDigest =
     "4887e8c9e981ce892d39382e696de83d5b2dee4236e83db6da84780064aeaf54";
 constexpr auto launcherInitialPackageDigest =
     "4b1f3e577e3835271ca83c14aeb85a4a200eef3201f6b1a6a19ba7e5bce0128a";
+constexpr auto systemTrayInitialPackageDigest =
+    "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77";
 constexpr auto sharedCalendarsPackageDigest =
     "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf";
 constexpr auto calendarAgendaPackageDigest =
@@ -482,11 +485,13 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto notificationsId = QString::fromLatin1(Components::notificationsComponentId);
     const auto bellId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
     const auto notificationsCatalog = catalog.entries.constFind(notificationsId);
-    if (main != next.bars.end() && next.bars.size() == 1
+    const auto launcherInstanceId = QString::fromLatin1(Components::launcherDefaultInstanceId);
+    const auto workspaceInstanceId = QString::fromLatin1(Components::workspaceSwitcherDefaultInstanceId);
+    const bool stockStartAndCenter = main != next.bars.end() && next.bars.size() == 1
         && main->outputs.mode == QStringLiteral("all") && main->outputs.names.isEmpty()
-        && main->start == QStringList{QString::fromLatin1(Components::launcherDefaultInstanceId),
-                                      QString::fromLatin1(Components::workspaceSwitcherDefaultInstanceId)}
-        && main->center == QStringList{instanceId} && main->end.isEmpty()
+        && main->start == QStringList{launcherInstanceId, workspaceInstanceId}
+        && main->center == QStringList{instanceId};
+    if (stockStartAndCenter && main->end.isEmpty()
         && !next.components.contains(notificationsId) && !next.instances.contains(bellId)
         && notificationsCatalog != catalog.entries.cend()
         && notificationsCatalog->origin == Components::ComponentOrigin::System
@@ -498,6 +503,48 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         });
         next.instances.insert(bellId, {.componentId = notificationsId, .enabled = true});
         main->end.append(bellId);
+        next.revision = current.revision + 1;
+    }
+    // A disabled component with a placed instance can be enabled from Settings.
+    // Keep authored placements in order and never recreate a retained tray record.
+    const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
+    const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+    const auto trayCatalog = catalog.entries.constFind(trayId);
+    if (main != next.bars.end() && !next.components.contains(trayId)
+        && !next.instances.contains(trayInstanceId)
+        && next.instances.size() < Components::maximumSurfacePlanInstances
+        && trayCatalog != catalog.entries.cend()
+        && trayCatalog->packageDigest == QLatin1StringView(systemTrayInitialPackageDigest)
+        && trayCatalog->origin == Components::ComponentOrigin::System
+        && trayCatalog->type == Components::ComponentType::BarWidget
+        && trayCatalog->runtimeKind == Components::RuntimeKind::BuiltinV1
+        && trayCatalog->activationSupported
+        && current.revision < std::numeric_limits<quint64>::max()) {
+        const auto stockWidget = [&](const QString &id, const QString &widgetId,
+                                     const QJsonObject &settings) {
+            const auto entry = catalog.entries.constFind(id);
+            return entry != catalog.entries.cend()
+                && next.components.value(id) == Components::DesiredComponent{
+                    .packageDigest = entry->packageDigest, .enabled = true,
+                }
+                && next.instances.value(widgetId) == Components::ComponentInstance{
+                    .componentId = id, .enabled = true, .settings = settings,
+                };
+        };
+        const bool stock = stockStartAndCenter && main->end == QStringList{bellId}
+            && stockWidget(QString::fromLatin1(Components::launcherComponentId), launcherInstanceId, {})
+            && stockWidget(QString::fromLatin1(Components::workspaceSwitcherId), workspaceInstanceId,
+                           Components::workspaceSwitcherDefaultSettings())
+            && stockWidget(timeId, instanceId, Components::timeDefaultSettings())
+            && stockWidget(notificationsId, bellId, {});
+        next.components.insert(trayId, {
+            .packageDigest = trayCatalog->packageDigest, .enabled = stock,
+        });
+        next.instances.insert(trayInstanceId, {.componentId = trayId, .enabled = true});
+        if (stock)
+            main->end.prepend(trayInstanceId);
+        else
+            main->end.append(trayInstanceId);
         next.revision = current.revision + 1;
     }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
@@ -742,7 +789,14 @@ bool protectedDefaultMatchesCatalog(
     const auto notifications = state.components.constFind(notificationsId);
     const auto notificationsCatalog = catalog.entries.constFind(notificationsId);
     const auto bell = state.instances.constFind(bellId);
-    if (notifications == state.components.cend() || notificationsCatalog == catalog.entries.cend()
+    const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
+    const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+    const auto tray = state.components.constFind(trayId);
+    const auto trayCatalog = catalog.entries.constFind(trayId);
+    const auto trayInstance = state.instances.constFind(trayInstanceId);
+    if (tray == state.components.cend() || trayCatalog == catalog.entries.cend()
+        || tray->packageDigest != trayCatalog->packageDigest
+        || notifications == state.components.cend() || notificationsCatalog == catalog.entries.cend()
         || notifications->packageDigest != notificationsCatalog->packageDigest
         || calendardDesired == state.components.cend()
         || calendardCatalog == catalog.entries.cend()
@@ -779,7 +833,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 6
+    if (state.revision != 0 || state.components.size() != 7
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -803,7 +857,10 @@ bool protectedDefaultMatchesCatalog(
         || !notifications->grantedCapabilities.isEmpty()
         || bell == state.instances.cend() || bell->componentId != notificationsId
         || !bell->enabled || !bell->settings.isEmpty()
-        || state.instances.size() != 4
+        || !tray->enabled || !tray->settings.isEmpty() || !tray->grantedCapabilities.isEmpty()
+        || trayInstance == state.instances.cend() || trayInstance->componentId != trayId
+        || !trayInstance->enabled || !trayInstance->settings.isEmpty()
+        || state.instances.size() != 5
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -818,7 +875,7 @@ bool protectedDefaultMatchesCatalog(
         || layout->start
             != QStringList{launcherInstanceId, workspaceInstanceId}
         || layout->center != QStringList{timeInstanceId}
-        || layout->end != QStringList{bellId}) {
+        || layout->end != QStringList{trayInstanceId, bellId}) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"
         );

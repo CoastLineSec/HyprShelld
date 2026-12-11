@@ -6849,6 +6849,35 @@ TestCase {
         compare(dialog.savedSettings, original);
     }
 
+    function test_trayPreviewUsesSamples_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+    function test_trayPreviewUsesSamples(data) {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        page.standaloneBarEdge = data.edge;
+        preview.widgetOrder = {start: [], center: [], end: [
+            {id: "tray", factory: "system-tray", enabled: true},
+            {id: "bell", factory: "notifications", enabled: true}
+        ]};
+        const tray = findChild(preview, "systemTrayWidget");
+        verify(!!tray);
+        compare(tray.edge, data.edge);
+        compare(tray.interactive, false);
+        verify(!tray.client);
+        compare(tray.items.length, 2);
+        const slot = findChild(preview, "barPreviewWidget-tray");
+        const bell = findChild(preview, "barPreviewWidget-bell");
+        tryVerify(() => slot.width > 0 && slot.x + slot.width <= bell.x);
+        const a = tray.mapToItem(preview, 0, 0);
+        const b = tray.mapToItem(preview, 10, 10);
+        verify(b.x > a.x && b.y > a.y);
+        preview.widgetOrder = {start: [], center: [], end: [
+            {id: "tray", factory: "system-tray", enabled: false}
+        ]};
+        tryVerify(() => !findChild(preview, "systemTrayWidget"));
+    }
+
     function test_barPreviewKeepsClockAndWorkspacesUpright_data() {
         const rows = [];
         for (const edge of ["left", "right", "top", "bottom"]) {

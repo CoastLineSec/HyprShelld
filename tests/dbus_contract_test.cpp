@@ -150,7 +150,22 @@ private slots:
             QStringLiteral("arg=method:Activate:token:s:in"),
             QStringLiteral("arg=method:Activate:x:i:in"),
             QStringLiteral("arg=method:Activate:y:i:in"),
+            QStringLiteral("method=ContextMenu"),
+            QStringLiteral("arg=method:ContextMenu:token:s:in"),
+            QStringLiteral("arg=method:ContextMenu:x:i:in"),
+            QStringLiteral("arg=method:ContextMenu:y:i:in"),
+            QStringLiteral("method=GetMenu"),
+            QStringLiteral("arg=method:GetMenu:token:s:in"),
+            QStringLiteral("arg=method:GetMenu:parentId:i:in"),
+            QStringLiteral("arg=method:GetMenu:page:a{sv}:out"),
+            QStringLiteral("annotation=method:GetMenu:org.qtproject.QtDBus.QtTypeName.Out0:QVariantMap"),
+            QStringLiteral("method=ActivateMenuItem"),
+            QStringLiteral("arg=method:ActivateMenuItem:token:s:in"),
+            QStringLiteral("arg=method:ActivateMenuItem:revision:s:in"),
+            QStringLiteral("arg=method:ActivateMenuItem:id:i:in"),
             QStringLiteral("signal=ItemsChanged"),
+            QStringLiteral("signal=MenuChanged"),
+            QStringLiteral("arg=signal:MenuChanged:token:s:out"),
         });
   }
 

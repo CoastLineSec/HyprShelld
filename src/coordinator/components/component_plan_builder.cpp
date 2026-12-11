@@ -256,10 +256,13 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
 
     const auto timeId = QString::fromLatin1(timeComponentId);
     const auto notificationsId = QString::fromLatin1(notificationsComponentId);
+    const auto systemTrayId = QString::fromLatin1(systemTrayComponentId);
     for (const auto &[id, factory] : {std::pair{QLatin1StringView(timeComponentId),
                                                QLatin1StringView(timeComponentFactory)},
                                      std::pair{QLatin1StringView(notificationsComponentId),
-                                               QLatin1StringView(notificationsComponentFactory)}}) {
+                                               QLatin1StringView(notificationsComponentFactory)},
+                                     std::pair{QLatin1StringView(systemTrayComponentId),
+                                               QLatin1StringView(systemTrayComponentFactory)}}) {
         const auto entry = catalog.entries.constFind(id.toString());
         if (entry != catalog.entries.cend() && !isStatelessBuiltinEntry(*entry, id, factory)) {
             appendError(result.errors, QStringLiteral("$.catalog.%1").arg(id),
@@ -379,11 +382,13 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && isValidTimeSettings(desiredInstance->settings);
-                const auto notificationsBuiltinValid = desiredInstance->componentId == notificationsId
+                const auto statelessBuiltinValid =
+                    (desiredInstance->componentId == notificationsId
+                        || desiredInstance->componentId == systemTrayId)
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && desiredInstance->settings.isEmpty();
-                const auto builtinValid = notificationsBuiltinValid || workspaceBuiltinValid
+                const auto builtinValid = statelessBuiltinValid || workspaceBuiltinValid
                     || launcherBuiltinValid || timeBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
                     *catalogEntry,

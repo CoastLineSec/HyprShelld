@@ -15,13 +15,13 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the **Date & Time** widget, the **Notifications** bell and the display name.
+the **Date & Time** widget, the **System Tray**, the **Notifications** bell and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, System Tray, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
@@ -96,6 +96,28 @@ either entry to bring them back together at that position.
 To enable a disabled component, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
+
+## Use the system tray
+
+Apps that publish a status icon appear beside the bell. With no icons, the
+tray takes up no space. The tray starts enabled on new and unchanged default
+bars. If you customized your bar before upgrading, enable **System Tray**
+under **Settings → Components → Bar Widgets**, then choose its position in
+**Settings → Bar → Widget order**. The preview shows sample icons.
+
+Hover over an icon for details. A dot means the app needs attention. Click
+to use the app's primary action or right-click to open its menu. Some apps
+open a menu on either click. An app that provides its own context menu
+controls how that menu opens and closes.
+
+When the bar fills up, click the chevron to see the remaining icons in a
+single scrollable row or column. While a shell menu has keyboard focus,
+use the arrow keys to move between actions and submenus, Enter to select an
+action and Escape to dismiss. If focus has moved to another app, click × to
+close the menu. The back button also returns to the overflow icons.
+
+The shell closes the panel when you lock your session. Disabling the widget
+removes the tray from the bar and leaves the apps running.
 
 ## Read active notifications
 

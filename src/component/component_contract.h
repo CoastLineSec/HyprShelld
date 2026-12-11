@@ -22,6 +22,9 @@ inline constexpr auto launcherComponentFactory = "launcher";
 inline constexpr auto notificationsComponentId =
     "io.github.coastlinesec.hyprshelld.notifications";
 inline constexpr auto notificationsComponentFactory = "notifications";
+inline constexpr auto systemTrayComponentId =
+    "io.github.coastlinesec.hyprshelld.system-tray";
+inline constexpr auto systemTrayComponentFactory = "system-tray";
 inline constexpr auto timeComponentId =
     "io.github.coastlinesec.hyprshelld.time";
 inline constexpr auto timeComponentFactory = "time";

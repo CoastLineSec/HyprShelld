@@ -76,12 +76,15 @@ inline bool createValidCatalog(
     const auto launcherDestination = launcherComponentDirectory(catalogRoot);
     const auto notificationsDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::notificationsComponentId));
+    const auto trayDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::systemTrayComponentId));
     const auto timeDestination = timeComponentDirectory(catalogRoot);
     const auto calendardDestination = calendardComponentDirectory(catalogRoot);
     const auto emaildDestination = emaildComponentDirectory(catalogRoot);
     if (!QDir().mkpath(workspaceDestination)
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
+        || !QDir().mkpath(trayDestination)
         || !QDir().mkpath(timeDestination)
         || !QDir().mkpath(calendardDestination)
         || !QDir().mkpath(emaildDestination)) {
@@ -108,6 +111,10 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::notificationsComponentId)
                    + QStringLiteral("/manifest.json")),
                notificationsDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemTrayComponentId)
+                   + QStringLiteral("/manifest.json")),
+               trayDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
                sourceComponentDirectory + QStringLiteral("/manifest.json"),
                workspaceDestination + QStringLiteral("/manifest.json"),

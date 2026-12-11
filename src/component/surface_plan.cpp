@@ -291,7 +291,12 @@ bool parseInstance(
             componentId.toString() == QLatin1StringView(notificationsComponentId)
             && factory == QLatin1StringView(notificationsComponentFactory)
             && settingsValue.toObject().isEmpty();
-        if (!workspaceFactory && !launcherFactory && !timeFactory && !notificationsFactory) {
+        const auto systemTrayFactory =
+            componentId.toString() == QLatin1StringView(systemTrayComponentId)
+            && factory == QLatin1StringView(systemTrayComponentFactory)
+            && settingsValue.toObject().isEmpty();
+        if (!workspaceFactory && !launcherFactory && !timeFactory
+            && !notificationsFactory && !systemTrayFactory) {
             appendError(
                 errors,
                 path,

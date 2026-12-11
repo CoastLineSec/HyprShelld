@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import HyprShelld.Client
 import HyprShelld.UI
 
@@ -11,6 +12,7 @@ Item {
     required property string outputName
     required property var workspaceSource
     property bool verticalBar: false
+    property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
     property bool animationsEnabled: true
@@ -56,6 +58,13 @@ Item {
         && String(root.activation.factory || "") === "launcher"
         && root.authorityValid
         && root.launcherSettingsValid
+    readonly property bool trayFactorySupported: root.activation
+        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
+        && root.activation.componentType === "bar-widget"
+        && root.activation.runtimeKind === "builtin-v1"
+        && root.activation.factory === "system-tray"
+        && root.activation.compiledFallback === false
+        && root.authorityValid && root.hasExactKeys(root.settings, [])
     readonly property bool notificationsFactorySupported: root.activation
         && root.activation.componentId === "io.github.coastlinesec.hyprshelld.notifications"
         && root.activation.componentType === "bar-widget"
@@ -129,12 +138,28 @@ Item {
         uprightOnSide: root.verticalBar
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
-            || root.timeFactorySupported || root.notificationsFactorySupported
+            || root.timeFactorySupported || root.notificationsFactorySupported || root.trayFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
-                : root.timeFactorySupported ? timeComponent : notificationsComponent
+                : root.timeFactorySupported ? timeComponent
+                : root.trayFactorySupported ? trayComponent : notificationsComponent
+    }
+
+    Component {
+        id: trayComponent
+        SystemTrayWidget {
+            edge: root.barEdge
+            items: SessionLockState.desktopVisible ? TrayClient.items : []
+            client: TrayClient
+            iconResolver: name => Quickshell.iconPath(name, true)
+            interactive: root.interactive && SessionLockState.desktopVisible
+            keyboardNavigationEnabled: root.keyboardNavigationEnabled
+            selectedTrigger: root.selectedTrigger
+            onPanelRequested: trigger => root.panelRequested(trigger, BarWidgetPopout.Tray)
+            onActivated: trigger => root.panelRequested(trigger, BarWidgetPopout.NoPanel)
+        }
     }
 
     Component {

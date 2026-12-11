@@ -49,6 +49,12 @@ ShellRoot {
         }
     }
 
+    // A single lease spans all outputs, lock transitions and temporary bar hides.
+    Binding {
+        target: TrayClient
+        property: "enabled"
+        value: bars.instances.some(output => (output as BarOutput)?.hasTrayWidget)
+    }
     Binding {
         target: NotificationBannerClient
         property: "enabled"
@@ -124,7 +130,20 @@ ShellRoot {
     function togglePopout(source: BarSurface, trigger: Item, placement: string, kind: int) {
         if ((!desktopVisible && kind !== BarWidgetPopout.Sample) || !source.widgetsAvailable || !trigger || trigger.width <= 0)
             return;
+        if (kind === BarWidgetPopout.NoPanel) {
+            popoutOpen = false;
+            return;
+        }
         const sameTrigger = popoutSource === source && popoutTrigger === trigger;
+        if (!sameTrigger || !popoutOpen) {
+            const tray = trigger as TrayButton;
+            if (kind === BarWidgetPopout.Tray && tray && !tray.overflow) {
+                if (!TrayClient.openMenu(tray.token))
+                    return;
+            } else if (popoutKind === BarWidgetPopout.Tray) {
+                TrayClient.closeMenu();
+            }
+        }
         popoutSource = source;
         popoutTrigger = trigger;
         popoutPlacement = placement;
@@ -134,11 +153,26 @@ ShellRoot {
 
     function clearPopout() {
         popoutOpen = false;
+        if (popoutKind === BarWidgetPopout.Tray)
+            TrayClient.closeMenu();
         popoutSource = null;
         popoutTrigger = null;
         popoutKind = BarWidgetPopout.NoPanel;
     }
 
+    // Changes in the app list can reassign a cell before the panel retracts.
+    // Never leave an old menu attached to another application.
+    readonly property TrayButton trayAnchor: popoutTrigger as TrayButton
+    readonly property bool trayAnchorValid: popoutKind !== BarWidgetPopout.Tray
+        || (!!trayAnchor && trayAnchor.visible && TrayClient.available
+            && (trayAnchor.overflow ? trayAnchor.overflowItems.length > 0
+                && (!TrayClient.menuToken || trayAnchor.overflowItems.some(row => row.token === TrayClient.menuToken))
+                : trayAnchor.token === TrayClient.menuToken))
+    function checkTrayAnchor() {
+        if (!trayAnchorValid)
+            clearPopout();
+    }
+    onTrayAnchorValidChanged: { if (!trayAnchorValid) Qt.callLater(checkTrayAnchor); }
     onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
 
     property bool failureNoticeVisible: false
@@ -373,6 +407,7 @@ ShellRoot {
     component BarOutput: Scope {
         id: output
         required property var modelData
+        readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
 
         BarSurface {

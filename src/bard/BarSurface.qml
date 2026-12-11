@@ -22,8 +22,9 @@ PanelWindow { // qmllint disable uncreatable-type
     property bool popoutOpen: false
     property int popoutKind: BarWidgetPopout.NoPanel
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
-        || popoutKind === BarWidgetPopout.Calendar
+        || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
     property Item popoutTrigger
+    readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
     readonly property Components.TimeComponent calendarTrigger: popoutTrigger as Components.TimeComponent
     Connections {
         target: root.calendarTrigger
@@ -47,11 +48,23 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
+        : popoutKind === BarWidgetPopout.Tray ? trayContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
+
+    Component {
+        id: trayContent
+        TrayPanel {
+            trigger: root.trayTrigger
+            client: TrayClient
+            onDismissRequested: root.popoutDismissRequested()
+        }
+    }
 
     Component {
         id: calendarContent
@@ -218,6 +231,9 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
+    readonly property bool hasTrayWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
+            && instance.factory === "system-tray"))
     readonly property bool hasNotificationsWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.notifications"))
 
@@ -312,6 +328,7 @@ PanelWindow { // qmllint disable uncreatable-type
         startComponent: Component {
             Components.BarComponentHost {
                 verticalBar: bar.vertical
+                barEdge: root.edge
                 instances: root.componentRegions.start
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "left", kind)
@@ -330,6 +347,7 @@ PanelWindow { // qmllint disable uncreatable-type
         centerComponent: Component {
             Components.BarComponentHost {
                 verticalBar: bar.vertical
+                barEdge: root.edge
                 instances: root.componentRegions.center
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "center", kind)
@@ -348,6 +366,7 @@ PanelWindow { // qmllint disable uncreatable-type
         endComponent: Component {
             Components.BarComponentHost {
                 verticalBar: bar.vertical
+                barEdge: root.edge
                 instances: root.componentRegions.end
                 selectedTrigger: root.popoutOpen ? root.popoutTrigger : null
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "right", kind)
