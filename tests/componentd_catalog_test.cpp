@@ -153,7 +153,7 @@ private slots:
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
             QCOMPARE(entry->manifest.runtime.factory, HyprShelld::Components::statusWidgetFactory(id));
-            QVERIFY(entry->settingsSchema.isEmpty());
+            QVERIFY(!entry->settingsSchema.isEmpty());
             QVERIFY(entry->manifest.requestedCapabilities.isEmpty());
         }
         const auto *time = first.catalog->find(timeId);

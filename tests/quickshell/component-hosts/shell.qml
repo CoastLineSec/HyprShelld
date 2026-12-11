@@ -273,6 +273,11 @@ ShellRoot {
                 return;
             }
 
+            // Only the selected microphone instance changes when its bar face is configured.
+            launcherHost.instances = launcherHost.instances.map(entry => entry.factory !== "microphone"
+                ? entry : Object.assign({}, entry, {settings: Object.assign({}, AudioWidgetSettings.defaults, {
+                    showLevel: true, unit: "decibels", layout: "stacked", order: "value-first", emphasis: "value"
+                })}));
             root.instances = [
                 root.fallbackActivation(root.secondInstanceId),
                 root.fallbackActivation(root.firstInstanceId)
@@ -283,6 +288,13 @@ ShellRoot {
         }
 
         if (root.stage === 1) {
+            const speaker = root.findNamed(launcherHost, "audioButton");
+            const microphone = root.findNamed(launcherHost, "microphoneButton");
+            if (!root.check(speaker && !speaker.showsLevel && microphone && microphone.showsLevel
+                    && microphone.displaySettings.unit === "decibels" && microphone.width === 64
+                    && microphone.height > 40 && root.findNamed(microphone, "audioFaceValue").text === "—",
+                    "changed microphone face did not reflow independently on the side bar"))
+                return;
             const first = root.findNamed(
                 host,
                 "builtinComponentFactory-" + root.firstInstanceId

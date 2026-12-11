@@ -1082,6 +1082,12 @@ ValidationResult<ComponentManifest> parseComponentManifest(
     return result;
 }
 
+bool isAudioWidget(QStringView componentId)
+{
+    return componentId == QLatin1StringView(audioComponentId)
+        || componentId == QLatin1StringView(microphoneComponentId);
+}
+
 QLatin1StringView statusWidgetFactory(QStringView componentId)
 {
     if (componentId == QLatin1StringView(notificationsComponentId))
@@ -1121,7 +1127,8 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.componentApiVersion == QLatin1StringView(currentComponentApiVersion)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == statusFactory
-        && (manifest.id == QLatin1StringView(notificationsComponentId) || !manifest.settingsSchema);
+        && (manifest.id == QLatin1StringView(notificationsComponentId) || isAudioWidget(manifest.id)
+            || !manifest.settingsSchema);
     const auto supportedTime = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(timeComponentId)
         && manifest.type == ComponentType::BarWidget

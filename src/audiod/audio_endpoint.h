@@ -24,12 +24,14 @@ public:
 
 signals:
     void devicesChanged();
+    void decibelsChanged(bool supported, double decibels);
     void stateChanged(bool available, uint level, bool muted, bool feedback);
 
 protected:
     enum class Direction { Output, Input };
     AudioEndpoint(const QDBusConnection &bus, Direction direction);
     void state(bool &available, uint &level, bool &muted) const;
+    void decibels(bool &supported, double &gain) const;
     void devices(QStringList &tokens, QStringList &labels, QString &selected) const;
     void selectDevice(const QString &token);
     void setLevel(uint level);
@@ -50,6 +52,8 @@ private:
         QString token;
         pa_cvolume levels{};
         bool muted = false;
+        bool supportsDecibels = false;
+        double decibels() const;
         bool available() const { return index != PA_INVALID_INDEX; }
         uint percent() const;
     };
@@ -68,7 +72,7 @@ private:
     void track(pa_operation *operation);
     void refresh();
     void collectDevice(uint32_t index, const char *name, const char *description,
-                       const pa_cvolume &volume, bool muted);
+                       const pa_cvolume &volume, bool muted, bool supportsDecibels);
     void finishScan(int end);
     void publish(const DefaultDevice &device, QList<Device> devices);
     void enqueue(Change change, int value = 0, const QString &token = {});

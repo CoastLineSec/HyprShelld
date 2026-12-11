@@ -33,6 +33,34 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
 
 } // namespace
 
+QJsonObject audioWidgetDefaults()
+{
+    return {
+        {QStringLiteral("showLevel"), false},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("order"), QStringLiteral("icon-first")},
+        {QStringLiteral("emphasis"), QStringLiteral("equal")},
+        {QStringLiteral("unit"), QStringLiteral("percent")},
+    };
+}
+
+bool isValidAudioWidgetSettings(const QJsonObject &settings)
+{
+    // The original icon-only packages publish an empty settings object.
+    if (settings.isEmpty())
+        return true;
+    const auto layout = settings.value(QStringLiteral("layout")).toString();
+    const auto order = settings.value(QStringLiteral("order")).toString();
+    const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
+    const auto unit = settings.value(QStringLiteral("unit")).toString();
+    return settings.size() == 5 && settings.value(QStringLiteral("showLevel")).isBool()
+        && (layout == QLatin1StringView("inline") || layout == QLatin1StringView("stacked"))
+        && (order == QLatin1StringView("icon-first") || order == QLatin1StringView("value-first"))
+        && (emphasis == QLatin1StringView("equal") || emphasis == QLatin1StringView("icon")
+            || emphasis == QLatin1StringView("value"))
+        && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
+}
+
 QJsonObject timeDefaultSettings()
 {
     return {

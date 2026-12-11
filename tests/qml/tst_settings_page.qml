@@ -6875,6 +6875,96 @@ TestCase {
         verify(findChild(page, "barPreviewWidget-speaker").implicitWidth > 0);
     }
 
+    function test_deviceDisplayEditsAreScoped_data() {
+        return [{tag: "speaker", target: "audio", other: "microphone", edge: "bottom"},
+                {tag: "microphone", target: "microphone", other: "audio", edge: "right"}];
+    }
+
+    function test_deviceDisplayEditsAreScoped(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        function choice(key, values) {
+            return {key, type: "enum", options: values.map(value => ({value, label: value})),
+                visibleWhen: {key: "showLevel", equals: true}};
+        }
+        const definitions = [{key: "showLevel", type: "boolean", label: "Show level"},
+            choice("unit", ["percent", "decibels"]), choice("layout", ["inline", "stacked"]),
+            choice("order", ["icon-first", "value-first"]), choice("emphasis", ["equal", "icon", "value"])];
+        const id = factory => "io.github.coastlinesec.hyprshelld." + factory;
+        page.widgetCatalog = ["audio", "microphone"].map(factory => ({id: id(factory), name: factory,
+            origin: "system", runtime: {factory}, packageDigest: factory, settingsDefinitions: definitions}));
+        const snapshot = {revision: "14", components: {}, instances: {},
+            layouts: {bars: {main: {regions: {start: ["audio"], center: [], end: ["microphone"]}}}}};
+        for (const factory of ["audio", "microphone"]) {
+            snapshot.components[id(factory)] = {enabled: true, packageDigest: factory};
+            snapshot.instances[factory] = {componentId: id(factory), enabled: true, settings: {}};
+        }
+        page.widgetSnapshot = snapshot;
+        const slot = factory => findChild(page, "barPreviewWidget-" + factory).widget;
+        const open = () => findChild(page, "barConfigureDevice-" + data.target).click();
+        open();
+        const dialog = findChild(page, "barAudioWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barAudioDraftPreview");
+        const toggle = findChild(dialog.contentItem, "componentSettingBoolean-showLevel");
+        const picker = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const save = findChild(dialog.footer, "saveBarAudioWidget");
+        const unitRow = findChild(dialog.contentItem, "componentSetting-unit");
+        compare(dialog.title, data.target === "microphone" ? "Microphone" : "Audio");
+        compare(preview.edge, data.edge);
+        compare(preview.microphone, data.target === "microphone");
+        verify(!preview.showsLevel && !slot(data.target).showsLevel && !slot(data.other).showsLevel);
+        verify(toggle.visible && !toggle.checked && !picker("emphasis").visible && !save.enabled);
+        toggle.click();
+        verify(picker("layout").visible && unitRow.visible);
+        picker("unit").activated(1);
+        verify(unitRow.definition.description.includes("100%") && preview.usesDecibels);
+        picker("layout").activated(1);
+        compare(picker("order").textAt(1), "Value above icon");
+        picker("order").activated(1);
+        picker("emphasis").activated(2);
+        toggle.click();
+        verify(!picker("layout").visible && !unitRow.visible && !preview.showsLevel);
+        toggle.click();
+        compare(picker("emphasis").currentIndex, 2);
+        compare(picker("order").currentIndex, 1);
+        verify(save.enabled && !slot(data.target).showsLevel);
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        save.click();
+        compare(submitted.instances[data.target].settings, {showLevel: true, unit: "decibels",
+            layout: "stacked", order: "value-first", emphasis: "value"});
+        compare(submitted.instances[data.other], snapshot.instances[data.other]);
+        compare(submitted.layouts, snapshot.layouts);
+        compare(submitted.revision, snapshot.revision);
+        page.componentErrorText = "Could not save.";
+        verify(dialog.opened && save.enabled);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => slot(data.target).showsLevel && slot(data.target).usesDecibels);
+        compare(slot(data.target).displaySettings.emphasis, "value");
+        verify(!slot(data.other).showsLevel);
+
+        open();
+        tryCompare(dialog, "opened", true);
+        picker("emphasis").activated(0);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(slot(data.target).displaySettings.emphasis, "value");
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(picker("emphasis").currentIndex, 2);
+        picker("unit").activated(0);
+        const changed = JSON.parse(JSON.stringify(submitted));
+        changed.instances[data.target].settings.emphasis = "icon";
+        page.widgetSnapshot = changed;
+        tryCompare(dialog, "stale", true);
+        verify(!save.enabled);
+        dialog.close();
+    }
+
     function traySettingsFixture(width = 720) {
         const window = createTemporaryObject(widgetOrderWindow, this);
         const page = createTemporaryObject(pageComponent, window.contentItem, {width});

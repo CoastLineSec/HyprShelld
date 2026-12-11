@@ -13,9 +13,11 @@ public:
     {
         connect(this, &AudioEndpoint::devicesChanged, this, &AudioService::OutputsChanged);
         connect(this, &AudioEndpoint::stateChanged, this, &AudioService::StateChanged);
+        connect(this, &AudioEndpoint::decibelsChanged, this, &AudioService::DecibelsChanged);
     }
 
 public slots:
+    Q_SCRIPTABLE void GetDecibels(bool &supported, double &gain) const { decibels(supported, gain); }
     Q_SCRIPTABLE void GetState(bool &available, uint &volume, bool &muted) const { state(available, volume, muted); }
     Q_SCRIPTABLE void GetOutputs(QStringList &tokens, QStringList &labels, QString &selected) const
     {
@@ -28,6 +30,7 @@ public slots:
     Q_SCRIPTABLE void ToggleMute() { toggleMute(); }
 
 signals:
+    Q_SCRIPTABLE void DecibelsChanged(bool supported, double gain);
     Q_SCRIPTABLE void OutputsChanged();
     Q_SCRIPTABLE void StateChanged(bool available, uint volume, bool muted, bool feedback);
 };
@@ -41,9 +44,11 @@ public:
     {
         connect(this, &AudioEndpoint::devicesChanged, this, &MicrophoneService::InputsChanged);
         connect(this, &AudioEndpoint::stateChanged, this, &MicrophoneService::StateChanged);
+        connect(this, &AudioEndpoint::decibelsChanged, this, &MicrophoneService::DecibelsChanged);
     }
 
 public slots:
+    Q_SCRIPTABLE void GetDecibels(bool &supported, double &gain) const { decibels(supported, gain); }
     Q_SCRIPTABLE void GetState(bool &available, uint &gain, bool &muted) const { state(available, gain, muted); }
     Q_SCRIPTABLE void GetInputs(QStringList &tokens, QStringList &labels, QString &selected) const
     {
@@ -56,6 +61,7 @@ public slots:
     Q_SCRIPTABLE void ToggleMute() { toggleMute(); }
 
 signals:
+    Q_SCRIPTABLE void DecibelsChanged(bool supported, double gain);
     Q_SCRIPTABLE void InputsChanged();
     Q_SCRIPTABLE void StateChanged(bool available, uint gain, bool muted, bool feedback);
 };

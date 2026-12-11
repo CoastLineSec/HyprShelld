@@ -263,6 +263,8 @@ ColumnLayout {
 
             contentItem: Label {
                 text: enumControl.displayText
+                leftPadding: enumControl.mirrored ? 0 : 12
+                rightPadding: enumControl.mirrored ? 12 : 0
                 color: enumControl.palette.buttonText
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight

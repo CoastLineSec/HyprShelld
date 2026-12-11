@@ -23,6 +23,8 @@ public:
     uint volume = 42;
     bool muted = false;
     int reads = 0;
+    bool holdDecibels = false;
+    QDBusMessage heldDecibels;
     bool holdNextRead = false;
     bool failNextRead = false;
     bool rejectWrites = false;
@@ -59,6 +61,15 @@ public slots:
         return available;
     }
 
+    bool GetDecibels(double &gain)
+    {
+        gain = -18.06;
+        if (holdDecibels) {
+            setDelayedReply(true);
+            heldDecibels = message().createReply(QVariantList{true, gain});
+        }
+        return true;
+    }
     void SetVolume(uint level)
     {
         actions << QStringLiteral("set %1").arg(level);
@@ -100,6 +111,7 @@ public slots:
     }
 
 signals:
+    void DecibelsChanged(bool supported, double gain);
     void OutputsChanged();
     void StateChanged(bool available, uint level, bool muted, bool feedback);
 };
@@ -192,6 +204,37 @@ private slots:
         QTRY_VERIFY(first_.interface()->serviceOwner(service).value().isEmpty());
     }
 
+    void preciseGainTracksTheOwnerWithoutTriggeringOutputFeedback()
+    {
+        AudioHost host;
+        host.holdDecibels = true;
+        QVERIFY(publish(first_, host));
+        AudioClient client;
+        QSignalSpy feedback(&client, &AudioClient::feedbackRequested);
+        QTRY_VERIFY(client.available());
+        QTRY_COMPARE(host.heldDecibels.type(), QDBusMessage::ReplyMessage);
+        QVERIFY(qIsNaN(client.decibels()));
+        emit host.DecibelsChanged(true, -17.91);
+        QTRY_COMPARE(client.decibels(), -17.91);
+        QVERIFY(first_.send(host.heldDecibels));
+        emit host.DecibelsChanged(true, -qInf());
+        QTRY_COMPARE(client.decibels(), -qInf());
+        emit host.DecibelsChanged(false, 0.0);
+        QTRY_VERIFY(qIsNaN(client.decibels()));
+        emit host.DecibelsChanged(true, 2.1);
+        QTRY_COMPARE(client.decibels(), 2.1);
+        QVERIFY(first_.unregisterService(service));
+        QTRY_VERIFY(qIsNaN(client.decibels()));
+        AudioHost replacement;
+        QVERIFY(publish(second_, replacement));
+        QTRY_COMPARE(client.decibels(), -18.06);
+        emit host.DecibelsChanged(true, 42.0);
+        emit replacement.StateChanged(true, 50, true, false);
+        QTRY_VERIFY(client.muted());
+        QCOMPARE(client.decibels(), -18.06);
+        QCOMPARE(feedback.size(), 0);
+    }
+
     void inputAndOutputAreIndependent()
     {
         AudioHost speaker;
@@ -205,6 +248,7 @@ private slots:
         QTRY_COMPARE(input.selectedDevice(), mic.selected);
         QTRY_COMPARE(output.selectedDevice(), speaker.selected);
         QTRY_VERIFY(input.available() && output.available());
+        QVERIFY(qIsNaN(input.decibels())); // Older endpoint without the optional readout.
         QCOMPARE(output.devices(), output.outputs());
         QCOMPARE(output.selectedDevice(), output.selectedOutput());
         QCOMPARE(input.devices().at(1).toMap().value("label").toString(), mic.labels.at(1));

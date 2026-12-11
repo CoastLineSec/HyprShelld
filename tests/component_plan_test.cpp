@@ -226,6 +226,21 @@ private slots:
         QVERIFY(disabled.value->barLayouts.value(QStringLiteral("main")).end.isEmpty());
 
         configuration.instances[widget].enabled = true;
+        if (isAudioWidget(component)) {
+            auto settings = audioWidgetDefaults();
+            settings[QStringLiteral("showLevel")] = true;
+            settings[QStringLiteral("order")] = QStringLiteral("value-first");
+            settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            configuration.instances[widget].settings = settings;
+            const auto styled = buildSurfacePlan(catalog, configuration);
+            QVERIFY(styled);
+            QCOMPARE(styled.value->instances.value(widget).settings, settings);
+            const auto bytes = makeSurfacePlanArtifact(*styled.value);
+            QVERIFY(bytes);
+            const auto roundTrip = parseSurfacePlan(bytes.value->bytes);
+            QVERIFY(roundTrip);
+            QCOMPARE(*roundTrip.value, *styled.value);
+        }
         configuration.instances[widget].settings = {{QStringLiteral("customCommand"), true}};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
         configuration.instances[widget].settings = {};

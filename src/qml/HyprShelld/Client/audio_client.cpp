@@ -61,6 +61,8 @@ AudioDeviceClient::AudioDeviceClient(Direction direction, QObject *parent)
                       this, SLOT(receiveState(QDBusMessage))))
         return;
 
+    bus_.connect({}, path_, interface_, QStringLiteral("DecibelsChanged"),
+                 this, SLOT(receiveDecibels(QDBusMessage)));
     bus_.connect({}, path_, interface_, input_ ? QStringLiteral("InputsChanged") : QStringLiteral("OutputsChanged"),
                  this, SLOT(receiveDevicesChanged(QDBusMessage)));
     selectionTimeout_.setSingleShot(true);
@@ -94,6 +96,8 @@ void AudioDeviceClient::changeOwner(const QString &owner)
     ++observation_;
     retry_.stop();
     owner_ = owner;
+    ++decibelObservation_;
+    publishDecibels(false, 0.0);
     deviceRead_ = nullptr;
     deviceDirty_ = false;
     publishDevices({}, {});
@@ -101,6 +105,7 @@ void AudioDeviceClient::changeOwner(const QString &owner)
     publish(false, 0, false, false);
     if (!owner.isEmpty()) {
         fetchState();
+        fetchDecibels();
         fetchDevices();
     }
 }
@@ -121,6 +126,39 @@ void AudioDeviceClient::fetchState()
         }
         publish(reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), false);
     });
+}
+
+void AudioDeviceClient::fetchDecibels()
+{
+    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request("GetDecibels"), 2000), this);
+    connect(read, &QDBusPendingCallWatcher::finished, this, [this, read, serial = decibelObservation_] {
+        read->deleteLater();
+        if (serial != decibelObservation_)
+            return;
+        const QDBusPendingReply<bool, double> reply = *read;
+        if (!reply.isError() && read->reply().signature() == "bd")
+            publishDecibels(reply.argumentAt<0>(), reply.argumentAt<1>());
+    });
+}
+
+void AudioDeviceClient::receiveDecibels(const QDBusMessage &message)
+{
+    if (owner_.isEmpty() || message.service() != owner_ || message.signature() != "bd")
+        return;
+    ++decibelObservation_;
+    const auto fields = message.arguments();
+    publishDecibels(fields.at(0).toBool(), fields.at(1).toDouble());
+}
+
+void AudioDeviceClient::publishDecibels(bool supported, double gain)
+{
+    // Negative infinity represents true zero. An unsupported scale remains unknown.
+    if (!supported || gain == qInf())
+        gain = qQNaN();
+    if (decibels_ == gain || (qIsNaN(decibels_) && qIsNaN(gain)))
+        return;
+    decibels_ = gain;
+    emit decibelsChanged();
 }
 
 void AudioDeviceClient::receiveState(const QDBusMessage &message)

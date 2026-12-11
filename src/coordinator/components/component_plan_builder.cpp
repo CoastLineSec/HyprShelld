@@ -372,12 +372,13 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && isValidTimeSettings(desiredInstance->settings);
-                const auto statelessBuiltinValid =
+                const auto statusBuiltinValid =
                     !statusWidgetFactory(desiredInstance->componentId).isEmpty()
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
-                    && desiredInstance->settings.isEmpty();
-                const auto builtinValid = statelessBuiltinValid || workspaceBuiltinValid
+                    && (isAudioWidget(desiredInstance->componentId) ? isValidAudioWidgetSettings(desiredInstance->settings)
+                                                                    : desiredInstance->settings.isEmpty());
+                const auto builtinValid = statusBuiltinValid || workspaceBuiltinValid
                     || launcherBuiltinValid || timeBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
                     *catalogEntry,

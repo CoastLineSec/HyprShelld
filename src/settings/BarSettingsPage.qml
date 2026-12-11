@@ -324,22 +324,35 @@ Page {
         color: root.palette.window
     }
 
+    function widgetEditorRow(id, factory) {
+        if (!id || !widgetOrder)
+            return null;
+        for (const region of ["start", "center", "end"]) {
+            const row = widgetOrder[region].find(entry => entry.id === id && entry.factory === factory);
+            if (row)
+                return row;
+        }
+        return null;
+    }
+
+    function widgetDefinitions(id) {
+        if (!id)
+            return [];
+        const componentId = widgetSnapshot?.instances?.[id]?.componentId;
+        return Array.from(widgetCatalog || []).find(entry => entry.id === componentId)?.settingsDefinitions || [];
+    }
+
+    function saveWidgetSettings(id, settings) {
+        const next = JSON.parse(JSON.stringify(widgetSnapshot));
+        next.instances[id].settings = settings;
+        widgetOrderSaveRequested(next);
+    }
+
     BarTimeWidgetDialog {
         id: clockEditor
-        readonly property var clockRow: {
-            if (instanceId && root.widgetOrder) {
-                for (const region of ["start", "center", "end"]) {
-                    const row = root.widgetOrder[region].find(entry => entry.id === instanceId);
-                    if (row && row.factory === "time")
-                        return row;
-                }
-            }
-            return null;
-        }
-        readonly property var clockPackage: clockRow ? Array.from(root.widgetCatalog).find(
-            entry => entry.id === root.widgetSnapshot?.instances?.[instanceId]?.componentId) : null
+        readonly property var clockRow: root.widgetEditorRow(instanceId, "time")
 
-        definitions: clockPackage?.settingsDefinitions || []
+        definitions: root.widgetDefinitions(instanceId)
         savedSettings: clockRow?.settings ?? null
         writable: !!clockRow?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
         busy: root.componentBusy
@@ -347,11 +360,23 @@ Page {
         vertical: barPreview.verticalBar
         barHeight: barPreview.barHeight
         showSeconds: root.timeShowSeconds
-        onSettingsRequested: settings => {
-            const next = JSON.parse(JSON.stringify(root.widgetSnapshot));
-            next.instances[instanceId].settings = settings;
-            root.widgetOrderSaveRequested(next);
-        }
+        onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
+    }
+
+    BarAudioWidgetDialog {
+        id: deviceEditor
+        property string factory: ""
+        readonly property var row: root.widgetEditorRow(instanceId, factory)
+
+        microphone: factory === "microphone"
+        definitions: root.widgetDefinitions(instanceId)
+        savedSettings: row?.settings ?? null
+        writable: !!row?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
+        busy: root.componentBusy
+        errorText: root.componentErrorText
+        barEdge: barPreview.barEdge
+        barHeight: barPreview.barHeight
+        onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
     }
 
     ColumnLayout {
@@ -890,6 +915,10 @@ Page {
                     Layout.fillWidth: true
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
+                    onConfigureDeviceRequested: (instanceId, factory) => {
+                        deviceEditor.factory = factory;
+                        deviceEditor.edit(instanceId);
+                    }
                     onConfigureTrayRequested: {
                         const viewport = barOptionsScrollView.contentItem as Flickable;
                         if (viewport)

@@ -596,6 +596,49 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), expectedBytes);
     }
 
+    void audioDisplayUpgradeRetainsEveryPlacementAndDisabledState()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        auto legacy = protectedDefaultConfiguration();
+        legacy.revision = 9;
+        const auto copy = QStringLiteral("7b033a94-94e3-4e82-b92c-266e8a02220f");
+        legacy.instances[copy] = {.componentId = audioId, .enabled = false};
+        auto layout = legacy.bars.take(mainLayoutId);
+        layout.start.append(copy);
+        layout.end.move(2, 0);
+        legacy.bars.insert(QStringLiteral("custom"), layout);
+        legacy.components[microphoneId].enabled = false;
+        legacy.instances[audioInstanceId].enabled = false;
+        legacy.components[audioId].packageDigest = QStringLiteral("71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e");
+        legacy.components[microphoneId].packageDigest = QStringLiteral("d026d70e10d3f49e6d2b8eba9a75d04fe916b809743e4eaad67bac5dc0c98c32");
+        legacy.instances[audioInstanceId].settings = {};
+        legacy.instances[microphoneInstanceId].settings = {};
+
+        const auto bytes = Components::serializeComponentConfiguration(legacy);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        auto expected = legacy;
+        ++expected.revision;
+        for (const auto &id : {audioId, microphoneId})
+            expected.components[id].packageDigest = live.entries.value(id).packageDigest;
+        for (const auto &id : {audioInstanceId, microphoneInstanceId, copy})
+            expected.instances[id].settings = Components::audioWidgetDefaults();
+        const ComponentStore store(paths);
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.available && loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+
+        legacy.instances[copy].settings = {{QStringLiteral("unexpected"), true}};
+        QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(legacy)));
+        const auto retained = store.load(live);
+        QCOMPARE(retained.state.components.value(audioId), legacy.components.value(audioId));
+        QCOMPARE(retained.state.instances.value(copy), legacy.instances.value(copy));
+        QCOMPARE(retained.state.components.value(microphoneId), expected.components.value(microphoneId));
+    }
+
     void statusWidgetUpgradeRespectsExistingChoices_data()
     {
         QTest::addColumn<QString>("componentId");

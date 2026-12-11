@@ -46,7 +46,7 @@ inline constexpr auto workspacesActivateCapability =
     "shell.workspaces.activate";
 inline constexpr auto launcherOpenCapability = "shell.launcher.open";
 
-// Protected status widgets take no instance settings or capabilities.
+[[nodiscard]] bool isAudioWidget(QStringView componentId);
 [[nodiscard]] QLatin1StringView statusWidgetFactory(QStringView componentId);
 
 enum class ComponentOrigin {

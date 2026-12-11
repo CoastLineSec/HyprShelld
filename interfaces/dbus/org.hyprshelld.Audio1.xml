@@ -9,6 +9,16 @@
       <arg name="volume" type="u" direction="out"/>
       <arg name="muted" type="b" direction="out"/>
     </method>
+    <!-- Relative gain of the loudest channel before mute. 100% is 0 dB and
+         true zero is negative infinity. Ignore gain when supported is false. -->
+    <method name="GetDecibels">
+      <arg name="supported" type="b" direction="out"/>
+      <arg name="gain" type="d" direction="out"/>
+    </method>
+    <signal name="DecibelsChanged">
+      <arg name="supported" type="b" direction="out"/>
+      <arg name="gain" type="d" direction="out"/>
+    </signal>
     <!-- Parallel lists of live opaque tokens and plain display labels.
          The selected token is empty if no default output is confirmed.
          Tokens expire on removal or loss of the audio connection. -->
