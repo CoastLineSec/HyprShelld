@@ -238,6 +238,7 @@ set(required_files
     "${data_root}/hyprshelld/schemas/hyprland/v2/source-manifest.schema.json"
     "${data_root}/hyprshelld/bard/shell.qml"
     "${data_root}/hyprshelld/bard/ConnectedFrame.qml"
+    "${data_root}/hyprshelld/bard/BarPopoutFocus.qml"
     "${data_root}/hyprshelld/bard/BarPopoutSurface.qml"
     "${data_root}/hyprshelld/bard/BarRevealInput.qml"
     "${data_root}/hyprshelld/bard/BarRevealSurface.qml"

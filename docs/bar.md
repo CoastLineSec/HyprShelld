@@ -25,6 +25,12 @@ button, Workspace Switcher, Date & Time, System Tray, or Notifications. Disablin
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
+You can move the pointer from a widget into its panel, including across the
+gap on a floating bar. The calendar, tray panel and notification center close
+when you switch windows or move off both the bar and panel for a moment.
+Your first click goes to the application. This works on standalone bars and
+connected frames.
+
 In **Widget order**, choose **Configure** beside Date & Time to set the face,
 date format and click action for that clock. A combined clock can display the
 time and date in either order, side by side or stacked. A stacked clock can

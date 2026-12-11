@@ -70,13 +70,16 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.namespace: "hyprshelld:frame"
-        property bool acquiredPanelFocus: false
-        readonly property bool needsPanelFocus: root.sourceBar.panelTakesKeyboard && root.sourceBar.popoutOpen
-        readonly property bool windowActive: outline.Window.active
-        onNeedsPanelFocusChanged: acquiredPanelFocus = needsPanelFocus && windowActive
-        onWindowActiveChanged: { if (needsPanelFocus && windowActive) acquiredPanelFocus = true; }
-        WlrLayershell.keyboardFocus: !root.sourceBar.popoutActive ? WlrKeyboardFocus.None
-            : needsPanelFocus && !acquiredPanelFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+        HoverHandler { id: panelHover }
+        BarPopoutFocus {
+            id: panelFocus
+            trigger: root.sourceBar.popoutOpen && root.sourceBar.panelTakesKeyboard ? root.sourceBar.popoutTrigger : null
+            pointerInside: root.sourceBar.pointerInsideBar || panelHover.hovered
+            focused: outline.Window.active
+            onDismissRequested: root.sourceBar.popoutDismissRequested()
+        }
+        WlrLayershell.keyboardFocus: !root.sourceBar.popoutOpen ? WlrKeyboardFocus.None
+            : panelFocus.needsFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
         // The lower banner stays pointer-transparent even while the two bodies are joined.
         mask: MappedRegion {
@@ -111,7 +114,8 @@ Scope {
             }
             MappedRegion {
                 intersection: Intersection.Intersect
-                logicalRect: Qt.rect(0, hit.logicalRect.y, outline.along, hit.contour.clipHeight)
+                logicalRect: Qt.rect(0, hit.logicalRect.y, outline.along,
+                    root.sourceBar.popoutOpen ? hit.contour.clipHeight : 0)
             }
         }
 

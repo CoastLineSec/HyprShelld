@@ -553,6 +553,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/bard/BarRevealSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarRevealLease.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarStartupReveal.qml"
+        "${PROJECT_SOURCE_DIR}/src/bard/BarPopoutFocus.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/BarPopoutSurface.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/ConnectedFrame.qml"
         "${PROJECT_SOURCE_DIR}/src/bard/FrameDockOutputs.qml"
@@ -2937,7 +2938,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

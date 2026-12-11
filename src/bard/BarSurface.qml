@@ -196,6 +196,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     // A touch user lifts the first finger before using a bar control.
     Timer { id: touchReveal; interval: 1800 }
+    readonly property bool pointerInsideBar: bodyHover.hovered
     HoverHandler { id: bodyHover; parent: bar }
     required property bool shellDegraded
     required property string healthSummary

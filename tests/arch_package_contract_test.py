@@ -62,6 +62,7 @@ class ArchPackageContract(unittest.TestCase):
                     "src/bard/ConnectedFrame.qml",
                     "src/qml/HyprShelld/Client/protocols/hyprland-lock-notify-v1.xml",
                     "src/lock_login/notification_main.cpp",
+                    "src/bard/BarPopoutFocus.qml",
                     "src/bard/BarPopoutSurface.qml",
                     "src/bard/FrameDockOutputs.qml",
                     "src/qml/HyprShelld/UI/BarSampleButton.qml",

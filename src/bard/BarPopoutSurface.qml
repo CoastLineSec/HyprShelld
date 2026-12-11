@@ -72,15 +72,16 @@ PanelWindow { // qmllint disable uncreatable-type
     surfaceFormat.opaque: false
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "hyprshelld:bar-popout"
-    // Map without taking the pointer from the invoking bar. Once presented,
-    // the user can focus this panel on demand for its entire visible lifetime.
-    property bool acquiredPanelFocus: false
-    readonly property bool needsPanelFocus: sourceBar.panelTakesKeyboard && requestedOpen
-    readonly property bool windowActive: popout.Window.active
-    onNeedsPanelFocusChanged: acquiredPanelFocus = needsPanelFocus && windowActive
-    onWindowActiveChanged: { if (needsPanelFocus && windowActive) acquiredPanelFocus = true; }
-    WlrLayershell.keyboardFocus: !firstFramePresented ? WlrKeyboardFocus.None
-        : needsPanelFocus && !acquiredPanelFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+    HoverHandler { id: panelHover }
+    BarPopoutFocus {
+        id: panelFocus
+        trigger: root.requestedOpen && root.sourceBar.panelTakesKeyboard ? root.sourceBar.popoutTrigger : null
+        pointerInside: root.sourceBar.pointerInsideBar || panelHover.hovered
+        focused: popout.Window.active
+        onDismissRequested: root.dismissRequested()
+    }
+    WlrLayershell.keyboardFocus: !firstFramePresented || !requestedOpen ? WlrKeyboardFocus.None
+        : panelFocus.needsFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
     mask: Region {
         readonly property rect bounds: FrameGeometry.screenRect(root.sourceBar.edge, popout.panelRect, root.width, root.height)
@@ -88,8 +89,8 @@ PanelWindow { // qmllint disable uncreatable-type
             popout.topRadius, popout.bottomRadius, popout.bottomRadius)
         x: bounds.x
         y: bounds.y
-        width: bounds.width
-        height: bounds.height
+        width: root.requestedOpen ? bounds.width : 0
+        height: root.requestedOpen ? bounds.height : 0
         topLeftRadius: Math.round(corners[0])
         topRightRadius: Math.round(corners[1])
         bottomLeftRadius: Math.round(corners[2])
