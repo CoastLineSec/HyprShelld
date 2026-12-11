@@ -299,6 +299,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/TrayPanel.qml"
     "${qml_root}/HyprShelld/UI/NotificationCenter.qml"
     "${qml_root}/HyprShelld/UI/TimeWidget.qml"
+    "${qml_root}/HyprShelld/UI/BarWidgetFace.qml"
     "${qml_root}/HyprShelld/UI/ControlMetrics.qml"
     "${qml_root}/HyprShelld/UI/ControlSurface.qml"
     "${qml_root}/HyprShelld/UI/ChoiceIndicator.qml"

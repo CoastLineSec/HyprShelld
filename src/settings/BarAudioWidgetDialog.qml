@@ -29,7 +29,7 @@ BarWidgetSettingsDialog {
             return Object.assign({}, definition, { description: qsTr("0 dB corresponds to 100% device gain. Devices without a decibel scale show a percentage.") });
         if (definition.key !== "order")
             return definition;
-        const stacked = draft.layout === "stacked";
+        const stacked = preview.stackedReadout;
         const labels = stacked
             ? { "icon-first": qsTr("Icon above value"), "value-first": qsTr("Value above icon") }
             : { "icon-first": qsTr("Icon first"), "value-first": qsTr("Value first") };
@@ -41,6 +41,7 @@ BarWidgetSettingsDialog {
         spacing: 12
 
         BarAudioSample {
+            id: preview
             objectName: "barAudioDraftPreview"
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
@@ -74,7 +75,8 @@ BarWidgetSettingsDialog {
                         definition: root.displayDefinition(modelData)
                         settingValue: root.draft[settingKey]
                         controlsEnabled: root.editable
-                        visible: !definition.visibleWhen || root.draft[definition.visibleWhen.key] === definition.visibleWhen.equals
+                        visible: settingKey === "stackAlignment" ? preview.stackedReadout
+                            : !definition.visibleWhen || root.draft[definition.visibleWhen.key] === definition.visibleWhen.equals
                         onValueEdited: value => root.draft = Object.assign({}, root.draft, { [settingKey]: value })
                     }
                 }

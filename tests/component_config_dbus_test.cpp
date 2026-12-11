@@ -1220,6 +1220,7 @@ private slots:
             auto settings = instance.value(QStringLiteral("settings")).toMap();
             settings[QStringLiteral("showLevel")] = true;
             settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
             instance[QStringLiteral("settings")] = settings;
             instances[instanceId] = instance;
             snapshot[QStringLiteral("instances")] = instances;

@@ -225,6 +225,42 @@ TestCase {
         compare(date.truncated, false);
     }
 
+    function test_stackAlignmentWithinWidget_data() {
+        return [
+            {tag: "top-short", side: false, layout: "stacked", height: 24, rtl: false},
+            {tag: "bottom-mirrored", side: false, layout: "stacked", height: 48, rtl: true},
+            {tag: "left-forced", side: true, layout: "inline", width: 64, rtl: false},
+            {tag: "right-mirrored", side: true, layout: "stacked", width: 32, rtl: true}
+        ];
+    }
+
+    function test_stackAlignmentWithinWidget(data) {
+        const widget = createTemporaryObject(windowComponent, testCase).widget;
+        widget.vertical = data.side;
+        widget.width = data.side ? data.width : 230;
+        if (!data.side)
+            widget.height = data.height;
+        widget.LayoutMirroring.enabled = data.rtl;
+        widget.LayoutMirroring.childrenInherit = true;
+        const time = findChild(widget, "timeWidgetLabel");
+        const date = findChild(widget, "timeWidgetDateLabel");
+        const inset = data.side ? 4 : 10;
+        for (const order of ["time-first", "date-first"]) {
+            for (const alignment of ["left", "center", "right"]) {
+                const f = alignment === "left" ? 0 : alignment === "right" ? 1 : 0.5;
+                widget.widgetSettings = Object.assign({}, TimeWidgetSettings.legacyDefaults, {displayMode: "date-time", dateStyle: "short",
+                    layout: data.layout, order: order, emphasis: "date", stackAlignment: alignment});
+                for (const row of [time, date]) {
+                    compare(row.effectiveHorizontalAlignment,
+                        f === 0 ? Text.AlignLeft : f === 1 ? Text.AlignRight : Text.AlignHCenter);
+                    fuzzyCompare(row.mapToItem(widget, row.width * f, 0).x,
+                        inset + f * (widget.width - 2 * inset), 0.51);
+                }
+                verify(order === "time-first" ? time.y < date.y : date.y < time.y);
+            }
+        }
+    }
+
     function test_stackedRowsFitSmallBars() {
         const widget = createTemporaryObject(windowComponent, testCase).widget;
         widget.widgetSettings = configuredFace({displayMode: "date-time", dateStyle: "long", layout: "stacked",

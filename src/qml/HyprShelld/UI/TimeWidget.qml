@@ -107,15 +107,15 @@ Item {
         }
         contentItem: Item {
             clip: true
-            Item {
+            BarWidgetFace {
                 id: face
                 readonly property bool column: root.vertical || root.stackedFace
                 readonly property int inlineGap: 13
                 readonly property real gap: !root.timeText || !root.dateText ? 0
                     : root.vertical ? 7 : root.stackedFace || dateLabel.width === 0 ? 0 : inlineGap
                 readonly property Item first: root.dateFirst ? dateLabel : timeLabel
-                anchors.centerIn: parent
-                anchors.alignWhenCentered: false
+                stackAlignment: column && root.combined ? (root.faceSettings.stackAlignment ?? "center") : "center"
+                horizontalInset: root.vertical ? Math.min(4, Math.max(0, (root.width - 24) / 2)) : 10
                 width: column ? Math.max(timeLabel.width, dateLabel.width)
                     : timeLabel.width + gap + dateLabel.width
                 height: column ? timeLabel.rowHeight + gap + dateLabel.rowHeight
@@ -130,7 +130,7 @@ Item {
                     visible: root.showsTime
                     trailing: root.dateFirst
                     part: "time"
-                    width: !root.showsTime ? 0 : root.vertical ? root.width
+                    width: !root.showsTime ? 0 : root.vertical ? root.width - 2 * face.horizontalInset
                         : Math.min(implicitWidth, root.horizontalSpace)
                     text: root.vertical ? root.stackedTime : root.timeText
                 }
@@ -138,7 +138,7 @@ Item {
                     visible: face.gap > 0
                     width: root.vertical ? Math.min(20, root.width * 0.6) : 3
                     height: root.vertical ? 1 : 3
-                    x: root.vertical ? (face.width - width) / 2 : face.first.width + (face.gap - width) / 2
+                    x: root.vertical ? face.rowX(width) : face.first.width + (face.gap - width) / 2
                     y: root.vertical ? face.first.height + (face.gap - height) / 2 : (face.height - height) / 2
                     radius: height / 2
                     color: ShellTheme.outline
@@ -151,7 +151,7 @@ Item {
                     part: "date"
                     readonly property real availableWidth: root.combined && !root.stackedFace
                         ? Math.max(0, root.horizontalSpace - timeLabel.width - face.inlineGap) : root.horizontalSpace
-                    width: !root.showsDate ? 0 : root.vertical ? root.width
+                    width: !root.showsDate ? 0 : root.vertical ? root.width - 2 * face.horizontalInset
                         : Math.min(implicitWidth, availableWidth)
                     text: root.showsDate && root.vertical ? ShellTime.stackedDate(root.currentTime) : root.dateText
                 }
@@ -169,7 +169,7 @@ Item {
         readonly property bool emphasized: root.stackedFace && root.faceSettings.emphasis === part
         readonly property bool subdued: root.stackedFace && !emphasized
             && (root.faceSettings.emphasis === "time" || root.faceSettings.emphasis === "date")
-        x: face.column ? (face.width - width) / 2 : trailing ? face.width - width : 0
+        x: face.column ? face.rowX(width) : trailing ? face.width - width : 0
         y: face.column ? (trailing ? face.height - height : 0) : (face.height - height) / 2
         readonly property real rowHeight: text.length > 0 ? implicitHeight : 0
         elide: root.vertical ? Text.ElideNone : Text.ElideRight
@@ -181,7 +181,7 @@ Item {
         font.pixelSize: emphasized ? 16 : subdued ? 12 : 14
         font.weight: emphasized ? Font.DemiBold : subdued ? Font.Normal : Font.Medium
         font.features: { "tnum": 1 }
-        horizontalAlignment: Text.AlignHCenter
+        horizontalAlignment: face.textAlignment
         verticalAlignment: Text.AlignVCenter
         Accessible.ignored: true
     }

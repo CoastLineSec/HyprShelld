@@ -138,6 +138,8 @@ Turn on **Show level** to add a number. Choose **Side by side** or **Stacked**,
 place either part first, and choose equal emphasis, a larger icon or a larger
 value. The preview follows your choices before you save. On a narrow side
 bar the pair stacks when it needs more room, keeping the selected order.
+Use **Stack alignment** to align the icon and value with the left edge,
+center or right edge of that widget. Each instance remembers its choice.
 
 **Percentage** shows the same level as the slider. **Decibels** shows the
 gain setting of the loudest channel. Normal gain (100%) is 0 dB, 50% is

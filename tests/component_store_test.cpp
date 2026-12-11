@@ -218,6 +218,10 @@ private slots:
         monthFace.insert(QStringLiteral("showLocalEvents"), false);
         QTest::newRow("hidden-local-agenda") << QStringLiteral(
             "eb9a9b5b2ebdc48af7f3d418f95624257b30f5544677db2ae18aa8b43000a839") << monthFace;
+        monthFace.insert(QStringLiteral("sharedCalendars"), QJsonArray{
+            QStringLiteral("a0121dba-6e73-48aa-8eec-9289e92afa2d")});
+        QTest::newRow("selected-shared-calendar") << QStringLiteral(
+            "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf") << monthFace;
     }
 
     void existingClocksKeepTheirClickActionAndPlacement()
@@ -260,7 +264,9 @@ private slots:
                 }
                 if (!settings.contains(QStringLiteral("showLocalEvents")))
                     settings.insert(QStringLiteral("showLocalEvents"), true);
-                settings.insert(QStringLiteral("sharedCalendars"), QJsonArray{});
+                if (!settings.contains(QStringLiteral("sharedCalendars")))
+                    settings.insert(QStringLiteral("sharedCalendars"), QJsonArray{});
+                settings.insert(QStringLiteral("stackAlignment"), QStringLiteral("center"));
             }
         }
         ComponentStore store(paths);
@@ -637,6 +643,41 @@ private slots:
         QCOMPARE(retained.state.components.value(audioId), legacy.components.value(audioId));
         QCOMPARE(retained.state.instances.value(copy), legacy.instances.value(copy));
         QCOMPARE(retained.state.components.value(microphoneId), expected.components.value(microphoneId));
+    }
+
+    void numericAudioFacesAcquireCenteredAlignmentIndependently()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        auto legacy = protectedDefaultConfiguration();
+        const auto copy = QStringLiteral("84ada42b-9df0-4d5e-9773-0c174fa493c6");
+        legacy.instances[copy] = {.componentId = audioId, .enabled = false};
+        legacy.bars[mainLayoutId].start.prepend(copy);
+        legacy.components[microphoneId].enabled = false;
+        legacy.components[audioId].packageDigest = QStringLiteral("9125de8f5e7fb1a91fbf867699069bf856168f3f6879cca92aa1c0e8b07e8369");
+        legacy.components[microphoneId].packageDigest = QStringLiteral("b647c3de31bd1e25593ce74a051db68a12ab6bc19e4cadfdd7c90a8e7728e17d");
+        legacy.instances[audioInstanceId].settings.remove(QStringLiteral("stackAlignment"));
+        legacy.instances[audioInstanceId].settings[QStringLiteral("showLevel")] = true;
+        legacy.instances[audioInstanceId].settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+        legacy.instances[audioInstanceId].settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+        legacy.instances[microphoneInstanceId].settings = {{QStringLiteral("order"), QStringLiteral("value-first")}};
+        legacy.revision = 4;
+        QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(legacy)));
+
+        auto expected = legacy;
+        ++expected.revision;
+        for (const auto &component : {audioId, microphoneId})
+            expected.components[component].packageDigest = live.entries.value(component).packageDigest;
+        expected.instances[audioInstanceId].settings[QStringLiteral("stackAlignment")] = QStringLiteral("center");
+        expected.instances[copy].settings = Components::audioWidgetDefaults();
+        expected.instances[microphoneInstanceId].settings = Components::audioWidgetDefaults();
+        expected.instances[microphoneInstanceId].settings[QStringLiteral("order")] = QStringLiteral("value-first");
+        ComponentStore store(paths);
+        const auto upgraded = store.load(live);
+        QVERIFY2(upgraded.writable, qPrintable(upgraded.error));
+        QCOMPARE(upgraded.state, expected);
+        QCOMPARE(store.load(live).state, expected);
     }
 
     void statusWidgetUpgradeRespectsExistingChoices_data()

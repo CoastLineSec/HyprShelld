@@ -25,13 +25,13 @@
       "settings": {}
     },
     "io.github.coastlinesec.hyprshelld.audio": {
-      "packageDigest": "9125de8f5e7fb1a91fbf867699069bf856168f3f6879cca92aa1c0e8b07e8369",
+      "packageDigest": "893f9584215144c595d8c0eec9cd34711948136447dfa1aa7c43a0a839f31249",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
     },
     "io.github.coastlinesec.hyprshelld.microphone": {
-      "packageDigest": "b647c3de31bd1e25593ce74a051db68a12ab6bc19e4cadfdd7c90a8e7728e17d",
+      "packageDigest": "6a791bf54d6c61517ebc097e2c5dfdcde4a75220eaf11ac2689ef885f090686f",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -43,7 +43,7 @@
       "settings": {}
     },
     "io.github.coastlinesec.hyprshelld.time": {
-      "packageDigest": "e11b83d6c2d7c3f6f88f12325269fc871c301917ee5903044cf1c6a362fa83cf",
+      "packageDigest": "90db21c59eb95b492b4086fd59dd7f70300acbb1e5996ccbd5ba4657e42e7863",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -73,6 +73,7 @@
       "settings": {
         "showLevel": false,
         "layout": "inline",
+        "stackAlignment": "center",
         "order": "icon-first",
         "emphasis": "equal",
         "unit": "percent"
@@ -84,6 +85,7 @@
       "settings": {
         "showLevel": false,
         "layout": "inline",
+        "stackAlignment": "center",
         "order": "icon-first",
         "emphasis": "equal",
         "unit": "percent"
@@ -100,6 +102,7 @@
       "settings": {
         "displayMode": "date-time",
         "layout": "inline",
+        "stackAlignment": "center",
         "order": "time-first",
         "emphasis": "equal",
         "dateStyle": "short",

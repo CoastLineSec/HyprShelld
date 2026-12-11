@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.microphone",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "bar-widget",
   "name": "Microphone",
   "description": "Controls microphone gain, mute and the default input device.",

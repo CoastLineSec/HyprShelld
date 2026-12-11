@@ -35,6 +35,8 @@ BarWidgetSettingsDialog {
     function showSetting(definition) {
         if (draft.displayMode === "time" && ["dateStyle", "customDateFormat"].includes(definition.key))
             return false;
+        if (definition.key === "stackAlignment")
+            return draft.displayMode === "date-time" && (vertical || draft.layout === "stacked");
         if (definition.key === "emphasis" && draft.displayMode !== "date-time")
             return false;
         const condition = definition.visibleWhen;

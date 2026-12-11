@@ -18,6 +18,7 @@ AbstractButton {
     readonly property int level: audio?.volume ?? 0
     readonly property bool vertical: edge === "left" || edge === "right"
     readonly property bool showsLevel: !muteControl && displaySettings.showLevel === true
+    readonly property bool stackedReadout: face.column
     readonly property bool usesDecibels: showsLevel && displaySettings.unit === "decibels"
         && typeof audio?.decibels === "number" && (Number.isFinite(audio.decibels) || audio.decibels === -Infinity)
     readonly property string numberText: {
@@ -101,7 +102,7 @@ AbstractButton {
             ? ShellTheme.primary : ShellTheme.outline
     }
     contentItem: Item {
-        Item {
+        BarWidgetFace {
             id: face
 
             readonly property bool valueFirst: root.showsLevel && root.displaySettings.order === "value-first"
@@ -117,7 +118,8 @@ AbstractButton {
             readonly property bool splitUnit: root.vertical && column && root.available
                 && (root.usesDecibels ? labelWidth > root.width - 2
                     : measured.advanceWidth * value.minimumPixelSize / value.font.pixelSize > root.width - 2)
-            anchors.centerIn: parent
+            stackAlignment: column ? (root.displaySettings.stackAlignment ?? "center") : "center"
+            horizontalInset: root.vertical ? 1 : 6
             width: !root.showsLevel ? iconSize : column ? Math.max(iconSize, value.width) : iconSize + gap + value.width
             height: !root.showsLevel ? iconSize : column ? iconSize + gap + value.implicitHeight : Math.max(iconSize, value.implicitHeight)
             scale: !root.vertical && height > 0 ? Math.min(1, root.height / height) : 1
@@ -136,7 +138,7 @@ AbstractButton {
                 objectName: "audioFaceIcon"
                 width: face.iconSize
                 height: width
-                x: face.column ? (face.width - width) / 2 : face.valueFirst ? face.width - width : 0
+                x: face.column ? face.rowX(width) : face.valueFirst ? face.width - width : 0
                 y: face.column ? (face.valueFirst ? face.height - height : 0) : (face.height - height) / 2
 
                 MicrophoneIcon {
@@ -163,7 +165,7 @@ AbstractButton {
                 objectName: "audioFaceValue"
                 visible: root.showsLevel
                 width: root.vertical ? Math.max(1, Math.min(face.labelWidth, root.width - 2)) : face.labelWidth
-                x: face.column ? (face.width - width) / 2 : face.valueFirst ? 0 : face.width - width
+                x: face.column ? face.rowX(width) : face.valueFirst ? 0 : face.width - width
                 y: face.column ? (face.valueFirst ? 0 : face.height - height) : (face.height - height) / 2
                 text: face.splitUnit ? root.numberText + "\n" + root.unitText : root.levelText
                 textFormat: Text.PlainText
@@ -173,7 +175,7 @@ AbstractButton {
                 font.features: ({"tnum": 1})
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: 7
-                horizontalAlignment: Text.AlignHCenter
+                horizontalAlignment: face.textAlignment
                 verticalAlignment: Text.AlignVCenter
                 color: !root.available ? ShellTheme.onSurfaceDisabled
                     : root.muted ? ShellTheme.onSurfaceMuted : ShellTheme.onSurface
