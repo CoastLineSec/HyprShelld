@@ -363,6 +363,7 @@ add_test(
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetRegion.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetFace.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetSlot.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/CalendarMonth.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarCalendarMonth.qml"

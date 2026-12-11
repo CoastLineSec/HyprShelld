@@ -84,6 +84,13 @@ private slots:
             actionSettings.insert(QStringLiteral("emphasis"), emphasis);
             QVERIFY(makeSurfacePlanArtifact(plan));
         }
+        for (const auto &alignment : {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}) {
+            actionSettings.insert(QStringLiteral("stackAlignment"), alignment);
+            QVERIFY(makeSurfacePlanArtifact(plan));
+        }
+        actionSettings.insert(QStringLiteral("stackAlignment"), QStringLiteral("diagonal"));
+        QVERIFY(!makeSurfacePlanArtifact(plan));
+        actionSettings.remove(QStringLiteral("stackAlignment"));  // Prior shared-calendar face.
         actionSettings.insert(QStringLiteral("showLocalEvents"), false);
         const auto source = QStringLiteral("bccb07d3-c379-42e1-b082-cb7770aa968e");
         actionSettings.insert(QStringLiteral("sharedCalendars"), QJsonArray{source});

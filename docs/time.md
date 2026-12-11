@@ -186,7 +186,9 @@ default before trying again.
 3. For a stacked face, choose **Equal size**, **Larger time** or **Larger
    date** under **Text emphasis**. For a small date above a larger clock,
    place the date first and choose **Larger time**. Swapping the order keeps
-   the emphasis on the same part.
+   the emphasis on the same part. **Stack alignment** lines up both parts
+   with the left edge, center or right edge inside the widget. Center is the
+   default. The preview uses the same alignment on a side bar.
 4. For a face with a date, choose **Short**, **Long** or **Custom**. A custom
    Qt date pattern such as `yyyy-MM-dd` shows a year, month and day. The date
    format applies on horizontal bars. Side bars always use the compact date.

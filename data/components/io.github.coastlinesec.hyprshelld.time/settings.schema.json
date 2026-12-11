@@ -63,6 +63,22 @@
       "visibleWhen": {"key": "layout", "equals": "stacked"}
     },
     {
+      "key": "stackAlignment",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Stack alignment",
+      "description": "Align stacked items within the width of this widget.",
+      "group": "appearance",
+      "order": 18,
+      "default": "center",
+      "options": [
+        {"value": "left", "label": "Left"},
+        {"value": "center", "label": "Center"},
+        {"value": "right", "label": "Right"}
+      ],
+      "visibleWhen": {"key": "layout", "equals": "stacked"}
+    },
+    {
       "key": "dateStyle",
       "scope": "instance",
       "type": "enum",

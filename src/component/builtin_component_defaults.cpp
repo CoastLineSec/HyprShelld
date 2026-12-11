@@ -31,6 +31,12 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
         && value.toDouble() == static_cast<double>(integer);
 }
 
+bool isStackAlignment(const QJsonValue &value)
+{
+    const auto alignment = value.toString();
+    return alignment == QLatin1StringView("left") || alignment == QLatin1StringView("center")
+        || alignment == QLatin1StringView("right");
+}
 } // namespace
 
 QJsonObject audioWidgetDefaults()
@@ -38,6 +44,7 @@ QJsonObject audioWidgetDefaults()
     return {
         {QStringLiteral("showLevel"), false},
         {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
         {QStringLiteral("order"), QStringLiteral("icon-first")},
         {QStringLiteral("emphasis"), QStringLiteral("equal")},
         {QStringLiteral("unit"), QStringLiteral("percent")},
@@ -53,7 +60,10 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
     const auto order = settings.value(QStringLiteral("order")).toString();
     const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
     const auto unit = settings.value(QStringLiteral("unit")).toString();
-    return settings.size() == 5 && settings.value(QStringLiteral("showLevel")).isBool()
+    const auto alignment = settings.value(QStringLiteral("stackAlignment"));
+    // Earlier numeric faces have the same five fields and center their stack.
+    return (alignment.isUndefined() ? settings.size() == 5 : settings.size() == 6 && isStackAlignment(alignment))
+        && settings.value(QStringLiteral("showLevel")).isBool()
         && (layout == QLatin1StringView("inline") || layout == QLatin1StringView("stacked"))
         && (order == QLatin1StringView("icon-first") || order == QLatin1StringView("value-first"))
         && (emphasis == QLatin1StringView("equal") || emphasis == QLatin1StringView("icon")
@@ -66,6 +76,7 @@ QJsonObject timeDefaultSettings()
     return {
         {QStringLiteral("displayMode"), QStringLiteral("date-time")},
         {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
         {QStringLiteral("order"), QStringLiteral("time-first")},
         {QStringLiteral("emphasis"), QStringLiteral("equal")},
         {QStringLiteral("dateStyle"), QStringLiteral("short")},
@@ -120,6 +131,12 @@ bool isValidTimeSettings(const QJsonObject &settings)
             || !isValidUuidList(settings.value(QStringLiteral("sharedCalendars"))))
             return false;
         keys.append(QStringLiteral("sharedCalendars"));
+    }
+    if (settings.contains(QStringLiteral("stackAlignment"))) {
+        if (!settings.contains(QStringLiteral("sharedCalendars"))
+            || !isStackAlignment(settings.value(QStringLiteral("stackAlignment"))))
+            return false;
+        keys.append(QStringLiteral("stackAlignment"));
     }
     if (!hasExactKeys(settings, keys))
         return false;

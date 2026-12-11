@@ -62,6 +62,7 @@ qt_add_qml_module(
         ColorPicker.qml
         Bar.qml
         BarWidgetRegion.qml
+        BarWidgetFace.qml
         BarWidgetSlot.qml
         NotificationButton.qml
         VolumeIndicator.qml

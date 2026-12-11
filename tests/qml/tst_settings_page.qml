@@ -6493,6 +6493,7 @@ TestCase {
         return [
             choice("displayMode", ["date-time", "time", "date"]),
             choice("layout", ["inline", "stacked"], combined),
+            choice("stackAlignment", ["left", "center", "right"], {key: "layout", equals: "stacked"}),
             choice("order", ["time-first", "date-first"], combined),
             choice("emphasis", ["equal", "time", "date"], {key: "layout", equals: "stacked"}),
             choice("dateStyle", ["short", "long", "custom"]),
@@ -6688,7 +6689,7 @@ TestCase {
         save.click();
         compare(submitted.instances.first.settings, {displayMode: "date-time", dateStyle: "custom",
             customDateFormat: "yy", clickAction: "calendar", showLocalEvents: false, sharedCalendars: [],
-            layout: "inline", order: "time-first", emphasis: "equal"});
+            layout: "inline", order: "time-first", emphasis: "equal", stackAlignment: "center"});
         compare(submitted.instances.second, snapshot.instances.second);
         compare(submitted.instances.dormant, snapshot.instances.dormant);
         compare(submitted.layouts, snapshot.layouts);
@@ -6806,6 +6807,7 @@ TestCase {
         const save = findChild(dialog.footer, "saveBarTimeWidget");
         const fields = findChild(dialog.contentItem, "barTimeFields");
         compare(preview.vertical, data.side);
+        compare(select("stackAlignment").visible, data.side);
         compare(data.side ? preview.width : preview.height, 24);
         verify(!select("emphasis").visible);
         verify(!save.enabled);
@@ -6818,19 +6820,23 @@ TestCase {
         select("layout").activated(1);
         verify(save.enabled);
         compare(select("order").textAt(1), "Date above time");
-        verify(select("emphasis").visible);
+        verify(select("emphasis").visible && select("stackAlignment").visible);
+        select("stackAlignment").activated(2);
+        compare(preview.faceSettings.stackAlignment, "right");
         select("emphasis").activated(1);
         select("order").activated(1);
         compare(preview.faceSettings.emphasis, "time");
         compare(preview.faceSettings.order, "date-first");
         select("displayMode").activated(2);
-        verify(!select("order").visible && !select("layout").visible && !select("emphasis").visible);
+        verify(!select("order").visible && !select("layout").visible && !select("emphasis").visible
+            && !select("stackAlignment").visible);
         verify(select("dateStyle").visible && select("clickAction").visible);
         select("displayMode").activated(1);
         verify(!select("dateStyle").visible && select("clickAction").visible);
         select("displayMode").activated(0);
         compare(select("order").currentIndex, 1);
         compare(select("layout").currentIndex, 1);
+        compare(select("stackAlignment").currentIndex, 2);
         compare(select("emphasis").currentIndex, 1);
         select("layout").activated(0);
         verify(!select("emphasis").visible);
@@ -6891,7 +6897,9 @@ TestCase {
         }
         const definitions = [{key: "showLevel", type: "boolean", label: "Show level"},
             choice("unit", ["percent", "decibels"]), choice("layout", ["inline", "stacked"]),
-            choice("order", ["icon-first", "value-first"]), choice("emphasis", ["equal", "icon", "value"])];
+            choice("order", ["icon-first", "value-first"]), choice("emphasis", ["equal", "icon", "value"]),
+            Object.assign(choice("stackAlignment", ["left", "center", "right"]),
+                          {visibleWhen: {key: "layout", equals: "stacked"}})];
         const id = factory => "io.github.coastlinesec.hyprshelld." + factory;
         page.widgetCatalog = ["audio", "microphone"].map(factory => ({id: id(factory), name: factory,
             origin: "system", runtime: {factory}, packageDigest: factory, settingsDefinitions: definitions}));
@@ -6917,12 +6925,17 @@ TestCase {
         compare(preview.microphone, data.target === "microphone");
         verify(!preview.showsLevel && !slot(data.target).showsLevel && !slot(data.other).showsLevel);
         verify(toggle.visible && !toggle.checked && !picker("emphasis").visible && !save.enabled);
+        verify(!picker("stackAlignment").visible);
         toggle.click();
+        compare(picker("stackAlignment").visible, preview.stackedReadout);
         verify(picker("layout").visible && unitRow.visible);
         picker("unit").activated(1);
         verify(unitRow.definition.description.includes("100%") && preview.usesDecibels);
         picker("layout").activated(1);
         compare(picker("order").textAt(1), "Value above icon");
+        verify(picker("stackAlignment").visible);
+        picker("stackAlignment").activated(0);
+        compare(preview.displaySettings.stackAlignment, "left");
         picker("order").activated(1);
         picker("emphasis").activated(2);
         toggle.click();
@@ -6935,7 +6948,7 @@ TestCase {
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
         save.click();
         compare(submitted.instances[data.target].settings, {showLevel: true, unit: "decibels",
-            layout: "stacked", order: "value-first", emphasis: "value"});
+            layout: "stacked", order: "value-first", emphasis: "value", stackAlignment: "left"});
         compare(submitted.instances[data.other], snapshot.instances[data.other]);
         compare(submitted.layouts, snapshot.layouts);
         compare(submitted.revision, snapshot.revision);
@@ -6944,6 +6957,7 @@ TestCase {
         page.widgetSnapshot = submitted;
         tryCompare(dialog, "visible", false);
         tryVerify(() => slot(data.target).showsLevel && slot(data.target).usesDecibels);
+        compare(slot(data.target).displaySettings.stackAlignment, "left");
         compare(slot(data.target).displaySettings.emphasis, "value");
         verify(!slot(data.other).showsLevel);
 

@@ -171,6 +171,40 @@ TestCase {
         compare(client.requests, ["mute", "adjust 5"]);
     }
 
+    function test_stackAlignmentWithinWidget_data() {
+        return [
+            {tag: "top-short-mic", mic: true, edge: "top", width: 136, height: 24, layout: "stacked", rtl: false},
+            {tag: "bottom-rtl-speaker", mic: false, edge: "bottom", width: 136, height: 48, layout: "stacked", rtl: true},
+            {tag: "left-forced-mic", mic: true, edge: "left", width: 24, height: 86, layout: "inline", rtl: true},
+            {tag: "right-wide-speaker", mic: false, edge: "right", width: 96, height: 86, layout: "stacked", rtl: false}
+        ];
+    }
+
+    function test_stackAlignmentWithinWidget(data) {
+        const b = createTemporaryObject(button, testCase, {microphone: data.mic, edge: data.edge,
+            width: data.width, height: data.height});
+        b.LayoutMirroring.enabled = data.rtl;
+        b.LayoutMirroring.childrenInherit = true;
+        client.decibels = -16.5;
+        const icon = findChild(b, "audioFaceIcon");
+        const value = findChild(b, "audioFaceValue");
+        const inset = b.vertical ? 1 : 6;
+        for (const order of ["value-first", "icon-first"]) {
+            for (const alignment of ["left", "center", "right"]) {
+                b.displaySettings = {showLevel: true, layout: data.layout, order: order,
+                    emphasis: "icon", unit: "decibels", stackAlignment: alignment};
+                verify(b.stackedReadout);
+                const f = alignment === "left" ? 0 : alignment === "right" ? 1 : 0.5;
+                compare(value.effectiveHorizontalAlignment,
+                    f === 0 ? Text.AlignLeft : f === 1 ? Text.AlignRight : Text.AlignHCenter);
+                for (const row of [icon, value])
+                    fuzzyCompare(row.mapToItem(b, row.width * f, 0).x, inset + f * (b.width - 2 * inset), 0.51);
+                verify(order === "value-first" ? value.y < icon.y : icon.y < value.y);
+                verify(value.contentWidth <= value.width + 1 && !value.truncated);
+            }
+        }
+    }
+
     function test_levelAndMuteFollowObservedState() {
         const panel = createTemporaryObject(popout, testCase);
         const slider = findChild(panel, "audioSlider");

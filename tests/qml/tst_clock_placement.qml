@@ -8,7 +8,7 @@ TestCase {
     readonly property string timeId: "f7a734d1-310f-414f-9d6b-dc316f607534"
     readonly property string dateId: "fc226093-d3dd-44e1-a480-4ace393013fc"
     readonly property var defaults: ({
-        displayMode: "date-time", layout: "inline", order: "time-first", emphasis: "equal",
+        displayMode: "date-time", layout: "inline", order: "time-first", emphasis: "equal", stackAlignment: "center",
         dateStyle: "short", customDateFormat: "yyyy-MM-dd", clickAction: "calendar",
         showLocalEvents: true, sharedCalendars: []
     })
@@ -50,7 +50,7 @@ TestCase {
     }
 
     function test_splitAndRecombine(data) {
-        const saved = Object.assign({}, defaults, {layout: "stacked", order: data.order, emphasis: "time",
+        const saved = Object.assign({}, defaults, {layout: "stacked", order: data.order, emphasis: "time", stackAlignment: "right",
             dateStyle: "custom", customDateFormat: "dddd, d MMMM", clickAction: "time-settings",
             sharedCalendars: ["bccb07d3-c379-42e1-b082-cb7770aa968e"]});
         const original = fixture(saved, data.visible);

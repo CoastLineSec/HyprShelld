@@ -124,6 +124,7 @@ private slots:
             settings[QStringLiteral("order")] = QStringLiteral("value-first");
             settings[QStringLiteral("emphasis")] = QStringLiteral("icon");
             settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
             QVERIFY(Components::isValidAudioWidgetSettings(settings));
             const auto normalized = Components::normalizeSettings(schema, Components::SettingScope::Instance, settings);
             QVERIFY(normalized);
@@ -135,7 +136,7 @@ private slots:
                 QVERIFY(!Components::isValidAudioWidgetSettings(malformed));
                 QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Instance, malformed));
                 malformed.remove(it.key());
-                QVERIFY(!Components::isValidAudioWidgetSettings(malformed));
+                QCOMPARE(Components::isValidAudioWidgetSettings(malformed), it.key() == QStringLiteral("stackAlignment"));
             }
         }
     }
@@ -144,7 +145,7 @@ private slots:
     {
         const auto timeId = QString::fromLatin1(Components::timeComponentId);
         const auto schema = catalog().entries.value(timeId).settingsSchema;
-        QCOMPARE(schema.settings.size(), 9);
+        QCOMPARE(schema.settings.size(), 10);
 
         const auto defaults = Components::normalizeSettings(
             schema, Components::SettingScope::Instance, {}
@@ -160,12 +161,15 @@ private slots:
         instance.insert(QStringLiteral("layout"), QStringLiteral("stacked"));
         instance.insert(QStringLiteral("order"), QStringLiteral("date-first"));
         instance.insert(QStringLiteral("emphasis"), QStringLiteral("time"));
+        instance.insert(QStringLiteral("stackAlignment"), QStringLiteral("left"));
+        QVERIFY(Components::isValidTimeSettings(instance));
         const auto stacked = Components::normalizeSettings(schema, Components::SettingScope::Instance, instance);
         QVERIFY(stacked);
         QCOMPARE(*stacked.value, instance);
-        for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis")}) {
+        for (const auto &key : {QStringLiteral("layout"), QStringLiteral("order"), QStringLiteral("emphasis"), QStringLiteral("stackAlignment")}) {
             auto invalid = instance;
             invalid.insert(key, QStringLiteral("unknown"));
+            QVERIFY(!Components::isValidTimeSettings(invalid));
             QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Instance, invalid));
         }
         for (const auto seconds : {false, true}) {
