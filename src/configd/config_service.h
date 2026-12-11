@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config_store.h"
+#include "time/wall_clock_timer.h"
 
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -408,7 +409,7 @@ private:
   bool legacyWorkspaceRetirementPending_ = false;
   bool legacyWorkspaceRetirementAuthorized_ = false;
   QTimer legacyWorkspaceRetirementTimer_;
-  QTimer automationTimer_;
+  WallClockTimer automationTimer_;
   QPointer<GeoClueClient> geoClue_;
   QPointer<AutomaticTimeZone> automaticTimeZone_;
   HourCyclePublisher *hourPublisher_;

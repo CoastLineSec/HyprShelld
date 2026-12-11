@@ -1,3 +1,8 @@
+qt_add_library(hyprshelld-wall-clock STATIC time/wall_clock_timer.cpp time/wall_clock_timer.h)
+set_target_properties(hyprshelld-wall-clock PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(hyprshelld-wall-clock PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-wall-clock PUBLIC Qt6::Core)
+
 add_subdirectory(component)
 add_subdirectory(application)
 add_subdirectory(calendar)

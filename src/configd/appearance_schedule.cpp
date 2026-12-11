@@ -244,14 +244,16 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
   boundaries.reserve(10);
   for (auto offset = -2; offset <= 2; ++offset) {
     const auto date = today.addDays(offset);
-    boundaries.push_back({
-        localBoundary(date, darkStartMinute, timeZone),
-        true,
-    });
-    boundaries.push_back({
-        localBoundary(date, lightStartMinute, timeZone),
-        false,
-    });
+    const auto dark = localBoundary(date, darkStartMinute, timeZone);
+    const auto light = localBoundary(date, lightStartMinute, timeZone);
+    if (dark == light) {
+      // A spring gap can move one boundary onto the other. Only the state
+      // after the later configured wall time can be observed at that instant.
+      boundaries.push_back({dark, darkStartMinute > lightStartMinute});
+    } else {
+      boundaries.push_back({dark, true});
+      boundaries.push_back({light, false});
+    }
   }
   std::sort(boundaries.begin(), boundaries.end(),
             [](const TimeBoundary &left, const TimeBoundary &right) {
@@ -270,8 +272,10 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
       foundCurrent = true;
       continue;
     }
-    nextTransition = boundary.at;
-    break;
+    if (boundary.darkAfter != isDark) {
+      nextTransition = boundary.at;
+      break;
+    }
   }
   if (!foundCurrent || !nextTransition.isValid()) {
     return {};

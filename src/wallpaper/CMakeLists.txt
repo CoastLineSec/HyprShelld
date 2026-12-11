@@ -7,7 +7,7 @@ qt_add_library(hyprshelld-wallpaper-media STATIC media_probe.cpp media_probe.h t
     folder_probe.cpp folder_probe.h rotation.cpp rotation.h rotation_schedule.cpp rotation_schedule.h)
 set_target_properties(hyprshelld-wallpaper-media PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-wallpaper-media PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-wallpaper-media PUBLIC Qt6::Core hyprshelld-hyprland-core)
+target_link_libraries(hyprshelld-wallpaper-media PUBLIC Qt6::Core hyprshelld-hyprland-core hyprshelld-wall-clock)
 target_compile_definitions(hyprshelld-wallpaper-media PRIVATE
     HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
     HYPRSHELLD_WALLPAPER_IMAGE_EXECUTABLE="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-wallpaper-image")

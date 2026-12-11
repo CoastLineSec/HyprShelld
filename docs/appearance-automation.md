@@ -55,11 +55,15 @@ Selectors follow your shared [12/24-hour preference](time.md) and may cross midn
 The default custom appearance times are 18:00 and 06:00. Both fields are saved
 together; entering the same time for both is rejected.
 
-Schedules follow the machine's local time zone and daylight-saving rules. A
-time in a skipped spring-forward interval moves forward by that clock gap;
-during a repeated autumn hour, the first occurrence is used. After sleep or a
-clock change, the service reevaluates the current time rather than replaying
-every missed change. It does not need the Settings window to stay open.
+Schedules follow the machine's local time zone and daylight-saving rules.
+During a repeated autumn hour, the first occurrence is used. A time in a
+skipped spring interval moves forward by the length of the gap. If this
+puts both changes at the same instant, the later scheduled time determines
+the result. For example, if 02:30 moves to 03:30 and the other change is
+already set for 03:30, the 03:30 choice wins.
+
+After sleep or a change to the clock or time zone, the service checks which
+mode applies now. It skips missed transitions and works with Settings closed.
 
 ### Sunrise and sunset schedules
 

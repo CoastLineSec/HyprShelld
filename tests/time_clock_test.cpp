@@ -1,10 +1,14 @@
 #include "time_clock.h"
+#include "time/wall_clock_timer.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QSignalSpy>
 #include <QSocketNotifier>
+#include <QTemporaryDir>
 #include <QtTest>
 
+#include <cstdio>
 #include <sys/timerfd.h>
 
 using HyprShelld::TimeClock;
@@ -114,6 +118,82 @@ private slots:
         QVERIFY(qAbs(clock.now().toMSecsSinceEpoch() - QDateTime::currentMSecsSinceEpoch()) < 100);
         QVERIFY(!clock.running());
         QCOMPARE(qApp->findChildren<QSocketNotifier *>().size(), baseline);
+    }
+
+    void enablingSecondsUpdatesAllVisibleClocksImmediately()
+    {
+        TimeClock bar;
+        TimeClock settings;
+        bar.setRunning(true);
+        settings.setRunning(true);
+        const auto before = bar.now();
+        QTest::qSleep(12);
+        settings.setSeconds(true);
+        QVERIFY(settings.now() > before);
+        QCOMPARE(settings.now(), bar.now());
+    }
+
+    void missedTicksResumeAtWallTimeWithoutReplaying()
+    {
+        TimeClock clock;
+        clock.setSeconds(true);
+        clock.setRunning(true);
+        QSignalSpy ticks(&clock, &TimeClock::nowChanged);
+        // Stop event delivery across at least two boundaries.
+        QTest::qSleep(2050);
+        QCOMPARE(ticks.count(), 0);
+        QCoreApplication::processEvents();
+        QCOMPARE(ticks.count(), 1);
+        QVERIFY(qAbs(clock.now().toMSecsSinceEpoch() - QDateTime::currentMSecsSinceEpoch()) < 500);
+        clock.setRunning(false);
+    }
+
+    void localZoneReplacementWakesOnlyActiveTimers()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("localtime");
+        const auto replaceZone = [&](const QString &id) {
+            const auto link = dir.filePath("replacement");
+            QVERIFY(QFile::link("/usr/share/zoneinfo/" + id, link));
+            QCOMPARE(std::rename(QFile::encodeName(link), QFile::encodeName(path)), 0);
+        };
+        replaceZone("Etc/UTC");
+        HyprShelld::WallClockTimer timer(nullptr, path);
+        QSignalSpy wake(&timer, &HyprShelld::WallClockTimer::timeout);
+        connect(&timer, &HyprShelld::WallClockTimer::timeout, &timer, [&] { timer.start(60000); });
+        timer.start(60000);
+        QFile unrelated(dir.filePath("unrelated"));
+        QVERIFY(unrelated.open(QIODevice::WriteOnly));
+        unrelated.close();
+        QTest::qWait(50);
+        QCOMPARE(wake.size(), 0);
+        replaceZone("Asia/Kathmandu");
+        QTRY_COMPARE(wake.size(), 1);
+        replaceZone("Australia/Lord_Howe");
+        QTRY_COMPARE(wake.size(), 2);
+        timer.stop();
+        replaceZone("Etc/UTC");
+        QTest::qWait(50);
+        QCOMPARE(wake.size(), 2);
+        QVERIFY(timer.findChildren<QSocketNotifier *>().isEmpty());
+    }
+
+    void rearmingAndStoppingDiscardOldDeadlines()
+    {
+        HyprShelld::WallClockTimer timer;
+        QSignalSpy wake(&timer, &HyprShelld::WallClockTimer::timeout);
+        timer.start(5);
+        timer.start(60000);
+        QTest::qWait(40);
+        QCOMPARE(wake.size(), 0);
+        timer.startAt(QDateTime::currentMSecsSinceEpoch() - 1000);
+        QTRY_COMPARE(wake.size(), 1);
+        QVERIFY(timer.findChildren<QSocketNotifier *>().isEmpty());
+        timer.start(5);
+        timer.stop();
+        QTest::qWait(40);
+        QCOMPARE(wake.size(), 1);
     }
 };
 

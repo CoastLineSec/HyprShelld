@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QtTest>
 #include <sys/stat.h>
 
@@ -215,20 +216,42 @@ private slots:
         QVERIFY(QFileInfo(pointer).isSymLink());
         QCOMPARE(result, QByteArray{});
     }
+    void clockUsesSharedPreferences_data() {
+        QTest::addColumn<QString>("zoneId");
+        QTest::addColumn<LockLogin::TimeDisplay>("display");
+        QTest::addColumn<QString>("pattern");
+        QTest::newRow("minute") << "UTC" << LockLogin::TimeDisplay{"24h", "en-US", false, false, false} << "HH:mm";
+        QTest::newRow("quarter-hour-offset") << "Asia/Kathmandu"
+            << LockLogin::TimeDisplay{"24h", "en-US", false, false, true} << "HH:mm:ss";
+        QTest::newRow("padded-period") << "America/New_York"
+            << LockLogin::TimeDisplay{"12h", "en-US", true, true, true} << "hh:mm:ss AP";
+        QTest::newRow("regional-separator") << "Australia/Lord_Howe"
+            << LockLogin::TimeDisplay{"24h", "fi_FI", false, true, true} << "HH.mm.ss";
+        QTest::newRow("regional-digits") << "Pacific/Kiritimati"
+            << LockLogin::TimeDisplay{"24h", "ar_EG", false, true, false} << "HH:mm";
+    }
     void clockUsesSharedPreferences() {
-        for (const bool seconds : {false, true}) {
-            const LockLogin::TimeDisplay time{QStringLiteral("24h"), QStringLiteral("en-US"), false, false, seconds};
-            const auto before = QDateTime::currentDateTime();
-            QProcess child;
-            child.setProcessEnvironment(environment(temporary_.path()));
-            child.start(QStringLiteral(LOCK_CLOCK_FIXTURE), {QStringLiteral("--data"), QString::fromLatin1(LockLogin::encodeTimeDisplay(time))});
-            QVERIFY(child.waitForFinished(1000));
-            QCOMPARE(child.exitCode(), 0);
-            const auto text = QString::fromUtf8(child.readAllStandardOutput()).trimmed();
-            const auto format = seconds ? QStringLiteral("HH:mm:ss") : QStringLiteral("HH:mm");
-            const auto after = QDateTime::currentDateTime();
-            QVERIFY2(text == before.toString(format) || text == after.toString(format), qPrintable(text));
-        }
+        QFETCH(QString, zoneId);
+        QFETCH(LockLogin::TimeDisplay, display);
+        QFETCH(QString, pattern);
+        const QTimeZone zone(zoneId.toUtf8());
+        QVERIFY(zone.isValid());
+        const QLocale locale(display.locale);
+        const auto expected = [&] {
+            return locale.toString(QDateTime::currentDateTimeUtc().toTimeZone(zone).time(), pattern).simplified();
+        };
+        // The same helper runs for both native targets. Only the child sees this zone.
+        auto env = environment(temporary_.path());
+        env.insert(QStringLiteral("TZ"), zoneId);
+        QProcess child;
+        child.setProcessEnvironment(env);
+        const auto before = expected();
+        child.start(QStringLiteral(LOCK_CLOCK_FIXTURE), {QStringLiteral("--data"), QString::fromLatin1(LockLogin::encodeTimeDisplay(display))});
+        QVERIFY(child.waitForFinished(1000));
+        const auto after = expected();
+        QCOMPARE(child.exitCode(), 0);
+        const auto text = QString::fromUtf8(child.readAllStandardOutput()).simplified();
+        QVERIFY2(text == before || text == after, qPrintable(text));
     }
     void clockRejectsMalformedArguments() {
         QProcess child;

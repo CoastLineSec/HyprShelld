@@ -310,7 +310,13 @@ your selected region.
 [Appearance schedules](appearance-automation.md#fixed-time-schedules) save both
 times with **Apply times**. Night Light saves each valid selection immediately.
 [Wallpaper rotation](wallpaper.md) remains a draft until you save the wallpaper
-settings. Their existing validation and local time-zone behavior are unchanged.
+settings.
+
+Fixed schedules keep their local times when you travel. For example, a daily
+wallpaper change set for 09:00 moves to 09:00 in the new zone. After sleep
+or a clock correction, appearance and Night Light use the current time.
+Wallpaper rotation combines missed changes into one update. Switching
+between 12-hour and 24-hour display leaves these schedules unchanged.
 
 ## Unavailable controls
 
