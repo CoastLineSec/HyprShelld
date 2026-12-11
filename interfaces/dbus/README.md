@@ -10,6 +10,7 @@ different types, field counts, or ordering.
 | --- | --- | --- | --- |
 | Coordinator | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1` | `org.hyprshelld.Coordinator1` |
 | Audio | `org.hyprshelld.Audio1` | `/org/hyprshelld/Audio1` | `org.hyprshelld.Audio1` |
+| Microphone | `org.hyprshelld.Audio1` | `/org/hyprshelld/Microphone1` | `org.hyprshelld.Microphone1` |
 | System Tray | `org.hyprshelld.Tray1` | `/org/hyprshelld/Tray1` | `org.hyprshelld.Tray1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
@@ -68,6 +69,26 @@ leave the saved level alone. Writes are serialized against the selected
 output. Requests fail on output loss or replacement and are never replayed
 after reconnect. Invalid arguments return `InvalidArgs`, a full pending
 queue returns `LimitsExceeded` and unavailable outputs return `Failed`.
+
+## Microphone
+
+The supervised audio service also hosts `org.hyprshelld.Microphone1`.
+`GetInputs() → (as, as, s)` returns tokens, labels and the confirmed
+default capture input. Output monitors are excluded. The service opens
+control connections only. It does not collect microphone samples or
+inspect application streams.
+
+`GetState() → (bub)` reports availability, gain and mute. Clients refresh
+on `InputsChanged()` and observe gain and mute through `StateChanged(bubb)`.
+The input tokens, selection confirmation and error handling follow the
+Audio interface's device rules. Each interface has its own tokens and
+request queue.
+
+`SetGain(u)` and `AdjustGain(i)` preserve mute and channel balance. Only
+`SetMuted(b)` and `ToggleMute()` can explicitly unmute the default input.
+When `SetDefaultInput(s)` switches from a muted microphone, the service
+confirms the destination is muted before asking the server to switch. If
+routing fails after the destination has been muted, it remains muted.
 
 ## System Tray
 

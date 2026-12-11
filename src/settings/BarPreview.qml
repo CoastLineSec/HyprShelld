@@ -145,7 +145,15 @@ Control {
     Component {
         id: previewAudio
         AudioButton {
-            audio: ({available: true, volume: 60, muted: false, outputPending: false})
+            audio: ({available: true, volume: 60, muted: false, devicePending: false})
+            enabled: false
+        }
+    }
+    Component {
+        id: previewMicrophone
+        AudioButton {
+            microphone: true
+            audio: ({available: true, volume: 45, muted: true, devicePending: false})
             enabled: false
         }
     }
@@ -168,7 +176,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray, "audio": previewAudio
+        "notifications": previewNotifications, "system-tray": previewTray, "audio": previewAudio, "microphone": previewMicrophone
     })
 
     component WidgetRegion: BarWidgetRegion {

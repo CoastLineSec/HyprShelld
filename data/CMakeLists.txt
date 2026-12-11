@@ -200,6 +200,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Audio1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Microphone1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
@@ -256,6 +257,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.system-tray/manifest
 
 install(FILES "components/io.github.coastlinesec.hyprshelld.audio/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.audio")
+
+install(FILES "components/io.github.coastlinesec.hyprshelld.microphone/manifest.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.microphone")
 
 set(hyprshelld_applications_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/applications")
 file(MAKE_DIRECTORY "${hyprshelld_applications_binary_dir}")

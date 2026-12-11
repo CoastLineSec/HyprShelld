@@ -9,19 +9,26 @@ AbstractButton {
     required property var audio
     property string edge: "top"
     property bool selected: false
+    property bool microphone: false
     property bool muteControl: false
     readonly property bool available: !!audio?.available
-    readonly property bool adjustable: enabled && available && !audio.outputPending
+    readonly property bool adjustable: enabled && available && !audio.devicePending
     readonly property bool muted: !!audio?.muted
     readonly property int level: audio?.volume ?? 0
-    readonly property string status: !available ? qsTr("No audio output")
+    readonly property string status: microphone
+        ? (!available ? (audio?.devices?.length ? qsTr("Choose a microphone") : qsTr("No microphone available"))
+            : muted ? qsTr("Microphone muted · %1%").arg(level)
+            : qsTr("Microphone unmuted · %1%").arg(level))
+        : !available ? qsTr("No audio output")
         : muted ? qsTr("Muted · %1%").arg(level) : qsTr("Volume %1%").arg(level)
 
-    objectName: muteControl ? "audioMute" : "audioButton"
+    objectName: microphone ? (muteControl ? "microphoneMute" : "microphoneButton") : muteControl ? "audioMute" : "audioButton"
     implicitWidth: 40
     implicitHeight: 40
     hoverEnabled: true
-    text: !muteControl ? qsTr("Audio") : muted ? qsTr("Unmute") : qsTr("Mute")
+    text: microphone ? (!muteControl ? qsTr("Microphone")
+        : muted ? qsTr("Unmute microphone") : qsTr("Mute microphone"))
+        : !muteControl ? qsTr("Audio") : muted ? qsTr("Unmute") : qsTr("Mute")
     Accessible.name: text
     Accessible.description: status
     Accessible.ignored: !enabled
@@ -75,7 +82,16 @@ AbstractButton {
             ? ShellTheme.primary : ShellTheme.outline
     }
     contentItem: Item {
+        MicrophoneIcon {
+            visible: root.microphone
+            anchors.centerIn: parent
+            scale: root.muteControl ? 0.9 : 0.8
+            muted: root.muted
+            ink: !root.available ? ShellTheme.onSurfaceDisabled : root.muted ? ShellTheme.warning
+                : root.muteControl || root.selected ? ShellTheme.primary : ShellTheme.onSurface
+        }
         SpeakerIcon {
+            visible: !root.microphone
             anchors.centerIn: parent
             scale: root.muteControl ? 0.9 : 0.8
             volume: root.level

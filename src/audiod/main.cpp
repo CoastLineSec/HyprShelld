@@ -19,7 +19,10 @@ int main(int argc, char **argv)
         return 1;
     }
     HyprShelld::AudioService service(bus);
-    if (!service.start()) {
+    HyprShelld::MicrophoneService microphone(bus);
+    if (!service.start(QStringLiteral("/org/hyprshelld/Audio1"))
+            || !microphone.start(QStringLiteral("/org/hyprshelld/Microphone1"))
+            || !bus.registerService(QStringLiteral("org.hyprshelld.Audio1"))) {
         qCritical("Cannot start the audio service.");
         return 1;
     }

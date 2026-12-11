@@ -6855,14 +6855,21 @@ TestCase {
         enableCoreSettings(page);
         enableWorkspaceSettings(page);
         page.widgetCatalog = [{id: "audio", name: "Audio", origin: "system",
-            packageDigest: "aa", runtime: {factory: "audio"}}];
+            packageDigest: "aa", runtime: {factory: "audio"}},
+            {id: "mic", name: "Microphone", origin: "system", packageDigest: "bb", runtime: {factory: "microphone"}}];
         page.widgetSnapshot = {
-            instances: {speaker: {componentId: "audio", enabled: true, settings: {}}},
-            components: {audio: {packageDigest: "aa", enabled: true}},
-            layouts: {bars: {main: {regions: {start: [], center: [], end: ["speaker"]}}}}
+            instances: {speaker: {componentId: "audio", enabled: true, settings: {}},
+                input: {componentId: "mic", enabled: true, settings: {}}},
+            components: {audio: {packageDigest: "aa", enabled: true}, mic: {packageDigest: "bb", enabled: true}},
+            layouts: {bars: {main: {regions: {start: ["input"], center: [], end: ["speaker"]}}}}
         };
         const sample = findChild(page, "audioButton");
         verify(sample !== null && !sample.enabled);
+        const mic = findChild(page, "microphoneButton");
+        verify(mic !== null && !mic.enabled && mic.muted);
+        compare(mic.level, 45);
+        verify(!mic.audio.toggleMute && !mic.audio.adjustVolume);
+        verify(findChild(page, "barPreviewWidget-input").implicitWidth > 0);
         compare(sample.level, 60);
         verify(!sample.audio.toggleMute && !sample.audio.adjustVolume);
         verify(findChild(page, "barPreviewWidget-speaker").implicitWidth > 0);

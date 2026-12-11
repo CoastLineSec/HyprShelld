@@ -13,10 +13,13 @@
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Audio1");
 const QString path = QStringLiteral("/org/hyprshelld/Audio1");
+const QString microphone = QStringLiteral("org.hyprshelld.Microphone1");
+const QString microphonePath = QStringLiteral("/org/hyprshelld/Microphone1");
 
-QDBusMessage request(const QString &method, const QVariantList &args = {})
+QDBusMessage request(const QString &method, const QVariantList &args = {}, bool input = false)
 {
-    auto call = QDBusMessage::createMethodCall(service, path, service, method);
+    auto call = QDBusMessage::createMethodCall(service, input ? microphonePath : path,
+                                               input ? microphone : service, method);
     call.setAutoStartService(false);
     call.setArguments(args);
     return call;
@@ -56,7 +59,7 @@ class AudioDbusTest final : public QObject {
     QProcess audio_, core_, policy_, pulse_;
     QProcessEnvironment env_;
     std::unique_ptr<QTemporaryDir> home_;
-    Observer observer_;
+    Observer observer_, microphoneObserver_;
 
     QDBusMessage call(const QString &method, const QVariantList &args = {})
     {
@@ -65,18 +68,27 @@ class AudioDbusTest final : public QObject {
 
     QVariantList state() { return call("GetState").arguments(); }
 
-    struct Outputs {
+    QDBusMessage micCall(const QString &method, const QVariantList &args = {})
+    {
+        return bus_.call(request(method, args, true), QDBus::BlockWithGui, 5000);
+    }
+    QVariantList micState() { return micCall("GetState").arguments(); }
+
+    struct Devices {
         QStringList tokens;
         QStringList labels;
         QString selected;
         QString tokenFor(const QString &label) const { return tokens.value(labels.indexOf(label)); }
     };
 
-    Outputs outputs()
+    Devices devices(const QDBusMessage &reply)
     {
-        const auto args = call("GetOutputs").arguments();
+        const auto args = reply.arguments();
         return {args.value(0).toStringList(), args.value(1).toStringList(), args.value(2).toString()};
     }
+
+    Devices outputs() { return devices(call("GetOutputs")); }
+    Devices inputs() { return devices(micCall("GetInputs")); }
 
     bool start(QProcess &process, const QString &program, const QStringList &args = {})
     {
@@ -85,16 +97,18 @@ class AudioDbusTest final : public QObject {
         return process.waitForStarted(2000);
     }
 
-    QByteArray pactl(const QStringList &args)
+    QByteArray run(const QString &program, const QStringList &args)
     {
         QProcess process;
-        if (!start(process, "/usr/bin/pactl", args) || !process.waitForFinished(2000)
+        if (!start(process, program, args) || !process.waitForFinished(2000)
                 || process.exitCode() != 0 || process.exitStatus() != QProcess::NormalExit) {
             stop(process);
             return "error";
         }
         return process.readAllStandardOutput().trimmed();
     }
+
+    QByteArray pactl(const QStringList &args) { return run("/usr/bin/pactl", args); }
 
     void startPulse()
     {
@@ -121,7 +135,17 @@ class AudioDbusTest final : public QObject {
         pactl(args).toUInt(&ok);
         QVERIFY(ok);
         QTRY_VERIFY(pactl({"list", "short", "sinks"}).contains(name.toUtf8()));
-        QTRY_VERIFY(state().value(0).toBool());
+        QTRY_VERIFY2(state().value(0).toBool(),
+                     "Default sink: " + pactl({"get-default-sink"}) + "\n" + pactl({"list", "short", "sinks"}));
+    }
+
+    void addInput(const QString &name, const QString &description)
+    {
+        const auto node = QStringLiteral("{ factory.name = support.null-audio-sink node.name = %1 "
+            "node.description = \"%2\" media.class = Audio/Source object.linger = true audio.position = [ FL FR ] }")
+            .arg(name, description);
+        QCOMPARE(run("/usr/bin/pw-cli", {"create-node", "adapter", node}), "");
+        QTRY_VERIFY(inputs().labels.contains(description));
     }
 
 private slots:
@@ -136,12 +160,18 @@ private slots:
         QVERIFY(bus_.connect(service, path, service, "StateChanged", &observer_,
                              SLOT(changed(bool,uint,bool,bool))));
         QVERIFY(bus_.connect(service, path, service, "OutputsChanged", &observer_, SLOT(outputsChanged())));
+        QVERIFY(bus_.connect(service, microphonePath, microphone, "StateChanged", &microphoneObserver_,
+                             SLOT(changed(bool,uint,bool,bool))));
+        QVERIFY(bus_.connect(service, microphonePath, microphone, "InputsChanged", &microphoneObserver_,
+                             SLOT(outputsChanged())));
     }
 
     void init()
     {
         observer_.states.clear();
         observer_.outputChanges = 0;
+        microphoneObserver_.states.clear();
+        microphoneObserver_.outputChanges = 0;
         home_ = std::make_unique<QTemporaryDir>("/tmp/hyprshelld-audio-XXXXXX");
         QVERIFY(home_->isValid());
         // Every process sees only the fixture's sockets and a fresh configuration.
@@ -164,6 +194,7 @@ private slots:
         QVERIFY(start(audio_, HYPRSHELLD_AUDIOD_EXECUTABLE));
         QTRY_VERIFY_WITH_TIMEOUT(bus_.interface()->isServiceRegistered(service).value(), 3000);
         QCOMPARE(state(), QVariantList({false, 0U, false}));
+        QCOMPARE(micState(), QVariantList({false, 0U, false}));
     }
 
     void cleanup()
@@ -191,6 +222,163 @@ private slots:
         QCOMPARE(call("SetMuted", {true}).errorName(), "org.freedesktop.DBus.Error.Failed");
         QCOMPARE(call("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
         QVERIFY(observer_.states.isEmpty());
+        QCOMPARE(micCall("GetState").signature(), "bub");
+        QCOMPARE(micCall("GetInputs").signature(), "asass");
+        QCOMPARE(micCall("SetGain", {101U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        for (int delta : {-101, 0, 101})
+            QCOMPARE(micCall("AdjustGain", {delta}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(micCall("SetMuted", {false}).errorName(), "org.freedesktop.DBus.Error.Failed");
+        QCOMPARE(micCall("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
+        QVERIFY(!bus_.interface()->isServiceRegistered(microphone).value());
+    }
+
+    void filtersMonitorsAndIsolatesInputControls()
+    {
+        startGraph();
+        addSink("speakers");
+        QVERIFY(pactl({"list", "short", "sources"}).contains("speakers.monitor"));
+        QVERIFY(inputs().tokens.isEmpty());
+        QVERIFY(!micState().value(0).toBool());
+        QCOMPARE(micCall("SetDefaultInput", {outputs().selected}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        addInput("desk", "Desk microphone");
+        QCOMPARE(inputs().labels, QStringList{"Desk microphone"});
+        QTRY_COMPARE(microphoneObserver_.last(), QVariantList({true, 100U, false, false}));
+        QCOMPARE(call("SetDefaultOutput", {inputs().selected}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QVERIFY(!inputs().tokens.contains("desk"));
+        QCOMPARE(micCall("SetDefaultInput", {"speakers.monitor"}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        const auto desk = inputs().selected;
+        QCOMPARE(pactl({"set-default-source", "speakers.monitor"}), "");
+        QTRY_VERIFY(inputs().selected.isEmpty());
+        QVERIFY(!micState().value(0).toBool());
+        QCOMPARE(inputs().tokenFor("Desk microphone"), desk);
+        QCOMPARE(micCall("SetGain", {10U}).errorName(), "org.freedesktop.DBus.Error.Failed");
+        QCOMPARE(micCall("SetDefaultInput", {desk}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(inputs().selected, desk);
+        observer_.states.clear();
+        QCOMPARE(pactl({"set-source-mute", "desk", "1"}), "");
+        QCOMPARE(pactl({"set-source-volume", "desk", "30%", "15%"}), "");
+        QTRY_COMPARE(microphoneObserver_.last(), QVariantList({true, 30U, true, true}));
+        QCOMPARE(micCall("SetGain", {60U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 60U, true}));
+        QVERIFY(pactl({"get-source-volume", "desk"}).contains("30%"));
+        QCOMPARE(pactl({"set-source-volume", "desk", "120%"}), "");
+        QTRY_COMPARE(micState(), QVariantList({true, 120U, true}));
+        QCOMPARE(micCall("AdjustGain", {-5}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 100U, true}));
+        QVERIFY(observer_.states.isEmpty());
+        QCOMPARE(state(), QVariantList({true, 100U, false}));
+        QCOMPARE(pactl({"unload-module", "module-null-sink"}), "");
+        QTRY_VERIFY(!state().value(0).toBool());
+        QCOMPARE(micCall("ToggleMute").type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 100U, false}));
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
+    }
+
+    void selectingFromMutedMicrophoneMutesDestinationBeforeRouting()
+    {
+        startGraph();
+        addInput("one", "Desk");
+        addInput("two", "Headset");
+        QCOMPARE(pactl({"set-default-source", "one"}), "");
+        const auto headset = inputs().tokenFor("Headset");
+        const auto desk = inputs().tokenFor("Desk");
+        QTRY_COMPARE(inputs().selected, desk);
+        QCOMPARE(micCall("SetMuted", {true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 100U, true}));
+        QCOMPARE(pactl({"set-source-volume", "two", "45%"}), "");
+        QCOMPARE(pactl({"get-source-mute", "two"}), "Mute: no");
+        const auto before = pactl({"get-default-source"});
+        QCOMPARE(before, "one");
+        const auto sources = pactl({"list", "short", "sources"}).split('\n');
+        QByteArray index;
+        for (const auto &source : sources) {
+            if (source.split('\t').value(1) == "two")
+                index = source.split('\t').value(0);
+        }
+        QVERIFY(!index.isEmpty());
+        QProcess subscription;
+        QVERIFY(start(subscription, "/usr/bin/pactl", {"subscribe"}));
+        const auto pid = "application.process.id = \"" + QByteArray::number(subscription.processId()) + '"';
+        QTRY_VERIFY(pactl({"list", "clients"}).contains(pid));
+        microphoneObserver_.states.clear();
+        QCOMPARE(micCall("SetDefaultInput", {headset}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(inputs().selected, headset);
+        QTRY_COMPARE(microphoneObserver_.last(), QVariantList({true, 45U, true, false}));
+        for (const auto &sample : std::as_const(microphoneObserver_.states))
+            QVERIFY(sample.value(2).toBool() && !sample.value(3).toBool());
+        QCOMPARE(pactl({"get-default-source"}), "two");
+        QCOMPARE(pactl({"get-source-mute", "two"}), "Mute: yes");
+        QCOMPARE(pactl({"get-source-mute", "one"}), "Mute: yes");
+        QByteArray events;
+        QTRY_VERIFY((events += subscription.readAllStandardOutput()).contains("Event 'change' on server"));
+        const auto protectiveMute = events.indexOf("Event 'change' on source #" + index + '\n');
+        QVERIFY2(protectiveMute >= 0 && protectiveMute < events.indexOf("Event 'change' on server"), events);
+        stop(subscription);
+
+        // Choose a previously muted destination from a live microphone.
+        QCOMPARE(micCall("SetMuted", {false}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 45U, false}));
+        QCOMPARE(micCall("SetDefaultInput", {desk}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 100U, true}));
+        QCOMPARE(pactl({"get-source-mute", "one"}), "Mute: yes");
+        QCOMPARE(pactl({"get-source-mute", "two"}), "Mute: no");
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
+    }
+
+    void rejectsInputWritesBoundToThePreviousDefault()
+    {
+        startGraph();
+        addInput("first", "Desk");
+        addInput("second", "Headset");
+        QCOMPARE(pactl({"set-default-source", "first"}), "");
+        const auto desk = inputs().tokenFor("Desk");
+        const auto headset = inputs().tokenFor("Headset");
+        QTRY_COMPARE(inputs().selected, desk);
+        QCOMPARE(micCall("SetMuted", {true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(micState().value(2).toBool());
+        QVERIFY(pulse_.processId() > 1);
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGSTOP), 0);
+        QDBusPendingReply<> select = bus_.asyncCall(request("SetDefaultInput", {headset}, true));
+        QDBusPendingReply<> unmute = bus_.asyncCall(request("ToggleMute", {}, true));
+        QDBusPendingReply<> gain = bus_.asyncCall(request("SetGain", {17U}, true));
+        QCOMPARE(inputs().selected, desk);
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGCONT), 0);
+        QTRY_VERIFY(select.isFinished() && unmute.isFinished() && gain.isFinished());
+        QVERIFY(!select.isError());
+        QVERIFY(unmute.isError() && gain.isError());
+        QCOMPARE(inputs().selected, headset);
+        QCOMPARE(micState(), QVariantList({true, 100U, true}));
+        for (const auto &name : {"first", "second"}) {
+            QCOMPARE(pactl({"get-source-mute", name}), "Mute: yes");
+            QVERIFY(pactl({"get-source-volume", name}).contains("100%"));
+        }
+    }
+
+    void retiresInputTokensAndRecoversWithoutUnmuting()
+    {
+        startGraph();
+        addInput("private-mic", "Studio");
+        const auto retired = inputs().tokenFor("Studio");
+        QCOMPARE(run("/usr/bin/pw-cli", {"destroy", "private-mic"}), "");
+        QTRY_VERIFY(inputs().tokens.isEmpty());
+        QTRY_COMPARE(microphoneObserver_.last(), QVariantList({false, 0U, false, false}));
+        addInput("private-mic", "Studio");
+        const auto replacement = inputs().tokenFor("Studio");
+        QVERIFY(!replacement.isEmpty() && replacement != retired);
+        QCOMPARE(micCall("SetDefaultInput", {retired}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QTRY_COMPARE(inputs().selected, replacement);
+        QCOMPARE(micCall("SetGain", {75U}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(micCall("SetMuted", {true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(micState(), QVariantList({true, 75U, true}));
+        stop(pulse_);
+        QTRY_VERIFY(inputs().tokens.isEmpty());
+        QCOMPARE(micCall("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
+        startPulse();
+        QTRY_COMPARE(micState(), QVariantList({true, 75U, true}));
+        QTRY_COMPARE(microphoneObserver_.last(), QVariantList({true, 75U, true, false}));
+        QVERIFY(!inputs().tokens.contains(replacement));
+        QCOMPARE(pactl({"get-source-mute", "private-mic"}), "Mute: yes");
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
     }
 
     void selectsOnlyLiveOutputsAndFollowsExternalPolicy()

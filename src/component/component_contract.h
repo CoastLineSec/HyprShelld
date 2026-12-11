@@ -28,6 +28,9 @@ inline constexpr auto systemTrayComponentFactory = "system-tray";
 inline constexpr auto audioComponentId =
     "io.github.coastlinesec.hyprshelld.audio";
 inline constexpr auto audioComponentFactory = "audio";
+inline constexpr auto microphoneComponentId =
+    "io.github.coastlinesec.hyprshelld.microphone";
+inline constexpr auto microphoneComponentFactory = "microphone";
 inline constexpr auto timeComponentId =
     "io.github.coastlinesec.hyprshelld.time";
 inline constexpr auto timeComponentFactory = "time";
@@ -42,6 +45,9 @@ inline constexpr auto workspacesReadCapability = "shell.workspaces.read";
 inline constexpr auto workspacesActivateCapability =
     "shell.workspaces.activate";
 inline constexpr auto launcherOpenCapability = "shell.launcher.open";
+
+// Protected status widgets take no instance settings or capabilities.
+[[nodiscard]] QLatin1StringView statusWidgetFactory(QStringView componentId);
 
 enum class ComponentOrigin {
     System,

@@ -27,6 +27,7 @@ ShellRoot {
     property string launcherRequestOutput: ""
     property int timeRequestCount: 0
     property Item calendarTrigger
+    property Item microphoneTrigger
     property Item audioTrigger
     property int calendarKind: BarWidgetPopout.NoPanel
     readonly property var validSettings: ({
@@ -192,7 +193,7 @@ ShellRoot {
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 136,
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 184,
                     "empty tray did not collapse between launcher and audio"))
                 return;
             const audio = root.findNamed(launcherHost, "audioButton");
@@ -203,6 +204,15 @@ ShellRoot {
             audio.enabled = true;
             audio.click();
             if (!root.check(root.audioTrigger === audio, "audio click lost its panel anchor"))
+                return;
+            const mic = root.findNamed(launcherHost, "microphoneButton");
+            if (!root.check(mic && mic.width === 64 && mic.height === 40,
+                    "microphone lost its upright side-bar target"))
+                return;
+            mic.enabled = true;
+            mic.click();
+            if (!root.check(root.microphoneTrigger === mic && root.audioTrigger === audio,
+                    "microphone click did not use its own anchor"))
                 return;
             const bell = root.findNamed(launcherHost, "notificationButton");
             if (!root.check(bell && bell.width === 64 && bell.height === 40
@@ -462,6 +472,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-microphone",
+            componentId: "io.github.coastlinesec.hyprshelld.microphone",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "microphone",
+            compiledFallback: false,
+            settings: {}
+        }, {
             instanceId: "test-bell",
             componentId: "io.github.coastlinesec.hyprshelld.notifications",
             componentType: "bar-widget",
@@ -475,6 +494,8 @@ ShellRoot {
         onPanelRequested: (trigger, kind) => {
             if (kind === BarWidgetPopout.Audio)
                 root.audioTrigger = trigger;
+            else if (kind === BarWidgetPopout.Microphone)
+                root.microphoneTrigger = trigger;
         }
         onLauncherRequested: outputName => {
             ++root.launcherRequestCount;

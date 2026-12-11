@@ -379,6 +379,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemTrayWidget.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/VolumeIndicator.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SpeakerIcon.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MicrophoneIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarToolTip.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/AudioButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/AudioPanel.qml"
@@ -674,6 +675,7 @@ target_compile_definitions(
         HYPRSHELLD_COORDINATOR_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
         HYPRSHELLD_TRAY_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"
         HYPRSHELLD_AUDIO_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Audio1.xml"
+        HYPRSHELLD_MICROPHONE_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Microphone1.xml"
         HYPRSHELLD_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
         HYPRSHELLD_WALLPAPER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
         HYPRSHELLD_COMPONENT_MANAGER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentManager1.xml"
@@ -2945,7 +2947,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget microphone_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

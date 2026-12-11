@@ -88,6 +88,8 @@ private slots:
                               << QString::fromLatin1(systemTrayComponentFactory);
         QTest::newRow("audio") << QString::fromLatin1(audioComponentId)
                                << QString::fromLatin1(audioComponentFactory);
+        QTest::newRow("microphone") << QString::fromLatin1(microphoneComponentId)
+                               << QString::fromLatin1(microphoneComponentFactory);
     }
 
     void validatesProtectedStatusWidgetIdentityAndCapabilities()

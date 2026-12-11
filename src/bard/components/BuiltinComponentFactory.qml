@@ -58,13 +58,15 @@ Item {
         && String(root.activation.factory || "") === "launcher"
         && root.authorityValid
         && root.launcherSettingsValid
-    readonly property bool audioFactorySupported: root.activation
-        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.audio"
-        && root.activation.componentType === "bar-widget"
-        && root.activation.runtimeKind === "builtin-v1"
-        && root.activation.factory === "audio"
-        && root.activation.compiledFallback === false
-        && root.authorityValid && root.hasExactKeys(root.settings, [])
+    readonly property bool audioFactorySupported: matchesDeviceWidget("audio")
+    readonly property bool microphoneFactorySupported: matchesDeviceWidget("microphone")
+
+    function matchesDeviceWidget(factory: string): bool {
+        return !!root.activation && root.activation.componentId === "io.github.coastlinesec.hyprshelld." + factory
+            && root.activation.factory === factory && root.activation.componentType === "bar-widget"
+            && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
+            && root.authorityValid && root.hasExactKeys(root.settings, [])
+    }
     readonly property bool trayFactorySupported: root.activation
         && root.activation.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
         && root.activation.componentType === "bar-widget"
@@ -146,26 +148,27 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.trayFactorySupported || root.audioFactorySupported
+            || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
                 : root.timeFactorySupported ? timeComponent
-                : root.audioFactorySupported ? audioComponent
+                : root.audioFactorySupported || root.microphoneFactorySupported ? audioComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
     }
 
     Component {
         id: audioComponent
         AudioButton {
-            id: speaker
-            audio: AudioClient
+            id: deviceButton
+            microphone: root.microphoneFactorySupported
+            audio: microphone ? MicrophoneClient : AudioClient
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
-            selected: root.selectedTrigger === speaker
-            onClicked: root.panelRequested(speaker, BarWidgetPopout.Audio)
+            selected: root.selectedTrigger === deviceButton
+            onClicked: root.panelRequested(deviceButton, microphone ? BarWidgetPopout.Microphone : BarWidgetPopout.Audio)
         }
     }
 

@@ -15,19 +15,19 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the **Date & Time** widget, the **System Tray**, the **Audio** speaker,
+the **Date & Time** widget, the **System Tray**, the **Audio** speaker, the **Microphone** button,
 the **Notifications** bell and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, System Tray, Audio, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, System Tray, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The calendar, tray, audio panel and notification center close
+gap on a floating bar. The calendar, tray, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -106,7 +106,7 @@ component is restored or reviewed.
 
 ## Adjust volume and choose an output
 
-The **Audio** speaker appears between System Tray and Notifications on a
+The **Audio** speaker appears beside the System Tray on a
 new or unchanged default bar. If you customized your layout, enable **Audio**
 under **Settings → Components → Bar Widgets**. Move it under
 **Settings → Bar → Widget order**. The preview uses a sample level.
@@ -129,6 +129,25 @@ The slider goes up to 100%. A higher level set by another mixer appears in
 the warning color. Press **Escape** or return to an application to close
 the panel. Hiding the widget keeps [volume shortcuts](keyboard-shortcuts.md)
 available. If no output appears, [check the audio service](troubleshooting.md#volume-keys-or-the-volume-indicator-do-nothing).
+
+## Adjust microphone gain and choose an input
+
+The **Microphone** widget has its own position in **Settings → Bar → Widget order**.
+On a new or unchanged bar it sits between Audio and Notifications. On a customized
+bar, enable it under **Settings → Components → Bar Widgets**. Either widget can
+be used on its own.
+
+- **Middle-click the microphone** to mute or unmute the default input. A slash means
+  it is muted. Hover over the icon to read the mute state and gain.
+- **Scroll** to adjust input gain in five-point steps, or **click** to open the
+  gain slider. Adjusting gain leaves a muted microphone muted.
+- **Choose an input** from the panel. If the current microphone is muted, the
+  shell mutes the selected input before switching to it. With the microphone
+  unmuted, switching preserves the destination's own mute setting.
+
+The icon shows the selected device's mute state. HyprShelld reads device
+settings without opening a recording stream. The list includes hardware and
+virtual microphones and omits output monitors.
 
 ## Use the system tray
 

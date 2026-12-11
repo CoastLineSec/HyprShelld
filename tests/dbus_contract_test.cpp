@@ -169,6 +169,38 @@ private slots:
         });
   }
 
+  void microphoneContract() {
+    compareContract(
+        QStringLiteral(HYPRSHELLD_MICROPHONE_XML),
+        {
+            QStringLiteral("node=/org/hyprshelld/Microphone1"),
+            QStringLiteral("interface=org.hyprshelld.Microphone1"),
+            QStringLiteral("method=GetState"),
+            QStringLiteral("arg=method:GetState:available:b:out"),
+            QStringLiteral("arg=method:GetState:gain:u:out"),
+            QStringLiteral("arg=method:GetState:muted:b:out"),
+            QStringLiteral("method=GetInputs"),
+            QStringLiteral("arg=method:GetInputs:tokens:as:out"),
+            QStringLiteral("arg=method:GetInputs:labels:as:out"),
+            QStringLiteral("arg=method:GetInputs:selected:s:out"),
+            QStringLiteral("method=SetDefaultInput"),
+            QStringLiteral("arg=method:SetDefaultInput:token:s:in"),
+            QStringLiteral("method=SetGain"),
+            QStringLiteral("arg=method:SetGain:gain:u:in"),
+            QStringLiteral("method=AdjustGain"),
+            QStringLiteral("arg=method:AdjustGain:delta:i:in"),
+            QStringLiteral("method=SetMuted"),
+            QStringLiteral("arg=method:SetMuted:muted:b:in"),
+            QStringLiteral("method=ToggleMute"),
+            QStringLiteral("signal=InputsChanged"),
+            QStringLiteral("signal=StateChanged"),
+            QStringLiteral("arg=signal:StateChanged:available:b:out"),
+            QStringLiteral("arg=signal:StateChanged:gain:u:out"),
+            QStringLiteral("arg=signal:StateChanged:muted:b:out"),
+            QStringLiteral("arg=signal:StateChanged:feedback:b:out"),
+        });
+  }
+
   void trayContract() {
     compareContract(
         QStringLiteral(HYPRSHELLD_TRAY_XML),

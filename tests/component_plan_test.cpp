@@ -172,6 +172,9 @@ private slots:
         QTest::newRow("audio") << QString::fromLatin1(audioDefaultInstanceId)
                               << QString::fromLatin1(audioComponentId)
                               << QString::fromLatin1(audioComponentFactory);
+        QTest::newRow("microphone") << QString::fromLatin1(microphoneDefaultInstanceId)
+                              << QString::fromLatin1(microphoneComponentId)
+                              << QString::fromLatin1(microphoneComponentFactory);
     }
 
     void statusWidgetPlanHonorsPlacementAndBuiltinAuthority()

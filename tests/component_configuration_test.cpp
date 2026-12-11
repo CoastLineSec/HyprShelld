@@ -169,8 +169,8 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 8);
-        QCOMPARE(parsed.value->instances.size(), 6);
+        QCOMPARE(parsed.value->components.size(), 9);
+        QCOMPARE(parsed.value->instances.size(), 7);
         const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
         QVERIFY(parsed.value->components.value(trayId).enabled);
@@ -183,8 +183,14 @@ private slots:
         QCOMPARE(parsed.value->instances.value(audio).componentId, audioId);
         QVERIFY(parsed.value->instances.value(audio).enabled);
         QVERIFY(parsed.value->instances.value(audio).settings.isEmpty());
+        const auto microphone = QString::fromLatin1(Components::microphoneDefaultInstanceId);
+        const auto microphoneId = QString::fromLatin1(Components::microphoneComponentId);
+        QVERIFY(parsed.value->components.value(microphoneId).enabled);
+        QCOMPARE(parsed.value->instances.value(microphone).componentId, microphoneId);
+        QVERIFY(parsed.value->instances.value(microphone).enabled);
+        QVERIFY(parsed.value->instances.value(microphone).settings.isEmpty());
         QCOMPARE(parsed.value->bars.first().end, QStringList({
-            tray, audio, QString::fromLatin1(Components::notificationsDefaultInstanceId)
+            tray, audio, microphone, QString::fromLatin1(Components::notificationsDefaultInstanceId)
         }));
         QCOMPARE(parsed.value->instances.value(QString::fromLatin1(
             Components::timeDefaultInstanceId)).settings,

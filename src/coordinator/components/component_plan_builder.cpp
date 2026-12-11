@@ -97,10 +97,9 @@ bool isExactDeclarativeCatalogEntry(const RuntimeCatalogEntry &entry)
 }
 
 bool isStatelessBuiltinEntry(const RuntimeCatalogEntry &entry,
-                             QLatin1StringView componentId, QLatin1StringView factory)
+                            QLatin1StringView factory)
 {
-    return entry.componentId == componentId
-        && entry.componentType == QStringLiteral("bar-widget")
+    return entry.componentType == QStringLiteral("bar-widget")
         && digestPattern().match(entry.packageDigest).hasMatch()
         && entry.origin == QStringLiteral("system")
         && !entry.removable
@@ -226,6 +225,14 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
             );
             return result;
         }
+        const auto factory = iterator.key() == QLatin1StringView(timeComponentId)
+            ? QLatin1StringView(timeComponentFactory) : statusWidgetFactory(iterator.key());
+        if (!factory.isEmpty() && !isStatelessBuiltinEntry(*iterator, factory)) {
+            appendError(result.errors, QStringLiteral("$.catalog.%1").arg(iterator.key()),
+                QStringLiteral("component-runtime.invalid-builtin-factory"),
+                QStringLiteral("The protected %1 factory declaration is invalid.").arg(factory));
+            return result;
+        }
     }
 
     const auto workspaceId = QString::fromLatin1(workspaceSwitcherId);
@@ -255,26 +262,6 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
     }
 
     const auto timeId = QString::fromLatin1(timeComponentId);
-    const auto notificationsId = QString::fromLatin1(notificationsComponentId);
-    const auto systemTrayId = QString::fromLatin1(systemTrayComponentId);
-    const auto audioId = QString::fromLatin1(audioComponentId);
-    for (const auto &[id, factory] : {std::pair{QLatin1StringView(timeComponentId),
-                                               QLatin1StringView(timeComponentFactory)},
-                                     std::pair{QLatin1StringView(notificationsComponentId),
-                                               QLatin1StringView(notificationsComponentFactory)},
-                                     std::pair{QLatin1StringView(systemTrayComponentId),
-                                               QLatin1StringView(systemTrayComponentFactory)},
-                                     std::pair{QLatin1StringView(audioComponentId),
-                                               QLatin1StringView(audioComponentFactory)}}) {
-        const auto entry = catalog.entries.constFind(id.toString());
-        if (entry != catalog.entries.cend() && !isStatelessBuiltinEntry(*entry, id, factory)) {
-            appendError(result.errors, QStringLiteral("$.catalog.%1").arg(id),
-                QStringLiteral("component-runtime.invalid-builtin-factory"),
-                QStringLiteral("The protected %1 factory declaration is invalid.").arg(factory));
-            return result;
-        }
-    }
-
     if (configuration.instances.size() > maximumSurfacePlanInstances
         || configuration.barLayouts.size() > maximumSurfacePlanBarLayouts) {
         appendError(
@@ -386,9 +373,7 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && desiredComponent->settings.isEmpty()
                     && isValidTimeSettings(desiredInstance->settings);
                 const auto statelessBuiltinValid =
-                    (desiredInstance->componentId == notificationsId
-                        || desiredInstance->componentId == systemTrayId
-                        || desiredInstance->componentId == audioId)
+                    !statusWidgetFactory(desiredInstance->componentId).isEmpty()
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && desiredInstance->settings.isEmpty();
