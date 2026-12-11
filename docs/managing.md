@@ -62,7 +62,8 @@ volume display. A screen that is already locked has its own service.
 default output and gain and mute on the default microphone. The
 [Audio](bar.md#adjust-volume-and-choose-an-output) and
 [Microphone](bar.md#adjust-microphone-gain-and-choose-an-input) widgets use it
-to list and select devices independently. It reconnects automatically
+to list and select devices independently. [Audio settings](settings.md#customize-audio-devices)
+shares the same device names, visibility choices and output limits. Audio reconnects automatically
 if your audio server restarts.
 Stopping Audio leaves applications playing at their current levels and
 disables the shell's [volume shortcuts](keyboard-shortcuts.md) and indicator.

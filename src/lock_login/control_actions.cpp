@@ -14,22 +14,24 @@ bool allowed(ControlBackend &backend, int index)
     if (blockers.split(u':').contains(index == 0 ? QStringLiteral("sleep") : QStringLiteral("shutdown"))) return false;
     return backend.capability(QStringLiteral("Can") + methods.at(index)) == QStringLiteral("yes");
 }
-bool inspectAudio(ControlBackend &backend, ControlState *state)
+}
+
+bool ControlBackend::readAudio(ControlState &state)
 {
     QByteArray output;
-    if (!backend.audio({QStringLiteral("get-volume"), sink}, &output) || output.size() > 128) return false;
+    if (!audio({QStringLiteral("get-volume"), sink}, &output) || output.size() > 128) return false;
     static const QRegularExpression grammar(QStringLiteral("^Volume: ([0-9]+(?:\\.[0-9]+)?)( \\[MUTED\\])?\\s*$"));
     const auto match = grammar.match(QString::fromLatin1(output));
     if (!match.hasMatch()) return false;
     bool ok = false;
     const double value = match.captured(1).toDouble(&ok);
     if (!ok || !std::isfinite(value) || value > 20) return false;
-    state->audio = true;
-    state->volume = std::clamp(static_cast<int>(std::lround(value * 100)), 0, 2000);
-    state->muted = !match.captured(2).isEmpty();
+    state.audio = true;
+    state.volume = std::clamp(static_cast<int>(std::lround(value * 100)), 0, 2000);
+    state.muted = !match.captured(2).isEmpty();
     return true;
 }
-}
+
 bool parseControlAction(const QString &name, ControlAction *action)
 {
     static const QStringList names{QStringLiteral("suspend"), QStringLiteral("reboot"), QStringLiteral("poweroff"),
@@ -46,7 +48,7 @@ ControlState inspectControls(ControlBackend &backend, bool login)
     for (int i = 0; i < 3; ++i) state.power[i] = blockers != QStringLiteral("unknown")
         && !blockers.split(u':').contains(i == 0 ? QStringLiteral("sleep") : QStringLiteral("shutdown"))
         && backend.capability(QStringLiteral("Can") + methods.at(i)) == QStringLiteral("yes");
-    if (!login) inspectAudio(backend, &state);
+    if (!login) backend.readAudio(state);
     return state;
 }
 bool executeControl(ControlBackend &backend, bool login, ControlAction action)
@@ -55,14 +57,19 @@ bool executeControl(ControlBackend &backend, bool login, ControlAction action)
     if (index < 0 || index > 5) return false;
     if (index < 3) return allowed(backend, index) && backend.requestPower(methods.at(index), false);
     ControlState current;
-    if (login || !inspectAudio(backend, &current)) return false;
+    if (login || !backend.readAudio(current)) return false;
+    if (action == ControlAction::VolumeUp && current.volume >= 100) return true;
+    return backend.changeAudio(action, current.volume);
+}
+
+bool ControlBackend::changeAudio(ControlAction action, int)
+{
     QByteArray ignored;
     if (action == ControlAction::Mute)
-        return backend.audio({QStringLiteral("set-mute"), sink, QStringLiteral("toggle")}, &ignored);
+        return audio({QStringLiteral("set-mute"), sink, QStringLiteral("toggle")}, &ignored);
     if (action == ControlAction::VolumeDown)
-        return backend.audio({QStringLiteral("set-volume"), sink, QStringLiteral("5%-")}, &ignored);
-    if (current.volume >= 100) return true;
-    return backend.audio({QStringLiteral("set-volume"), QStringLiteral("--limit"), QStringLiteral("1.0"), sink, QStringLiteral("5%+")}, &ignored);
+        return audio({QStringLiteral("set-volume"), sink, QStringLiteral("5%-")}, &ignored);
+    return audio({QStringLiteral("set-volume"), QStringLiteral("--limit"), QStringLiteral("1.0"), sink, QStringLiteral("5%+")}, &ignored);
 }
 QString controlReply(const ControlState &state, int result)
 {

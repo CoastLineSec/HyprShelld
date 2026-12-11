@@ -110,10 +110,11 @@ and qualify an authorized test account before distributing an enabled build.
 
 Desktop volume controls use `libpulse` with the audio server in your session.
 On PipeWire, use `pipewire-pulse`. A session already using PulseAudio can
-keep it. The rest of the shell works without an available audio output.
+keep it. For JACK, connect a PulseAudio JACK bridge or a PipeWire JACK
+tunnel to expose the desktop endpoints. See [Audio settings](settings.md#customize-audio-devices).
 
-WirePlumber is optional for lock-screen volume controls in an existing PipeWire
-user session. Without it, locking and the other available controls still work.
+The native lock controls use the running Audio service or, on PipeWire,
+WirePlumber’s `wpctl`. The pre-login screen does not access user audio.
 
 Calendard uses Evolution Data Server 3.50 or newer and libical 4.0 or newer for
 local calendar storage.

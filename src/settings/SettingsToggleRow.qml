@@ -55,6 +55,9 @@ RowLayout {
         enabled: root.enabled
         Accessible.name: root.accessibleName
 
-        onClicked: root.valueModified(checked)
+        onClicked: {
+            root.valueModified(checked);
+            checked = Qt.binding(() => root.checked);
+        }
     }
 }

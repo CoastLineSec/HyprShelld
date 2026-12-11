@@ -125,8 +125,9 @@ Each output keeps its own level. Changing the default may leave individual
 apps on a device they explicitly selected. If a switch fails, **Retry**
 refreshes the list so you can choose an available output again.
 
-The slider goes up to 100%. A higher level set by another mixer appears in
-the warning color. Press **Escape** or return to an application to close
+The slider follows the output’s maximum, initially 100%. Set a different limit or
+rename and hide devices in [Audio settings](settings.md#customize-audio-devices).
+Levels above 100% appear in the warning color. Press **Escape** or return to an application to close
 the panel. Hiding the widget keeps [volume shortcuts](keyboard-shortcuts.md)
 available. If no output appears, [check the audio service](troubleshooting.md#volume-keys-or-the-volume-indicator-do-nothing).
 

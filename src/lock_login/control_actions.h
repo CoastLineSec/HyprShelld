@@ -18,6 +18,8 @@ public:
     virtual QString blockedInhibitors() = 0;
     virtual QString capability(const QString &method) = 0;
     virtual bool requestPower(const QString &method, bool interactive) = 0;
+    virtual bool readAudio(ControlState &state);
+    virtual bool changeAudio(ControlAction action, int volume);
     virtual bool audio(const QStringList &arguments, QByteArray *output) = 0;
 };
 bool parseControlAction(const QString &name, ControlAction *action);

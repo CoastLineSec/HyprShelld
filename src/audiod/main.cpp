@@ -18,8 +18,9 @@ int main(int argc, char **argv)
         qCritical("Cannot monitor the session bus.");
         return 1;
     }
-    HyprShelld::AudioService service(bus);
-    HyprShelld::MicrophoneService microphone(bus);
+    HyprShelld::AudioPreferences preferences;
+    HyprShelld::AudioService service(bus, preferences);
+    HyprShelld::MicrophoneService microphone(bus, preferences);
     if (!service.start(QStringLiteral("/org/hyprshelld/Audio1"))
             || !microphone.start(QStringLiteral("/org/hyprshelld/Microphone1"))
             || !bus.registerService(QStringLiteral("org.hyprshelld.Audio1"))) {

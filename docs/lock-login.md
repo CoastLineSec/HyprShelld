@@ -160,8 +160,9 @@ inhibitors, and is checked again when you confirm. Actions requiring an
 administrator authentication prompt are unavailable here; HyprShelld does not
 add passwordless power permissions.
 
-Audio controls use WirePlumber's `wpctl` and the existing user session's default
-output. Volume changes in five-percent steps, with increases capped at 100
+Lock-screen audio controls use the existing session’s default output through
+HyprShelld's Audio service. When that output is unavailable, the helper can use
+WirePlumber’s `wpctl`. Volume changes in five-percent steps, with increases capped at 100
 percent. Without a suitable audio session, the controls are unavailable. There
 is no pre-login audio server or device/mixer configuration on this screen.
 

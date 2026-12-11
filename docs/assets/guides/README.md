@@ -2,8 +2,9 @@
 
 These images show actual HyprShelld controls with sample settings. Searchd uses
 sample applications and files; file search is illustrated after opting in.
-The applications shown are examples, not bundled software. Settings images show
-a page viewport or card, not the application's complete navigation.
+The applications shown are examples, not bundled software. The Audio example shows the application window with an emulated duplex
+sound card and a sample speaker alias. Other Settings images show a page
+viewport or card.
 
 The Colors and picker examples illustrate a draft; they do not indicate that
 choosing a swatch saves it automatically. Wallpaper examples use the built-in

@@ -88,8 +88,9 @@ Time-zone rules come from `tzdata`. A graphical agent such as `hyprpolkitagent` 
 handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
 time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)
 is included in the source tree. Normal builds need no map download.
-WirePlumber (`wireplumber`, including `wpctl`) is optional for lock-screen
-volume controls in an existing PipeWire user session.
+WirePlumber’s `wpctl` provides optional mono control on compatible PipeWire
+setups and fallback volume controls for native lock screens. Native PulseAudio
+uses the same `libpulse` client as PipeWire’s PulseAudio server.
 Proton Email and Files use optional official companions at runtime. Arch's
 `protonmail-bridge` package supplies the Bridge core executable. Proton Drive
 CLI is distributed by Proton as a standalone executable; no Arch package name

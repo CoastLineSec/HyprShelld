@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio_cards.h"
+#include "audio_mono.h"
 #include "playback_mixer.h"
 
 #include <pulse/glib-mainloop.h>
@@ -32,7 +34,7 @@ signals:
 
 protected:
     enum class Direction { Output, Input };
-    AudioEndpoint(const QDBusConnection &bus, Direction direction);
+    AudioEndpoint(const QDBusConnection &bus, Direction direction, AudioPreferences &preferences);
     void state(bool &available, uint &level, bool &muted) const;
     void decibels(bool &supported, double &gain) const;
     void devices(QStringList &tokens, QStringList &labels, QString &selected) const;
@@ -41,6 +43,16 @@ protected:
     void adjustLevel(int delta);
     void setMuted(bool muted);
     void toggleMute();
+    QList<QVariantMap> deviceSettings() const;
+    void setDeviceAlias(const QString &token, const QString &alias);
+    void setDeviceHidden(const QString &token, bool hidden);
+    void setOutputMaximum(const QString &token, uint maximum);
+    uint outputMaximum() const;
+    QString serverName() const { return serverName_; }
+    bool showVirtual() const { return preferences_.showVirtual(); }
+    void setShowVirtual(bool show);
+    AudioCards *cards() const { return cards_.get(); }
+    AudioMono *mono() const { return mono_.get(); }
     PlaybackMixer *playback() const { return playback_.get(); }
 
 private:
@@ -49,6 +61,8 @@ private:
         QByteArray name;
         QString token;
         QString label;
+        QString key;
+        bool virtualDevice;
         bool operator==(const Device &) const = default;
     };
     struct DefaultDevice {
@@ -61,7 +75,7 @@ private:
         bool available() const { return index != PA_INVALID_INDEX; }
         uint percent() const;
     };
-    enum class Change { Select, Level, Adjust, Mute, Toggle };
+    enum class Change { Select, Level, Limit, Adjust, Mute, Toggle };
     struct Request {
         QDBusMessage message;
         QString token;
@@ -76,7 +90,10 @@ private:
     void track(pa_operation *operation);
     void refresh();
     void collectDevice(uint32_t index, const char *name, const char *description,
-                       const pa_cvolume &volume, bool muted, bool supportsDecibels);
+                       const pa_cvolume &volume, bool muted, bool supportsDecibels, const pa_proplist *properties, const char *driver);
+    const Device *findDevice(const QString &token) const;
+    bool setPreference(const QString &token, const QString &field, const QJsonValue &value);
+    bool visible(const Device &device) const;
     void finishScan(int end);
     void publish(const DefaultDevice &device, QList<Device> devices);
     void enqueue(Change change, int value = 0, const QString &token = {});
@@ -93,6 +110,9 @@ private:
     static void writeFinished(pa_context *, int, void *);
 
     const bool input_;
+    AudioPreferences &preferences_;
+    std::unique_ptr<AudioCards> cards_;
+    std::unique_ptr<AudioMono> mono_;
     std::unique_ptr<PlaybackMixer> playback_;
     QDBusConnection bus_;
     pa_glib_mainloop *loop_ = nullptr;
@@ -104,6 +124,7 @@ private:
     DefaultDevice current_;
     QList<Device> devices_;
     QByteArray defaultName_;
+    QString serverName_;
     QList<Device> discovered_;
     QSet<uint32_t> mutedInputs_;
     DefaultDevice snapshot_;

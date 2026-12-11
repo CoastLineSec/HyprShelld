@@ -12,6 +12,8 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Audio:
+    return QStringLiteral("audio");
   case Destination::Notifications:
     return QStringLiteral("notifications");
   case Destination::Frame:

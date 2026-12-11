@@ -117,6 +117,7 @@ struct Candidate final {
 
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
+  case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
@@ -276,6 +277,7 @@ struct Candidate final {
   case SettingsRouteDestination::HyprlandCatalog:
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
+  case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
   case SettingsRouteDestination::Dock:
@@ -353,6 +355,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.notifications", "", "Notifications",
       "Choose whether to keep expired notifications for this session.",
       "preferences-desktop-notification", {"session history", "notification history", "expired notifications"}, D::Notifications);
+  add("settings.audio", "", "Audio",
+      "Manage speakers, microphones, device names and playback levels.",
+      "preferences-desktop-sound", {"sound", "volume", "microphone", "speakers", "mono", "hide device", "rename device"},
+      D::Audio);
   add("settings.searchd", "", "Searchd",
       "Shape the Full launcher and Search bar providers and preferences.",
       "system-search", {"launcher", "search bar", "favorites", "web search"},

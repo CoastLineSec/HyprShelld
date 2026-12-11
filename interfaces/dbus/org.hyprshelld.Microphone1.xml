@@ -19,7 +19,21 @@
       <arg name="supported" type="b" direction="out"/>
       <arg name="gain" type="d" direction="out"/>
     </signal>
-    <!-- Parallel lists of live opaque tokens and plain display labels.
+    <!-- Device settings include hidden devices. originalName and alias are plain text. -->
+    <method name="GetDeviceSettings">
+      <arg name="devices" type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QVariantMap&gt;"/>
+    </method>
+    <method name="SetDeviceAlias">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="alias" type="s" direction="in"/>
+    </method>
+    <method name="SetDeviceHidden">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="hidden" type="b" direction="in"/>
+    </method>
+    <signal name="DeviceSettingsChanged"/>
+    <!-- Visible device tokens and plain labels. A hidden default retains its selected token.
          The selected token is empty if no default input is confirmed.
          Tokens expire on removal or loss of the audio connection. -->
     <method name="GetInputs">
