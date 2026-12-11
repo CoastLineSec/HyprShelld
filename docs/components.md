@@ -29,6 +29,10 @@ apps. Move the widget in **Settings → Bar → Widget order**. Choose
 restore hidden apps. See
 [Use the system tray](bar.md#use-the-system-tray).
 
+Enable **Audio** in **Bar Widgets** to show the speaker, volume slider and
+default output picker. Disabling the widget keeps the Audio service running.
+[Adjust volume and choose an output](bar.md#adjust-volume-and-choose-an-output).
+
 Enable **Notifications** in **Bar Widgets** to show the bell in its saved
 position. Click the bell to read and dismiss active items from the configured
 notification provider. See the [bar guide](bar.md#read-active-notifications).

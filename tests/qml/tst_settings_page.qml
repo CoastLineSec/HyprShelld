@@ -6849,6 +6849,25 @@ TestCase {
         compare(dialog.savedSettings, original);
     }
 
+    function test_audioPreviewIsIndependentOfLiveAudio() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 720});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        page.widgetCatalog = [{id: "audio", name: "Audio", origin: "system",
+            packageDigest: "aa", runtime: {factory: "audio"}}];
+        page.widgetSnapshot = {
+            instances: {speaker: {componentId: "audio", enabled: true, settings: {}}},
+            components: {audio: {packageDigest: "aa", enabled: true}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["speaker"]}}}}
+        };
+        const sample = findChild(page, "audioButton");
+        verify(sample !== null && !sample.enabled);
+        compare(sample.level, 60);
+        verify(!sample.audio.toggleMute && !sample.audio.adjustVolume);
+        verify(findChild(page, "barPreviewWidget-speaker").implicitWidth > 0);
+    }
+
     function traySettingsFixture(width = 720) {
         const window = createTemporaryObject(widgetOrderWindow, this);
         const page = createTemporaryObject(pageComponent, window.contentItem, {width});

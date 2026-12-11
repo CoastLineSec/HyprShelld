@@ -143,6 +143,13 @@ Control {
         LauncherButton { interactive: false }
     }
     Component {
+        id: previewAudio
+        AudioButton {
+            audio: ({available: true, volume: 60, muted: false, outputPending: false})
+            enabled: false
+        }
+    }
+    Component {
         id: previewNotifications
         NotificationButton { enabled: false }
     }
@@ -161,7 +168,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray
+        "notifications": previewNotifications, "system-tray": previewTray, "audio": previewAudio
     })
 
     component WidgetRegion: BarWidgetRegion {

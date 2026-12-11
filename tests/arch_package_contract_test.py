@@ -55,10 +55,15 @@ class ArchPackageContract(unittest.TestCase):
                     "src/searchd/main.cpp",
                     "src/notificationd/main.cpp",
                     "src/audiod/main.cpp",
+                    "data/components/io.github.coastlinesec.hyprshelld.audio/manifest.json",
                     "interfaces/dbus/org.hyprshelld.Audio1.xml",
                     "data/systemd/hyprshelld-audiod.service.in",
                     "src/surfaced/AudioOsd.qml",
                     "src/qml/HyprShelld/UI/VolumeIndicator.qml",
+                    "src/qml/HyprShelld/UI/SpeakerIcon.qml",
+                    "src/qml/HyprShelld/UI/BarToolTip.qml",
+                    "src/qml/HyprShelld/UI/AudioButton.qml",
+                    "src/qml/HyprShelld/UI/AudioPanel.qml",
                     "src/trayd/main.cpp",
                     "interfaces/dbus/org.hyprshelld.Tray1.xml",
                     "data/systemd/hyprshelld-trayd.service.in",
@@ -142,7 +147,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-audio-osd-basic", "qml-audio-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

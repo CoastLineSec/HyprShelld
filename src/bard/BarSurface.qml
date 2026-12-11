@@ -23,6 +23,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property int popoutKind: BarWidgetPopout.NoPanel
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
+        || popoutKind === BarWidgetPopout.Audio
     property Item popoutTrigger
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
     readonly property Components.TimeComponent calendarTrigger: popoutTrigger as Components.TimeComponent
@@ -48,14 +49,25 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
+        : popoutKind === BarWidgetPopout.Audio ? audioContent
         : popoutKind === BarWidgetPopout.Tray ? trayContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.Audio ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Audio ? FrameGeometry.audioPanelHeight(AudioClient.outputs.length, AudioClient.outputError.length > 0)
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
+
+    Component {
+        id: audioContent
+        AudioPanel {
+            audio: AudioClient
+            enabled: root.popoutOpen && SessionLockState.desktopVisible
+        }
+    }
 
     Component {
         id: trayContent

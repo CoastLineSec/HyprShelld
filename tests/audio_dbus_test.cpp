@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUuid>
 
 #include <csignal>
 #include <memory>
@@ -36,9 +37,12 @@ class Observer final : public QObject {
     Q_OBJECT
 public:
     QList<QVariantList> states;
+    int outputChanges = 0;
     QVariantList last() const { return states.isEmpty() ? QVariantList{} : states.last(); }
 
 public slots:
+    void outputsChanged() { ++outputChanges; }
+
     void changed(bool available, uint level, bool muted, bool feedback)
     {
         states.append({available, level, muted, feedback});
@@ -60,6 +64,19 @@ class AudioDbusTest final : public QObject {
     }
 
     QVariantList state() { return call("GetState").arguments(); }
+
+    struct Outputs {
+        QStringList tokens;
+        QStringList labels;
+        QString selected;
+        QString tokenFor(const QString &label) const { return tokens.value(labels.indexOf(label)); }
+    };
+
+    Outputs outputs()
+    {
+        const auto args = call("GetOutputs").arguments();
+        return {args.value(0).toStringList(), args.value(1).toStringList(), args.value(2).toString()};
+    }
 
     bool start(QProcess &process, const QString &program, const QStringList &args = {})
     {
@@ -95,10 +112,13 @@ class AudioDbusTest final : public QObject {
         QVERIFY(pactl({"list", "short", "sinks"}).isEmpty());
     }
 
-    void addSink(const QString &name)
+    void addSink(const QString &name, const QString &description = {})
     {
+        QStringList args = {"load-module", "module-null-sink", "sink_name=" + name};
+        if (!description.isEmpty())
+            args << "sink_properties=device.description=" + description;
         bool ok = false;
-        pactl({"load-module", "module-null-sink", "sink_name=" + name}).toUInt(&ok);
+        pactl(args).toUInt(&ok);
         QVERIFY(ok);
         QTRY_VERIFY(pactl({"list", "short", "sinks"}).contains(name.toUtf8()));
         QTRY_VERIFY(state().value(0).toBool());
@@ -115,11 +135,13 @@ private slots:
             QVERIFY(name == "org.freedesktop.DBus" || name == bus_.baseService());
         QVERIFY(bus_.connect(service, path, service, "StateChanged", &observer_,
                              SLOT(changed(bool,uint,bool,bool))));
+        QVERIFY(bus_.connect(service, path, service, "OutputsChanged", &observer_, SLOT(outputsChanged())));
     }
 
     void init()
     {
         observer_.states.clear();
+        observer_.outputChanges = 0;
         home_ = std::make_unique<QTemporaryDir>("/tmp/hyprshelld-audio-XXXXXX");
         QVERIFY(home_->isValid());
         // Every process sees only the fixture's sockets and a fresh configuration.
@@ -156,6 +178,11 @@ private slots:
     void rejectsInvalidAndUnavailableWrites()
     {
         QCOMPARE(call("GetState").signature(), "bub");
+        QCOMPARE(call("GetOutputs").signature(), "asass");
+        QVERIFY(outputs().tokens.isEmpty());
+        QVERIFY(outputs().labels.isEmpty());
+        QVERIFY(outputs().selected.isEmpty());
+        QCOMPARE(call("SetDefaultOutput", {QString()}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
         QCOMPARE(call("SetVolume", {101U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
         for (int delta : {-101, 0, 101})
             QCOMPARE(call("AdjustVolume", {delta}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
@@ -164,6 +191,119 @@ private slots:
         QCOMPARE(call("SetMuted", {true}).errorName(), "org.freedesktop.DBus.Error.Failed");
         QCOMPARE(call("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
         QVERIFY(observer_.states.isEmpty());
+    }
+
+    void selectsOnlyLiveOutputsAndFollowsExternalPolicy()
+    {
+        startGraph();
+        addSink("pw-first", "Speakers");
+        const auto speakers = outputs().selected;
+        QVERIFY(!QUuid(speakers).isNull());
+        QCOMPARE(outputs().tokenFor("Speakers"), speakers);
+        addSink("pw-second", "Headphones");
+        QTRY_COMPARE(outputs().labels.size(), 2);
+        const auto headphones = outputs().tokenFor("Headphones");
+        QVERIFY(!QUuid(headphones).isNull());
+        QVERIFY(speakers != headphones);
+        QCOMPARE(outputs().tokenFor("Speakers"), speakers);
+        QCOMPARE(pactl({"set-default-sink", "pw-first"}), "");
+        QTRY_COMPARE(outputs().selected, speakers);
+        QCOMPARE(pactl({"set-sink-volume", "pw-second", "31%"}), "");
+        QCOMPARE(pactl({"set-sink-mute", "pw-second", "1"}), "");
+        QCOMPARE(call("SetDefaultOutput", {"pw-second"}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(call("SetDefaultOutput", {"Headphones"}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(pactl({"get-default-sink"}), "pw-first");
+
+        observer_.states.clear();
+        const auto beforeSwitch = observer_.outputChanges;
+        QCOMPARE(call("SetDefaultOutput", {headphones}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(pactl({"get-default-sink"}), "pw-second");
+        QTRY_COMPARE(outputs().selected, headphones);
+        QTRY_VERIFY(observer_.outputChanges > beforeSwitch);
+        QTRY_COMPARE(observer_.last(), QVariantList({true, 31U, true, false}));
+        const auto afterSwitch = observer_.outputChanges;
+        QCOMPARE(call("SetVolume", {45U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(observer_.last(), QVariantList({true, 45U, true, true}));
+        QCOMPARE(observer_.outputChanges, afterSwitch);
+        QVERIFY(pactl({"get-sink-volume", "pw-first"}).contains("100%"));
+
+        QCOMPARE(pactl({"set-default-sink", "pw-first"}), "");
+        QTRY_COMPARE(outputs().selected, speakers);
+        QTRY_COMPARE(observer_.last(), QVariantList({true, 100U, false, false}));
+        QTRY_VERIFY(observer_.outputChanges > afterSwitch);
+    }
+
+    void sanitizesAndDistinguishesOutputLabels()
+    {
+        startGraph();
+        addSink("private-device-name");
+        addSink("other-device", QString(110, 'A'));
+        addSink("duplicate", QString(110, 'A'));
+        addSink("untrusted", QStringLiteral("Desk\u202e<speaker>"));
+        QTRY_COMPARE(outputs().tokens.size(), 4);
+        const auto labels = outputs().labels;
+        QCOMPARE(labels.size(), 4);
+        QVERIFY(!labels.join(' ').contains("private-device-name"));
+        QVERIFY(labels.contains(QString(96, 'A')));
+        QVERIFY(labels.contains(QString(92, 'A') + " (2)"));
+        QVERIFY(labels.contains("Desk speaker"));
+    }
+
+    void queuedChangesStayBoundToTheOriginalOutput()
+    {
+        startGraph();
+        addSink("source1", "First");
+        addSink("source2", "Second");
+        QCOMPARE(pactl({"set-default-sink", "source1"}), "");
+        QTRY_COMPARE(outputs().labels.size(), 2);
+        const auto first = outputs().tokenFor("First");
+        const auto second = outputs().tokenFor("Second");
+        QTRY_COMPARE(outputs().selected, first);
+        QVERIFY(pulse_.processId() > 1);
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGSTOP), 0);
+        QDBusPendingReply<> select = bus_.asyncCall(request("SetDefaultOutput", {second}));
+        QDBusPendingReply<> adjust = bus_.asyncCall(request("AdjustVolume", {-20}));
+        QDBusPendingReply<> mute = bus_.asyncCall(request("ToggleMute"));
+        // This round-trip also ensures that audiod has processed all three
+        // requests while the server cannot confirm a change of route.
+        QCOMPARE(outputs().selected, first);
+        QVERIFY(!select.isFinished());
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGCONT), 0);
+        QTRY_VERIFY(select.isFinished() && adjust.isFinished() && mute.isFinished());
+        QVERIFY(!select.isError());
+        QTRY_COMPARE(outputs().selected, second);
+        QVERIFY(adjust.isError());
+        QVERIFY(mute.isError());
+        QCOMPARE(state(), QVariantList({true, 100U, false}));
+        for (const auto &sink : {"source1", "source2"}) {
+            QVERIFY(pactl({"get-sink-volume", sink}).contains("100%"));
+            QCOMPARE(pactl({"get-sink-mute", sink}), "Mute: no");
+        }
+    }
+
+    void stalledSelectionFailsWithoutReplayingQueuedChanges()
+    {
+        startGraph();
+        addSink("stable", "Speakers");
+        addSink("target", "Headphones");
+        QCOMPARE(pactl({"set-default-sink", "stable"}), "");
+        QTRY_COMPARE(outputs().labels.size(), 2);
+        QTRY_COMPARE(outputs().selected, outputs().tokenFor("Speakers"));
+        const auto target = outputs().tokenFor("Headphones");
+        QVERIFY(!target.isEmpty());
+        QVERIFY(pulse_.processId() > 1);
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGSTOP), 0);
+        QDBusPendingReply<> select = bus_.asyncCall(request("SetDefaultOutput", {target}), 3000);
+        QDBusPendingReply<> volume = bus_.asyncCall(request("SetVolume", {17U}), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(select.isFinished() && volume.isFinished(), 2600);
+        QCOMPARE(select.error().type(), QDBusError::Failed);
+        QCOMPARE(volume.error().type(), QDBusError::Failed);
+        QVERIFY(outputs().selected.isEmpty());
+        QCOMPARE(::kill(pid_t(pulse_.processId()), SIGCONT), 0);
+        QTRY_COMPARE(state(), QVariantList({true, 100U, false}));
+        QCOMPARE(pactl({"get-default-sink"}), "stable");
+        QVERIFY(pactl({"get-sink-volume", "target"}).contains("100%"));
+        QVERIFY(!outputs().tokens.contains(target));
     }
 
     void observesExternalChangesAndPreservesBalance()
@@ -244,12 +384,18 @@ private slots:
     {
         startGraph();
         addSink("removable");
+        const auto retired = outputs().selected;
+        QVERIFY(!retired.isEmpty());
         QCOMPARE(pactl({"unload-module", "module-null-sink"}), "");
         QTRY_COMPARE(state(), QVariantList({false, 0U, false}));
+        QVERIFY(outputs().tokens.isEmpty());
+        QVERIFY(outputs().selected.isEmpty());
         QTRY_VERIFY(!observer_.states.isEmpty());
         QCOMPARE(observer_.last(), QVariantList({false, 0U, false, false}));
         QCOMPARE(call("ToggleMute").errorName(), "org.freedesktop.DBus.Error.Failed");
-        addSink("replacement");
+        addSink("removable");
+        QVERIFY(outputs().selected != retired);
+        QCOMPARE(call("SetDefaultOutput", {retired}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
         QTRY_COMPARE(observer_.last(), QVariantList({true, 100U, false, false}));
     }
 
@@ -257,6 +403,8 @@ private slots:
     {
         startGraph();
         addSink("old");
+        const auto retired = outputs().selected;
+        QVERIFY(!retired.isEmpty());
         const auto owner = bus_.interface()->serviceOwner(service).value();
         QVERIFY(pulse_.processId() > 1);
         QCOMPARE(::kill(pid_t(pulse_.processId()), SIGSTOP), 0);
@@ -267,9 +415,12 @@ private slots:
         QTRY_VERIFY(write.isFinished());
         QVERIFY(write.isError());
         QTRY_COMPARE(state(), QVariantList({false, 0U, false}));
+        QVERIFY(outputs().tokens.isEmpty());
         QTRY_COMPARE(observer_.last(), QVariantList({false, 0U, false, false}));
         startPulse();
-        addSink("new");
+        addSink("old");
+        QVERIFY(outputs().selected != retired);
+        QCOMPARE(call("SetDefaultOutput", {retired}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
         QTRY_COMPARE(state(), QVariantList({true, 100U, false}));
         QTRY_COMPARE(observer_.last(), QVariantList({true, 100U, false, false}));
         QCOMPARE(bus_.interface()->serviceOwner(service).value(), owner);

@@ -169,16 +169,22 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 7);
-        QCOMPARE(parsed.value->instances.size(), 5);
+        QCOMPARE(parsed.value->components.size(), 8);
+        QCOMPARE(parsed.value->instances.size(), 6);
         const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
         QVERIFY(parsed.value->components.value(trayId).enabled);
         QCOMPARE(parsed.value->instances.value(tray).componentId, trayId);
         QVERIFY(parsed.value->instances.value(tray).enabled);
         QVERIFY(parsed.value->instances.value(tray).settings.isEmpty());
+        const auto audio = QString::fromLatin1(Components::audioDefaultInstanceId);
+        const auto audioId = QString::fromLatin1(Components::audioComponentId);
+        QVERIFY(parsed.value->components.value(audioId).enabled);
+        QCOMPARE(parsed.value->instances.value(audio).componentId, audioId);
+        QVERIFY(parsed.value->instances.value(audio).enabled);
+        QVERIFY(parsed.value->instances.value(audio).settings.isEmpty());
         QCOMPARE(parsed.value->bars.first().end, QStringList({
-            tray, QString::fromLatin1(Components::notificationsDefaultInstanceId)
+            tray, audio, QString::fromLatin1(Components::notificationsDefaultInstanceId)
         }));
         QCOMPARE(parsed.value->instances.value(QString::fromLatin1(
             Components::timeDefaultInstanceId)).settings,
@@ -240,7 +246,7 @@ private slots:
     {
         auto root = QJsonDocument::fromJson(defaultsBytes()).object();
         auto instances = root.value(QStringLiteral("instances")).toObject();
-        const auto instanceId = instances.begin().key();
+        const auto instanceId = QString::fromLatin1(Components::workspaceSwitcherDefaultInstanceId);
         auto instance = instances.value(instanceId).toObject();
         instance.insert(QStringLiteral("settings"), QJsonObject());
         instances.insert(instanceId, instance);
@@ -252,7 +258,7 @@ private slots:
         );
         QVERIFY(parsed);
         QCOMPARE(
-            parsed.value->instances.first().settings,
+            parsed.value->instances.value(instanceId).settings,
             Components::workspaceSwitcherDefaultSettings()
         );
     }

@@ -36,8 +36,8 @@ session-bus service file when the shell target is stopped.
 
 `hyprshelld-audiod.service` follows the current default output through
 libpulse. It starts with the shell and has no D-Bus activation file. The
-session interface exposes output availability, percent and mute state.
-It does not enumerate devices, application streams or microphones.
+session interface exposes output availability, percent, mute and the list
+of output devices. Application streams and microphones are excluded.
 
 `GetState() → (bub)` reports availability, the loudest channel as an integer
 percentage and mute. When unavailable the reply is `false, 0, false`.
@@ -45,6 +45,20 @@ percentage and mute. When unavailable the reply is `false, 0, false`.
 change or loss cancels feedback even if the new output has identical levels.
 Only changes on the same available output request feedback. Clients must
 discard stale replies and state from a previous service owner.
+
+`GetOutputs() → (as, as, s)` returns parallel lists of opaque tokens and
+plain display labels, then the selected token or an empty string when no
+default is confirmed. A snapshot contains at most 128 outputs. Labels are
+limited to 96 UTF-16 code units. Tokens expire when a device disappears,
+the backend reconnects or the service owner changes. Clients must refresh
+on `OutputsChanged()` and discard replies superseded by a newer signal.
+
+`SetDefaultOutput(s)` accepts a current token and succeeds after the server
+reports that output as the default. `OutputsChanged()` may precede the
+reply. Use the confirmed default to mark the selection. A stale token
+returns `InvalidArgs` and a failed switch returns `Failed`. Do not retry a
+switch automatically. Volume and mute requests that refer to an old
+output are discarded when the route changes.
 
 `SetVolume(u)` accepts 0 through 100. `AdjustVolume(i)` takes a nonzero delta
 from −100 through 100. Both preserve channel proportions and mute state.

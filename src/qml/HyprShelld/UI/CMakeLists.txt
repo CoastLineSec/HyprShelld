@@ -64,6 +64,10 @@ qt_add_qml_module(
         BarWidgetSlot.qml
         NotificationButton.qml
         VolumeIndicator.qml
+        SpeakerIcon.qml
+        BarToolTip.qml
+        AudioButton.qml
+        AudioPanel.qml
         SystemTrayWidget.qml
         TrayArtwork.qml
         TrayOrder.js

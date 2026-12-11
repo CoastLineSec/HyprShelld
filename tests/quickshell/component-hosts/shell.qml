@@ -27,6 +27,7 @@ ShellRoot {
     property string launcherRequestOutput: ""
     property int timeRequestCount: 0
     property Item calendarTrigger
+    property Item audioTrigger
     property int calendarKind: BarWidgetPopout.NoPanel
     readonly property var validSettings: ({
         showIdentifiers: true,
@@ -188,11 +189,20 @@ ShellRoot {
                     "protected Launcher factory did not load")) {
                 return;
             }
-            // On a thick side bar, both upright buttons span the bar width
+            // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 88,
-                    "empty tray did not collapse between launcher and bell"))
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 136,
+                    "empty tray did not collapse between launcher and audio"))
+                return;
+            const audio = root.findNamed(launcherHost, "audioButton");
+            if (!root.check(audio && audio.width === 64 && audio.height === 40,
+                    "side-bar audio did not retain its upright hit area"))
+                return;
+            // The headless fixture has no seat. Exercise the host route independently.
+            audio.enabled = true;
+            audio.click();
+            if (!root.check(root.audioTrigger === audio, "audio click lost its panel anchor"))
                 return;
             const bell = root.findNamed(launcherHost, "notificationButton");
             if (!root.check(bell && bell.width === 64 && bell.height === 40
@@ -443,6 +453,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-audio",
+            componentId: "io.github.coastlinesec.hyprshelld.audio",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "audio",
+            compiledFallback: false,
+            settings: {}
+        }, {
             instanceId: "test-bell",
             componentId: "io.github.coastlinesec.hyprshelld.notifications",
             componentType: "bar-widget",
@@ -453,6 +472,10 @@ ShellRoot {
             settings: {}
         }]
 
+        onPanelRequested: (trigger, kind) => {
+            if (kind === BarWidgetPopout.Audio)
+                root.audioTrigger = trigger;
+        }
         onLauncherRequested: outputName => {
             ++root.launcherRequestCount;
             root.launcherRequestOutput = outputName;

@@ -257,12 +257,15 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
     const auto timeId = QString::fromLatin1(timeComponentId);
     const auto notificationsId = QString::fromLatin1(notificationsComponentId);
     const auto systemTrayId = QString::fromLatin1(systemTrayComponentId);
+    const auto audioId = QString::fromLatin1(audioComponentId);
     for (const auto &[id, factory] : {std::pair{QLatin1StringView(timeComponentId),
                                                QLatin1StringView(timeComponentFactory)},
                                      std::pair{QLatin1StringView(notificationsComponentId),
                                                QLatin1StringView(notificationsComponentFactory)},
                                      std::pair{QLatin1StringView(systemTrayComponentId),
-                                               QLatin1StringView(systemTrayComponentFactory)}}) {
+                                               QLatin1StringView(systemTrayComponentFactory)},
+                                     std::pair{QLatin1StringView(audioComponentId),
+                                               QLatin1StringView(audioComponentFactory)}}) {
         const auto entry = catalog.entries.constFind(id.toString());
         if (entry != catalog.entries.cend() && !isStatelessBuiltinEntry(*entry, id, factory)) {
             appendError(result.errors, QStringLiteral("$.catalog.%1").arg(id),
@@ -384,7 +387,8 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     && isValidTimeSettings(desiredInstance->settings);
                 const auto statelessBuiltinValid =
                     (desiredInstance->componentId == notificationsId
-                        || desiredInstance->componentId == systemTrayId)
+                        || desiredInstance->componentId == systemTrayId
+                        || desiredInstance->componentId == audioId)
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
                     && desiredInstance->settings.isEmpty();
