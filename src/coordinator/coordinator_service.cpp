@@ -22,6 +22,8 @@ const QString configInterface = QStringLiteral("org.hyprshelld.Config1");
 const QString configPath = QStringLiteral("/org/hyprshelld/Config1");
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
+const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
+const QString trayRenderer = QStringLiteral("org.hyprshelld.TrayRenderer1");
 const QString dockProperty = QStringLiteral("DockEnabled");
 const QString unknownComponentError = QStringLiteral(
     "org.hyprshelld.Coordinator1.Error.UnknownComponent"
@@ -43,6 +45,7 @@ CoordinatorService::CoordinatorService(
     : QObject(parent)
     , manager_(manager)
     , connection_(std::move(connection))
+    , onDemandUnits_{{dockUnit, {}}, {trayUnit, {}}}
 {
     Q_ASSERT(manager_ != nullptr);
 
@@ -111,7 +114,7 @@ void CoordinatorService::readDockPreference()
             finished->deleteLater();
             if (generation != dockReadGeneration_ || reply.isError()) return;
             const auto value = reply.value().variant();
-            if (value.metaType().id() == QMetaType::Bool) applyDockPreference(value.toBool());
+            if (value.metaType().id() == QMetaType::Bool) applyDemand(dockUnit, value.toBool());
         });
 }
 
@@ -122,45 +125,83 @@ void CoordinatorService::dockConfigChanged(const QString &interfaceName, const Q
     const auto value = changed.constFind(dockProperty);
     if (value != changed.cend() && value->metaType().id() == QMetaType::Bool) {
         ++dockReadGeneration_;
-        applyDockPreference(value->toBool());
+        applyDemand(dockUnit, value->toBool());
     } else if (invalidated.contains(dockProperty)) {
         readDockPreference();
     }
 }
 
-void CoordinatorService::applyDockPreference(bool enabled)
+void CoordinatorService::watchTrayRenderer()
 {
-    if (dockEnabled_ == enabled) return;
-    const bool initiallyOff = !dockEnabled_.has_value() && !enabled;
-    dockEnabled_ = enabled;
-    const auto generation = ++dockJobGeneration_;
-    if (initiallyOff && componentStates_.value(dockUnit).toString() == QStringLiteral("inactive")) return;
-    submitDockPreference(generation, 0);
+    // One renderer owns the name for every bar. An atomic handoff keeps the host alive.
+    auto *renderer = new QDBusServiceWatcher(trayRenderer, connection_,
+        QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(renderer, &QDBusServiceWatcher::serviceOwnerChanged, this,
+        [this](const QString &, const QString &, const QString &owner) {
+            applyDemand(trayUnit, !owner.isEmpty());
+        });
+
+    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("NameHasOwner"));
+    call << trayRenderer;
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, 5000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *finished) {
+        const QDBusPendingReply<bool> reply = *finished;
+        finished->deleteLater();
+        // An ownership signal received during the initial query takes precedence.
+        if (onDemandUnits_.value(trayUnit).requested.has_value()) return;
+        if (reply.isError()) {
+            qWarning().noquote() << "Cannot check tray renderer ownership:" << reply.error().message();
+            return;
+        }
+        applyDemand(trayUnit, reply.value());
+    });
 }
 
-void CoordinatorService::submitDockPreference(quint64 generation, int retries)
+void CoordinatorService::applyDemand(const QString &unitName, bool requested)
 {
-    if (generation != dockJobGeneration_) return;
-    const bool enabled = dockEnabled_.value_or(false);
+    auto &demand = onDemandUnits_[unitName];
+    if (demand.requested == requested) return;
+    const bool initiallyOff = !demand.requested.has_value() && !requested;
+    demand.requested = requested;
+    const auto generation = ++demand.generation;
+    if (initiallyOff && componentStates_.value(unitName).toString() == QStringLiteral("inactive")) return;
+    submitDemand(unitName, generation, 0);
+}
+
+void CoordinatorService::submitDemand(const QString &unitName, quint64 generation, int retries)
+{
+    const auto demand = onDemandUnits_.value(unitName);
+    if (generation != demand.generation) return;
+    const bool enabled = demand.requested.value_or(false);
     const auto method = enabled ? QStringLiteral("StartUnit") : QStringLiteral("StopUnit");
-    manager_->controlUnit(dockUnit, method, enabled && policy_.isFailed(dockUnit),
-        [this, generation, retries](bool accepted, const QString &error) {
-            if (accepted || generation != dockJobGeneration_) return;
-            // The user can reverse the switch while the previous systemd job
-            // is finishing. Keep job mode "fail" to respect session shutdown.
+    const auto stillRequested = [this, unitName, generation] {
+        return generation == onDemandUnits_.value(unitName).generation;
+    };
+    manager_->controlUnit(unitName, method, enabled && policy_.isFailed(unitName),
+        [this, unitName, generation, retries, stillRequested](bool accepted, const QString &error) {
+            if (accepted || !stillRequested()) return;
+            // A preceding activation may still be finishing. Job mode "fail"
+            // prevents an individual component from replacing a shell shutdown.
             if (retries < 20 && error.contains(QStringLiteral("org.freedesktop.systemd1.TransactionIsDestructive"))) {
-                QTimer::singleShot(250, this, [this, generation, retries] {
-                    submitDockPreference(generation, retries + 1);
+                QTimer::singleShot(250, this, [this, unitName, generation, retries] {
+                    submitDemand(unitName, generation, retries + 1);
                 });
             } else {
-                qWarning().noquote() << "Cannot apply the dock preference:" << error;
+                qWarning().noquote() << "Cannot apply demand for" << unitName << error;
             }
-        }, [this, generation] { return generation == dockJobGeneration_; });
+        }, stillRequested);
 }
 
-bool CoordinatorService::mayStart(const QString &unitName) const
+bool CoordinatorService::checkStartAllowed(const QString &unitName) const
 {
-    return unitName != dockUnit || dockEnabled_.value_or(false);
+    const auto demand = onDemandUnits_.constFind(unitName);
+    if (demand == onDemandUnits_.cend() || demand->requested.value_or(false)) return true;
+    reportError(QStringLiteral("org.hyprshelld.Coordinator1.Error.ComponentDisabled"),
+                unitName == trayUnit ? QStringLiteral("No system tray renderer is active")
+                                     : QStringLiteral("Enable Show dock in Settings before starting the dock"));
+    return false;
 }
 
 void CoordinatorService::RestartComponent(const QString &unitName)
@@ -173,11 +214,7 @@ void CoordinatorService::RestartComponent(const QString &unitName)
         return;
     }
 
-    if (!mayStart(unitName)) {
-        reportError(QStringLiteral("org.hyprshelld.Coordinator1.Error.ComponentDisabled"),
-                    QStringLiteral("Enable Show dock in Settings before starting the dock"));
-        return;
-    }
+    if (!checkStartAllowed(unitName)) return;
     if (!policy_.isFailed(unitName)) {
         reportError(
             componentNotFailedError,
@@ -207,11 +244,7 @@ void CoordinatorService::ControlComponent(const QString &unitName, const QString
                     QStringLiteral("Choose start, stop or restart"));
         return;
     }
-    if (action != QStringLiteral("stop") && !mayStart(unitName)) {
-        reportError(QStringLiteral("org.hyprshelld.Coordinator1.Error.ComponentDisabled"),
-                    QStringLiteral("Enable Show dock in Settings before starting the dock"));
-        return;
-    }
+    if (action != QStringLiteral("stop") && !checkStartAllowed(unitName)) return;
     requestUnitJob(unitName, *method, QStringLiteral("org.hyprshelld.Coordinator1.Error.ControlFailed"));
 }
 
@@ -219,9 +252,11 @@ void CoordinatorService::requestUnitJob(const QString &unitName, const QString &
 {
     const bool resetFailed = method != QStringLiteral("StopUnit") && policy_.isFailed(unitName);
     std::function<bool()> stillRequested;
-    if (unitName == dockUnit) {
-        const auto generation = ++dockJobGeneration_;
-        stillRequested = [this, generation] { return generation == dockJobGeneration_; };
+    if (auto demand = onDemandUnits_.find(unitName); demand != onDemandUnits_.end()) {
+        const auto generation = ++demand->generation;
+        stillRequested = [this, unitName, generation] {
+            return generation == onDemandUnits_.value(unitName).generation;
+        };
     }
     if (!calledFromDBus()) {
         manager_->controlUnit(unitName, method, resetFailed, [](bool accepted, const QString &error) {
@@ -275,6 +310,7 @@ void CoordinatorService::applySnapshot(
         initialized_ = true;
         emit initialized();
         watchDockPreference();
+        watchTrayRenderer();
         return;
     }
 

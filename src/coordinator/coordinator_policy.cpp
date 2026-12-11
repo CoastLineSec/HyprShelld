@@ -14,6 +14,7 @@ const QStringList &CoordinatorPolicy::allowedUnits()
         QStringLiteral("hyprshelld-bard.service"),
         QStringLiteral("hyprshelld-launcherd.service"),
         QStringLiteral("hyprshelld-dockd.service"),
+        QStringLiteral("hyprshelld-trayd.service"),
     };
     return units;
 }
@@ -38,7 +39,9 @@ bool CoordinatorPolicy::applySnapshot(
         if (*state == QStringLiteral("failed")) {
             failedUnits_.insert(unitName);
         } else if (*state == QStringLiteral("active")
-                   || (unitName == QStringLiteral("hyprshelld-dockd.service") && *state == QStringLiteral("inactive"))) {
+                   || (*state == QStringLiteral("inactive")
+                       && (unitName == QStringLiteral("hyprshelld-dockd.service")
+                           || unitName == QStringLiteral("hyprshelld-trayd.service")))) {
             failedUnits_.remove(unitName);
         }
     }

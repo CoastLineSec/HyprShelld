@@ -54,6 +54,9 @@ class ArchPackageContract(unittest.TestCase):
                     "tools/build-time-zone-index.py",
                     "src/searchd/main.cpp",
                     "src/notificationd/main.cpp",
+                    "src/trayd/main.cpp",
+                    "interfaces/dbus/org.hyprshelld.Tray1.xml",
+                    "data/systemd/hyprshelld-trayd.service.in",
                     "tests/notification_dbus_test.cpp",
                     "src/bard/LauncherRequest.qml",
                     "src/bard/ConnectedFrame.qml",
@@ -128,7 +131,7 @@ class ArchPackageContract(unittest.TestCase):
         for check in ("geoclue-client", "time-zone-resolver", "system-time-zone", "clock-sync", "manual-clock",
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
-                      "wallpaper-rotation", "lock-prepare"):
+                      "wallpaper-rotation", "lock-prepare", "tray-dbus"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

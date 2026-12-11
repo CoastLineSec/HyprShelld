@@ -26,6 +26,7 @@
 
 namespace {
 
+const QString trayRenderer = QStringLiteral("org.hyprshelld.TrayRenderer1");
 const QString coordinatorBusName = QStringLiteral("org.hyprshelld.Coordinator1");
 const QString coordinatorObjectPath = QStringLiteral("/org/hyprshelld/Coordinator1");
 const QString coordinatorInterface = QStringLiteral("org.hyprshelld.Coordinator1");
@@ -43,6 +44,7 @@ const QString searchdUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colordUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
+const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfacedUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -140,6 +142,8 @@ QString unitPathForName(const QString &unitName)
         );
     }
 
+    if (unitName == trayUnit)
+        return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2dtrayd_2eservice");
     if (unitName == dockUnit)
         return QStringLiteral("/org/freedesktop/systemd1/unit/hyprshelld_2ddockd_2eservice");
     if (unitName == launcherUnit)
@@ -306,6 +310,7 @@ public:
         activeStates_.insert(colordUnit, QStringLiteral("active"));
         activeStates_.insert(barUnit, QStringLiteral("active"));
         activeStates_.insert(dockUnit, QStringLiteral("inactive"));
+        activeStates_.insert(trayUnit, QStringLiteral("inactive"));
         activeStates_.insert(launcherUnit, QStringLiteral("active"));
         activeStates_.insert(surfacedUnit, QStringLiteral("active"));
         listRequests_.clear();
@@ -316,6 +321,9 @@ public:
         raceState_.clear();
         lifecycleChurn_ = false;
         failReset_ = false;
+        delayReset_ = false;
+        pendingReset_ = {};
+        conflictOnStart_ = false;
         failRestart_ = false;
         malformedRestartReply_ = false;
     }
@@ -336,6 +344,15 @@ public:
         Q_ASSERT(activeStates_.contains(unitName));
         activeStates_.insert(unitName, activeState);
         announceUnitChange(unitName);
+    }
+
+    void delayNextReset() { delayReset_ = true; }
+    void conflictOnNextStart() { conflictOnStart_ = true; }
+
+    bool finishReset()
+    {
+        return pendingReset_.type() == QDBusMessage::MethodCallMessage
+            && bus_.send(pendingReset_.createReply());
     }
 
     void setResetFailure(bool enabled)
@@ -424,11 +441,22 @@ public slots:
 
         activeStates_.insert(unitName, QStringLiteral("inactive"));
         announceUnitChange(unitName);
+        if (delayReset_) {
+            delayReset_ = false;
+            pendingReset_ = message();
+            setDelayedReply(true);
+        }
     }
 
     QDBusObjectPath StartUnit(const QString &unitName, const QString &mode)
     {
         callLog_.append(QStringLiteral("start:%1:%2").arg(unitName, mode));
+        if (conflictOnStart_) {
+            conflictOnStart_ = false;
+            sendErrorReply(QStringLiteral("org.freedesktop.systemd1.TransactionIsDestructive"),
+                           QStringLiteral("An earlier stop is still finishing"));
+            return QDBusObjectPath(QStringLiteral("/"));
+        }
         setActiveState(unitName, QStringLiteral("active"));
         return QDBusObjectPath(QStringLiteral("/org/freedesktop/systemd1/job/2"));
     }
@@ -538,6 +566,9 @@ private:
     QString raceState_;
     bool lifecycleChurn_ = false;
     bool failReset_ = false;
+    bool delayReset_ = false;
+    QDBusMessage pendingReset_;
+    bool conflictOnStart_ = false;
     bool failRestart_ = false;
     bool malformedRestartReply_ = false;
 };
@@ -582,6 +613,8 @@ private slots:
     void cleanup()
     {
         stopCoordinator();
+        bus_.unregisterService(trayRenderer);
+        QDBusConnection::disconnectFromBus(QStringLiteral("tray-renderer-replacement"));
         fakeSystemd_.reset();
         resetSignalCapture();
     }
@@ -668,6 +701,7 @@ private slots:
             barUnit,
             launcherUnit,
             dockUnit,
+            trayUnit,
         });
         for (auto request : fakeSystemd_.listRequests()) {
             QCOMPARE(sorted(request), expectedUnits);
@@ -871,7 +905,7 @@ private slots:
         QVERIFY(connectPropertiesSignal());
         OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
         QVERIFY(proxy.isValid());
-        QCOMPARE(proxy.componentStates().size(), 9);
+        QCOMPARE(proxy.componentStates().size(), 10);
         QVERIFY(!proxy.componentStates().contains(QStringLiteral("hyprshelld-lock.service")));
 
         auto unknown = proxy.ControlComponent(QStringLiteral("hyprshelld-lock.service"), QStringLiteral("stop"));
@@ -913,6 +947,118 @@ private slots:
         QCOMPARE(fakeSystemd_.callLog(), QStringList({QStringLiteral("reset:") + controlledUnit,
                                                      QStringLiteral("start:") + controlledUnit + ":fail"}));
         QTRY_VERIFY(proxy.failedUnits().isEmpty());
+    }
+
+    void trayIsDemandDrivenAndCannotBeStartedWithoutARenderer()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QCOMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+        const auto disabled = QStringLiteral("org.hyprshelld.Coordinator1.Error.ComponentDisabled");
+        for (const auto &action : {QStringLiteral("start"), QStringLiteral("restart")}) {
+            auto reply = proxy.ControlComponent(trayUnit, action);
+            QTRY_VERIFY(reply.isFinished());
+            QCOMPARE(reply.error().name(), disabled);
+        }
+        auto restart = proxy.RestartComponent(trayUnit);
+        QTRY_VERIFY(restart.isFinished());
+        QCOMPARE(restart.error().name(), disabled);
+        QVERIFY(fakeSystemd_.callLog().isEmpty());
+
+        QVERIFY(bus_.registerService(trayRenderer));
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("active"));
+        QCOMPARE(fakeSystemd_.callLog(), QStringList{QStringLiteral("start:hyprshelld-trayd.service:fail")});
+        fakeSystemd_.setActiveState(trayUnit, QStringLiteral("failed"));
+        QTRY_COMPARE(proxy.failedUnits(), QStringList{trayUnit});
+        auto recover = proxy.RestartComponent(trayUnit);
+        QTRY_VERIFY(recover.isFinished());
+        QVERIFY2(!recover.isError(), qPrintable(recover.error().message()));
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("activating"));
+        QVERIFY(bus_.unregisterService(trayRenderer));
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+        QVERIFY(proxy.healthy());
+        QCOMPARE(proxy.componentStates().value(barUnit).toString(), QStringLiteral("active"));
+        QCOMPARE(fakeSystemd_.callLog(), QStringList({
+            QStringLiteral("start:hyprshelld-trayd.service:fail"),
+            QStringLiteral("reset:hyprshelld-trayd.service"),
+            QStringLiteral("restart:hyprshelld-trayd.service:fail"),
+            QStringLiteral("stop:hyprshelld-trayd.service:fail")
+        }));
+    }
+
+    void trayDiscoversInitialRendererAndSurvivesAtomicReplacement()
+    {
+        using Bus = QDBusConnectionInterface;
+        const auto initial = bus_.interface()->registerService(
+            trayRenderer, Bus::DontQueueService, Bus::AllowReplacement);
+        QCOMPARE(initial.value(), Bus::ServiceRegistered);
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("active"));
+
+        auto other = QDBusConnection::connectToBus(
+            QDBusConnection::SessionBus, QStringLiteral("tray-renderer-replacement"));
+        QVERIFY(other.isConnected());
+        const auto handoff = other.interface()->registerService(trayRenderer, Bus::ReplaceExistingService);
+        QCOMPARE(handoff.value(), Bus::ServiceRegistered);
+        QCOMPARE(bus_.interface()->serviceOwner(trayRenderer).value(), other.baseService());
+        bus_.unregisterService(trayRenderer);
+        QVERIFY(other.unregisterService(trayRenderer));
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+        QCOMPARE(fakeSystemd_.callLog(), QStringList({
+            QStringLiteral("start:hyprshelld-trayd.service:fail"),
+            QStringLiteral("stop:hyprshelld-trayd.service:fail")
+        }));
+    }
+
+    void trayReconcilesAnOrphanAndCancelsPendingActivation()
+    {
+        fakeSystemd_.setActiveState(trayUnit, QStringLiteral("active"));
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        OrgHyprshelldCoordinator1Interface proxy(coordinatorBusName, coordinatorObjectPath, bus_);
+        QTRY_COMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+        QCOMPARE(fakeSystemd_.callLog(), QStringList{QStringLiteral("stop:hyprshelld-trayd.service:fail")});
+        fakeSystemd_.clearCallLog();
+        fakeSystemd_.setActiveState(trayUnit, QStringLiteral("failed"));
+        QTRY_COMPARE(proxy.failedUnits(), QStringList{trayUnit});
+
+        fakeSystemd_.delayNextReset();
+        QVERIFY(bus_.registerService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog(), QStringList{QStringLiteral("reset:hyprshelld-trayd.service")});
+        QVERIFY(bus_.unregisterService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog().size(), 2);
+        QVERIFY(fakeSystemd_.finishReset());
+        // A subsequent job on the same connection fences the delayed reply.
+        auto denied = proxy.ControlComponent(trayUnit, QStringLiteral("start"));
+        QTRY_VERIFY(denied.isFinished());
+        QCOMPARE(denied.error().name(), QStringLiteral("org.hyprshelld.Coordinator1.Error.ComponentDisabled"));
+        QCOMPARE(fakeSystemd_.callLog().last(), QStringLiteral("stop:hyprshelld-trayd.service:fail"));
+        QCOMPARE(proxy.componentStates().value(trayUnit).toString(), QStringLiteral("inactive"));
+    }
+
+    void trayDoesNotRetryAConflictingStartAfterRelease()
+    {
+        QVERIFY2(startCoordinator(), qPrintable(processError_));
+        fakeSystemd_.conflictOnNextStart();
+        QVERIFY(bus_.registerService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog().size(), 1);
+        QVERIFY(bus_.unregisterService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog().size(), 2);
+        QTest::qWait(350);
+        QCOMPARE(fakeSystemd_.callLog(), QStringList({
+            QStringLiteral("start:hyprshelld-trayd.service:fail"),
+            QStringLiteral("stop:hyprshelld-trayd.service:fail")
+        }));
+
+        fakeSystemd_.conflictOnNextStart();
+        fakeSystemd_.clearCallLog();
+        QVERIFY(bus_.registerService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog(), QStringList({
+            QStringLiteral("start:hyprshelld-trayd.service:fail"),
+            QStringLiteral("start:hyprshelld-trayd.service:fail")
+        }));
+        QVERIFY(bus_.unregisterService(trayRenderer));
+        QTRY_COMPARE(fakeSystemd_.callLog().size(), 3);
     }
 
     void boundsRestartRequestsAndMapsSystemdErrors()

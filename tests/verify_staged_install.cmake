@@ -134,6 +134,7 @@ set(required_files
     "${bin_root}/hyprshelld-searchd"
     "${bin_root}/hyprshelld-colord"
     "${libexec_root}/hyprshelld/hyprshelld-notificationd"
+    "${libexec_root}/hyprshelld/hyprshelld-trayd"
     "${bin_root}/hyprshelld-accountsd"
     "${libexec_root}/hyprshelld/hyprshelld-agenda-read"
     "${libexec_root}/hyprshelld/hyprshelld-agenda-edit"
@@ -182,6 +183,7 @@ set(required_files
     "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-launcherd.service"
     "${systemd_root}/hyprshelld-dockd.service"
+    "${systemd_root}/hyprshelld-trayd.service"
     "${systemd_root}/hyprshelld-surfaced.service"
     "${systemd_root}/hyprshelld-hyprpaper.service"
     "${systemd_root}/hyprshelld-lock.service"
@@ -209,6 +211,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor2.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Search1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Color1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Tray1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Email1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
@@ -418,6 +421,7 @@ verify_retired_directory_symlink(surfaced BarSurface.qml)
 verify_retired_directory_symlink(surfaced/components BarComponentHost.qml)
 
 # This bus loads only staged service files, with no activation via host systemd.
+list(APPEND shell_bus_names org.hyprshelld.Tray1 org.hyprshelld.TrayRenderer1 org.kde.StatusNotifierWatcher)
 set(staged_services "${data_root}/dbus-1/services")
 string(REPLACE "&" "&amp;" staged_services "${staged_services}")
 string(REPLACE "<" "&lt;" staged_services "${staged_services}")

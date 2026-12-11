@@ -9,6 +9,7 @@ different types, field counts, or ordering.
 | Service | Bus name | Object path | Interface |
 | --- | --- | --- | --- |
 | Coordinator | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1` | `org.hyprshelld.Coordinator1` |
+| System Tray | `org.hyprshelld.Tray1` | `/org/hyprshelld/Tray1` | `org.hyprshelld.Tray1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
@@ -29,6 +30,44 @@ Searchd is a separately owned, D-Bus-activatable session service and owns the
 Search1 interface. Its systemd user unit belongs to `hyprshelld.target`, while
 Settings and other independent clients can activate it through the installed
 session-bus service file when the shell target is stopped.
+
+## System Tray
+
+The coordinator starts `hyprshelld-trayd.service` while a renderer owns
+`org.hyprshelld.TrayRenderer1` on the session bus. One connection owns this
+role across outputs. The role is a demand signal and does not authenticate
+an executable. Like other names on the session bus, it can be claimed by a
+process in that session when unowned. There is no D-Bus activation file.
+Releasing the role stops the host. An atomic transfer keeps the host running
+and transfers access to the new owner.
+
+Only the current renderer connection can call `GetItems` and `Activate`.
+`ItemsChanged` carries no data. Subscribe before reading, then refresh the
+snapshot on changes and discard it when the service owner changes.
+`GetItems` returns an `a{sv}` keyed by opaque registration token. Each value
+is another `a{sv}` with these fields.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `Id` | `s` | Application identifier, at most 256 UTF-16 units. Different registrations can share it. |
+| `Title` | `s` | Plain text, at most 512 UTF-16 units |
+| `IconName` | `s` | Theme icon name, empty for unsupported names, paths and URLs |
+| `ItemIsMenu` | `b` | The item requests a menu on primary activation |
+| `Status` | `s` | `Active`, `Passive` or `NeedsAttention` |
+| `Position` | `i` | Zero-based order among ready items |
+
+Treat application strings as untrusted plain text. Never persist a token or
+use `Id` to route an action. `Activate(token, x, y)` forwards a primary click
+in screen coordinates to the original unique owner and object path. Success
+means the call was queued. Missing, obsolete and menu-only targets return
+`org.freedesktop.DBus.Error.InvalidArgs`. Other callers get
+`org.freedesktop.DBus.Error.AccessDenied`.
+
+The host joins the existing `org.kde.StatusNotifierWatcher` or provides it
+at `/StatusNotifierWatcher` if unowned. Local registration accepts a sender's
+object path or its own service name with the default `/StatusNotifierItem`
+path. Discovery is limited to 128 registrations, 32 per unique owner.
+Applications need to register again after the watcher is replaced.
 
 ## Online accounts
 
@@ -231,7 +270,8 @@ accepted; health changes only after systemd reports recovery.
 
 `ComponentStates` maps each managed unit name to its systemd state.
 `ControlComponent` accepts `start`, `stop`, or `restart` for
-`hyprshelld-bard.service`, `hyprshelld-dockd.service`, `hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
+`hyprshelld-bard.service`, `hyprshelld-dockd.service`, `hyprshelld-trayd.service`,
+`hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
 `hyprshelld-configd.service`, `hyprshelld-componentd.service`,
 `hyprshelld-compositord.service`, `hyprshelld-searchd.service`, and
 `hyprshelld-colord.service`. Success means systemd accepted the job.
@@ -239,6 +279,7 @@ Watch `ComponentStates` for the result. `RestartComponent` remains
 available for persistent failures.
 Dock start and restart require an enabled `Config1.DockEnabled` preference. A disabled dock returns
 `org.hyprshelld.Coordinator1.Error.ComponentDisabled`. Stopping the dock leaves the saved preference intact.
+Starting or restarting the tray without an active renderer returns the same error.
 
 Restart errors have these meanings:
 

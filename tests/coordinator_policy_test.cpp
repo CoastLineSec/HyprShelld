@@ -14,6 +14,7 @@ const QString searchUnit = QStringLiteral("hyprshelld-searchd.service");
 const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
+const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -37,6 +38,7 @@ private slots:
                 barUnit,
                 launcherUnit,
                 dockUnit,
+                trayUnit,
             })
         );
         QVERIFY(CoordinatorPolicy::isKnown(configUnit));
@@ -46,6 +48,7 @@ private slots:
         QVERIFY(CoordinatorPolicy::isKnown(colorUnit));
         QVERIFY(CoordinatorPolicy::isKnown(surfaceUnit));
         QVERIFY(CoordinatorPolicy::isKnown(barUnit));
+        QVERIFY(CoordinatorPolicy::isKnown(trayUnit));
         QVERIFY(CoordinatorPolicy::isKnown(launcherUnit));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld-launchd.service")));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld.service")));
@@ -165,6 +168,18 @@ private slots:
         QVERIFY(policy.healthy());
         QVERIFY(policy.failedUnits().isEmpty());
         QVERIFY(policy.failureSummary().isEmpty());
+    }
+
+    void optionalComponentsClearFailuresWhenStopped()
+    {
+        for (const auto &unit : {dockUnit, trayUnit}) {
+            CoordinatorPolicy policy;
+            QVERIFY(policy.applySnapshot({{unit, QStringLiteral("failed")}}));
+            QVERIFY(!policy.applySnapshot({{unit, QStringLiteral("deactivating")}}));
+            QVERIFY(policy.isFailed(unit));
+            QVERIFY(policy.applySnapshot({{unit, QStringLiteral("inactive")}}));
+            QVERIFY(policy.healthy());
+        }
     }
 
     void ignoresMissingAndUnknownSnapshotEntries()

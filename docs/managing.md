@@ -58,6 +58,11 @@ bar and search backend running. **Desktop overlays** (`hyprshelld-surfaced.servi
 handles the color picker, wallpaper transitions and the lock shortcut. A screen
 that is already locked has its own service.
 
+The optional **System Tray** service (`hyprshelld-trayd.service`) runs only
+while a tray renderer requests it. This release includes the host service.
+The bar has no tray widget yet, so the service normally stays inactive and
+does not appear in **Desktop services**. There is no need to enable it manually.
+
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests
 the eight core services and starts the dock if **Show dock** is enabled.

@@ -31,6 +31,7 @@
          ComponentStates reports subsequent systemd state changes.
          Errors: org.hyprshelld.Coordinator1.Error.UnknownComponent,
                  org.hyprshelld.Coordinator1.Error.InvalidAction,
+                 org.hyprshelld.Coordinator1.Error.ComponentDisabled,
                  org.hyprshelld.Coordinator1.Error.ControlFailed. -->
     <method name="ControlComponent">
       <arg name="unitName" type="s" direction="in"/>
@@ -40,6 +41,7 @@
     <!--
       Errors:
         org.hyprshelld.Coordinator1.Error.UnknownComponent
+        org.hyprshelld.Coordinator1.Error.ComponentDisabled
         org.hyprshelld.Coordinator1.Error.ComponentNotFailed
         org.hyprshelld.Coordinator1.Error.RestartFailed
     -->

@@ -249,6 +249,7 @@ private slots:
             unitDirectory + QStringLiteral("/hyprshelld-bard.service")
         );
         dockd_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-dockd.service"));
+        trayd_ = std::make_unique<IniFile>(unitDirectory + QStringLiteral("/hyprshelld-trayd.service"));
         launcherd_ = std::make_unique<IniFile>(
             unitDirectory + QStringLiteral("/hyprshelld-launcherd.service")
         );
@@ -269,6 +270,7 @@ private slots:
                  bard_.get(),
                  launcherd_.get(),
                  dockd_.get(),
+                 trayd_.get(),
                  surfaced_.get(),
              }) {
             QVERIFY2(file->error().isEmpty(), qPrintable(file->error()));
@@ -389,6 +391,7 @@ private slots:
                  bard_.get(),
                  launcherd_.get(),
                  dockd_.get(),
+                 trayd_.get(),
                  surfaced_.get(),
              }) {
             const bool quickshellService = service == bard_.get() || service == launcherd_.get()
@@ -425,7 +428,7 @@ private slots:
             );
             QCOMPARE(
                 service->values(QStringLiteral("Service"), QStringLiteral("Restart")),
-                QStringList{QStringLiteral("always")}
+                QStringList{service == trayd_.get() ? QStringLiteral("on-failure") : QStringLiteral("always")}
             );
             QCOMPARE(
                 service->values(
@@ -615,11 +618,22 @@ private slots:
         }
     }
 
-    void colorServiceOnlyUsesUnixSockets()
+    void trayRunsOnlyOnDemand()
     {
-        QCOMPARE(colord_->values("Service", "NoNewPrivileges"), QStringList{"yes"});
-        QCOMPARE(colord_->values("Service", "SystemCallArchitectures"), QStringList{"native"});
-        QCOMPARE(colord_->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
+        QVERIFY(!target_->words("Unit", "Wants").contains("hyprshelld-trayd.service"));
+        QCOMPARE(trayd_->words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(trayd_->words("Service", "BusName"), QStringList{"org.hyprshelld.Tray1"});
+        QCOMPARE(trayd_->words("Service", "ExecStart"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_TRAYD)});
+        QCOMPARE(trayd_->words("Service", "UMask"), QStringList{"0077"});
+    }
+
+    void colorAndTrayServicesOnlyUseUnixSockets()
+    {
+        for (const auto *service : {colord_.get(), trayd_.get()}) {
+            QCOMPARE(service->values("Service", "NoNewPrivileges"), QStringList{"yes"});
+            QCOMPARE(service->values("Service", "SystemCallArchitectures"), QStringList{"native"});
+            QCOMPARE(service->words("Service", "RestrictAddressFamilies"), QStringList{"AF_UNIX"});
+        }
     }
 
 private:
@@ -634,6 +648,7 @@ private:
     std::unique_ptr<IniFile> colord_;
     std::unique_ptr<IniFile> bard_;
     std::unique_ptr<IniFile> dockd_;
+    std::unique_ptr<IniFile> trayd_;
     std::unique_ptr<IniFile> launcherd_;
     std::unique_ptr<IniFile> surfaced_;
 };
