@@ -2726,7 +2726,7 @@ add_test(
 set_tests_properties(
     config-client
     PROPERTIES
-        TIMEOUT 30
+        TIMEOUT 60
 )
 
 add_executable(

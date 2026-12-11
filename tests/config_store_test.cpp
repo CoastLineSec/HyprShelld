@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 37;
+constexpr int currentConfigFormatVersion = 38;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -171,6 +171,74 @@ private slots:
     QCOMPARE(current.value("automaticTimeZone"), QJsonValue(false));
     QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void version37KeepsAutomaticTimeZoneWithoutEnablingTimeFormatSharing_data() {
+    QTest::addColumn<bool>("extraField");
+    QTest::newRow("original") << false;
+    QTest::newRow("unrecognized-extension") << true;
+  }
+
+  void version37KeepsAutomaticTimeZoneWithoutEnablingTimeFormatSharing() {
+    QFETCH(bool, extraField);
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 37);
+    old.insert("automaticTimeZone", true);
+    old.insert("timeHourCycle", "24h");
+    old.insert("revision", "9007199254740993");
+    if (extraField)
+      old.insert("timeFormatSharing", true);
+    else
+      old.remove("timeFormatSharing");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QVERIFY(migrated.state.automaticTimeZone);
+    QVERIFY(!migrated.state.timeFormatSharing);
+    QCOMPARE(migrated.state.timeHourCycle, QStringLiteral("24h"));
+    QCOMPARE(migrated.state.revision, 9007199254740993ULL);
+    const auto current = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(current.value("timeFormatSharing"), QJsonValue(false));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void timeFormatSharingRequiresABooleanAndRecoversSavedConsent() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    QVERIFY(!initial.state.timeFormatSharing);
+    auto saved = initial.state;
+    saved.timeFormatSharing = true;
+    ++saved.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, saved);
+    auto profile = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(profile.value("timeFormatSharing"), QJsonValue(true));
+    for (const auto &value : {QJsonValue("true"), QJsonValue(1), QJsonValue(QJsonValue::Undefined)}) {
+      profile.insert("timeFormatSharing", value);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
+      const auto recovered = store.load();
+      QVERIFY2(recovered.success, qPrintable(recovered.error));
+      QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(recovered.state, saved);
+      QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+    }
+    auto disabled = saved;
+    disabled.timeFormatSharing = false;
+    ++disabled.revision;
+    QVERIFY2(store.persist(saved, disabled, std::nullopt, error), qPrintable(error));
+    QVERIFY(writeFile(paths.activeFile, "broken"));
+    const auto recovered = store.load();
+    QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+    QCOMPARE(recovered.state, disabled);
   }
 
   void version26MigratesWithoutAddingADockPin() {
@@ -2193,8 +2261,9 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 48);
+    QCOMPARE(object.size(), 49);
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
+    QCOMPARE(object.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(object.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));
     QCOMPARE(object.value(QStringLiteral("standaloneDockEdge")).toString(), QStringLiteral("bottom"));

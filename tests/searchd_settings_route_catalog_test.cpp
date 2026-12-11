@@ -460,7 +460,8 @@ private slots:
                                "automatic time zone", "daylight saving", "world map",
                                "network time", "set time automatically", "clock synchronization", "NTP",
                                "set time manually", "set date", "change date and time", "manual clock",
-                               "system date and time format", "regional time format", "system locale", "LC_TIME"}) {
+                               "system date and time format", "regional time format", "system locale", "LC_TIME",
+                               "share time format", "compatible apps"}) {
       const auto result = catalog.query(QString::fromLatin1(keyword), 10);
       QCOMPARE(result.status, SettingsRouteQueryStatus::Ready);
       QVERIFY2(!result.matches.isEmpty(), keyword);

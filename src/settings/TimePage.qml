@@ -23,6 +23,7 @@ Page {
     property var clockSyncService: systemClockSync
     property var manualClockService: manualClock
     property var systemLocaleService: systemLocale
+    property var sharingService: sharing
     property var timeZoneService: systemZone
     property real contentTopMargin: 28
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
@@ -62,6 +63,10 @@ Page {
     SystemTimeLocale {
         id: systemLocale
         active: root.systemLocaleService === systemLocale && clock.running
+    }
+    TimeFormatSharing {
+        id: sharing
+        active: root.sharingService === sharing && clock.running
     }
     SystemTimeZone {
         id: systemZone
@@ -216,6 +221,10 @@ Page {
                                 currentIndex = Qt.binding(() => root.hourCycle === "24h" ? 1 : 0);
                             }
                         }
+                    }
+                    TimeFormatSharingRow {
+                        service: root.sharingService
+                        preferencesBusy: root.busy
                     }
                     RowLayout {
                         Layout.fillWidth: true

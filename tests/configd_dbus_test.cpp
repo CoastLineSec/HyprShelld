@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 37;
+constexpr int expectedSnapshotVersion = 38;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -761,7 +761,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 48);
+    QCOMPARE(persisted.size(), 49);
+    QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarVisibilityMode")), QJsonValue("always"));
     QCOMPARE(persisted.value(QStringLiteral("standaloneDockOutput")), QJsonValue(QString()));

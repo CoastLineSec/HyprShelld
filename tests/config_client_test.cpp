@@ -4,6 +4,7 @@
 #include "config/idle_lock_config.h"
 #include "config/wallpaper_config.h"
 #include "config_client.h"
+#include "time_format_sharing.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -104,6 +105,92 @@ private slots:
   }
 
   void cleanup() { stopService(); }
+
+  void shareHourCycleOnlyAfterConsentAndSuccessfulSave() {
+    QTemporaryDir directory;
+    QVERIFY(installClockSchema(directory.path()));
+    QVERIFY2(startService(directory.path(), "keyfile"), qPrintable(processError_));
+    HyprShelld::TimeFormatSharing sharing(bus_);
+    HyprShelld::ConfigClient personal(bus_, nullptr);
+    sharing.setActive(true);
+    QTRY_COMPARE(sharing.status(), "off");
+    QTRY_VERIFY(personal.timePreferencesSupported());
+    personal.setTimePreferences("12h", "de_DE", false, true);
+    QTRY_VERIFY(!personal.busy() && personal.timeHourCycle() == "12h");
+    QCOMPARE(clockSetting(), "'24h'");
+    sharing.retry();
+    QVERIFY(!sharing.busy());
+    const auto revision = personal.revision();
+    sharing.setEnabled(true);
+    sharing.setEnabled(true);
+    QTRY_COMPARE(sharing.status(), "shared");
+    QTRY_COMPARE(personal.revision(), revision + 1);
+    QVERIFY(sharing.enabled());
+    QCOMPARE(clockSetting(), "'12h'");
+    personal.setTimePreferences("24h", "de_DE", false, true);
+    QTRY_VERIFY(!personal.busy() && personal.timeHourCycle() == "24h");
+    QTRY_COMPARE(clockSetting(), "'24h'");
+    QTRY_COMPARE(sharing.status(), "shared");
+
+    // A change by another app never flows back or starts a write loop.
+    QCOMPARE(clockSetting("12h"), "");
+    QTRY_COMPARE(sharing.status(), "different");
+    QCOMPARE(personal.timeHourCycle(), "24h");
+    personal.setTimePreferences("24h", "fr_FR", true, false);
+    QTRY_VERIFY(!personal.busy() && personal.timeLocale() == "fr_FR");
+    stopService();
+    QTRY_COMPARE(sharing.status(), "disconnected");
+    QVERIFY2(startService(directory.path(), "keyfile"), qPrintable(processError_));
+    QTRY_COMPARE(sharing.status(), "different");
+    QTRY_VERIFY(personal.timePreferencesSupported());
+    QCOMPARE(clockSetting(), "'12h'");
+    const auto beforeRetry = personal.revision();
+    sharing.retry();
+    QTRY_COMPARE(sharing.status(), "shared");
+    QCOMPARE(personal.revision(), beforeRetry);
+    QCOMPARE(clockSetting(), "'24h'");
+    sharing.setEnabled(false);
+    QTRY_COMPARE(sharing.status(), "off");
+    personal.setTimePreferences("12h", "", false, true);
+    QTRY_VERIFY(!personal.busy() && personal.timeHourCycle() == "12h");
+    QCOMPARE(clockSetting(), "'24h'");
+  }
+
+  void failedPublicationPreservesPersonalFormatAndAllowsOptOut() {
+    QTemporaryDir directory;
+    QVERIFY(installClockSchema(directory.path()));
+    // A memory backend cannot share a writer's changes across processes.
+    QVERIFY2(startService(directory.path(), "memory"), qPrintable(processError_));
+    HyprShelld::TimeFormatSharing sharing(bus_);
+    HyprShelld::ConfigClient personal(bus_, nullptr);
+    sharing.setActive(true);
+    QTRY_COMPARE(sharing.status(), "off");
+    QTRY_VERIFY(personal.timePreferencesSupported());
+    personal.setTimePreferences("12h", "en_US", true, false);
+    QTRY_VERIFY(!personal.busy() && personal.timeHourCycle() == "12h");
+    sharing.setEnabled(true);
+    QTRY_COMPARE(sharing.status(), "failed");
+    QVERIFY(sharing.enabled());
+    QCOMPARE(personal.timeHourCycle(), "12h");
+    QVERIFY(personal.lastErrorMessage().isEmpty());
+    sharing.setActive(false);
+    stopService();
+    QVERIFY(QFile::remove(directory.filePath("data/glib-2.0/schemas/gschemas.compiled")));
+    QVERIFY2(startService(directory.path(), "keyfile"), qPrintable(processError_));
+    sharing.setActive(true);
+    QTRY_COMPARE(sharing.status(), "unavailable");
+    QVERIFY(sharing.enabled());
+    QTRY_VERIFY(personal.timePreferencesSupported());
+    QCOMPARE(personal.timeHourCycle(), "12h");
+    sharing.setEnabled(false);
+    QTRY_VERIFY(!sharing.busy() && !sharing.enabled());
+    QCOMPARE(sharing.status(), "unavailable");
+    sharing.setEnabled(true);
+    QVERIFY(!sharing.busy());
+    QDBusInterface proxy(busName, objectPath, interfaceName, bus_);
+    const QDBusReply<qulonglong> rejected = proxy.call("SetTimeFormatSharing", true);
+    QCOMPARE(rejected.error().name(), "org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable");
+  }
 
   void dockPreferenceDefaultsOffAndSurvivesServiceRestart() {
     QTemporaryDir directory;
@@ -3485,11 +3572,46 @@ private slots:
   }
 
 private:
-  bool startService(const QString &root) {
+  static bool installClockSchema(const QString &root) {
+    const auto dir = root + "/data/glib-2.0/schemas";
+    if (!QDir().mkpath(dir)) return false;
+    QFile file(dir + "/clock.gschema.xml");
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    file.write(R"(<schemalist>
+      <schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+        <key name="clock-format" type="s">
+          <choices><choice value="12h"/><choice value="24h"/></choices>
+          <default>'24h'</default>
+        </key>
+      </schema>
+    </schemalist>)");
+    file.close();
+    return QProcess::execute("/usr/bin/glib-compile-schemas", {"--strict", dir}) == 0;
+  }
+
+  QByteArray clockSetting(const QString &value = {}) const {
+    QProcess tool;
+    auto environment = process_.processEnvironment();
+    if (environment.value("GSETTINGS_BACKEND") != "keyfile") return "unsafe backend";
+    tool.setProcessEnvironment(environment);
+    QStringList arguments{value.isEmpty() ? "get" : "set", "org.gnome.desktop.interface", "clock-format"};
+    if (!value.isEmpty()) arguments << value;
+    tool.start("/usr/bin/gsettings", arguments);
+    if (!tool.waitForFinished(3000) || tool.exitStatus() != QProcess::NormalExit || tool.exitCode())
+      return "failed";
+    return tool.readAllStandardOutput().trimmed();
+  }
+
+  bool startService(const QString &root, const QString &settingsBackend = {}) {
     stopService();
     processError_.clear();
 
     auto environment = QProcessEnvironment::systemEnvironment();
+    if (!settingsBackend.isEmpty()) {
+      environment.insert("GSETTINGS_BACKEND", settingsBackend);
+      environment.insert("XDG_DATA_DIRS", root + "/data");
+      environment.remove("GSETTINGS_SCHEMA_DIR");
+    }
     environment.insert(QStringLiteral("XDG_CONFIG_HOME"),
                        root + QStringLiteral("/config"));
     environment.insert(QStringLiteral("XDG_STATE_HOME"),

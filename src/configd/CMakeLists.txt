@@ -1,3 +1,5 @@
+pkg_check_modules(ConfigGio REQUIRED IMPORTED_TARGET gio-2.0>=2.80)
+
 qt_add_library(hyprshelld-time-zones STATIC time_zone_resolver.cpp time_zone_resolver.h)
 target_include_directories(hyprshelld-time-zones PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-time-zones PUBLIC Qt6::Core)
@@ -27,6 +29,8 @@ qt_add_library(
         desktop_appearance_observer.h
         geoclue_client.cpp
         geoclue_client.h
+        hour_cycle_publisher.cpp
+        hour_cycle_publisher.h
         hyprsunset_controller.cpp
         hyprsunset_controller.h
         legacy_workspace_settings.h
@@ -54,6 +58,8 @@ target_link_libraries(
         hyprshelld-component-core
         hyprshelld-color-core
         hyprshelld-lock-presentation
+    PRIVATE
+        PkgConfig::ConfigGio
 )
 
 set(HYPRSHELLD_CONFIGD_ADAPTOR_SOURCES)

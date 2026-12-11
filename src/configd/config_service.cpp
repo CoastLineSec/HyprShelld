@@ -10,6 +10,7 @@
 #include "config/launcher_favorites.h"
 #include "config/search_settings.h"
 #include "geoclue_client.h"
+#include "hour_cycle_publisher.h"
 #include "hyprsunset_controller.h"
 #include "desktop_appearance_observer.h"
 
@@ -109,6 +110,8 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
           loaded.legacyWorkspaceRetirementPending) {
   qDBusRegisterMetaType<SearchFilesystemRoot>();
   qDBusRegisterMetaType<SearchFilesystemRoots>();
+  hourPublisher_ = new HourCyclePublisher(this);
+  connect(hourPublisher_, &HourCyclePublisher::changed, this, &ConfigService::TimeFormatSharingStatusChanged);
   legacyWorkspaceRetirementTimer_.setSingleShot(true);
   legacyWorkspaceRetirementTimer_.setInterval(1000);
   connect(&legacyWorkspaceRetirementTimer_, &QTimer::timeout, this,
@@ -848,6 +851,40 @@ qulonglong ConfigService::setTimePreferences(const QString &hourCycle, const QSt
   const auto previous = state_;
   state_ = std::move(next);
   publishChange(previous);
+  if (state_.timeFormatSharing && state_.timeHourCycle != previous.timeHourCycle)
+    hourPublisher_->publish(state_.timeHourCycle);
+  return state_.revision;
+}
+
+QVariantMap ConfigService::GetTimeFormatSharingStatus() {
+  return {{"enabled", state_.timeFormatSharing},
+          {"status", hourPublisher_->status(state_.timeFormatSharing, state_.timeHourCycle)}};
+}
+
+qulonglong ConfigService::SetTimeFormatSharing(bool enabled) {
+  if (enabled == state_.timeFormatSharing) return state_.revision;
+  if (enabled && !hourPublisher_->writable()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable"),
+                QStringLiteral("The desktop clock format is unavailable or read-only"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.timeFormatSharing = enabled;
+  persistSharedPreferences(std::move(next));
+  if (state_.timeFormatSharing == enabled) {
+    if (enabled) hourPublisher_->publish(state_.timeHourCycle);
+    else hourPublisher_->stop();
+  }
+  return state_.revision;
+}
+
+qulonglong ConfigService::RetryTimeFormatSharing() {
+  if (!state_.timeFormatSharing || !hourPublisher_->writable()) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.TimeFormatSharingUnavailable"),
+                QStringLiteral("Clock format sharing must be enabled and writable"));
+    return state_.revision;
+  }
+  hourPublisher_->publish(state_.timeHourCycle);
   return state_.revision;
 }
 

@@ -72,6 +72,14 @@ including when systemd-localed omits an override that matches `LANG`.
 The `system-time-locale` test uses a private bus and a temporary locale
 inventory. Use a disposable VM to verify changes to a real system default.
 
+Optional 12/24-hour sharing uses GIO and `/usr/bin/gsettings` from `glib2`.
+The `config-client` tests compile a temporary schema with
+`/usr/bin/glib-compile-schemas` and use isolated keyfile and memory backends.
+For an end-to-end check, use a disposable session with its own home, XDG
+directories and D-Bus session, `gsettings-desktop-schemas` and `dconf`.
+Verify the `org.gnome.desktop.interface` key `clock-format` independently
+after opt-in, a format change, an external edit and opt-out.
+
 Time-zone rules come from `tzdata`. A graphical agent such as `hyprpolkitagent` can
 handle interactive authorization. GeoClue (`geoclue`) is optional for automatic
 time zones and location-based schedules. The [offline boundary data](../data/timezones/README.md)

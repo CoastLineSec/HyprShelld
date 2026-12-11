@@ -52,6 +52,12 @@ GeoClue is optional
 for automatic time zones and location-based schedules. Manual zone selection,
 fixed-time schedules and manually entered coordinates work without GeoClue.
 
+To [share the hour format with compatible apps](time.md#share-the-hour-format-with-compatible-apps)
+on Arch, install `gsettings-desktop-schemas` and a persistent GSettings backend
+such as `dconf`. You can use this feature without the GNOME desktop. If Settings
+still reports that the format is unavailable after installation, start a new
+desktop session.
+
 Online Accounts requires `libsecret`, OpenSSL and Evolution Data Server's Camel
 library for its bounded IMAP/SMTP authentication checks. When connecting an
 account, it also needs a persistent Secret Service keyring such as GNOME Keyring. The package does not

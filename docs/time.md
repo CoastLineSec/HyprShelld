@@ -123,17 +123,39 @@ Switching to 24-hour time remembers your 12-hour choices for when you switch bac
 Upgrading an older HyprShelld configuration preserves its previous 12-hour
 display; a new configuration starts with the system region's hour format.
 
-These preferences affect HyprShelld only. Changing or resetting them leaves
-the system defaults alone.
+These preferences are personal. Changing or resetting them leaves the system
+defaults alone.
 Schedules still run at the same saved local times when you change the display
 format. Machine-readable timestamps and durations keep their existing formats.
+
+## Share the hour format with compatible apps
+
+In **Settings → Time → Display & region**, turn on **Share time format with
+compatible apps**. Sharing starts off. Turning it on sends your saved 12-hour
+or 24-hour choice to the GNOME clock format setting for your account. Apps
+that follow this setting can use that choice. Apps with their own settings
+may display a different format.
+
+While sharing is on, changing the hour format updates the app setting.
+**Reset time preferences** does this only if it changes the hour format.
+The reset leaves the sharing switch alone. Seconds, leading zeros, AM/PM
+labels and regional preferences stay private to HyprShelld.
+
+If another app changes the setting, HyprShelld leaves that change in place
+when you reopen Settings or restart the shell. Choose **Share again** to
+replace it with your saved format. **Refresh** checks the setting without
+writing to it.
+
+If sharing fails or the setting is missing or locked, you can still save
+your HyprShelld format. Turning off sharing stops future updates and leaves
+the apps’ current choice in place.
 
 ## Set the system date and time format
 
 Use **System date and time format** below **Display & region** to set the
 default for everyone on the computer. Applications that follow the system
-use the region's date and time conventions. Your personal 12-hour or
-24-hour choice, seconds and leading zero stay in HyprShelld.
+use the region's date and time conventions. This action leaves your personal
+hour format, seconds and leading zero choices unchanged.
 
 1. Check the current default. **Follows system language** means the computer
    uses its language setting for dates and times.
