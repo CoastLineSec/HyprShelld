@@ -426,17 +426,41 @@ private slots:
             QCOMPARE(call("SetApplicationVolume", {token, 25U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
     }
 
+    void observesDefaultsWhenPolicyStartsAfterTheAudioClients()
+    {
+        QVERIFY(start(core_, "/usr/bin/pipewire"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(home_->filePath("pipewire-0")), 3000);
+        startPulse();
+        QTRY_VERIFY(pactl({"list", "clients"}).contains("HyprShelld Microphone"));
+        QTRY_VERIFY(pactl({"list", "clients"}).contains("HyprShelld Audio"));
+        addInput("desk", "Desk microphone");
+        // Wait for the device to be published with no routing policy. Its
+        // token must survive the eventual automatic selection of a default.
+        const auto beforePolicy = inputs();
+        const auto token = beforePolicy.tokenFor("Desk microphone");
+        QVERIFY(!token.isEmpty());
+        QVERIFY(beforePolicy.selected.isEmpty());
+        QVERIFY(start(policy_, "/usr/bin/wireplumber", {"--profile=policy"}));
+        QTRY_COMPARE(pactl({"get-default-source"}), "desk");
+        QTRY_COMPARE(inputs().selected, token);
+        addSink("speakers");
+        QCOMPARE(pactl({"set-default-source", "speakers.monitor"}), "");
+        QTRY_VERIFY(inputs().selected.isEmpty());
+        QCOMPARE(inputs().tokenFor("Desk microphone"), token);
+        QCOMPARE(micCall("GetState").arguments(), QVariantList({false, 0U, false}));
+    }
+
     void preciseGainUsesTheLoudestChannelBeforeMute()
     {
         QCOMPARE(call("GetDecibels").arguments(), QVariantList({false, 0.0}));
         startGraph();
         addSink("speakers");
         addInput("desk", "Desk microphone");
-        // Publishing a capture node and selecting it are separate policy events.
         QCOMPARE(pactl({"set-default-source", "desk"}), "");
         const auto deskToken = inputs().tokenFor("Desk microphone");
         QVERIFY(!deskToken.isEmpty());
-        QTRY_COMPARE(inputs().selected, deskToken);
+        QTRY_VERIFY2(inputs().selected == deskToken,
+                     "Pulse default source: " + pactl({"get-default-source"}) + "\n" + pactl({"list", "short", "sources"}));
         QCOMPARE(pactl({"set-source-volume", "desk", "50%"}), "");
         QTRY_COMPARE(micState().at(1).toUInt(), 50U);
         const auto microphoneGain = micCall("GetDecibels").arguments();
