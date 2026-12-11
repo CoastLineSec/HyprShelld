@@ -188,14 +188,14 @@ FocusScope {
             }
 
             background: Rectangle {
-                radius: 13
+                radius: ControlMetrics.radius(height)
                 color: categoryButton.down
                     ? ShellTheme.surfacePressed
                     : categoryButton.checked
                         ? ShellTheme.primaryContainer
                         : categoryButton.hovered
                             ? ShellTheme.surfaceHover : "transparent"
-                border.width: categoryButton.checked ? 1 : 0
+                border.width: categoryButton.checked || (ControlMetrics.precise && categoryButton.hovered) ? 1 : 0
                 border.color: ShellTheme.primary
 
                 Behavior on color {

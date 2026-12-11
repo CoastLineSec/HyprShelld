@@ -1600,8 +1600,9 @@ Page {
         if (!root.statusIsDanger)
             return;
         Qt.callLater(function() {
-            if (root.statusIsDanger)
-                windowsOptionsScrollView.contentItem.contentY = 0;
+            const view = windowsOptionsScrollView.contentItem as Flickable;
+            if (root.statusIsDanger && view)
+                view.contentY = 0;
         });
     }
     Component.onCompleted: root.scheduleProjectionReview()
@@ -1742,7 +1743,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "refreshWindowsButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1792,7 +1793,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 10
 
-                            Button {
+                            ShellButton {
                                 objectName: "windowsOpenDisplaysButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1809,7 +1810,7 @@ Page {
                                 onClicked: root.openDisplaysRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "loadCurrentWindowsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1829,7 +1830,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "retryApplyWindowsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1850,7 +1851,7 @@ Page {
                                 onClicked: root.retryApplyRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "recoverWindowsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2009,7 +2010,7 @@ Page {
                                             textFormat: Text.PlainText
                                         }
 
-                                        TextField {
+                                        ShellTextField {
                                             id: aspectRatioField
 
                                             objectName: parent.modelData.name
@@ -2177,7 +2178,7 @@ Page {
                                             textFormat: Text.PlainText
                                         }
 
-                                        TextField {
+                                        ShellTextField {
                                             id: floatGapField
 
                                             objectName: parent.modelData.name
@@ -2282,7 +2283,7 @@ Page {
                                     root.engineTabIndex = currentIndex;
                             }
 
-                            TabButton {
+                            ShellTabButton {
                                 objectName: "windowsDwindleTab"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2295,7 +2296,7 @@ Page {
                                     qsTr("Configure Dwindle layout")
                             }
 
-                            TabButton {
+                            ShellTabButton {
                                 objectName: "windowsMasterTab"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2308,7 +2309,7 @@ Page {
                                     qsTr("Configure Master layout")
                             }
 
-                            TabButton {
+                            ShellTabButton {
                                 objectName: "windowsScrollingTab"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -3881,7 +3882,7 @@ Page {
                                 textFormat: Text.PlainText
                             }
 
-                            TextField {
+                            ShellTextField {
                                 id: groupbarFontFamilyField
 
                                 objectName: "windowsGroupbarFontFamily"
@@ -4924,7 +4925,7 @@ Page {
                                 textFormat: Text.PlainText
                             }
 
-                            TextField {
+                            ShellTextField {
                                 id: swallowRegexField
 
                                 objectName: "windowsSwallowRegex"
@@ -4990,7 +4991,7 @@ Page {
                                 textFormat: Text.PlainText
                             }
 
-                            TextField {
+                            ShellTextField {
                                 id: swallowExceptionRegexField
 
                                 objectName: "windowsSwallowExceptionRegex"
@@ -5147,7 +5148,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 10
 
-                            Button {
+                            ShellButton {
                                 objectName: "discardWindowsDraftButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -5166,7 +5167,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetWindowsDefaultsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -5188,7 +5189,7 @@ Page {
                                 onClicked: root.resetDraftToDefaults()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "saveWindowsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,

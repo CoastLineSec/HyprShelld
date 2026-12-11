@@ -90,6 +90,7 @@ struct ConfigState final {
   bool syncHyprlandWindowSpacing =
       ConfigValues::defaultSyncHyprlandWindowSpacing;
   QString appearanceMode = ConfigValues::defaultAppearanceMode;
+  QString controlStyle = ConfigValues::defaultControlStyle;
   // Older snapshots used a fixed twelve-hour presentation.
   QString timeHourCycle = QStringLiteral("12h");
   QString timeLocale;

@@ -26,9 +26,9 @@ AbstractButton {
         verticalAlignment: Text.AlignVCenter
     }
     background: Rectangle {
-        radius: 8
+        radius: ControlMetrics.radius(height)
         color: action.down ? ShellTheme.surfacePressed : action.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: action.visualFocus ? 1 : 0
+        border.width: action.visualFocus || (ControlMetrics.precise && action.hovered) ? 1 : 0
         border.color: ShellTheme.primary
     }
 }

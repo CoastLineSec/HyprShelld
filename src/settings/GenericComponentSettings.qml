@@ -217,7 +217,7 @@ Frame {
         RowLayout {
             Layout.fillWidth: true
 
-            Button {
+            ShellButton {
                 objectName: "resetGenericComponentSettings"
                 text: qsTr("Reset")
                 enabled: root.controlsEnabled && !root.saving
@@ -229,7 +229,7 @@ Frame {
                 Layout.fillWidth: true
             }
 
-            Button {
+            ShellButton {
                 objectName: "saveGenericComponentSettings"
                 text: root.saving ? qsTr("Saving…") : qsTr("Save")
                 enabled: root.controlsEnabled && !root.saving

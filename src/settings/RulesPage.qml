@@ -1141,7 +1141,7 @@ Page {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "refreshRulesButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -1190,7 +1190,7 @@ Page {
                     Layout.preferredHeight: childrenRect.height
                     spacing: 8
 
-                    Button {
+                    ShellButton {
                         objectName: "rulesOpenDisplaysButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1206,7 +1206,7 @@ Page {
                         onClicked: root.openDisplaysRequested()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "loadCurrentRulesButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1224,7 +1224,7 @@ Page {
                         onClicked: root.synchronizeDraft()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "retryApplyRulesButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1243,7 +1243,7 @@ Page {
                         onClicked: root.retryApplyRequested()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "recoverRulesButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1273,14 +1273,14 @@ Page {
 
             onCurrentIndexChanged: root.rulesTabIndex = currentIndex
 
-            TabButton {
+            ShellTabButton {
                 objectName: "windowRulesTab"
                 implicitHeight: root.minimumTargetSize
                 text: qsTr("Window Rules")
                 Accessible.name: text
             }
 
-            TabButton {
+            ShellTabButton {
                 objectName: "layerRulesTab"
                 implicitHeight: root.minimumTargetSize
                 text: qsTr("Layer Rules")
@@ -1371,7 +1371,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "closeRuleEditorButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1433,7 +1433,7 @@ Page {
                                 textFormat: Text.PlainText
                             }
 
-                            TextField {
+                            ShellTextField {
                                 objectName: root.editingKind === "window"
                                     ? "windowRuleNameField"
                                     : "layerRuleNameField"
@@ -1636,7 +1636,7 @@ Page {
                                 Layout.preferredHeight: childrenRect.height
                                 spacing: 10
 
-                                Button {
+                                ShellButton {
                                     objectName: "doneEditingRuleButton"
                                     implicitHeight: Math.max(
                                         root.minimumTargetSize,
@@ -1650,7 +1650,7 @@ Page {
                                     onClicked: root.closeEditor()
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "removeEditedRuleButton"
                                     implicitHeight: Math.max(
                                         root.minimumTargetSize,

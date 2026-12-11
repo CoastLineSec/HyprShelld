@@ -401,14 +401,14 @@ FocusScope {
                 onClicked: root.retryRequested()
 
                 background: Rectangle {
-                    radius: 12
+                    radius: ControlMetrics.radius(height)
                     color: retryAction.down
                         ? ShellTheme.surfacePressed
                         : retryAction.hovered || retryAction.activeFocus
                             ? ShellTheme.neutralButtonHover
                             : ShellTheme.neutralButton
-                    border.width: retryAction.activeFocus ? 2 : 1
-                    border.color: retryAction.activeFocus
+                    border.width: retryAction.activeFocus ? 2 : ControlMetrics.borderWidth
+                    border.color: retryAction.activeFocus || (ControlMetrics.precise && retryAction.hovered)
                         ? ShellTheme.primary : ShellTheme.outline
                 }
 

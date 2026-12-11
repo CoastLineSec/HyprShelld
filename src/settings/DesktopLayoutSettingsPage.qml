@@ -166,7 +166,7 @@ Page {
                     Accessible.role: Accessible.Heading
                 }
 
-                CheckBox {
+                ShellCheckBox {
                     id: maximizePreview
                     objectName: "layoutPreviewMaximized"
                     text: qsTr("Maximized")
@@ -307,7 +307,7 @@ Page {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Switch {
+                        ShellSwitch {
                             id: toggle
                             objectName: root.framePage ? "connectedFrameSwitch" : "showDockSwitch"
                             onVisualFocusChanged: { if (visualFocus) scroll.revealControl(toggle); }
@@ -322,7 +322,7 @@ Page {
                             }
                         }
 
-                        Button {
+                        ShellButton {
                             id: resetToggle
                             objectName: root.framePage ? "resetConnectedFrame" : "resetDockEnabled"
                             onVisualFocusChanged: { if (visualFocus) scroll.revealControl(resetToggle); }
@@ -602,7 +602,7 @@ Page {
                                     pinPicker.popup.close();
                             }
 
-                            ComboBox {
+                            ShellComboBox {
                                 id: pinPicker
                                 objectName: pinRow.pin ? "dockPinPicker" + pinRow.index : "dockPinPicker"
                                 Layout.fillWidth: true
@@ -630,7 +630,7 @@ Page {
                                 }
                             }
 
-                            component MovePinButton: Button {
+                            component MovePinButton: ShellButton {
                                 required property int step
                                 readonly property string neighborId: root.dockPins[pinRow.index + step]?.desktopId ?? ""
                                 property string pressedId
@@ -669,7 +669,7 @@ Page {
                                 step: 1
                             }
 
-                            Button {
+                            ShellButton {
                                 id: unpin
                                 objectName: "unpinDockApp" + pinRow.index
                                 visible: !!pinRow.pin

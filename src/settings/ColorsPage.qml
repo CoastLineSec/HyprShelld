@@ -351,7 +351,7 @@ Page {
             else root.localError = qsTr("Choose a local PNG or JPEG image.");
         }
     }
-    Dialog {
+    ShellDialog {
         id: resetDialog
         objectName: "colorsResetDialog"
         parent: Overlay.overlay
@@ -438,7 +438,7 @@ Page {
             width: scroll.availableWidth
             spacing: 16
             Item { Layout.preferredHeight: 12 }
-            Button { objectName: "colorsBackButton"; text: qsTr("Back to Appearance"); implicitHeight: 44; onClicked: root.backRequested() }
+            ShellButton { objectName: "colorsBackButton"; text: qsTr("Back to Appearance"); implicitHeight: 44; onClicked: root.backRequested() }
             Heading { text: qsTr("Colors"); font.pixelSize: 27 }
             Description { text: qsTr("Generate your palette from a wallpaper, choose a preset, or make it your own. Colors are shared by the shell; theme layouts and light/dark schedules stay separate.") }
             Card {
@@ -455,7 +455,7 @@ Page {
                         color: root.configAvailable && !root.externalChangeWhileEditing && root.localError.length === 0 && root.serviceError.length === 0 ? ShellTheme.success : ShellTheme.warning
                         text: !root.configAvailable ? qsTr("Saved color preferences are unavailable. Your draft is retained until the settings service returns.") : root.externalChangeWhileEditing ? qsTr("Colors were changed elsewhere. Load the saved colors before editing again; your draft has not been overwritten.") : root.localError || root.serviceError || root.saveNotice
                     }
-                    Button { objectName: "colorsLoadSavedButton"; visible: root.externalChangeWhileEditing; text: qsTr("Load saved colors"); implicitHeight: 44; enabled: root.configAvailable && !root.configuration.busy; onClicked: root.discard() }
+                    ShellButton { objectName: "colorsLoadSavedButton"; visible: root.externalChangeWhileEditing; text: qsTr("Load saved colors"); implicitHeight: 44; enabled: root.configAvailable && !root.configuration.busy; onClicked: root.discard() }
                 }
             }
             Card {
@@ -478,7 +478,7 @@ Page {
                         spacing: 8
                         Repeater {
                             model: ColorPalette.presets
-                            delegate: Button {
+                            delegate: ShellButton {
                                 required property var modelData
                                 objectName: "colorsPreset_" + modelData.id
                                 text: modelData.label
@@ -504,7 +504,7 @@ Page {
                             enabled: root.controlsEnabled
                             onValueModified: index => root.setWallpaperSource(root.wallpaperKinds[index])
                         }
-                        TextField {
+                        ShellTextField {
                             objectName: "colorsConnectorField"
                             Layout.fillWidth: true
                             implicitHeight: 44
@@ -522,7 +522,7 @@ Page {
                                 required property string modelData
                                 Layout.fillWidth: true
                                 Description { text: root.draft.wallpaper[modelData + "Path"] || (modelData === "light" ? qsTr("No light image chosen") : qsTr("No dark image chosen")); wrapMode: Text.WrapAnywhere }
-                                Button {
+                                ShellButton {
                                     Layout.fillWidth: true
                                     objectName: "colorsChoose_" + modelData
                                     implicitHeight: 44
@@ -552,7 +552,7 @@ Page {
                                 }
                             }
                         }
-                        Button { objectName: "colorsAnalyzeButton"; text: qsTr("Analyze source images"); implicitHeight: 44; enabled: root.active && root.runtime.available && !root.runtime.previewBusy && root.draftIssue.length === 0; onClicked: root.refreshPreview(true) }
+                        ShellButton { objectName: "colorsAnalyzeButton"; text: qsTr("Analyze source images"); implicitHeight: 44; enabled: root.active && root.runtime.available && !root.runtime.previewBusy && root.draftIssue.length === 0; onClicked: root.refreshPreview(true) }
                     }
                     GridLayout {
                         visible: root.draft.source === "custom"
@@ -562,7 +562,7 @@ Page {
                         rowSpacing: 8
                         Repeater {
                             model: ["light", "dark"]
-                            delegate: Button {
+                            delegate: ShellButton {
                                 required property string modelData
                                 Layout.fillWidth: true
                                 implicitHeight: 48
@@ -591,7 +591,7 @@ Page {
                     Description { text: qsTr("Generated colors follow the source. Overrides stay exact until you choose Use generated. Transparent roles retain their opacity.") }
                     RowLayout {
                         Layout.fillWidth: true
-                        ComboBox {
+                        ShellComboBox {
                             objectName: "colorsModeCombo"
                             Layout.fillWidth: true
                             implicitHeight: 44
@@ -600,7 +600,7 @@ Page {
                             Accessible.name: qsTr("Palette to edit")
                             onActivated: index => root.editorMode = index === 0 ? "light" : "dark"
                         }
-                        Button { objectName: "colorsResetModeButton"; text: qsTr("Clear overrides"); implicitHeight: 44; enabled: root.controlsEnabled && Object.keys(root.selectedOverrides).length > 0; onClicked: root.resetMode() }
+                        ShellButton { objectName: "colorsResetModeButton"; text: qsTr("Clear overrides"); implicitHeight: 44; enabled: root.controlsEnabled && Object.keys(root.selectedOverrides).length > 0; onClicked: root.resetMode() }
                     }
                     Description {
                         visible: (root.resolution.warnings || []).length > 0
@@ -625,13 +625,13 @@ Page {
                                 readonly property bool overridden: Object.prototype.hasOwnProperty.call(root.selectedOverrides, modelData.id)
                                 Layout.fillWidth: true
                                 spacing: 9
-                                Button {
+                                ShellButton {
                                     objectName: "colorsRole_" + roleRow.modelData.id
                                     implicitWidth: 48
                                     implicitHeight: 48
                                     enabled: root.controlsEnabled
                                     Accessible.name: qsTr("Edit %1 in the %2 palette").arg(roleRow.modelData.label).arg(root.editorMode)
-                                    contentItem: Rectangle { radius: 9; color: root.valueFor(root.editorMode, roleRow.modelData.id); border.color: ShellTheme.outlineStrong; border.width: 1 }
+                                    contentItem: Rectangle { radius: ControlMetrics.fieldRadius; color: root.valueFor(root.editorMode, roleRow.modelData.id); border.color: ShellTheme.outlineStrong; border.width: 1 }
                                     onClicked: root.openColor(root.editorMode, roleRow.modelData.id, false)
                                 }
                                 ColumnLayout {
@@ -641,7 +641,7 @@ Page {
                                     Label { Layout.fillWidth: true; text: roleRow.modelData.label; color: ShellTheme.onSurface; wrapMode: Text.Wrap; font.pixelSize: 13 }
                                     Description { text: roleRow.overridden ? qsTr("Overridden") : qsTr("Generated"); font.pixelSize: 11 }
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "colorsGenerated_" + roleRow.modelData.id
                                     text: qsTr("Use generated")
                                     implicitHeight: 44
@@ -659,13 +659,13 @@ Page {
                     Description {
                         text: !root.runtime.available ? qsTr("The color service is unavailable; the shell keeps its last usable colors. Local editing and saving still work.") : root.runtime.errorMessage || (root.runtime.status === "ready" ? qsTr("Saved palette ready") : qsTr("Saved palette status: %1").arg(root.runtime.status))
                     }
-                    Button { objectName: "colorsRetrySavedButton"; text: qsTr("Retry saved source"); implicitHeight: 44; visible: root.runtime.available && root.runtime.status !== "ready"; enabled: root.active; onClicked: root.runtime.retry() }
+                    ShellButton { objectName: "colorsRetrySavedButton"; text: qsTr("Retry saved source"); implicitHeight: 44; visible: root.runtime.available && root.runtime.status !== "ready"; enabled: root.active; onClicked: root.runtime.retry() }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
-                        Button { objectName: "colorsSaveButton"; text: root.saving ? qsTr("Saving…") : qsTr("Save colors"); implicitHeight: 44; enabled: root.saveEnabled; onClicked: root.save() }
-                        Button { objectName: "colorsDiscardButton"; text: qsTr("Discard changes"); implicitHeight: 44; enabled: root.configAvailable && !root.configuration.busy && !root.saving && root.draftDirty; onClicked: root.discard() }
-                        Button { objectName: "colorsResetButton"; text: qsTr("Reset colors…"); implicitHeight: 44; enabled: root.controlsEnabled && (!root.same(root.trustedSettings, root.defaults()) || root.draftDirty); onClicked: resetDialog.open() }
+                        ShellButton { objectName: "colorsSaveButton"; text: root.saving ? qsTr("Saving…") : qsTr("Save colors"); implicitHeight: 44; enabled: root.saveEnabled; onClicked: root.save() }
+                        ShellButton { objectName: "colorsDiscardButton"; text: qsTr("Discard changes"); implicitHeight: 44; enabled: root.configAvailable && !root.configuration.busy && !root.saving && root.draftDirty; onClicked: root.discard() }
+                        ShellButton { objectName: "colorsResetButton"; text: qsTr("Reset colors…"); implicitHeight: 44; enabled: root.controlsEnabled && (!root.same(root.trustedSettings, root.defaults()) || root.draftDirty); onClicked: resetDialog.open() }
                     }
                 }
             }

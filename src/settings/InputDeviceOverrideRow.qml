@@ -63,7 +63,7 @@ Frame {
             Layout.fillWidth: true
             spacing: 10
 
-            CheckBox {
+            ShellCheckBox {
                 objectName: "inputDeviceOverrideToggle_"
                     + String(root.definition.key)
                 implicitHeight: Math.max(
@@ -105,7 +105,7 @@ Frame {
             }
         }
 
-        Switch {
+        ShellSwitch {
             objectName: "inputDeviceBooleanControl_"
                 + String(root.definition.key)
             Layout.leftMargin: 12
@@ -123,7 +123,7 @@ Frame {
             onToggled: root.valueModified(checked)
         }
 
-        ComboBox {
+        ShellComboBox {
             objectName: "inputDeviceEnumControl_"
                 + String(root.definition.key)
             Layout.fillWidth: true
@@ -145,7 +145,7 @@ Frame {
             }
         }
 
-        TextField {
+        ShellTextField {
             objectName: "inputDeviceScalarControl_"
                 + String(root.definition.key)
             Layout.fillWidth: true
@@ -180,7 +180,7 @@ Frame {
             visible: root.definition.type === "vector2" && root.included
             spacing: 8
 
-            TextField {
+            ShellTextField {
                 objectName: "inputDeviceVectorXControl_"
                     + String(root.definition.key)
                 Layout.fillWidth: true
@@ -197,7 +197,7 @@ Frame {
                 onTextEdited: root.valueModified(root.vectorDraft(0, text))
             }
 
-            TextField {
+            ShellTextField {
                 objectName: "inputDeviceVectorYControl_"
                     + String(root.definition.key)
                 Layout.fillWidth: true

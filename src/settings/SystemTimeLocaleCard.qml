@@ -79,7 +79,7 @@ Frame {
                 font.pixelSize: 14
                 wrapMode: Text.Wrap
             }
-            Button {
+            ShellButton {
                 objectName: "systemTimeLocaleRefresh"
                 text: qsTr("Refresh")
                 implicitHeight: 40
@@ -91,7 +91,7 @@ Frame {
                 }
             }
         }
-        ComboBox {
+        ShellComboBox {
             id: picker
             objectName: "systemTimeLocaleSelector"
             Layout.fillWidth: true
@@ -115,11 +115,12 @@ Frame {
                 rightPadding: 8
                 wrapMode: Text.Wrap
             }
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: option
                 required property var modelData
                 required property int index
-                width: picker.width
+                width: ListView.view.width
+                selectedOption: index === picker.currentIndex
                 text: modelData.label
                 highlighted: picker.highlightedIndex === index
                 contentItem: Label {
@@ -148,7 +149,7 @@ Frame {
                 wrapMode: Text.Wrap
                 Accessible.name: qsTr("Example date and time · %1").arg(text)
             }
-            Button {
+            ShellButton {
                 objectName: "systemTimeLocaleApply"
                 Layout.fillWidth: root.compact
                 text: qsTr("Use as system default")

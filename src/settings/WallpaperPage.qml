@@ -250,7 +250,7 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: 12
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperChoose" + (imageCard.appearance === "light" ? "Light" : "Dark") + "Button"
                 text: imageCard.appearance === "light" ? qsTr("Choose light image…") : qsTr("Choose dark image…")
                 implicitHeight: 44
@@ -838,7 +838,7 @@ Page {
         onAccepted: root.acceptFolder(selectedFolder, root.folderPickerContext)
     }
 
-    Dialog {
+    ShellDialog {
         id: resetDialog
         objectName: "wallpaperResetDialog"
         parent: Overlay.overlay
@@ -862,14 +862,14 @@ Page {
             }
         }
         footer: DialogButtonBox {
-            Button {
+            ShellButton {
                 id: resetCancelButton
                 text: qsTr("Cancel")
                 implicitHeight: 44
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 onClicked: resetDialog.reject()
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperConfirmResetButton"
                 text: qsTr("Reset wallpapers")
                 implicitHeight: 44
@@ -934,7 +934,7 @@ Page {
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.AlertMessage
                         }
-                        Button {
+                        ShellButton {
                             objectName: "wallpaperLoadCurrentButton"
                             visible: root.externalChangeWhileEditing
                             enabled: root.configAvailable && !root.operationBusy
@@ -998,7 +998,7 @@ Page {
                             font.pixelSize: 17
                             font.weight: Font.DemiBold
                         }
-                        ComboBox {
+                        ShellComboBox {
                             objectName: "wallpaperDisplaySelector"
                             Layout.fillWidth: true
                             implicitHeight: 44
@@ -1087,7 +1087,7 @@ Page {
                             textFormat: Text.PlainText
                             objectName: "wallpaperSelectedPath"
                         }
-                        Button {
+                        ShellButton {
                             objectName: "wallpaperChooseImageButton"
                             visible: !root.selectedPaired && !root.selectedRotating
                             text: qsTr("Choose image…")
@@ -1209,7 +1209,7 @@ Page {
                         Flow {
                             Layout.fillWidth: true
                             spacing: 8
-                            Button {
+                            ShellButton {
                                 objectName: "wallpaperRetryButton"
                                 text: qsTr("Retry saved wallpapers")
                                 implicitHeight: 44
@@ -1217,7 +1217,7 @@ Page {
                                 enabled: root.runtime.available && !root.runtime.busy && !root.draftDirty && !root.saving && !root.validating && !root.externalChangeWhileEditing
                                 onClicked: root.runtime.retry()
                             }
-                            Button {
+                            ShellButton {
                                 objectName: "wallpaperRefreshDisplaysButton"
                                 text: qsTr("Refresh displays")
                                 implicitHeight: 44
@@ -1240,7 +1240,7 @@ Page {
                     Layout.fillWidth: true
                     Layout.bottomMargin: 28
                     spacing: 8
-                    Button {
+                    ShellButton {
                         objectName: "wallpaperSaveButton"
                         text: root.draft.enabled && root.runtime.available ? qsTr("Save && apply") : qsTr("Save preferences")
                         implicitHeight: 44
@@ -1248,14 +1248,14 @@ Page {
                         highlighted: true
                         onClicked: root.save()
                     }
-                    Button {
+                    ShellButton {
                         objectName: "wallpaperDiscardButton"
                         text: qsTr("Discard changes")
                         implicitHeight: 44
                         enabled: root.configAvailable && root.draftDirty && !root.operationBusy && !root.saving && root.validationPurpose !== "save"
                         onClicked: root.loadCurrent()
                     }
-                    Button {
+                    ShellButton {
                         objectName: "wallpaperResetButton"
                         text: qsTr("Reset…")
                         implicitHeight: 44

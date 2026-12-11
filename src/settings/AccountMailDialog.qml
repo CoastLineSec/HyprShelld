@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     objectName: "onlineAccountsMailDialog"
     parent: Overlay.overlay
@@ -139,7 +139,7 @@ Dialog {
                 Layout.fillWidth: true
                 columns: width >= 470 ? 3 : 1
                 columnSpacing: 8; rowSpacing: 8
-                TextField {
+                ShellTextField {
                     id: incomingHost
                     objectName: "onlineAccountsIncomingHost"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -150,7 +150,7 @@ Dialog {
                     Accessible.name: qsTr("Incoming IMAP server")
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
-                TextField {
+                ShellTextField {
                     id: incomingPort
                     objectName: "onlineAccountsIncomingPort"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -162,7 +162,7 @@ Dialog {
                     Accessible.name: qsTr("Incoming server port")
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
-                ComboBox {
+                ShellComboBox {
                     id: incomingSecurity
                     objectName: "onlineAccountsIncomingSecurity"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -173,7 +173,7 @@ Dialog {
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
             }
-            TextField {
+            ShellTextField {
                 id: incomingLogin
                 objectName: "onlineAccountsIncomingLogin"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -183,7 +183,7 @@ Dialog {
                 Accessible.name: qsTr("Incoming mail username")
                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
-            TextField {
+            ShellTextField {
                 id: incomingPassword
                 objectName: "onlineAccountsIncomingPassword"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -207,7 +207,7 @@ Dialog {
                 Layout.fillWidth: true
                 columns: width >= 470 ? 3 : 1
                 columnSpacing: 8; rowSpacing: 8
-                TextField {
+                ShellTextField {
                     id: outgoingHost
                     objectName: "onlineAccountsOutgoingHost"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -218,7 +218,7 @@ Dialog {
                     Accessible.name: qsTr("Outgoing SMTP server")
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
-                TextField {
+                ShellTextField {
                     id: outgoingPort
                     objectName: "onlineAccountsOutgoingPort"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -230,7 +230,7 @@ Dialog {
                     Accessible.name: qsTr("Outgoing server port")
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
-                ComboBox {
+                ShellComboBox {
                     id: outgoingSecurity
                     objectName: "onlineAccountsOutgoingSecurity"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -241,14 +241,14 @@ Dialog {
                     onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                 }
             }
-            CheckBox {
+            ShellCheckBox {
                 id: separateOutgoing
                 objectName: "onlineAccountsSeparateOutgoing"
                 Layout.fillWidth: true
                 text: qsTr("Outgoing mail uses a different username or password")
                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
-            TextField {
+            ShellTextField {
                 id: outgoingLogin
                 objectName: "onlineAccountsOutgoingLogin"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -259,7 +259,7 @@ Dialog {
                 Accessible.name: qsTr("Outgoing mail username")
                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
-            TextField {
+            ShellTextField {
                 id: outgoingPassword
                 objectName: "onlineAccountsOutgoingPassword"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -291,12 +291,12 @@ Dialog {
     footer: DialogButtonBox {
         LayoutMirroring.enabled: root.mirrorLayout
         LayoutMirroring.childrenInherit: true
-        Button {
+        ShellButton {
             text: qsTr("Cancel")
             implicitHeight: 44
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
-        Button {
+        ShellButton {
             objectName: "onlineAccountsMailConnect"
             text: root.accountId.length > 0 ? qsTr("Connect email") : qsTr("Add email account")
             implicitHeight: 44

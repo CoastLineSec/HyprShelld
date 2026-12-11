@@ -68,7 +68,7 @@ Rectangle {
             }
         }
 
-        TextField {
+        ShellTextField {
             id: search
             objectName: "emailMessageSearch"
             Layout.fillWidth: true
@@ -79,12 +79,6 @@ Rectangle {
             selectByMouse: true
             onTextEdited: root.query = text
             Accessible.name: placeholderText
-            background: Rectangle {
-                radius: 12
-                color: ShellTheme.well
-                border.width: search.activeFocus ? 2 : 1
-                border.color: search.activeFocus ? ShellTheme.primary : ShellTheme.outline
-            }
         }
 
         ListView {
@@ -98,7 +92,7 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
 
-            delegate: Button {
+            delegate: ShellButton {
                 id: row
                 required property var modelData
                 width: list.width
@@ -112,12 +106,13 @@ Rectangle {
                 onClicked: root.messageSelected(modelData.messageId)
 
                 background: Rectangle {
-                    radius: 13
+                    radius: ControlMetrics.fieldRadius
                     color: root.selectedMessageId === row.modelData.messageId
                         ? ShellTheme.primaryContainer
                         : row.down ? ShellTheme.surfacePressed
                         : row.hovered ? ShellTheme.surfaceHover : "transparent"
-                    border.width: row.visualFocus ? 2 : 0
+                    border.width: row.visualFocus ? 2
+                        : ControlMetrics.precise && row.hovered ? 1 : 0
                     border.color: ShellTheme.primary
                 }
 

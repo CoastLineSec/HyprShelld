@@ -49,7 +49,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
             }
         }
-        Switch {
+        ShellSwitch {
             objectName: "timeFormatSharingSwitch"
             implicitHeight: 44
             checked: root.service.enabled
@@ -105,7 +105,7 @@ ColumnLayout {
         columns: root.width < retry.implicitWidth + refresh.implicitWidth + columnSpacing ? 1 : 2
         columnSpacing: 8
         rowSpacing: 6
-        Button {
+        ShellButton {
             id: retry
             objectName: "timeFormatSharingRetry"
             text: qsTr("Share again")
@@ -115,7 +115,7 @@ ColumnLayout {
             Accessible.description: qsTr("Replace the app setting with the hour format saved in HyprShelld.")
             onClicked: root.service.retry()
         }
-        Button {
+        ShellButton {
             id: refresh
             objectName: "timeFormatSharingRefresh"
             text: qsTr("Refresh")

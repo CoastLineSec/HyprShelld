@@ -100,7 +100,7 @@ Frame {
             textFormat: Text.PlainText
             Accessible.role: Accessible.AlertMessage
         }
-        Switch {
+        ShellSwitch {
             objectName: "idleLockEnabled"
             Layout.fillWidth: true
             Layout.minimumHeight: 44
@@ -117,7 +117,7 @@ Frame {
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
             }
-            SpinBox {
+            ShellSpinBox {
                 objectName: "idleLockTimeout"
                 Layout.preferredWidth: 140
                 Layout.minimumHeight: 44
@@ -128,7 +128,7 @@ Frame {
                 onValueModified: root.change("timeoutMinutes", value)
             }
         }
-        Switch {
+        ShellSwitch {
             objectName: "idleLockBeforeSleep"
             Layout.fillWidth: true
             Layout.minimumHeight: 44
@@ -149,14 +149,14 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "saveIdleLock"
                 text: qsTr("Save locking")
                 height: 44
                 enabled: root.editable && root.dirty
                 onClicked: root.save()
             }
-            Button {
+            ShellButton {
                 objectName: "discardIdleLock"
                 text: root.conflict ? qsTr("Load saved") : qsTr("Discard")
                 height: 44
@@ -164,7 +164,7 @@ Frame {
                 enabled: root.supported && !root.configuration.busy
                 onClicked: root.load()
             }
-            Button {
+            ShellButton {
                 objectName: "resetIdleLock"
                 text: qsTr("Use locking defaults")
                 height: 44
@@ -181,7 +181,7 @@ Frame {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }
-        Button {
+        ShellButton {
             objectName: "retryIdleLock"
             text: qsTr("Retry automatic locking")
             Layout.minimumHeight: 44

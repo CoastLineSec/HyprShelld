@@ -83,17 +83,18 @@ PanelWindow { // qmllint disable uncreatable-type
                 : (root.edge === "top" ? dockDepth + 4 : root.height - dockDepth - height - 4)
             x: Math.max(6, Math.min(root.width - width - 6, anchorX))
             y: Math.max(6, Math.min(root.height - height - 6, anchorY))
-            radius: 10
+            radius: ControlMetrics.menuRadius
             color: ShellTheme.floating
             border.color: ShellTheme.outline
             border.width: 1
 
-            Button {
+            ShellButton {
                 id: action
                 anchors.fill: parent
                 anchors.margins: 6
                 implicitHeight: 36
                 focus: true
+                hoverEnabled: true
                 enabled: !!root.app?.desktopId && ConfigClient.dockPinsSupported && !ConfigClient.busy
                     && (root.app.pinned || !root.full)
                 text: !root.app ? "" : !ConfigClient.dockPinsSupported ? qsTr("Dock preferences unavailable")
@@ -101,16 +102,31 @@ PanelWindow { // qmllint disable uncreatable-type
                     : !root.app.desktopId ? qsTr("No matching installed application")
                     : root.full ? qsTr("Dock pin limit reached") : qsTr("Pin to Dock")
                 Accessible.role: Accessible.MenuItem
+                readonly property bool highlightedAction: enabled && (hovered || visualFocus)
                 background: Rectangle {
-                    radius: 6
-                    color: action.down ? ShellTheme.surfacePressed : action.hovered || action.visualFocus
-                        ? ShellTheme.surfaceHover : "transparent"
+                    radius: ControlMetrics.radius(height)
+                    color: action.down ? ShellTheme.surfacePressed
+                        : !action.highlightedAction ? "transparent"
+                        : ControlMetrics.fluid ? ShellTheme.primary : ShellTheme.surfaceHover
+                    border.color: ShellTheme.primary
+                    border.width: ControlMetrics.precise && action.highlightedAction ? 1 : 0
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 3
+                        height: parent.height / 2
+                        radius: width / 2
+                        color: ShellTheme.primary
+                        visible: ControlMetrics.structured && action.highlightedAction
+                    }
                 }
                 contentItem: Text {
                     text: action.text
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    color: action.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+                    color: !action.enabled ? ShellTheme.onSurfaceMuted
+                        : ControlMetrics.fluid && action.highlightedAction && !action.down
+                            ? ShellTheme.primaryForeground : ShellTheme.onSurface
                     font.family: ShellTheme.fontFamily
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

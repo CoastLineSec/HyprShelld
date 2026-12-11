@@ -33,7 +33,7 @@ Frame {
             color: ShellTheme.onSurfaceMuted
             font.pixelSize: 12
         }
-        ComboBox {
+        ShellComboBox {
             id: folderSelector
             objectName: "wallpaperFolderSelector"
             Layout.fillWidth: true
@@ -52,11 +52,12 @@ Frame {
                 leftPadding: root.editor.layoutDirection === Qt.RightToLeft ? 30 : 10
                 rightPadding: root.editor.layoutDirection === Qt.RightToLeft ? 10 : 30
             }
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: folderItem
                 required property string modelData
                 required property int index
-                width: folderSelector.width
+                width: ListView.view.width
+                selectedOption: index === folderSelector.currentIndex
                 implicitHeight: 44
                 text: modelData
                 highlighted: folderSelector.highlightedIndex === index
@@ -83,21 +84,21 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "wallpaperAddFolderButton"
                 text: qsTr("Add folder…")
                 implicitHeight: 44
                 enabled: root.editor.controlsEnabled && root.editor.draft.folders.length < 16
                 onClicked: root.editor.chooseFolder()
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperRemoveFolderButton"
                 text: qsTr("Remove folder")
                 implicitHeight: 44
                 enabled: root.editor.controlsEnabled && root.folderSelected
                 onClicked: root.editor.removeLibraryFolder()
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperRefreshFolderButton"
                 text: qsTr("Refresh")
                 implicitHeight: 44
@@ -129,7 +130,7 @@ Frame {
                 Layout.fillWidth: true
                 visible: root.editor.selectedPaired
                 spacing: 8
-                Button {
+                ShellButton {
                     objectName: "wallpaperLibraryLightTarget"
                     Layout.fillWidth: true
                     implicitHeight: 44
@@ -140,7 +141,7 @@ Frame {
                     enabled: root.editor.assignmentEditable
                     onClicked: root.editor.chooseLibraryTarget("lightPath")
                 }
-                Button {
+                ShellButton {
                     objectName: "wallpaperLibraryDarkTarget"
                     Layout.fillWidth: true
                     implicitHeight: 44
@@ -212,7 +213,7 @@ Frame {
             Repeater {
                 id: tiles
                 model: root.library.entries.length
-                delegate: Button {
+                delegate: ShellButton {
                     id: tile
                     required property int index
                     readonly property var modelData: root.library.entries[index] || ({
@@ -244,10 +245,11 @@ Frame {
                         root.editor.chooseLibraryImage(modelData.path, pressedContext);
                     }
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.fieldRadius
                         color: tile.hovered ? ShellTheme.surfaceHover : ShellTheme.floating
                         border.width: tile.selectedImage || tile.activeFocus ? 2 : 1
-                        border.color: tile.selectedImage || tile.activeFocus ? ShellTheme.primary : ShellTheme.outline
+                        border.color: tile.selectedImage || tile.activeFocus || (ControlMetrics.precise && tile.hovered)
+                            ? ShellTheme.primary : ShellTheme.outline
                     }
                     contentItem: ColumnLayout {
                         spacing: 7
@@ -309,7 +311,7 @@ Frame {
             Layout.fillWidth: true
             visible: root.folderSelected && root.library.pageCount > 1
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "wallpaperLibraryPreviousPage"
                 text: qsTr("Previous page")
                 Layout.fillWidth: true
@@ -317,7 +319,7 @@ Frame {
                 enabled: root.editor.controlsEnabled && root.library.active && root.library.page > 0
                 onClicked: root.library.previousPage()
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperLibraryNextPage"
                 text: qsTr("Next page")
                 Layout.fillWidth: true

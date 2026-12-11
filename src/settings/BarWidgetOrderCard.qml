@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 import "BarWidgetOrder.js" as WidgetOrder
 
@@ -53,7 +54,7 @@ Frame {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: chooser
         objectName: "barCombineChooser"
         property string anchorId
@@ -85,7 +86,7 @@ Frame {
                 text: qsTr("Widget to combine")
                 wrapMode: Text.Wrap
             }
-            ComboBox {
+            ShellComboBox {
                 id: picker
                 objectName: "barCombinePeer"
                 Layout.fillWidth: true
@@ -97,11 +98,11 @@ Frame {
             }
         }
         footer: DialogButtonBox {
-            Button {
+            ShellButton {
                 text: qsTr("Cancel")
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
-            Button {
+            ShellButton {
                 objectName: "barConfirmCombine"
                 text: qsTr("Combine")
                 enabled: root.writable && chooser.sourceOrder === root.order && picker.currentIndex >= 0
@@ -192,7 +193,7 @@ Frame {
                         }
                         Repeater {
                             model: [-1, 1]
-                            delegate: Button {
+                            delegate: ShellButton {
                                 id: moveButton
                                 required property int modelData
                                 required property int index
@@ -233,14 +234,14 @@ Frame {
                             visible: row.modelData.factory === "time"
                             spacing: 4
 
-                            Button {
+                            ShellButton {
                                 objectName: "barConfigureTime-" + row.modelData.id
                                 enabled: root.writable && row.modelData.available && !root.order?.protectedLayout
                                 text: qsTr("Configure…")
                                 Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
                                 onClicked: root.configureTimeRequested(row.modelData.id)
                             }
-                            Button {
+                            ShellButton {
                                 id: clockPlacement
                                 readonly property bool combined: row.modelData.clockMode === "date-time"
                                 readonly property var peers: !combined && row.modelData.clockMode
@@ -271,7 +272,7 @@ Frame {
                                     }
                                 }
                             }
-                            Button {
+                            ShellButton {
                                 id: visibilityButton
                                 objectName: "barToggleClock-" + row.modelData.id
                                 visible: !!row.modelData.clockMode && (row.modelData.clockMode !== "date-time" || !row.modelData.instanceEnabled)
@@ -295,7 +296,7 @@ Frame {
                                 }
                             }
                         }
-                        ComboBox {
+                        ShellComboBox {
                             id: regionSelector
                             Layout.row: 0
                             Layout.column: row.compact ? 1 : 3

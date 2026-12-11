@@ -117,7 +117,7 @@ Pane {
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.Heading
                 }
-                TextField {
+                ShellTextField {
                     id: title
                     onActiveFocusChanged: { if (activeFocus) root.reveal(title); }
                     objectName: "calendarQuickTitle"
@@ -130,13 +130,8 @@ Pane {
                     selectByMouse: true
                     color: ShellTheme.onSurface
                     placeholderTextColor: ShellTheme.onSurfaceMuted
-                    background: Rectangle {
-                        radius: 6
-                        color: ShellTheme.well
-                        border.color: title.activeFocus ? ShellTheme.primary : ShellTheme.outlineStrong
-                    }
                 }
-                CheckBox {
+                ShellCheckBox {
                     id: allDay
                     onActiveFocusChanged: { if (activeFocus) root.reveal(allDay); }
                     objectName: "calendarQuickAllDay"
@@ -186,7 +181,7 @@ Pane {
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
                 }
-                RadioButton {
+                ShellRadioButton {
                     id: occurrence
                     onActiveFocusChanged: { if (activeFocus) root.reveal(occurrence); }
                     objectName: "calendarDeleteOccurrence"
@@ -194,7 +189,7 @@ Pane {
                     enabled: !root.busy
                     text: qsTr("Only this occurrence")
                 }
-                RadioButton {
+                ShellRadioButton {
                     id: series
                     onActiveFocusChanged: { if (activeFocus) root.reveal(series); }
                     objectName: "calendarDeleteSeries"

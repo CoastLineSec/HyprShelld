@@ -130,7 +130,7 @@ ScrollView {
             Layout.fillWidth: true
             spacing: 10
 
-            Button {
+            ShellButton {
                 objectName: "closeWorkspaceRuleEditorButton"
                 implicitHeight: Math.max(
                     root.minimumTargetSize,
@@ -216,7 +216,7 @@ ScrollView {
                     }
                 }
 
-                TextField {
+                ShellTextField {
                     objectName: "workspaceRuleSelector"
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize
@@ -326,7 +326,7 @@ ScrollView {
                     }
                 }
 
-                TextField {
+                ShellTextField {
                     objectName: "workspaceRuleMonitor"
                     Layout.fillWidth: true
                     implicitHeight: root.minimumTargetSize
@@ -551,7 +551,7 @@ ScrollView {
                     Layout.preferredHeight: childrenRect.height
                     spacing: 10
 
-                    Button {
+                    ShellButton {
                         objectName: "doneEditingWorkspaceRuleButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -564,7 +564,7 @@ ScrollView {
                         onClicked: root.closeRequested()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "removeEditedWorkspaceRuleButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,

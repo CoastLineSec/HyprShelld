@@ -99,7 +99,7 @@ Item {
             Repeater {
                 id: days
                 model: 42
-                ItemDelegate {
+                ShellItemDelegate {
                     id: dayCell
                     required property int index
                     readonly property date cellDate: root.cellDate(index)
@@ -124,10 +124,11 @@ Item {
                     Accessible.role: Accessible.Button
                     Accessible.selected: selected
                     background: Rectangle {
-                        radius: root.miniature ? 8 : 12
+                        radius: root.miniature ? ControlMetrics.radius(height) : ControlMetrics.menuRadius
                         color: dayCell.selected ? ShellTheme.primaryContainer
                             : dayCell.hovered ? ShellTheme.surfaceHover : ShellTheme.card
-                        border.width: dayCell.activeFocus || dayCell.key === root.today ? 1 : 0
+                        border.width: dayCell.activeFocus || dayCell.key === root.today
+                            || (ControlMetrics.precise && dayCell.hovered) ? 1 : 0
                         border.color: ShellTheme.primary
                         opacity: dayCell.currentMonth ? 1 : 0.55
                         Rectangle {

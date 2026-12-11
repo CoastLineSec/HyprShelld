@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     font.family: ShellTheme.fontFamily
     id: root
 
@@ -200,15 +200,17 @@ Dialog {
         implicitWidth: 44
         implicitHeight: 44
         focusPolicy: Qt.StrongFocus
+        hoverEnabled: true
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Choose %1").arg(String(swatchColor))
         Accessible.onPressAction: clicked()
         onClicked: editor.setColor(swatchColor)
         onActiveFocusChanged: { if (activeFocus) root.revealFocus(swatch); }
         background: Rectangle {
-            radius: 9
+            radius: Math.min(10, ControlMetrics.menuRadius)
             color: "transparent"
-            border.width: swatch.activeFocus ? 2 : 0
+            border.width: swatch.activeFocus ? 2
+                : ControlMetrics.precise && swatch.hovered ? 1 : 0
             border.color: ShellTheme.primary
         }
         contentItem: Item {
@@ -217,7 +219,7 @@ Dialog {
                 anchors.fill: parent
                 anchors.margins: 5
                 color: swatch.swatchColor
-                radius: 6
+                radius: Math.min(6, ControlMetrics.radius(height))
                 border.width: 1
                 border.color: ShellTheme.outline
             }
@@ -338,7 +340,7 @@ Dialog {
             }
 
             Label { font.family: ShellTheme.fontFamily; text: qsTr("Hue"); color: ShellTheme.onSurface }
-            Slider {
+            ShellSlider {
                 id: hueSlider
                 objectName: "colorPickerHue"
                 Layout.fillWidth: true
@@ -355,7 +357,7 @@ Dialog {
                     y: (hueSlider.height - height) / 2
                     width: hueSlider.availableWidth
                     height: 12
-                    radius: 6
+                    radius: ControlMetrics.radius(height)
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
                         GradientStop { position: 0; color: "#ff0000" }
@@ -371,7 +373,7 @@ Dialog {
             }
 
             Label { font.family: ShellTheme.fontFamily; visible: root.allowAlpha; text: qsTr("Opacity: %1%").arg(Math.round(editor.alpha * 100)); color: ShellTheme.onSurface }
-            Slider {
+            ShellSlider {
                 id: alphaSlider
                 objectName: "colorPickerAlpha"
                 visible: root.allowAlpha
@@ -404,7 +406,7 @@ Dialog {
 
             RowLayout {
                 Layout.fillWidth: true
-                ComboBox {
+                ShellComboBox {
                     font.family: ShellTheme.fontFamily
                     id: formatSelector
                     objectName: "colorPickerFormat"
@@ -416,7 +418,7 @@ Dialog {
                     onActivated: editor.format = String(currentText).toLowerCase()
                     onActiveFocusChanged: { if (activeFocus) root.revealFocus(formatSelector); }
                 }
-                Button {
+                ShellButton {
                     font.family: ShellTheme.fontFamily
                     id: copyButton
                     objectName: "colorPickerCopy"
@@ -428,7 +430,7 @@ Dialog {
                     onActiveFocusChanged: { if (activeFocus) root.revealFocus(copyButton); }
                 }
             }
-            TextField {
+            ShellTextField {
                 font.family: ShellTheme.fontFamily
                 id: valueField
                 objectName: "colorPickerValue"
@@ -460,7 +462,7 @@ Dialog {
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
             }
-            Button {
+            ShellButton {
                 font.family: ShellTheme.fontFamily
                 id: screenButton
                 objectName: "colorPickerScreen"
@@ -515,7 +517,7 @@ Dialog {
                 color: ShellTheme.onSurfaceMuted
                 textFormat: Text.PlainText
             }
-            Button {
+            ShellButton {
                 font.family: ShellTheme.fontFamily
                 id: copyCmykButton
                 objectName: "colorPickerCopyCmyk"
@@ -536,14 +538,14 @@ Dialog {
         topPadding: 6
         LayoutMirroring.enabled: root.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
-        Button {
+        ShellButton {
             font.family: ShellTheme.fontFamily
             objectName: "colorPickerCancel"
             text: qsTr("Cancel")
             implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
-        Button {
+        ShellButton {
             font.family: ShellTheme.fontFamily
             objectName: "colorPickerAccept"
             text: qsTr("Use color")

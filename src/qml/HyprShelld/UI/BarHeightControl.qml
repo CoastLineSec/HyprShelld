@@ -59,7 +59,7 @@ Control {
             }
         }
 
-        Slider {
+        ShellSlider {
             id: slider
 
             objectName: "barHeightSlider"
@@ -96,7 +96,7 @@ Control {
                 Accessible.name: text
             }
 
-            Button {
+            ShellButton {
                 font.family: ShellTheme.fontFamily
                 text: qsTr("Reset")
                 enabled: !root.busy && root.value !== root.defaultValue

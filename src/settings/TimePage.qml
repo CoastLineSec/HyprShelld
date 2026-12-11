@@ -206,10 +206,10 @@ Page {
                                 wrapMode: Text.Wrap
                             }
                         }
-                        ComboBox {
+                        ShellChoice {
                             id: hourFormat
                             objectName: "timeHourCycleSelector"
-                            Layout.preferredWidth: root.width < 560 ? 125 : 165
+                            Layout.preferredWidth: root.width < 560 ? 140 : 174
                             implicitHeight: 44
                             model: [qsTr("12-hour"), qsTr("24-hour")]
                             currentIndex: root.hourCycle === "24h" ? 1 : 0
@@ -218,7 +218,6 @@ Page {
                             onActivated: index => {
                                 if (root.controlsEnabled)
                                     root.preferencesRequested(index === 1 ? "24h" : "12h", root.localeName, root.leadingZero, root.showPeriod);
-                                currentIndex = Qt.binding(() => root.hourCycle === "24h" ? 1 : 0);
                             }
                         }
                     }
@@ -249,7 +248,7 @@ Page {
                                 wrapMode: Text.Wrap
                             }
                         }
-                        Switch {
+                        ShellSwitch {
                             objectName: "timeLeadingZeroSelector"
                             implicitHeight: 44
                             checked: root.leadingZero
@@ -285,7 +284,7 @@ Page {
                                 wrapMode: Text.Wrap
                             }
                         }
-                        Switch {
+                        ShellSwitch {
                             objectName: "timeShowPeriodSelector"
                             implicitHeight: 44
                             checked: root.showPeriod
@@ -317,7 +316,7 @@ Page {
                             font.pixelSize: 14
                             wrapMode: Text.Wrap
                         }
-                        Switch {
+                        ShellSwitch {
                             objectName: "timeWidgetShowSeconds"
                             implicitHeight: 44
                             checked: root.showSeconds
@@ -346,7 +345,7 @@ Page {
                         color: ShellTheme.onSurface
                         wrapMode: Text.Wrap
                     }
-                    ComboBox {
+                    ShellComboBox {
                         id: region
                         objectName: "timeLocaleSelector"
                         Layout.fillWidth: true
@@ -381,7 +380,7 @@ Page {
                     Flow {
                         Layout.fillWidth: true
                         spacing: 8
-                        Button {
+                        ShellButton {
                             objectName: "timePreferencesReset"
                             text: qsTr("Reset time preferences")
                             implicitHeight: 44

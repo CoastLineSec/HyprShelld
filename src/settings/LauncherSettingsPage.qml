@@ -688,7 +688,7 @@ Page {
                         {id: "web", label: qsTr("Web")}
                     ]
 
-                    delegate: Button {
+                    delegate: ShellButton {
                         id: sectionButton
 
                         required property int index
@@ -708,7 +708,7 @@ Page {
                         onClicked: root.selectSection(modelData.id)
 
                         background: Rectangle {
-                            radius: 12
+                            radius: ControlMetrics.fieldRadius
                             color: sectionButton.selected
                                 ? ShellTheme.primaryContainer
                                 : sectionButton.hovered
@@ -717,6 +717,7 @@ Page {
                             border.width: sectionButton.activeFocus ? 2 : 1
                             border.color: sectionButton.selected
                                 || sectionButton.activeFocus
+                                || (ControlMetrics.precise && sectionButton.hovered)
                                 ? ShellTheme.primary : ShellTheme.outline
                         }
 
@@ -1147,7 +1148,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "openSharedBorderSettingsButton"
                         Layout.fillWidth: root.compact
                         Layout.alignment: root.compact
@@ -1232,7 +1233,7 @@ Page {
                         columnSpacing: 12
                         rowSpacing: 12
 
-                        Button {
+                        ShellButton {
                             id: fullLauncherMode
 
                             objectName: "searchdDefaultFullLauncher"
@@ -1253,7 +1254,7 @@ Page {
                             )
 
                             background: Rectangle {
-                                radius: 14
+                                radius: ControlMetrics.fieldRadius
                                 color: fullLauncherMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
@@ -1261,6 +1262,7 @@ Page {
                                     ? 2 : 1
                                 border.color: fullLauncherMode.checked
                                     || fullLauncherMode.activeFocus
+                                    || (ControlMetrics.precise && fullLauncherMode.hovered)
                                     ? ShellTheme.primary : ShellTheme.outline
                             }
 
@@ -1289,7 +1291,7 @@ Page {
                             }
                         }
 
-                        Button {
+                        ShellButton {
                             id: searchBarMode
 
                             objectName: "searchdDefaultSearchBar"
@@ -1310,7 +1312,7 @@ Page {
                             )
 
                             background: Rectangle {
-                                radius: 14
+                                radius: ControlMetrics.fieldRadius
                                 color: searchBarMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
@@ -1318,6 +1320,7 @@ Page {
                                     ? 2 : 1
                                 border.color: searchBarMode.checked
                                     || searchBarMode.activeFocus
+                                    || (ControlMetrics.precise && searchBarMode.hovered)
                                     ? ShellTheme.primary : ShellTheme.outline
                             }
 
@@ -1377,7 +1380,7 @@ Page {
                             columnSpacing: 12
                             rowSpacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "openSearchdFullLauncherButton"
                                 Layout.fillWidth: true
                                 text: root.surfaceOpenBusy
@@ -1392,7 +1395,7 @@ Page {
                                 onClicked: root.openFullLauncherRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "openSearchdSearchBarButton"
                                 Layout.fillWidth: true
                                 text: root.surfaceOpenBusy
@@ -1466,7 +1469,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "resetSearchdExperienceButton"
                         Layout.alignment: Qt.AlignRight
                         text: qsTr("Restore interface and provider defaults")
@@ -1704,7 +1707,7 @@ Page {
                         font.weight: Font.DemiBold
                     }
 
-                    ComboBox {
+                    ShellComboBox {
                         id: webEnginePicker
 
                         objectName: "searchdWebEngine"
@@ -1803,13 +1806,13 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "keepLauncherDraftButton"
                         text: qsTr("Keep draft")
                         onClicked: root.keepDraftAgainstExternal()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "loadLauncherExternalButton"
                         text: qsTr("Load newer")
                         onClicked: root.loadExternalFavorites()
@@ -2036,7 +2039,7 @@ Page {
                                             }
                                         }
 
-                                        Button {
+                                        ShellButton {
                                             objectName: "moveLauncherFavoriteUp-"
                                                 + favoriteRow.index
                                             text: "↑"
@@ -2052,7 +2055,7 @@ Page {
                                             )
                                         }
 
-                                        Button {
+                                        ShellButton {
                                             objectName: "moveLauncherFavoriteDown-"
                                                 + favoriteRow.index
                                             text: "↓"
@@ -2069,7 +2072,7 @@ Page {
                                             )
                                         }
 
-                                        Button {
+                                        ShellButton {
                                             objectName: "repairLauncherFavorite-"
                                                 + favoriteRow.index
                                             visible: favoriteRow.modelData.missing
@@ -2082,7 +2085,7 @@ Page {
                                             )
                                         }
 
-                                        Button {
+                                        ShellButton {
                                             objectName: "removeLauncherFavorite-"
                                                 + favoriteRow.index
                                             text: "×"
@@ -2195,7 +2198,7 @@ Page {
                                 }
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "cancelLauncherRepairButton"
                                 visible: root.pickerMode === "replace"
                                 text: qsTr("Cancel")
@@ -2203,7 +2206,7 @@ Page {
                             }
                         }
 
-                        TextField {
+                        ShellTextField {
                             id: pickerSearch
 
                             objectName: "launcherApplicationFilter"
@@ -2290,7 +2293,7 @@ Page {
                                     running: visible
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "refreshLauncherCatalogButton"
                                     visible: root.catalogStatus === "degraded"
                                         || root.catalogStatus === "unavailable"
@@ -2326,7 +2329,7 @@ Page {
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar {}
 
-                            delegate: ItemDelegate {
+                            delegate: ShellItemDelegate {
                                 id: applicationRow
 
                                 required property int index
@@ -2365,7 +2368,7 @@ Page {
                                 onClicked: root.chooseApplication(desktopId)
 
                                 background: Rectangle {
-                                    radius: 13
+                                    radius: ControlMetrics.fieldRadius
                                     color: applicationRow.down
                                         ? ShellTheme.surfacePressed
                                         : applicationRow.hovered
@@ -2374,6 +2377,7 @@ Page {
                                     border.width: applicationRow.activeFocus
                                         ? 2 : 1
                                     border.color: applicationRow.activeFocus
+                                        || (ControlMetrics.precise && applicationRow.hovered)
                                         ? ShellTheme.primary
                                         : ShellTheme.outline
                                 }
@@ -2528,7 +2532,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "resetLauncherFavoritesButton"
                         text: qsTr("Restore defaults")
                         enabled: root.resetEnabled
@@ -2536,7 +2540,7 @@ Page {
                         onClicked: root.submitReset()
                     }
 
-                    Button {
+                    ShellButton {
                         id: saveButton
 
                         objectName: "saveLauncherFavoritesButton"
@@ -2546,16 +2550,7 @@ Page {
                         Accessible.description: qsTr("Save this exact favorite order")
                         onClicked: root.submitSave()
 
-                        background: Rectangle {
-                            radius: 11
-                            color: saveButton.enabled
-                                ? saveButton.down
-                                    ? ShellTheme.primaryContainer
-                                    : ShellTheme.primary
-                                : ShellTheme.neutralButton
-                            border.width: saveButton.activeFocus ? 2 : 0
-                            border.color: ShellTheme.primary
-                        }
+                        highlighted: true
 
                         contentItem: Label {
                             text: saveButton.text

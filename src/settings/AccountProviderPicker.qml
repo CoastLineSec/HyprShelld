@@ -128,7 +128,7 @@ FocusScope {
         Repeater {
             id: choices
             model: root.providers
-            delegate: Button {
+            delegate: ShellButton {
                 id: choice
                 required property int index
                 required property string modelData
@@ -148,10 +148,11 @@ FocusScope {
                 Accessible.description: root.methodDescription(index)
                 onClicked: root.select(index)
                 background: Rectangle {
-                    radius: 12
+                    radius: ControlMetrics.fieldRadius
                     color: choice.checked ? ShellTheme.primaryContainer : choice.hovered ? ShellTheme.surfaceHover : ShellTheme.card
                     border.width: choice.activeFocus ? 2 : 1
-                    border.color: choice.checked || choice.activeFocus ? ShellTheme.primary : ShellTheme.outline
+                    border.color: choice.checked || choice.activeFocus || (ControlMetrics.precise && choice.hovered)
+                        ? ShellTheme.primary : ShellTheme.outline
                 }
                 contentItem: RowLayout {
                     spacing: 10

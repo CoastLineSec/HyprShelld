@@ -500,7 +500,7 @@ Page {
                 Layout.fillWidth: true
                 spacing: 12
 
-                ToolButton {
+                ShellToolButton {
                     objectName: "permissionsBackButton"
                     implicitWidth: root.minimumTargetSize
                     implicitHeight: root.minimumTargetSize
@@ -537,7 +537,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshPermissionsButton"
                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                     text: qsTr("Refresh")
@@ -581,7 +581,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 8
 
-                        Button {
+                        ShellButton {
                             objectName: "permissionsOpenDisplaysButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.serviceAvailable && root.managementState === "unmanaged"
@@ -590,7 +590,7 @@ Page {
                             onClicked: root.openDisplaysRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "loadCurrentPermissionsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.externalChangeWhileEditing
@@ -599,7 +599,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "retryApplyPermissionsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.retryApplyAvailable
@@ -608,7 +608,7 @@ Page {
                             onClicked: root.retryApplyRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "recoverPermissionsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             visible: root.recoveryAvailable
@@ -797,7 +797,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "addPermissionButton"
                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                     text: qsTr("Add permission")
@@ -884,7 +884,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "editPermissionButton" + permissionCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Edit")
@@ -892,7 +892,7 @@ Page {
                                 onClicked: root.openPermission(String(permissionCard.modelData.id))
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "movePermissionUpButton" + permissionCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Move up")
@@ -900,7 +900,7 @@ Page {
                                 onClicked: root.movePermission(String(permissionCard.modelData.id), -1)
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "movePermissionDownButton" + permissionCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Move down")
@@ -908,7 +908,7 @@ Page {
                                 onClicked: root.movePermission(String(permissionCard.modelData.id), 1)
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "removePermissionButton" + permissionCard.index
                                 implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Remove")
@@ -943,7 +943,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                TextField {
+                                ShellTextField {
                                     objectName: "permissionBinaryField" + permissionCard.index
                                     Layout.fillWidth: true
                                     text: String(permissionCard.modelData.binary)
@@ -975,7 +975,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                ComboBox {
+                                ShellComboBox {
                                     objectName: "permissionTypeSelect" + permissionCard.index
                                     Layout.fillWidth: true
                                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
@@ -995,7 +995,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                ComboBox {
+                                ShellComboBox {
                                     objectName: "permissionModeSelect" + permissionCard.index
                                     Layout.fillWidth: true
                                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
@@ -1028,7 +1028,7 @@ Page {
                                     textFormat: Text.PlainText
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "doneEditingPermissionButton" + permissionCard.index
                                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                                     text: qsTr("Done")
@@ -1068,7 +1068,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "discardPermissionsDraftButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: qsTr("Discard draft")
@@ -1077,7 +1077,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "resetPermissionsDefaultsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: qsTr("Reset to defaults")
@@ -1085,7 +1085,7 @@ Page {
                             onClicked: root.resetDraftToDefaults()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "savePermissionsButton"
                             implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                             text: root.busyOperation === "permissions-save" ? qsTr("Saving…") : (root.busyOperation === "compositor-apply" || root.busyOperation === "permissions-apply") ? qsTr("Applying…") : qsTr("Save permissions")

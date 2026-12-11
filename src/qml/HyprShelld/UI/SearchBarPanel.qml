@@ -223,7 +223,7 @@ FocusScope {
             anchors.fill: parent
             anchors.margins: root.compact ? 12 : 16
 
-            TextField {
+            ShellTextField {
                 font.family: ShellTheme.fontFamily
                 id: queryInput
 
@@ -268,20 +268,6 @@ FocusScope {
                     }
                 }
 
-                background: Rectangle {
-                    radius: 16
-                    color: ShellTheme.well
-                    border.width: queryInput.activeFocus ? 2 : 1
-                    border.color: queryInput.activeFocus
-                        ? ShellTheme.primary : ShellTheme.outline
-
-                    Behavior on border.color {
-                        enabled: root.animationsEnabled
-
-                        ColorAnimation { duration: root.motionDuration }
-                    }
-                }
-
                 Text {
                     font.family: ShellTheme.fontFamily
                     anchors.left: parent.left
@@ -319,12 +305,13 @@ FocusScope {
                     }
 
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.radius(height)
                         color: clearButton.down
                             ? ShellTheme.surfacePressed
                             : clearButton.hovered || clearButton.activeFocus
                                 ? ShellTheme.surfaceHover : "transparent"
-                        border.width: clearButton.activeFocus ? 2 : 0
+                        border.width: clearButton.activeFocus ? 2
+                            : ControlMetrics.precise && clearButton.hovered ? 1 : 0
                         border.color: ShellTheme.primary
                     }
 

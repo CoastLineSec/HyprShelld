@@ -362,7 +362,7 @@ Item {
                     enabled: !root.lifecycleBlocked
                     onClicked: root.moveRange(1)
                 }
-                ComboBox {
+                ShellComboBox {
                     objectName: "calendarViewSelector"
                     implicitHeight: 44
                     Layout.preferredWidth: root.narrow ? 108 : 130
@@ -384,7 +384,7 @@ Item {
             }
             RowLayout {
                 Layout.fillWidth: true
-                TextField {
+                ShellTextField {
                     id: searchField
                     objectName: "calendarSearch"
                     Layout.fillWidth: true
@@ -503,7 +503,7 @@ Item {
                         }
                         Repeater {
                             model: root.dayEvents.slice(0, 100)
-                            ItemDelegate {
+                            ShellItemDelegate {
                                 id: eventRow
                                 required property var modelData
                                 Layout.fillWidth: true
@@ -512,7 +512,12 @@ Item {
                                 enabled: !root.lifecycleBlocked && !root.calendar.busy
                                 padding: 12
                                 Accessible.name: modelData.title + " · " + modelData.sourceName + " · " + (modelData.allDay ? qsTr("All day") : ShellTime.formatAccessibleTime(modelData.start, false))
-                                background: Rectangle { radius: 14; color: eventRow.hovered ? ShellTheme.surfaceHover : ShellTheme.card; border.width: eventRow.activeFocus ? 1 : 0; border.color: ShellTheme.primary }
+                                background: Rectangle {
+                                    radius: ControlMetrics.fieldRadius
+                                    color: eventRow.hovered ? ShellTheme.surfaceHover : ShellTheme.card
+                                    border.width: eventRow.activeFocus || (ControlMetrics.precise && eventRow.hovered) ? 1 : 0
+                                    border.color: ShellTheme.primary
+                                }
                                 contentItem: RowLayout {
                                     id: eventContent
                                     spacing: 14
@@ -607,7 +612,7 @@ Item {
         lifecycleBlocked: root.lifecycleBlocked
         mirroredLayout: root.LayoutMirroring.enabled
     }
-    Dialog {
+    ShellDialog {
         id: closeDialog
         onClosed: Qt.callLater(root.applyRequestedDate)
         objectName: "calendarCloseDialog"

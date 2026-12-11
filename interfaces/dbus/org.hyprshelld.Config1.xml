@@ -305,6 +305,11 @@
         value="true"/>
     </property>
 
+    <!-- Shell and application controls use simple (default), fluid, structured, or precise. -->
+    <property name="ControlStyle" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
     <!-- Persisted automatic appearance configuration. -->
     <property name="AppearanceAutomationSource" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -717,6 +722,15 @@
     </method>
 
     <method name="ResetAppearanceMode">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Errors: org.hyprshelld.Config1.Error.InvalidControlStyle or PersistenceFailed. -->
+    <method name="SetControlStyle">
+      <arg name="style" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetControlStyle">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

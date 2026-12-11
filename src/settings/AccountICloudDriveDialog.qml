@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     objectName: "onlineAccountsICloudDriveDialog"
     parent: Overlay.overlay
@@ -286,7 +286,7 @@ Dialog {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: appleIdField
                     objectName: "onlineAccountsICloudDriveAppleId"
                     Layout.fillWidth: true
@@ -308,7 +308,7 @@ Dialog {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: primaryPasswordField
                     objectName: "onlineAccountsICloudDrivePrimaryPassword"
                     Layout.fillWidth: true
@@ -339,7 +339,7 @@ Dialog {
                     Accessible.role: Accessible.StaticText
                 }
 
-                CheckBox {
+                ShellCheckBox {
                     id: retainPassword
                     objectName: "onlineAccountsICloudDriveRetainPassword"
                     Layout.fillWidth: true
@@ -404,7 +404,7 @@ Dialog {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: challengeField
                     objectName: "onlineAccountsICloudDriveChallenge"
                     Layout.fillWidth: true
@@ -421,7 +421,7 @@ Dialog {
                     onAccepted: if (root.challengeInputValid && actionButton.enabled) actionButton.clicked()
                 }
 
-                Button {
+                ShellButton {
                     objectName: "onlineAccountsICloudDriveUseSms"
                     Layout.fillWidth: true
                     visible: root.smsFallbackAvailable
@@ -444,7 +444,7 @@ Dialog {
                     Accessible.role: Accessible.StaticText
                 }
 
-                Button {
+                ShellButton {
                     objectName: "onlineAccountsICloudDriveAppleSite"
                     Layout.fillWidth: true
                     visible: root.effectiveChallengeKind === "adp"
@@ -495,7 +495,7 @@ Dialog {
             anchors.margins: 12
             spacing: 8
 
-            Button {
+            ShellButton {
                 id: cancelButton
                 objectName: "onlineAccountsICloudDriveCancel"
                 text: qsTr("Cancel")
@@ -503,7 +503,7 @@ Dialog {
                 onClicked: root.reject()
             }
             Item { Layout.fillWidth: true }
-            Button {
+            ShellButton {
                 id: actionButton
                 objectName: "onlineAccountsICloudDriveAction"
                 visible: root.initialMode || root.codeMode || root.retryMode

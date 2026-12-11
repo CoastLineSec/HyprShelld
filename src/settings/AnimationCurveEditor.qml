@@ -32,7 +32,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 10
 
-        Button {
+        ShellButton {
             objectName: "closeAnimationCurveEditorButton"
             implicitHeight: Math.max(
                 root.minimumTargetSize,
@@ -99,7 +99,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            TextField {
+            ShellTextField {
                 objectName: "animationCurveName"
                 Layout.fillWidth: true
                 implicitHeight: root.minimumTargetSize
@@ -183,7 +183,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
 
-            TextField {
+            ShellTextField {
                 objectName: "animationCurveType"
                 Layout.fillWidth: true
                 implicitHeight: root.minimumTargetSize

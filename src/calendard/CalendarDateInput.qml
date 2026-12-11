@@ -34,7 +34,7 @@ FocusScope {
         id: fields
         anchors.fill: parent
         spacing: 6
-        ComboBox {
+        ShellComboBox {
             objectName: root.objectName + "Month"
             Layout.fillWidth: true
             Layout.minimumWidth: 96
@@ -45,7 +45,7 @@ FocusScope {
             Accessible.name: root.accessibleLabel + qsTr(" · Month")
             onActivated: root.select(root.parts[0], currentIndex + 1, root.parts[2])
         }
-        ComboBox {
+        ShellComboBox {
             objectName: root.objectName + "Day"
             Layout.preferredWidth: 66
             implicitHeight: 44
@@ -55,7 +55,7 @@ FocusScope {
             Accessible.name: root.accessibleLabel + qsTr(" · Day")
             onActivated: root.select(root.parts[0], root.parts[1], currentIndex + 1)
         }
-        SpinBox {
+        ShellSpinBox {
             objectName: root.objectName + "Year"
             Layout.preferredWidth: 116
             implicitHeight: 44

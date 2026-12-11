@@ -2,8 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 
-TextField {
+ShellTextField {
     id: root
 
     property var value: 0

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 RowLayout {
@@ -45,7 +46,7 @@ RowLayout {
         }
     }
 
-    ComboBox {
+    ShellComboBox {
         objectName: root.controlObjectName
         Layout.preferredWidth: root.controlWidth
         Layout.maximumWidth: root.controlWidth

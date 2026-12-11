@@ -20,11 +20,12 @@ AbstractButton {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
         height: Math.min(parent.height, 32)
-        radius: Math.min(10, height / 2)
+        radius: ControlMetrics.radius(height)
         color: root.down ? ShellTheme.surfacePressed
             : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.visualFocus || root.selected ? 1 : 0
-        border.color: root.visualFocus ? ShellTheme.primary : ShellTheme.outline
+        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
+        border.color: root.visualFocus || (ControlMetrics.precise && root.hovered)
+            ? ShellTheme.primary : ShellTheme.outline
     }
 
     contentItem: Text {

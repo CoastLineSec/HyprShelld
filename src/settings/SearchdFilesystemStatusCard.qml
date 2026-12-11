@@ -1096,7 +1096,7 @@ Frame {
             columnSpacing: 10
             rowSpacing: 10
 
-            Button {
+            ShellButton {
                 objectName: "retrySearchdFilesystemIndexButton"
                 Layout.fillWidth: root.compact
                 visible: root.normalizedStatus === "failed"
@@ -1114,7 +1114,7 @@ Frame {
                 onClicked: root.retryRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: "rescanSearchdFilesystemIndexButton"
                 Layout.fillWidth: root.compact
                 visible: root.normalizedStatus !== "failed"
@@ -1132,7 +1132,7 @@ Frame {
                 onClicked: root.rescanRequested()
             }
 
-            Button {
+            ShellButton {
                 objectName: "rebuildSearchdFilesystemIndexButton"
                 Layout.fillWidth: root.compact
                 text: root.maintenancePending
@@ -1154,7 +1154,7 @@ Frame {
                 Layout.fillWidth: true
             }
 
-            Button {
+            ShellButton {
                 id: deleteButton
 
                 objectName: "deleteSearchdFilesystemIndexButton"
@@ -1183,7 +1183,7 @@ Frame {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: deleteDialog
 
         property bool requestSubmitted: false
@@ -1284,7 +1284,7 @@ Frame {
         }
 
         footer: DialogButtonBox {
-            Button {
+            ShellButton {
                 id: cancelDeleteButton
 
                 objectName: "cancelSearchdFilesystemIndexDeletionButton"
@@ -1300,7 +1300,7 @@ Frame {
                 onClicked: deleteDialog.reject()
             }
 
-            Button {
+            ShellButton {
                 objectName: "confirmSearchdFilesystemIndexDeletionButton"
                 text: qsTr("Delete stored index")
                 implicitHeight: Math.max(

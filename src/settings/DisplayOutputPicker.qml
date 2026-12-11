@@ -20,7 +20,7 @@ RowLayout {
 
     spacing: 12
 
-    ComboBox {
+    ShellComboBox {
         id: picker
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -50,7 +50,7 @@ RowLayout {
         }
     }
 
-    Button {
+    ShellButton {
         id: resetButton
         text: qsTr("Reset")
         implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)

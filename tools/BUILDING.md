@@ -353,6 +353,28 @@ services. It runs those services on a private bus with temporary data, verifies
 their loaded libraries, and checks refusal, zero background credential reads
 and no authenticated requests. It never activates the host's EDS services.
 
+## Shared controls in shell surfaces and apps
+
+Import `HyprShelld.UI` and `HyprShelld.Client` in each first-party window or
+shell host. Bind the providers once at the root, as Settings, Calendar and
+Email do.
+
+```qml
+Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
+Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+```
+
+Use the shared controls in `HyprShelld.UI` for interactive elements. For
+example, `ShellButton`, `ShellSwitch`, `ShellComboBox` and `ShellTextField`
+retain the Qt Quick Controls API and follow the saved style as it changes.
+`ShellChoice` presents short alternatives and emits `activated(index)`. Bind
+`currentIndex` to the confirmed value. Use `ControlMetrics` and `ShellTheme`
+for custom interactive shapes. Keep panel geometry independent of the style.
+
+Run `qml-control-styles-basic` and `qml-control-style-picker-basic` with
+CTest when adding a control. Check that changing styles preserves selection,
+focus, unsaved text, keyboard operation and mirrored layout.
+
 ## Optional native lock controls
 
 The ordinary source build can lock with the installed stock Hyprlock, without

@@ -957,7 +957,7 @@ Page {
                     Layout.fillWidth: true
                     spacing: 12
 
-                    ToolButton {
+                    ShellToolButton {
                         objectName: "inputDevicesBackButton"
                         implicitWidth: root.minimumTargetSize
                         implicitHeight: root.minimumTargetSize
@@ -995,7 +995,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "refreshInputDevicesButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1045,7 +1045,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 8
 
-                            Button {
+                            ShellButton {
                                 objectName: "inputDevicesOpenDisplaysButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1060,7 +1060,7 @@ Page {
                                 onClicked: root.openDisplaysRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "loadCurrentInputDevicesButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1077,7 +1077,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "retryApplyInputDevicesButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1095,7 +1095,7 @@ Page {
                                 onClicked: root.retryApplyRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "recoverInputDevicesButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1270,7 +1270,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "addInputDeviceButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -1419,7 +1419,7 @@ Page {
                                 Layout.preferredHeight: childrenRect.height
                                 spacing: 8
 
-                                Button {
+                                ShellButton {
                                     objectName: "editInputDeviceButton"
                                         + deviceCard.index
                                     implicitHeight: Math.max(
@@ -1435,7 +1435,7 @@ Page {
                                     )
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "moveInputDeviceUpButton"
                                         + deviceCard.index
                                     implicitHeight: Math.max(
@@ -1452,7 +1452,7 @@ Page {
                                     )
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "moveInputDeviceDownButton"
                                         + deviceCard.index
                                     implicitHeight: Math.max(
@@ -1470,7 +1470,7 @@ Page {
                                     )
                                 }
 
-                                Button {
+                                ShellButton {
                                     objectName: "removeInputDeviceButton"
                                         + deviceCard.index
                                     implicitHeight: Math.max(
@@ -1522,7 +1522,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 10
 
-                            Button {
+                            ShellButton {
                                 objectName: "discardInputDevicesDraftButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1537,7 +1537,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetInputDevicesDefaultsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -1550,7 +1550,7 @@ Page {
                                 onClicked: root.resetDraftToDefaults()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "saveInputDevicesButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,

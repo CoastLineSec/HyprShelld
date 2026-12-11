@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     objectName: "onlineAccountsFilesDialog"
     parent: Overlay.overlay
@@ -100,7 +100,7 @@ Dialog {
                 wrapMode: Text.WrapAnywhere
             }
             Label { Layout.fillWidth: true; visible: !root.nextcloud; text: qsTr("HTTPS WebDAV collection address"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 id: rootField
                 objectName: "onlineAccountsWebDavRoot"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -113,7 +113,7 @@ Dialog {
                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             Label { Layout.fillWidth: true; visible: !root.nextcloud; text: qsTr("Username or account email"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 id: loginField
                 objectName: "onlineAccountsWebDavLogin"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -124,7 +124,7 @@ Dialog {
                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
             }
             Label { Layout.fillWidth: true; visible: !root.nextcloud; text: qsTr("App password"); color: ShellTheme.onSurface }
-            TextField {
+            ShellTextField {
                 id: passwordField
                 objectName: "onlineAccountsWebDavPassword"
                 Layout.fillWidth: true; Layout.minimumWidth: 0
@@ -161,12 +161,12 @@ Dialog {
     footer: DialogButtonBox {
         LayoutMirroring.enabled: root.mirrorLayout
         LayoutMirroring.childrenInherit: true
-        Button {
+        ShellButton {
             text: qsTr("Cancel")
             implicitHeight: 44
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
-        Button {
+        ShellButton {
             id: connectButton
             objectName: "onlineAccountsFilesConnect"
             text: root.accountId.length > 0 ? qsTr("Connect files") : qsTr("Add files account")

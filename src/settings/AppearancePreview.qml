@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 Control {
@@ -587,7 +588,7 @@ Control {
                     font.pixelSize: 10
                 }
 
-                Button {
+                ShellButton {
                     objectName: root.motionButtonObjectName
                     implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                     text: !root.animationsEnabled ? qsTr("Motion off") : root.motionPaused ? qsTr("Play motion") : qsTr("Pause motion")

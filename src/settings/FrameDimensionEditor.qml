@@ -45,7 +45,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
-        Slider {
+        ShellSlider {
             id: slider
 
             Layout.fillWidth: true
@@ -71,7 +71,7 @@ ColumnLayout {
                 }
             }
         }
-        Button {
+        ShellButton {
             id: resetButton
             text: qsTr("Reset")
             implicitHeight: 44

@@ -36,7 +36,7 @@ Frame {
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }
-        ComboBox {
+        ShellComboBox {
             id: folder
             objectName: "wallpaperRotationFolderSelector"
             Layout.fillWidth: true
@@ -55,11 +55,12 @@ Frame {
                 leftPadding: root.editor.layoutDirection === Qt.RightToLeft ? 30 : 10
                 rightPadding: root.editor.layoutDirection === Qt.RightToLeft ? 10 : 30
             }
-            delegate: ItemDelegate {
+            delegate: ShellItemDelegate {
                 id: choice
                 required property string modelData
                 required property int index
-                width: folder.width
+                width: ListView.view.width
+                selectedOption: index === folder.currentIndex
                 implicitHeight: 44
                 highlighted: folder.highlightedIndex === index
                 contentItem: Label {
@@ -72,7 +73,7 @@ Frame {
             }
             onActivated: index => root.editor.setRotation("folder", root.folderChoices[index])
         }
-        Button {
+        ShellButton {
             objectName: "wallpaperRotationChooseFolderButton"
             Layout.fillWidth: true
             implicitHeight: 44
@@ -152,21 +153,21 @@ Frame {
         Flow {
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            ShellButton {
                 objectName: "wallpaperRotationPreviousButton"
                 text: qsTr("Previous")
                 implicitHeight: 44
                 enabled: root.editor.rotationActionsEnabled
                 onClicked: root.editor.stepRotation(-1)
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperRotationNextButton"
                 text: qsTr("Next")
                 implicitHeight: 44
                 enabled: root.editor.rotationActionsEnabled
                 onClicked: root.editor.stepRotation(1)
             }
-            Button {
+            ShellButton {
                 objectName: "wallpaperRotationPauseButton"
                 text: root.rotationPreferences.paused ? qsTr("Resume") : qsTr("Pause")
                 implicitHeight: 44

@@ -20,6 +20,11 @@ QtObject {
     }
     readonly property string fontFamily: identity.effectiveFontFamily
     readonly property string iconTheme: identity.effectiveIconTheme
+    readonly property string controlStyle: {
+        const style = appearanceProvider?.controlStyle;
+        return style === "fluid" || style === "structured" || style === "precise"
+            ? style : "simple";
+    }
     readonly property string preference: appearanceProvider
         ? appearanceProvider.appearanceMode : "dark"
     // Non-persistent fixture/preview hook. Production surfaces leave this

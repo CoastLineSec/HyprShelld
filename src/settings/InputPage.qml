@@ -1525,8 +1525,9 @@ Page {
         if (!root.statusIsDanger)
             return;
         Qt.callLater(function() {
-            if (root.statusIsDanger)
-                inputOptionsScrollView.contentItem.contentY = 0;
+            const view = inputOptionsScrollView.contentItem as Flickable;
+            if (root.statusIsDanger && view)
+                view.contentY = 0;
         });
     }
     Component.onCompleted: root.scheduleProjectionReview()
@@ -1593,7 +1594,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshInputButton"
                     visible: root.inputTabIndex !== 1
                     implicitHeight: Math.max(
@@ -1643,7 +1644,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "inputOpenDisplaysButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1659,7 +1660,7 @@ Page {
                             onClicked: root.openDisplaysRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "loadCurrentInputButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1679,7 +1680,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "retryApplyInputButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1699,7 +1700,7 @@ Page {
                             onClicked: root.retryApplyRequested()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "recoverInputButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -1731,7 +1732,7 @@ Page {
                         root.closeGestureEditor();
                 }
 
-                TabButton {
+                ShellTabButton {
                     objectName: "inputGlobalTab"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -1745,7 +1746,7 @@ Page {
                         : qsTr("Global input settings")
                 }
 
-                TabButton {
+                ShellTabButton {
                     objectName: "inputDevicesTab"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -1756,7 +1757,7 @@ Page {
                     Accessible.name: qsTr("Read-only input-device diagnostics")
                 }
 
-                TabButton {
+                ShellTabButton {
                     objectName: "inputGesturesTab"
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -3488,7 +3489,7 @@ Page {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             objectName: "discardInputDraftButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -3507,7 +3508,7 @@ Page {
                             onClicked: root.synchronizeDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "resetInputDefaultsButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
@@ -3529,7 +3530,7 @@ Page {
                             onClicked: root.resetDraftToDefaults()
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "saveInputButton"
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,

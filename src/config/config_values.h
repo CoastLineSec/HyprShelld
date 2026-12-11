@@ -87,6 +87,12 @@ inline const QString darkAppearanceMode = QStringLiteral("dark");
 // Preserve the established dark presentation when upgrading snapshots that
 // predate the appearance-mode setting.
 inline const QString defaultAppearanceMode = darkAppearanceMode;
+inline const QString defaultControlStyle = QStringLiteral("simple");
+
+[[nodiscard]] inline bool isValidControlStyle(const QString &style) {
+  return style == defaultControlStyle || style == QStringLiteral("fluid") ||
+         style == QStringLiteral("structured") || style == QStringLiteral("precise");
+}
 
 inline const QString desktopAppearanceAutomationSource =
     QStringLiteral("desktop");

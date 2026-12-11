@@ -785,7 +785,7 @@ Page {
             Layout.fillWidth: true
             spacing: 12
 
-            ToolButton {
+            ShellToolButton {
                 text: "‹"
                 font.pixelSize: 28
                 implicitWidth: 44
@@ -912,7 +912,7 @@ Page {
                     Layout.preferredHeight: childrenRect.height
                     spacing: 8
 
-                    Button {
+                    ShellButton {
                         objectName: "loadCurrentBindingsButton"
                         implicitHeight: 44
                         visible: root.externalChangeWhileEditing
@@ -925,7 +925,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "refreshBindingsButton"
                         implicitHeight: 44
                         visible: !root.externalChangeWhileEditing && root.statusMessage().length > 0
@@ -937,7 +937,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "retryApplyBindingsButton"
                         implicitHeight: 44
                         visible: root.retryApplyAvailable
@@ -950,7 +950,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "recoverBindingsButton"
                         implicitHeight: 44
                         visible: root.recoveryAvailable
@@ -974,12 +974,12 @@ Page {
             currentIndex: root.currentTab
             onCurrentIndexChanged: root.currentTab = currentIndex
 
-            TabButton {
+            ShellTabButton {
                 objectName: "shortcutsTabButton"
                 implicitHeight: 44
                 text: qsTr("Shortcuts  %1").arg(root.draftBindings.length)
             }
-            TabButton {
+            ShellTabButton {
                 objectName: "submapsTabButton"
                 implicitHeight: 44
                 text: qsTr("Submaps  %1").arg(root.draftSubmaps.length)
@@ -1012,7 +1012,7 @@ Page {
                                 font.pixelSize: 16
                                 font.weight: Font.DemiBold
                             }
-                            Button {
+                            ShellButton {
                                 objectName: "addBindingButton"
                                 implicitHeight: 44
                                 text: qsTr("Add Shortcut")
@@ -1026,7 +1026,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            TextField {
+                            ShellTextField {
                                 objectName: "bindingSearchField"
                                 Layout.fillWidth: true
                                 implicitHeight: 42
@@ -1036,7 +1036,7 @@ Page {
                                 onTextChanged: root.bindingSearchText = text
                             }
 
-                            ComboBox {
+                            ShellComboBox {
                                 objectName: "bindingOriginFilter"
                                 Layout.preferredWidth: 142
                                 implicitHeight: 42
@@ -1108,10 +1108,12 @@ Page {
 
                                         Layout.fillWidth: true
                                         implicitHeight: cardRow.implicitHeight + 18
-                                        radius: 12
+                                        radius: ControlMetrics.fieldRadius
                                         color: root.selectedBindingId === modelData.id ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.14) : root.palette.base
                                         border.width: 1
-                                        border.color: root.selectedBindingId === modelData.id || bindingCard.activeFocus ? root.palette.highlight : root.palette.mid
+                                        border.color: root.selectedBindingId === modelData.id || bindingCard.activeFocus
+                                            || (ControlMetrics.precise && bindingSelection.containsMouse)
+                                            ? root.palette.highlight : root.palette.mid
 
                                         RowLayout {
                                             id: cardRow
@@ -1178,13 +1180,13 @@ Page {
                                                 }
                                             }
 
-                                            ToolButton {
+                                            ShellToolButton {
                                                 text: "↑"
                                                 enabled: root.controlsEnabled && !root.bindingViewFiltered && root.canMoveBinding(bindingCard.modelData.id) && bindingCard.draftIndex > 0 && root.canMoveBinding(root.draftBindings[bindingCard.draftIndex - 1].id)
                                                 Accessible.name: qsTr("Move shortcut earlier")
                                                 onClicked: root.moveBinding(bindingCard.modelData.id, -1)
                                             }
-                                            ToolButton {
+                                            ShellToolButton {
                                                 text: "↓"
                                                 enabled: root.controlsEnabled && !root.bindingViewFiltered && root.canMoveBinding(bindingCard.modelData.id) && bindingCard.draftIndex < root.draftBindings.length - 1 && root.canMoveBinding(root.draftBindings[bindingCard.draftIndex + 1].id)
                                                 Accessible.name: qsTr("Move shortcut later")
@@ -1193,8 +1195,10 @@ Page {
                                         }
 
                                         MouseArea {
+                                            id: bindingSelection
                                             anchors.fill: parent
                                             anchors.rightMargin: 82
+                                            hoverEnabled: ControlMetrics.precise
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: root.selectedBindingId = bindingCard.modelData.id
                                         }
@@ -1270,7 +1274,7 @@ Page {
                                         wrapMode: Text.Wrap
                                     }
                                 }
-                                Button {
+                                ShellButton {
                                     objectName: "addSubmapButton"
                                     implicitHeight: 44
                                     text: qsTr("Add Submap")
@@ -1330,7 +1334,7 @@ Page {
                                                     font.pixelSize: 20
                                                 }
                                             }
-                                            TextField {
+                                            ShellTextField {
                                                 objectName: "submapName" + submapCard.index
                                                 Layout.fillWidth: true
                                                 implicitHeight: 44
@@ -1343,7 +1347,7 @@ Page {
                                                         text = submapCard.modelData.name;
                                                 }
                                             }
-                                            Switch {
+                                            ShellSwitch {
                                                 checked: submapCard.modelData.enabled === true
                                                 enabled: root.controlsEnabled
                                                 text: checked ? qsTr("Enabled") : qsTr("Disabled")
@@ -1360,7 +1364,7 @@ Page {
                                                 font.pixelSize: 13
                                                 font.weight: Font.Medium
                                             }
-                                            ComboBox {
+                                            ShellComboBox {
                                                 objectName: "submapResetTarget" + submapCard.index
                                                 Layout.fillWidth: true
                                                 implicitHeight: 44
@@ -1381,21 +1385,21 @@ Page {
                                             Layout.fillWidth: true
                                             spacing: 10
                                             Item { Layout.fillWidth: true }
-                                            ToolButton {
+                                            ShellToolButton {
                                                 implicitWidth: 44
                                                 implicitHeight: 44
                                                 text: "↑"
                                                 enabled: root.controlsEnabled && submapCard.index > 0
                                                 onClicked: root.moveSubmap(submapCard.modelData.id, -1)
                                             }
-                                            ToolButton {
+                                            ShellToolButton {
                                                 implicitWidth: 44
                                                 implicitHeight: 44
                                                 text: "↓"
                                                 enabled: root.controlsEnabled && submapCard.index < root.draftSubmaps.length - 1
                                                 onClicked: root.moveSubmap(submapCard.modelData.id, 1)
                                             }
-                                            Button {
+                                            ShellButton {
                                                 objectName: "removeSubmap" + submapCard.index
                                                 implicitHeight: 44
                                                 text: qsTr("Remove")
@@ -1448,7 +1452,7 @@ Page {
                     wrapMode: Text.Wrap
                 }
 
-                Button {
+                ShellButton {
                     objectName: "discardBindingsButton"
                     implicitHeight: 44
                     visible: root.draftDirty
@@ -1457,7 +1461,7 @@ Page {
                     onClicked: root.synchronizeProjection(true)
                 }
 
-                Button {
+                ShellButton {
                     objectName: "saveBindingsButton"
                     implicitHeight: 44
                     text: root.busy && root.busyOperation === "bindings-save" ? qsTr("Saving…") : qsTr("Save Shortcuts")

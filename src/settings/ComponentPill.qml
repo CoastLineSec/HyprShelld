@@ -237,7 +237,7 @@ Frame {
         ColumnLayout {
             spacing: 8
 
-            Switch {
+            ShellSwitch {
                 id: enableControl
 
                 objectName: "componentEnabled-" + root.componentId
@@ -278,7 +278,7 @@ Frame {
                 }
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentAdoptPackage-" + root.componentId
                 Layout.fillWidth: true
                 visible: root.adoptPackageVisible
@@ -294,7 +294,7 @@ Frame {
                 onClicked: root.adoptPackageRequested(root.component)
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentAddToBar-" + root.componentId
                 Layout.fillWidth: true
                 visible: root.addToBarVisible
@@ -308,7 +308,7 @@ Frame {
                 onClicked: root.addToBarRequested(root.component)
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentRetry-" + root.componentId
                 Layout.fillWidth: true
                 visible: root.retryVisible
@@ -322,7 +322,7 @@ Frame {
                 onClicked: root.retryRequested(root.component)
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentSettings-" + root.componentId
                 Layout.fillWidth: true
                 visible: root.configureVisible
@@ -336,7 +336,7 @@ Frame {
                 onClicked: root.configureRequested(root.component)
             }
 
-            Button {
+            ShellButton {
                 objectName: "componentRemove-" + root.componentId
                 Layout.fillWidth: true
                 visible: root.removeVisible

@@ -78,7 +78,7 @@ Rectangle {
             color: ShellTheme.floating
             border.color: ShellTheme.outline
             border.width: 1
-            radius: 6
+            radius: ControlMetrics.menuRadius
         }
         contentItem: Text {
             font.family: ShellTheme.fontFamily

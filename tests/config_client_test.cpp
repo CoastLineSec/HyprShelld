@@ -1431,6 +1431,48 @@ private slots:
     QCOMPARE(client.revisionToken(), QStringLiteral("2"));
   }
 
+  void controlStyleFollowsOtherClientsAndSurvivesServiceRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient settings(bus_, nullptr);
+    HyprShelld::ConfigClient app(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(settings.controlStyleSupported() && app.controlStyleSupported(), 3000);
+    QCOMPARE(app.controlStyle(), QStringLiteral("simple"));
+    QSignalSpy changed(&app, &HyprShelld::ConfigClient::controlStyleChanged);
+    settings.setControlStyle(QStringLiteral("structured"));
+    QTRY_COMPARE_WITH_TIMEOUT(app.controlStyle(), QStringLiteral("structured"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 3000);
+    QCOMPARE(settings.controlStyle(), app.controlStyle());
+    QCOMPARE(changed.count(), 1);
+    settings.setControlStyle(QStringLiteral("unrecognized"));
+    QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 3000);
+    QCOMPARE(settings.lastErrorOperation(), QStringLiteral("control-style"));
+    QCOMPARE(settings.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidControlStyle"));
+    QCOMPARE(settings.controlStyle(), QStringLiteral("structured"));
+
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!app.available() && !settings.available(), 3000);
+    QVERIFY(!app.controlStyleSupported());
+    QCOMPARE(app.controlStyle(), QStringLiteral("structured"));
+    settings.resetControlStyle();
+    QVERIFY(!settings.busy());
+    QCOMPARE(settings.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(settings.controlStyleSupported() && app.controlStyleSupported(), 3000);
+    QCOMPARE(app.controlStyle(), QStringLiteral("structured"));
+    QCOMPARE(changed.count(), 1);
+    HyprShelld::ConfigClient restarted(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(restarted.controlStyleSupported(), 3000);
+    QCOMPARE(restarted.controlStyle(), QStringLiteral("structured"));
+    settings.resetControlStyle();
+    QTRY_COMPARE_WITH_TIMEOUT(app.controlStyle(), QStringLiteral("simple"), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(restarted.controlStyle(), QStringLiteral("simple"), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 3000);
+    QVERIFY(settings.lastErrorName().isEmpty());
+    QCOMPARE(changed.count(), 2);
+    QCOMPARE(app.revision(), 2ULL);
+  }
+
   void sharedPresentationSavesResetsConflictsAndReconnects() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -1492,7 +1534,7 @@ private slots:
     const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
     QVERIFY(snapshot.isValid());
     auto oldProperties = snapshot.value();
-    for (const auto &key : {QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
+    for (const auto &key : {QStringLiteral("ControlStyle"), QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
@@ -1509,6 +1551,12 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.controlStyleSupported());
+    QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
+    client.setControlStyle(QStringLiteral("fluid"));
+    client.resetControlStyle();
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("control-style"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
     QVERIFY(!client.connectedFrameSupported());
     QVERIFY(!client.connectedFrameEnabled());
     client.setConnectedFrameEnabled(true);
@@ -1546,6 +1594,10 @@ private slots:
 
   void malformedSharedPresentationNeverReplacesClientProjection_data() {
     QTest::addColumn<QVariantMap>("properties");
+    QTest::newRow("style-no-revision") << QVariantMap{{"ControlStyle", "fluid"}};
+    QTest::newRow("style-wrong-type") << QVariantMap{{"ControlStyle", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("style-invalid-id") << QVariantMap{{"ControlStyle", "Simple"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("style-reused-revision") << QVariantMap{{"ControlStyle", "fluid"}, {"Revision", qulonglong(0)}};
     QTest::newRow("half-typography") << QVariantMap{{"FontFamily", "Manrope"}, {"Revision", qulonglong(1)}};
     QTest::newRow("bad-font") << QVariantMap{{"FontFamily", "$FONT"}, {"IconTheme", "Adwaita"}, {"Revision", qulonglong(1)}};
     QTest::newRow("no-revision") << QVariantMap{{"TimeShowSeconds", true}};
@@ -1630,6 +1682,7 @@ private slots:
         Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties), Q_ARG(QStringList, QStringList())));
     QVERIFY(!client.available());
     QVERIFY(client.fontFamily().isEmpty());
+    QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));

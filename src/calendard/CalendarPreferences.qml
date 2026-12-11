@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     required property var preferences
     property bool lifecycleBlocked: false
@@ -78,7 +78,7 @@ Dialog {
             width: scroll.availableWidth
             spacing: 12
             Label { text: qsTr("Default view"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarDefaultView"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -89,7 +89,7 @@ Dialog {
                 onActivated: root.draftView = root.viewIds[currentIndex]
             }
             Label { text: qsTr("Week starts on"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarWeekStart"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -100,7 +100,7 @@ Dialog {
                 onActivated: root.draftWeekStart = root.weekIds[currentIndex]
             }
             Label { text: qsTr("Default event length"); color: ShellTheme.onSurface }
-            ComboBox {
+            ShellComboBox {
                 objectName: "calendarDefaultDuration"
                 Layout.fillWidth: true
                 implicitHeight: 44
@@ -170,7 +170,7 @@ Dialog {
         }
     }
     Shortcut { sequence: "Escape"; enabled: root.visible && !discardDialog.visible; onActivated: root.requestClose() }
-    Dialog {
+    ShellDialog {
         id: discardDialog
         parent: root.parent
         anchors.centerIn: parent

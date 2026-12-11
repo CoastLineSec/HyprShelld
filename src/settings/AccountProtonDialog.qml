@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
     objectName: "onlineAccountsProtonDialog"
     parent: Overlay.overlay
@@ -164,7 +164,7 @@ Dialog {
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.AlertMessage
             }
-            Button {
+            ShellButton {
                 Layout.fillWidth: true
                 text: root.emailMode ? qsTr("Open Proton Mail Bridge instructions ↗")
                     : qsTr("Open Proton Drive CLI instructions ↗")
@@ -188,7 +188,7 @@ Dialog {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: loginField
                     objectName: "onlineAccountsProtonMailbox"
                     Layout.fillWidth: true
@@ -206,7 +206,7 @@ Dialog {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: bridgePassword
                     objectName: "onlineAccountsProtonBridgePassword"
                     Layout.fillWidth: true
@@ -232,7 +232,7 @@ Dialog {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Label { text: qsTr("IMAP port"); color: ShellTheme.onSurface }
-                        SpinBox {
+                        ShellSpinBox {
                             id: imapPort
                             objectName: "onlineAccountsProtonImapPort"
                             Layout.fillWidth: true
@@ -241,7 +241,7 @@ Dialog {
                             Accessible.name: qsTr("Proton Bridge IMAP port")
                             onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
-                        ComboBox {
+                        ShellComboBox {
                             id: imapSecurity
                             objectName: "onlineAccountsProtonImapSecurity"
                             Layout.fillWidth: true
@@ -255,7 +255,7 @@ Dialog {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Label { text: qsTr("SMTP port"); color: ShellTheme.onSurface }
-                        SpinBox {
+                        ShellSpinBox {
                             id: smtpPort
                             objectName: "onlineAccountsProtonSmtpPort"
                             Layout.fillWidth: true
@@ -264,7 +264,7 @@ Dialog {
                             Accessible.name: qsTr("Proton Bridge SMTP port")
                             onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                         }
-                        ComboBox {
+                        ShellComboBox {
                             id: smtpSecurity
                             objectName: "onlineAccountsProtonSmtpSecurity"
                             Layout.fillWidth: true
@@ -290,7 +290,7 @@ Dialog {
                     color: ShellTheme.onSurfaceMuted
                     wrapMode: Text.Wrap
                 }
-                TextField {
+                ShellTextField {
                     id: certificateField
                     objectName: "onlineAccountsProtonCertificate"
                     Layout.fillWidth: true
@@ -359,13 +359,13 @@ Dialog {
             anchors.fill: parent
             anchors.margins: 12
             spacing: 8
-            Button {
+            ShellButton {
                 text: qsTr("Cancel")
                 implicitHeight: 44
                 onClicked: root.reject()
             }
             Item { Layout.fillWidth: true }
-            Button {
+            ShellButton {
                 id: linkButton
                 objectName: "onlineAccountsProtonConnect"
                 text: root.emailMode ? qsTr("Check and connect") : qsTr("Check and link")

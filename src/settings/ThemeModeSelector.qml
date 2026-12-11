@@ -170,7 +170,7 @@ Frame {
                     }
 
                     background: Rectangle {
-                        radius: 14
+                        radius: ControlMetrics.fieldRadius
                         color: modeButton.hovered || modeButton.down
                             ? ShellTheme.overlay(
                                   root.palette.text,
@@ -182,7 +182,7 @@ Frame {
                             : modeButton.checked ? 3 : 1
                         border.color: modeButton.activeFocus
                             ? root.palette.text
-                            : modeButton.checked
+                            : modeButton.checked || (ControlMetrics.precise && modeButton.hovered)
                                 ? root.palette.highlight : root.palette.mid
 
                         Behavior on color {

@@ -51,7 +51,7 @@ Page {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 10
-                    SwitchDelegate {
+                    ShellSwitchDelegate {
                         id: historySwitch
                         objectName: "notificationHistorySwitch"
                         Layout.fillWidth: true

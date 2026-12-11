@@ -150,7 +150,7 @@ Page {
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
-            Button {
+            ShellButton {
                 objectName: "lockNowButton"
                 text: qsTr("Lock now")
                 Layout.minimumHeight: 44
@@ -174,7 +174,7 @@ Page {
                         color: ShellTheme.onSurfaceMuted
                         elide: Text.ElideRight
                     }
-                    ComboBox {
+                    ShellComboBox {
                         objectName: "lockPreviewMode"
                         Layout.minimumHeight: 44
                         model: [qsTr("Lock"), qsTr("Login draft"), qsTr("Published login")]
@@ -264,7 +264,7 @@ Page {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                 }
-                SwitchDelegate {
+                ShellSwitchDelegate {
                     id: privacySwitch
                     objectName: "hideLockScreenNotificationsSwitch"
                     Layout.fillWidth: true
@@ -309,7 +309,7 @@ Page {
                     unsavedLayout: root.draftDirty || root.externalChangeWhileEditing || root.saving
                 }
                 Label { text: qsTr("Element placement"); font.pixelSize: 18; color: ShellTheme.onSurface }
-                ComboBox {
+                ShellComboBox {
                     objectName: "lockElementChoice"
                     Layout.fillWidth: true
                     Layout.minimumHeight: 44
@@ -318,7 +318,7 @@ Page {
                     Accessible.name: qsTr("Element to position")
                     onActivated: root.selectedElement = ["clock", "avatar", "authentication", "controls"][currentIndex]
                 }
-                ComboBox {
+                ShellComboBox {
                     objectName: "lockAnchorChoice"
                     Layout.fillWidth: true
                     Layout.minimumHeight: 44
@@ -333,7 +333,7 @@ Page {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { Layout.fillWidth: true; text: qsTr("Horizontal offset"); color: ShellTheme.onSurface; wrapMode: Text.Wrap }
-                    SpinBox {
+                    ShellSpinBox {
                         objectName: "lockOffsetX"
                         Layout.minimumHeight: 44
                         Layout.preferredWidth: 150
@@ -347,7 +347,7 @@ Page {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { Layout.fillWidth: true; text: qsTr("Vertical offset"); color: ShellTheme.onSurface; wrapMode: Text.Wrap }
-                    SpinBox {
+                    ShellSpinBox {
                         objectName: "lockOffsetY"
                         Layout.minimumHeight: 44
                         Layout.preferredWidth: 150
@@ -376,7 +376,7 @@ Page {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { Layout.fillWidth: true; text: qsTr("Dim wallpaper (%)"); color: ShellTheme.onSurface; wrapMode: Text.Wrap }
-                    SpinBox {
+                    ShellSpinBox {
                         objectName: "lockBackgroundDim"
                         Layout.minimumHeight: 44
                         Layout.preferredWidth: 150
@@ -390,7 +390,7 @@ Page {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { Layout.fillWidth: true; text: qsTr("Blur passes"); color: ShellTheme.onSurface; wrapMode: Text.Wrap }
-                    SpinBox {
+                    ShellSpinBox {
                         objectName: "lockBackgroundBlur"
                         Layout.minimumHeight: 44
                         Layout.preferredWidth: 150
@@ -411,14 +411,14 @@ Page {
                 Flow {
                     Layout.fillWidth: true
                     spacing: 8
-                    Button {
+                    ShellButton {
                         objectName: "saveLockLogin"
                         text: qsTr("Save layout")
                         height: 44
                         enabled: root.editable && root.draftDirty && !root.layoutError
                         onClicked: root.save()
                     }
-                    Button {
+                    ShellButton {
                         objectName: "discardLockLogin"
                         text: root.externalChangeWhileEditing ? qsTr("Load saved") : qsTr("Discard")
                         height: 44
@@ -426,7 +426,7 @@ Page {
                         enabled: root.supported && !root.configuration.busy
                         onClicked: root.load()
                     }
-                    Button {
+                    ShellButton {
                         objectName: "resetLockLogin"
                         text: qsTr("Use default layout")
                         height: 44
@@ -439,7 +439,7 @@ Page {
                     model: [{page: "time", label: qsTr("Time format & seconds")},
                         {page: "colors", label: qsTr("Colors")}, {page: "wallpaper", label: qsTr("Wallpaper")},
                         {page: "appearance", label: qsTr("Font, icons and borders")}]
-                    delegate: Button {
+                    delegate: ShellButton {
                         required property var modelData
                         Layout.fillWidth: true
                         Layout.minimumHeight: 44

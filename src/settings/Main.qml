@@ -26,6 +26,29 @@ ApplicationWindow {
     color: ShellTheme.canvas
     font.family: ShellTheme.fontFamily
 
+    component NavigationBackground: Rectangle {
+        id: navigation
+        required property ShellItemDelegate control
+
+        radius: ControlMetrics.fieldRadius
+        color: control.checked ? Qt.alpha(control.palette.highlight, 0.18)
+            : control.hovered ? Qt.alpha(control.palette.text, 0.06) : "transparent"
+        border.width: control.activeFocus ? 2
+            : ControlMetrics.precise && control.hovered ? 1 : 0
+        border.color: control.palette.highlight
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.leftMargin: 5
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3
+            height: 24
+            radius: 2
+            visible: navigation.control.checked
+            color: navigation.control.palette.highlight
+        }
+    }
+
     readonly property real sidebarWidth: Math.min(232, Math.max(196, width * 0.22))
     readonly property var sidebarNavigationFlickable: sidebarNavigationScroll.contentItem
     readonly property bool previewDockVisible: {
@@ -927,7 +950,7 @@ ApplicationWindow {
                         width: sidebarNavigationScroll.availableWidth
                         spacing: 8
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: barNavigationItem
 
                             objectName: "barNavigationItem"
@@ -948,26 +971,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "bar"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: barNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : barNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: barNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: barNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: barNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1016,7 +1020,7 @@ ApplicationWindow {
                         Repeater {
                             id: layoutNavigation
                             model: ["dock", "frame", "notifications"]
-                            delegate: ItemDelegate {
+                            delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
                                 objectName: modelData + "NavigationItem"
@@ -1035,22 +1039,7 @@ ApplicationWindow {
                                 Accessible.name: qsTr("%1 settings").arg(pageTitle)
                                 Accessible.checked: checked
                                 onClicked: root.currentPage = modelData
-                                background: Rectangle {
-                                    radius: 12
-                                    color: layoutItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : layoutItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                    border.width: layoutItem.activeFocus ? 2 : 0
-                                    border.color: root.palette.highlight
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 5
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 3
-                                        height: 24
-                                        radius: 2
-                                        visible: layoutItem.checked
-                                        color: root.palette.highlight
-                                    }
-                                }
+                                background: NavigationBackground { control: layoutItem }
                                 contentItem: RowLayout {
                                     spacing: 11
                                     Item {
@@ -1098,7 +1087,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: timeNavigationItem
                             objectName: "timeNavigationItem"
                             Layout.fillWidth: true
@@ -1114,22 +1103,7 @@ ApplicationWindow {
                             Accessible.name: qsTr("Time settings")
                             Accessible.checked: checked
                             onClicked: root.currentPage = "time"
-                            background: Rectangle {
-                                radius: 12
-                                color: timeNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : timeNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: timeNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 5
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: timeNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: timeNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Rectangle {
@@ -1153,7 +1127,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: lockLoginNavigationItem
                             objectName: "lockLoginNavigationItem"
                             Layout.fillWidth: true
@@ -1172,13 +1146,7 @@ ApplicationWindow {
                                 ? qsTr("Preserved lock or login preferences conflict with newer saved settings.")
                                 : root.lockLoginDraftNavigationState === "dirty" ? qsTr("Lock or login preferences have unsaved changes.") : ""
                             onClicked: root.currentPage = "lock-login"
-                            background: Rectangle {
-                                radius: 12
-                                color: lockLoginNavigationItem.checked ? ShellTheme.primaryContainer
-                                    : lockLoginNavigationItem.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: lockLoginNavigationItem.activeFocus ? 2 : 0
-                                border.color: ShellTheme.primary
-                            }
+                            background: NavigationBackground { control: lockLoginNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Item {
@@ -1204,7 +1172,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: onlineAccountsNavigationItem
                             objectName: "onlineAccountsNavigationItem"
                             Layout.fillWidth: true
@@ -1220,13 +1188,7 @@ ApplicationWindow {
                             Accessible.name: qsTr("Online Accounts settings")
                             Accessible.checked: checked
                             onClicked: root.currentPage = "online-accounts"
-                            background: Rectangle {
-                                radius: 12
-                                color: onlineAccountsNavigationItem.checked ? ShellTheme.primaryContainer
-                                    : onlineAccountsNavigationItem.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: onlineAccountsNavigationItem.activeFocus ? 2 : 0
-                                border.color: ShellTheme.primary
-                            }
+                            background: NavigationBackground { control: onlineAccountsNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Item {
@@ -1245,7 +1207,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: launcherNavigationItem
 
                             objectName: "launcherNavigationItem"
@@ -1267,25 +1229,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "launcher"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: launcherNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : launcherNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: launcherNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: launcherNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: launcherNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1353,7 +1297,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: hyprlandNavigationItem
 
                             objectName: "hyprlandNavigationItem"
@@ -1378,25 +1322,7 @@ ApplicationWindow {
                                 root.currentPage = "hyprland";
                             }
 
-                            background: Rectangle {
-                                radius: 12
-                                color: hyprlandNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : hyprlandNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: hyprlandNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: hyprlandNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: hyprlandNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1434,7 +1360,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: wallpaperNavigationItem
                             objectName: "wallpaperNavigationItem"
                             Layout.fillWidth: true
@@ -1454,15 +1380,7 @@ ApplicationWindow {
                                 : root.wallpaperDraftNavigationState === "dirty"
                                     ? qsTr("Wallpaper has unsaved changes.") : ""
                             onClicked: root.currentPage = "wallpaper"
-                            background: Rectangle {
-                                radius: 12
-                                color: wallpaperNavigationItem.checked
-                                    ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18)
-                                    : wallpaperNavigationItem.hovered
-                                        ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: wallpaperNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-                            }
+                            background: NavigationBackground { control: wallpaperNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Rectangle {
@@ -1511,7 +1429,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: appearanceNavigationItem
 
                             objectName: "appearanceNavigationItem"
@@ -1533,25 +1451,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "appearance"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: appearanceNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : appearanceNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: appearanceNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: appearanceNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: appearanceNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1610,7 +1510,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: inputNavigationItem
 
                             objectName: "inputNavigationItem"
@@ -1632,25 +1532,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "input"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: inputNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : inputNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: inputNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: inputNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: inputNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1734,7 +1616,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: displaysNavigationItem
 
                             objectName: "displaysNavigationItem"
@@ -1755,25 +1637,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "displays"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: displaysNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : displaysNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: displaysNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: displaysNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: displaysNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1825,7 +1689,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: windowsNavigationItem
 
                             objectName: "windowsNavigationItem"
@@ -1847,25 +1711,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "windows"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: windowsNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : windowsNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: windowsNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: windowsNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: windowsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1939,7 +1785,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: workspacesNavigationItem
 
                             objectName: "workspacesNavigationItem"
@@ -1961,25 +1807,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "workspaces"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: workspacesNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : workspacesNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: workspacesNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: workspacesNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: workspacesNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2035,7 +1863,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: keyboardShortcutsNavigationItem
 
                             objectName: "keyboardShortcutsNavigationItem"
@@ -2057,25 +1885,7 @@ ApplicationWindow {
 
                             onClicked: root.openHyprlandSection("bindings")
 
-                            background: Rectangle {
-                                radius: 12
-                                color: keyboardShortcutsNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : keyboardShortcutsNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: keyboardShortcutsNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: keyboardShortcutsNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: keyboardShortcutsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2124,7 +1934,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: rulesNavigationItem
 
                             objectName: "rulesNavigationItem"
@@ -2146,25 +1956,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "rules"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: rulesNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : rulesNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: rulesNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: rulesNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: rulesNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2235,7 +2027,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: advancedNavigationItem
 
                             objectName: "advancedNavigationItem"
@@ -2257,25 +2049,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "advanced"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: advancedNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : advancedNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: advancedNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: advancedNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: advancedNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2370,7 +2144,7 @@ ApplicationWindow {
                             }
                         }
 
-                        ItemDelegate {
+                        ShellItemDelegate {
                             id: componentsNavigationItem
 
                             objectName: "componentsNavigationItem"
@@ -2391,26 +2165,7 @@ ApplicationWindow {
 
                             onClicked: root.currentPage = "components"
 
-                            background: Rectangle {
-                                radius: 12
-                                color: componentsNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : componentsNavigationItem.hovered ? Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.06) : "transparent"
-                                border.width: componentsNavigationItem.activeFocus ? 2 : 0
-                                border.color: root.palette.highlight
-
-                                Rectangle {
-                                    anchors {
-                                        left: parent.left
-                                        leftMargin: 5
-                                        verticalCenter: parent.verticalCenter
-                                    }
-
-                                    width: 3
-                                    height: 24
-                                    radius: 2
-                                    visible: componentsNavigationItem.checked
-                                    color: root.palette.highlight
-                                }
-                            }
+                            background: NavigationBackground { control: componentsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2448,7 +2203,7 @@ ApplicationWindow {
                     }
                 }
 
-                Button {
+                ShellButton {
                     id: desktopStatusButton
 
                     objectName: "desktopStatusButton"
@@ -2462,10 +2217,11 @@ ApplicationWindow {
                     onClicked: desktopServicesDialog.open()
 
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.fieldRadius
                         color: desktopStatusButton.hovered ? ShellTheme.surfaceHover
                             : Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
-                        border.color: desktopStatusButton.activeFocus ? root.palette.highlight : root.palette.mid
+                        border.color: desktopStatusButton.activeFocus || (ControlMetrics.precise && desktopStatusButton.hovered)
+                            ? root.palette.highlight : root.palette.mid
                     }
 
                     contentItem: RowLayout {

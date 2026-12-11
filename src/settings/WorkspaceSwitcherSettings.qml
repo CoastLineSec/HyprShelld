@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 Frame {
@@ -168,7 +169,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 id: showIdentifiersControl
 
                 objectName: "workspaceShowIdentifiers"
@@ -221,7 +222,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 id: showNamesControl
 
                 objectName: "workspaceShowNames"
@@ -274,7 +275,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 id: showApplicationsControl
 
                 objectName: "workspaceShowApplications"
@@ -329,7 +330,7 @@ Frame {
                 }
             }
 
-            SpinBox {
+            ShellSpinBox {
                 id: maximumApplicationsControl
 
                 objectName: "workspaceMaximumApplications"
@@ -385,7 +386,7 @@ Frame {
                 }
             }
 
-            Switch {
+            ShellSwitch {
                 id: occupiedOnlyControl
 
                 objectName: "workspaceOccupiedOnly"
@@ -438,7 +439,7 @@ Frame {
                 }
             }
 
-            ComboBox {
+            ShellComboBox {
                 id: scrollModeControl
 
                 objectName: "workspaceScrollMode"
@@ -483,7 +484,7 @@ Frame {
                 wrapMode: Text.Wrap
             }
 
-            Button {
+            ShellButton {
                 objectName: "resetWorkspaceSwitcher"
                 text: qsTr("Reset")
                 enabled: root.effectiveControlsEnabled

@@ -48,7 +48,7 @@ Frame {
                     wrapMode: Text.Wrap
                 }
             }
-            Switch {
+            ShellSwitch {
                 objectName: "clockSyncSwitch"
                 implicitHeight: 44
                 checked: root.service.automatic
@@ -101,7 +101,7 @@ Frame {
                     }
                 }
             }
-            Button {
+            ShellButton {
                 id: refresh
                 objectName: "clockSyncRefresh"
                 text: qsTr("Refresh status")
@@ -119,10 +119,10 @@ Frame {
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
-                    radius: 9
+                    radius: ControlMetrics.radius(height)
                     color: ShellTheme.overlay(ShellTheme.primary, refresh.down ? 0.20 : refresh.hovered ? 0.14 : 0.08, ShellTheme.card)
-                    border.color: refresh.visualFocus ? ShellTheme.primary : "transparent"
-                    border.width: 2
+                    border.color: ShellTheme.primary
+                    border.width: refresh.visualFocus ? 2 : ControlMetrics.precise && refresh.hovered ? 1 : 0
                 }
             }
         }

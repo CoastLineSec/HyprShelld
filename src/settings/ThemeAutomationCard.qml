@@ -521,7 +521,7 @@ Frame {
                     }
 
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.fieldRadius
                         color: sourceButton.hovered || sourceButton.down
                             ? ShellTheme.overlay(
                                 root.palette.text,
@@ -532,7 +532,7 @@ Frame {
                             : sourceButton.checked ? 2 : 1
                         border.color: sourceButton.activeFocus
                             ? root.palette.text
-                            : sourceButton.checked
+                            : sourceButton.checked || (ControlMetrics.precise && sourceButton.hovered)
                                 ? root.palette.highlight : root.palette.mid
                     }
 
@@ -682,7 +682,7 @@ Frame {
                         }
 
                         background: Rectangle {
-                            radius: 10
+                            radius: ControlMetrics.fieldRadius
                             color: methodButton.hovered
                                 ? ShellTheme.surfaceHover
                                 : root.palette.button
@@ -690,7 +690,7 @@ Frame {
                                 : methodButton.checked ? 2 : 1
                             border.color: methodButton.activeFocus
                                 ? root.palette.text
-                                : methodButton.checked
+                                : methodButton.checked || (ControlMetrics.precise && methodButton.hovered)
                                     ? root.palette.highlight : root.palette.mid
                         }
 
@@ -898,7 +898,7 @@ Frame {
                     }
                 }
 
-                Button {
+                ShellButton {
                     Layout.alignment: Qt.AlignRight
                     implicitHeight: Math.max(
                         root.minimumTargetSize,
@@ -1070,7 +1070,7 @@ Frame {
                             }
 
                             background: Rectangle {
-                                radius: 10
+                                radius: ControlMetrics.fieldRadius
                                 color: locationSourceButton.hovered
                                     ? ShellTheme.surfaceHover
                                     : root.palette.button
@@ -1080,7 +1080,7 @@ Frame {
                                 border.color:
                                     locationSourceButton.activeFocus
                                     ? root.palette.text
-                                    : locationSourceButton.checked
+                                    : locationSourceButton.checked || (ControlMetrics.precise && locationSourceButton.hovered)
                                         ? root.palette.highlight
                                         : root.palette.mid
                             }
@@ -1145,7 +1145,7 @@ Frame {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "themeAutomationRetryLocationButton"
                     visible: root.locationRetryVisible
                     enabled: root.canRequest
@@ -1180,7 +1180,7 @@ Frame {
                                 font.weight: Font.Medium
                             }
 
-                            TextField {
+                            ShellTextField {
                                 id: latitudeField
 
                                 Layout.fillWidth: true
@@ -1217,7 +1217,7 @@ Frame {
                                 font.weight: Font.Medium
                             }
 
-                            TextField {
+                            ShellTextField {
                                 id: longitudeField
 
                                 Layout.fillWidth: true
@@ -1270,7 +1270,7 @@ Frame {
                         Layout.preferredHeight: childrenRect.height
                         spacing: 10
 
-                        Button {
+                        ShellButton {
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,
                                 implicitBackgroundHeight,
@@ -1285,7 +1285,7 @@ Frame {
                             onClicked: root.applyLocationDraft()
                         }
 
-                        Button {
+                        ShellButton {
                             visible: root.hasLocation
                             implicitHeight: Math.max(
                                 root.minimumTargetSize,

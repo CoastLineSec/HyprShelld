@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import HyprShelld.UI
 import QtQuick.Layouts
 
 RowLayout {
@@ -47,7 +48,7 @@ RowLayout {
         }
     }
 
-    SpinBox {
+    ShellSpinBox {
         objectName: root.controlObjectName
         implicitHeight: Math.max(
             root.minimumTargetSize,

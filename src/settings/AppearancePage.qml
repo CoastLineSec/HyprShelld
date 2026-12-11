@@ -2215,8 +2215,9 @@ Page {
         if (!root.statusIsDanger)
             return;
         Qt.callLater(function() {
-            if (root.statusIsDanger)
-                appearanceOptionsScrollView.contentItem.contentY = 0;
+            const view = appearanceOptionsScrollView.contentItem as Flickable;
+            if (root.statusIsDanger && view)
+                view.contentY = 0;
         });
     }
     Component.onCompleted: root.scheduleProjectionReview()
@@ -2453,7 +2454,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "refreshAppearanceButton"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -2507,7 +2508,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 10
 
-                            Button {
+                            ShellButton {
                                 objectName: "appearanceOpenDisplaysButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2523,7 +2524,7 @@ Page {
                                 onClicked: root.openDisplaysRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "loadCurrentAppearanceButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2544,7 +2545,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "retryApplyAppearanceButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2564,7 +2565,7 @@ Page {
                                 onClicked: root.retryApplyRequested()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "recoverAppearanceButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -2594,7 +2595,16 @@ Page {
                         root.shellAppearanceModeRequested(mode)
                 }
 
-                Button {
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    active: root.identityConfiguration !== null
+                    sourceComponent: ControlStylePicker {
+                        configuration: root.identityConfiguration
+                    }
+                }
+
+                ShellButton {
                     objectName: "appearanceColorsButton"
                     Layout.fillWidth: true
                     implicitHeight: 48
@@ -2722,7 +2732,7 @@ Page {
                     onCurrentIndexChanged:
                         root.appearanceTabIndex = currentIndex
 
-                    TabButton {
+                    ShellTabButton {
                         objectName: "appearanceVisualsTab"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -2733,7 +2743,7 @@ Page {
                         Accessible.name: qsTr("Window visual settings")
                     }
 
-                    TabButton {
+                    ShellTabButton {
                         objectName: "appearanceAnimationsTab"
                         implicitHeight: Math.max(
                             root.minimumTargetSize,
@@ -2827,7 +2837,7 @@ Page {
                                     Layout.fillWidth: true
                                     spacing: 10
 
-                                    Button {
+                                    ShellButton {
                                         objectName: "windowSpacingSourceButton"
                                         implicitHeight: Math.max(
                                             root.minimumTargetSize,
@@ -2847,7 +2857,7 @@ Page {
                                         )
                                     }
 
-                                    Button {
+                                    ShellButton {
                                         objectName: "retrySharedSpacingSyncButton"
                                         implicitHeight: Math.max(
                                             root.minimumTargetSize,
@@ -2955,7 +2965,7 @@ Page {
                                                 textFormat: Text.PlainText
                                             }
 
-                                            TextField {
+                                            ShellTextField {
                                                 id: gapField
 
                                                 objectName:
@@ -3098,7 +3108,7 @@ Page {
                                     Layout.fillWidth: true
                                     spacing: 10
 
-                                    Button {
+                                    ShellButton {
                                         objectName: "windowBorderSourceButton"
                                         implicitHeight: Math.max(
                                             root.minimumTargetSize,
@@ -3118,7 +3128,7 @@ Page {
                                         )
                                     }
 
-                                    Button {
+                                    ShellButton {
                                         objectName: "retrySharedBorderSyncButton"
                                         implicitHeight: Math.max(
                                             root.minimumTargetSize,
@@ -4465,7 +4475,7 @@ Page {
                             Layout.preferredHeight: childrenRect.height
                             spacing: 10
 
-                            Button {
+                            ShellButton {
                                 objectName: "discardAppearanceDraftButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -4489,7 +4499,7 @@ Page {
                                 onClicked: root.synchronizeDraft()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetAppearanceDefaultsButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,
@@ -4504,7 +4514,7 @@ Page {
                                 onClicked: root.resetDraftToDefaults()
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "saveAppearanceButton"
                                 implicitHeight: Math.max(
                                     root.minimumTargetSize,

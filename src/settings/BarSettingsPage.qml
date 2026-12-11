@@ -399,7 +399,7 @@ Page {
                     }
 
                     RowLayout {
-                        ComboBox {
+                        ShellComboBox {
                             id: previewLayout
                             objectName: "barPreviewLayout"
                             implicitContentWidthPolicy: ComboBox.WidestText
@@ -416,7 +416,7 @@ Page {
                             ]
                         }
 
-                        CheckBox {
+                        ShellCheckBox {
                             objectName: "previewMaximizedWindow"
                             implicitHeight: Math.max(44, implicitBackgroundHeight,
                                 implicitContentHeight + topPadding + bottomPadding)
@@ -435,7 +435,7 @@ Page {
                     id: previewInteractions
                     visible: canMoveWindow || barPreview.barWouldHide
 
-                    CheckBox {
+                    ShellCheckBox {
                         id: moveWindow
                         objectName: "previewWindowOverBar"
                         visible: previewInteractions.canMoveWindow
@@ -444,7 +444,7 @@ Page {
                         implicitHeight: Math.max(44, implicitBackgroundHeight,
                             implicitContentHeight + topPadding + bottomPadding)
                     }
-                    CheckBox {
+                    ShellCheckBox {
                         id: revealBar
                         objectName: "previewRevealBar"
                         visible: barPreview.barWouldHide
@@ -609,7 +609,7 @@ Page {
                         text: qsTr("Preview widget position")
                         color: root.palette.text
                     }
-                    ComboBox {
+                    ShellComboBox {
                         id: previewPosition
                         objectName: "previewWidgetPosition"
                         Accessible.name: qsTr("Preview widget position")
@@ -622,7 +622,7 @@ Page {
                             { label: qsTr("End"), side: "right" }
                         ]
                     }
-                    Button {
+                    ShellButton {
                         objectName: "previewFrameNotification"
                         visible: barPreview.connectedFrameEnabled
                         Layout.columnSpan: previewOptions.columns === 2 ? 2 : 1
@@ -948,7 +948,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 12
 
-                            ComboBox {
+                            ShellComboBox {
                                 id: attachmentControl
 
                                 objectName: "barAttachmentMode"
@@ -972,7 +972,7 @@ Page {
 
                             Item { Layout.fillWidth: true }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetBarAttachmentMode"
                                 implicitHeight: Math.max(44, implicitContentHeight + topPadding + bottomPadding)
                                 text: qsTr("Reset")
@@ -1119,7 +1119,7 @@ Page {
                                     }
                                 }
 
-                                SpinBox {
+                                ShellSpinBox {
                                     objectName: "shellInnerSpacing"
                                     Layout.preferredWidth: 104
                                     implicitHeight: Math.max(
@@ -1170,7 +1170,7 @@ Page {
                                     }
                                 }
 
-                                SpinBox {
+                                ShellSpinBox {
                                     objectName: "shellOuterSpacing"
                                     Layout.preferredWidth: 104
                                     implicitHeight: Math.max(
@@ -1224,7 +1224,7 @@ Page {
                                 }
                             }
 
-                            CheckBox {
+                            ShellCheckBox {
                                 objectName: "syncHyprlandWindowSpacing"
                                 implicitHeight: Math.max(
                                     44,
@@ -1257,7 +1257,7 @@ Page {
                                 textFormat: Text.PlainText
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetSharedSpacing"
                                 implicitHeight: Math.max(
                                     44,
@@ -1343,7 +1343,7 @@ Page {
                                 }
                             }
 
-                            Switch {
+                            ShellSwitch {
                                 id: shellBorderEnabledControl
 
                                 objectName: "shellBorderEnabled"
@@ -1400,7 +1400,7 @@ Page {
                                     }
                                 }
 
-                                SpinBox {
+                                ShellSpinBox {
                                     id: shellBorderWidthControl
 
                                     objectName: "shellBorderWidth"
@@ -1453,7 +1453,7 @@ Page {
                                     }
                                 }
 
-                                SpinBox {
+                                ShellSpinBox {
                                     id: shellBorderRadiusControl
 
                                     objectName: "shellBorderRadius"
@@ -1510,7 +1510,7 @@ Page {
                                 }
                             }
 
-                            CheckBox {
+                            ShellCheckBox {
                                 id: syncHyprlandWindowBordersControl
 
                                 objectName: "syncHyprlandWindowBorders"
@@ -1545,7 +1545,7 @@ Page {
                                 wrapMode: Text.Wrap
                             }
 
-                            Button {
+                            ShellButton {
                                 objectName: "resetSharedBorder"
                                 implicitHeight: Math.max(
                                     44,

@@ -491,7 +491,7 @@ Page {
                     }
                 }
 
-                Button {
+                ShellButton {
                     objectName: "refreshDisplaysButton"
                     text: qsTr("Refresh")
                     enabled: !root.busy && !root.confirmationActive
@@ -555,7 +555,7 @@ Page {
                         Accessible.name: text
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "adoptCompositorButton"
                         implicitHeight: Math.max(root.minimumTargetSize, implicitBackgroundHeight, implicitContentHeight + topPadding + bottomPadding)
                         visible: root.adoptionAvailable
@@ -566,7 +566,7 @@ Page {
                         onClicked: displayAdoptionDialog.open()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "applyCompositorBaselineButton"
                         visible: root.serviceAvailable && root.writable && root.managementState === "managed" && !root.baselineCurrent && !root.desiredStaged
                         text: qsTr("Apply pending changes")
@@ -631,7 +631,7 @@ Page {
                 Repeater {
                     model: root.draftOutputs
 
-                    ItemDelegate {
+                    ShellItemDelegate {
                         required property var modelData
 
                         objectName: "displaySelector-" + modelData.id
@@ -695,7 +695,7 @@ Page {
                         }
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "discardDisplayDraftButton"
                         text: qsTr("Discard draft")
                         visible: root.draftDirty
@@ -704,7 +704,7 @@ Page {
                         onClicked: root.synchronizeDraft(false)
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "previewDisplayConfigurationButton"
                         text: root.busy ? qsTr("Applying…") : qsTr("Test changes")
                         highlighted: true
@@ -829,7 +829,7 @@ Page {
                     visible: root.confirmationState === "awaiting-confirmation" && root.confirmationOwned
                     spacing: 12
 
-                    Button {
+                    ShellButton {
                         objectName: "revertDisplayConfigurationButton"
                         Layout.fillWidth: true
                         text: qsTr("Revert now")
@@ -838,7 +838,7 @@ Page {
                         onClicked: root.revertRequested()
                     }
 
-                    Button {
+                    ShellButton {
                         objectName: "confirmDisplayConfigurationButton"
                         Layout.fillWidth: true
                         text: qsTr("Keep changes")

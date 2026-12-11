@@ -66,7 +66,7 @@ AbstractButton {
     }
 
     background: Rectangle {
-        radius: 16
+        radius: ControlMetrics.menuRadius
         color: root.down
             ? ShellTheme.surfacePressed
             : root.selected
@@ -74,10 +74,8 @@ AbstractButton {
                 : root.hovered
                     ? ShellTheme.surfaceHover : ShellTheme.card
         border.width: root.activeFocus || root.selected ? 2 : 1
-        border.color: root.activeFocus
-            ? ShellTheme.primary
-            : root.selected
-                ? ShellTheme.primary : ShellTheme.outline
+        border.color: root.activeFocus || root.selected || (ControlMetrics.precise && root.hovered)
+            ? ShellTheme.primary : ShellTheme.outline
 
         Behavior on color {
             ColorAnimation {
@@ -103,7 +101,7 @@ AbstractButton {
 
             width: 52
             height: 52
-            radius: 14
+            radius: ControlMetrics.menuRadius
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 8
@@ -222,12 +220,13 @@ AbstractButton {
         onClicked: root.actionsRequested()
 
         background: Rectangle {
-            radius: 12
+            radius: ControlMetrics.radius(height)
             color: moreButton.down
                 ? ShellTheme.surfacePressed
                 : moreButton.hovered || moreButton.activeFocus
                     ? ShellTheme.surfaceHover : "transparent"
-            border.width: moreButton.activeFocus ? 2 : 0
+            border.width: moreButton.activeFocus ? 2
+                : ControlMetrics.precise && moreButton.hovered ? 1 : 0
             border.color: ShellTheme.primary
         }
 

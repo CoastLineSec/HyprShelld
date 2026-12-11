@@ -74,7 +74,7 @@ Frame {
                 }
             }
         }
-        Button {
+        ShellButton {
             objectName: "wallpaperUseBuiltInPairButton"
             Layout.fillWidth: true
             text: qsTr("Use day/night pair")

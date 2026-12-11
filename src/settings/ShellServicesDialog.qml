@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Dialog {
+ShellDialog {
     id: root
 
     objectName: "desktopServicesDialog"
@@ -102,7 +102,7 @@ Dialog {
                             }
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "desktopServiceStartStop-" + serviceRow.modelData.unit
                             visible: root.controlsAvailable && (serviceRow.running || serviceRow.canStart)
                             enabled: !root.busy
@@ -114,7 +114,7 @@ Dialog {
                                 serviceRow.running ? "stop" : "start")
                         }
 
-                        Button {
+                        ShellButton {
                             objectName: "desktopServiceRestart-" + serviceRow.modelData.unit
                             visible: root.controlsAvailable && serviceRow.running
                             enabled: !root.busy && serviceRow.modelData.startAllowed !== false

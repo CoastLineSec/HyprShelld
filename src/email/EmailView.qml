@@ -357,7 +357,7 @@ Item {
         lifecycleBlocked: root.lifecycleBlocked
     }
 
-    Dialog {
+    ShellDialog {
         id: readingDialog
         objectName: "emailReadingDialog"
         anchors.centerIn: parent
@@ -376,7 +376,7 @@ Item {
         }
     }
 
-    Dialog {
+    ShellDialog {
         id: closeDialog
         objectName: "emailCloseDialog"
         anchors.centerIn: parent
