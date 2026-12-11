@@ -15,6 +15,7 @@ const QStringList &CoordinatorPolicy::allowedUnits()
         QStringLiteral("hyprshelld-launcherd.service"),
         QStringLiteral("hyprshelld-dockd.service"),
         QStringLiteral("hyprshelld-trayd.service"),
+        QStringLiteral("hyprshelld-audiod.service"),
     };
     return units;
 }

@@ -24,6 +24,7 @@ class ShellRuntimeStatus : public QObject {
     Q_PROPERTY(QString barState READ barState NOTIFY statesChanged)
     Q_PROPERTY(QString dockState READ dockState NOTIFY statesChanged)
     Q_PROPERTY(QString trayState READ trayState NOTIFY statesChanged)
+    Q_PROPERTY(QString audioState READ audioState NOTIFY statesChanged)
     Q_PROPERTY(QString launcherState READ launcherState NOTIFY statesChanged)
     Q_PROPERTY(QString surfaceState READ surfaceState NOTIFY statesChanged)
     Q_PROPERTY(QString lastErrorName READ lastErrorName NOTIFY lastErrorChanged)
@@ -48,6 +49,7 @@ public:
     [[nodiscard]] QString barState() const { return barState_; }
     [[nodiscard]] QString dockState() const { return dockState_; }
     [[nodiscard]] QString trayState() const { return trayState_; }
+    [[nodiscard]] QString audioState() const { return audioState_; }
     [[nodiscard]] QString launcherState() const { return launcherState_; }
     [[nodiscard]] QString surfaceState() const;
     [[nodiscard]] QString lastErrorName() const;
@@ -84,6 +86,7 @@ private:
     QString barState_ = QStringLiteral("unknown");
     QString dockState_ = QStringLiteral("unknown");
     QString trayState_ = QStringLiteral("unknown");
+    QString audioState_ = QStringLiteral("unknown");
     QString launcherState_ = QStringLiteral("unknown");
     QString surfaceState_ = QStringLiteral("unknown");
     QString lastErrorName_;

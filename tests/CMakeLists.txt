@@ -377,6 +377,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemTrayWidget.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/VolumeIndicator.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayArtwork.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayOrder.js"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/TrayButton.qml"
@@ -545,6 +546,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/surfaced/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/launcherd/shell.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/ColorPickerSurface.qml"
+        "${PROJECT_SOURCE_DIR}/src/surfaced/AudioOsd.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouter.qml"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionRouting.js"
         "${PROJECT_SOURCE_DIR}/src/surfaced/WallpaperTransitionSurface.qml"
@@ -667,6 +669,7 @@ target_compile_definitions(
     PRIVATE
         HYPRSHELLD_COORDINATOR_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Coordinator1.xml"
         HYPRSHELLD_TRAY_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Tray1.xml"
+        HYPRSHELLD_AUDIO_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Audio1.xml"
         HYPRSHELLD_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
         HYPRSHELLD_WALLPAPER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
         HYPRSHELLD_COMPONENT_MANAGER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentManager1.xml"
@@ -2938,7 +2941,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3172,6 +3175,7 @@ target_compile_definitions(
         HYPRSHELLD_INSTALL_BARD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/bard"
         HYPRSHELLD_INSTALL_DOCKD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/dockd"
         HYPRSHELLD_INSTALL_TRAYD="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-trayd"
+        HYPRSHELLD_INSTALL_AUDIOD="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-audiod"
         HYPRSHELLD_INSTALL_LAUNCHERD="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/launcherd"
         HYPRSHELLD_INSTALL_SURFACED="${CMAKE_INSTALL_FULL_DATADIR}/hyprshelld/surfaced"
         HYPRSHELLD_INSTALL_QML="${HYPRSHELLD_INSTALL_QML_DIRECTORY}"
@@ -3217,6 +3221,7 @@ add_test(
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
         "-DTRAYD_EXECUTABLE=$<TARGET_FILE:hyprshelld-trayd>"
+        "-DAUDIOD_EXECUTABLE=$<TARGET_FILE:hyprshelld-audiod>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
         "-DACCOUNTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-accountsd>"
         "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
@@ -4068,3 +4073,22 @@ add_test(NAME tray-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-tray-client-test>")
 set_tests_properties(tray-client PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-audio-dbus-test audio_dbus_test.cpp)
+target_link_libraries(hyprshelld-audio-dbus-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+target_compile_definitions(hyprshelld-audio-dbus-test PRIVATE
+    HYPRSHELLD_AUDIOD_EXECUTABLE="$<TARGET_FILE:hyprshelld-audiod>")
+add_dependencies(hyprshelld-audio-dbus-test hyprshelld-audiod)
+add_test(NAME audio-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-audio-dbus-test>")
+set_tests_properties(audio-dbus PROPERTIES TIMEOUT 60)
+
+qt_add_executable(hyprshelld-audio-client-test audio_client_test.cpp)
+target_include_directories(hyprshelld-audio-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-audio-client-test PRIVATE
+    hyprshelld-client Qt6::Core Qt6::DBus Qt6::Gui Qt6::Test)
+add_test(NAME audio-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-audio-client-test>")
+set_tests_properties(audio-client PROPERTIES TIMEOUT 40)

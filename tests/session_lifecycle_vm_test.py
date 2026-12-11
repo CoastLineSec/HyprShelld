@@ -31,6 +31,7 @@ SURFACED = "hyprshelld-surfaced.service"
 BARD = "hyprshelld-bard.service"
 DOCK = "hyprshelld-dockd.service"
 TRAY = "hyprshelld-trayd.service"
+AUDIO = "hyprshelld-audiod.service"
 LAUNCHERD = "hyprshelld-launcherd.service"
 LOCK = "hyprshelld-lock.service"
 ACCOUNTS = "hyprshelld-accountsd.service"
@@ -43,6 +44,7 @@ BACKENDS = {
     "hyprshelld-compositord.service": "Compositor1",
     "hyprshelld-searchd.service": "Search1",
     "hyprshelld-colord.service": "Color1",
+    AUDIO: "Audio1",
 }
 CHILDREN = (SURFACED, BARD, LAUNCHERD, *BACKENDS)
 SHELL = (COORDINATOR, TARGET, *CHILDREN, *COMPANIONS, DOCK, TRAY)
@@ -151,10 +153,12 @@ def wait_for_shell():
     wait_for(
         "the coordinator, target, shell surfaces, and all backends did not start",
         lambda: show(TARGET, "ActiveState") == "active"
+        and show(AUDIO, "ActiveState") == "active"
         and all(pids((COORDINATOR, *CHILDREN)).values()),
     )
     call_peer("Coordinator1")
     call_peer("Color1")
+    call_peer("Audio1")
     check("the tray started without a renderer", show(TRAY, "ActiveState") == "inactive")
 
 
@@ -323,6 +327,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     ctl("kill", "--kill-whom=main", "--signal=SIGKILL", SURFACED)
     call_peer("Config1")
     call_peer("Color1")
+    call_peer("Audio1")
     wait_for("the crashed surface process did not restart",
              lambda: main_pid(SURFACED) not in {0, previous[SURFACED]})
     peers = tuple(unit for unit in previous if unit != SURFACED)
@@ -332,8 +337,9 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     call_peer("Coordinator1")
     announce("the session hook starts the shell and a crashed surface restarts without interrupting peers")
 
-    qualify_ui_isolation(BARD, product_coordinator)
-    qualify_ui_isolation(LAUNCHERD, product_coordinator)
+    qualify_component_isolation(BARD, product_coordinator)
+    qualify_component_isolation(LAUNCHERD, product_coordinator)
+    qualify_component_isolation(AUDIO, product_coordinator)
 
     configd = "hyprshelld-configd.service"
     if product_coordinator:
@@ -366,7 +372,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     announce("a coordinator crash stops shell units and enabled companions without restarting the shell")
 
     check("D-Bus unexpectedly activated the coordinator", call_peer("Coordinator1", check=False).returncode != 0)
-    ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, TRAY, check=False)
+    ctl("start", SURFACED, BARD, LAUNCHERD, DOCK, TRAY, AUDIO, check=False)
     for name in (*BACKENDS.values(), "Tray1"):
         check(f"D-Bus unexpectedly activated the {name} backend",
               activate(name).returncode != 0 and call_peer(name, check=False).returncode != 0)
@@ -379,7 +385,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
     ctl("start", TARGET)
     wait_for_shell()
     enable_companions()
-    stopped = pids((COORDINATOR, SURFACED))
+    stopped = pids((COORDINATOR, SURFACED, AUDIO))
     ctl("stop", COORDINATOR)
     wait_for("intentional coordinator stop left shell children running", lambda: inactive(*SHELL))
     assert_stays_stopped(BACKENDS)
@@ -388,7 +394,7 @@ def exercise_verified_session(lock_pid, accounts_pid, product_coordinator):
         verify_coordinator_objects()
     wait_for_shell()
     enable_companions()
-    check("restart after explicit stop reused the coordinator or surface process",
+    check("restart after explicit stop reused a shell process",
           all(main_pid(unit) != pid for unit, pid in stopped.items()))
     announce("intentional coordinator stop ends the shell and explicit restart restores it")
 
@@ -439,7 +445,7 @@ def qualify_dock_lifetime():
           control_component(DOCK, "start", check=False).returncode != 0)
     set_dock_enabled(True)
     wait_for("enabling the dock did not start it", lambda: reported_state(DOCK) == "active")
-    qualify_ui_isolation(DOCK, True)
+    qualify_component_isolation(DOCK, True)
     control_component(DOCK, "stop")
     wait_for("the dock did not stop", lambda: reported_state(DOCK) == "inactive")
     configd = "hyprshelld-configd.service"
@@ -478,17 +484,20 @@ def qualify_failed_retry():
     wait_for("the explicit coordinator retry did not reset the failed service",
              lambda: reported_state(colors) == "active" and main_pid(colors) > 0)
     call_peer("Color1")
+    call_peer("Audio1")
     announce("the real coordinator reports a failed child and retries it after its systemd budget is exhausted")
 
 
-def qualify_ui_isolation(unit, product_coordinator):
+def qualify_component_isolation(unit, product_coordinator):
     peers = [peer for peer in (COORDINATOR, *CHILDREN, *COMPANIONS, LOCK, ACCOUNTS)
              if peer != unit]
     previous = pids(peers)
     old_pid = main_pid(unit)
     ctl("kill", "--kill-whom=main", "--signal=SIGKILL", unit)
     wait_for(f"{unit} did not recover after SIGKILL",
-             lambda: main_pid(unit) not in {0, old_pid})
+             lambda: main_pid(unit) not in {0, old_pid} and show(unit, "ActiveState") == "active")
+    if unit in BACKENDS:
+        call_peer(BACKENDS[unit])
     check(f"{unit} crash disturbed a peer", pids(peers) == previous)
 
     if product_coordinator:
@@ -505,8 +514,13 @@ def qualify_ui_isolation(unit, product_coordinator):
         control_component(unit, "start")
     else:
         ctl("start", unit)
-    wait_for(f"{unit} did not start on request", lambda: main_pid(unit) > 0)
+    wait_for(f"{unit} did not start on request",
+             lambda: main_pid(unit) > 0 and show(unit, "ActiveState") == "active")
+    if unit in BACKENDS:
+        call_peer(BACKENDS[unit])
     check(f"restarting {unit} disturbed a peer", pids(peers) == previous)
+    # Keep these deliberate restarts out of the next shell lifetime test's start budget.
+    ctl("reset-failed", unit)
     announce(f"{unit} crash, stop and start preserve all peer processes")
 
 

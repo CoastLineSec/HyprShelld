@@ -46,7 +46,7 @@ systemctl --user --failed
 ```
 
 The coordinator owns the shell session. Settings shows the systemd state of
-each of its eight core services. Select the status at the bottom of the Settings
+each of its nine core services. Select the status at the bottom of the Settings
 sidebar to open **Desktop services**. While the coordinator is running, you can
 start, stop, or restart an individual service there. The **Bar** service
 (`hyprshelld-bard.service`) owns the bars and workspace widgets on the selected displays.
@@ -55,8 +55,14 @@ enabled. You can stop it for the current session from Desktop services.
 **Launcher** (`hyprshelld-launcherd.service`) owns the Full launcher, Search bar
 and their shortcuts. Restarting Launcher closes its open window and keeps the
 bar and search backend running. **Desktop overlays** (`hyprshelld-surfaced.service`)
-handles the color picker, wallpaper transitions and the lock shortcut. A screen
-that is already locked has its own service.
+handles the color picker, wallpaper transitions, lock shortcut and on-screen
+volume display. A screen that is already locked has its own service.
+
+**Audio** (`hyprshelld-audiod.service`) follows volume and mute on the
+default output. It reconnects automatically if your audio server restarts.
+Stopping Audio leaves applications playing at their current levels and
+disables the shell's [volume shortcuts](keyboard-shortcuts.md) and indicator.
+The rest of the shell keeps running.
 
 The optional **System Tray** service (`hyprshelld-trayd.service`) runs only
 while a bar needs the [System Tray widget](bar.md#use-the-system-tray).
@@ -70,7 +76,7 @@ registration tokens are excluded from those preferences.
 
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests
-the eight core services and starts the dock if **Show dock** is enabled.
+the nine core services and starts the dock if **Show dock** is enabled.
 
 To read the coordinator log, run
 

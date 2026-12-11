@@ -1,0 +1,21 @@
+[Unit]
+Description=HyprShelld audio controls
+PartOf=hyprshelld.target graphical-session.target
+Requisite=graphical-session.target hyprshelld.service
+After=graphical-session.target hyprshelld.service
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Audio1
+ExecStart="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-audiod"
+Slice=session-hyprshelld.slice
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+Restart=always
+RestartMode=direct
+RestartSec=1s
+TimeoutStopSec=5s

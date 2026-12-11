@@ -8478,7 +8478,7 @@ TestCase {
         mouseClick(status);
         tryCompare(dialog, "opened", true);
         compare(dialog.controlsAvailable, false);
-        compare(dialog.services.length, 9);
+        compare(dialog.services.length, 10);
         for (const service of dialog.services) {
             const control = findChild(dialog.contentItem, "desktopServiceStartStop-" + service.unit);
             verify(control !== null);
@@ -8486,6 +8486,23 @@ TestCase {
         }
         dialog.close();
         tryCompare(dialog, "visible", false);
+    }
+
+    function test_audioServiceIsControllableEvenWhenInactiveAndHasFallbackHealth() {
+        const testWindow = createTemporaryObject(healthWarningComponent, this);
+        verify(testWindow !== null);
+        const warning = testWindow.warning;
+        const audio = "hyprshelld-audiod.service";
+        warning.coordinatorComponentStates = ({ [audio]: "inactive" });
+        const service = warning.serviceDetails.find(row => row.unit === audio);
+        compare(service.name, "Audio");
+        compare(service.state, "inactive");
+        verify(service.startAllowed);
+        warning.coordinatorAvailable = false;
+        warning.fallbackAvailable = true;
+        warning.audioState = "failed";
+        compare(warning.failedComponentUnits, [audio]);
+        compare(warning.serviceDetails.find(row => row.unit === audio).state, "failed");
     }
 
     function test_dormantTrayDoesNotCountAsAStoppedDesktopService() {
@@ -8549,6 +8566,7 @@ TestCase {
             { tag: "components", unit: "hyprshelld-componentd.service", label: "Component manager" },
             { tag: "compositor", unit: "hyprshelld-compositord.service", label: "Compositor settings" },
             { tag: "search", unit: "hyprshelld-searchd.service", label: "Searchd" },
+            { tag: "audio", unit: "hyprshelld-audiod.service", label: "Audio" },
             { tag: "colors", unit: "hyprshelld-colord.service", label: "Colors" },
             { tag: "bar", unit: "hyprshelld-bard.service", label: "Bar" },
             { tag: "tray", unit: "hyprshelld-trayd.service", label: "System Tray" },

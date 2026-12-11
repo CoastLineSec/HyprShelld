@@ -632,6 +632,7 @@ private slots:
         QTest::newRow("configuration") << configUnit;
         QTest::newRow("dock") << QStringLiteral("hyprshelld-dockd.service");
         QTest::newRow("tray") << QStringLiteral("hyprshelld-trayd.service");
+        QTest::newRow("audio") << QStringLiteral("hyprshelld-audiod.service");
         QTest::newRow("launcher") << QStringLiteral("hyprshelld-launcherd.service");
     }
 

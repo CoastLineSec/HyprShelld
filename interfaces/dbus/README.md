@@ -9,6 +9,7 @@ different types, field counts, or ordering.
 | Service | Bus name | Object path | Interface |
 | --- | --- | --- | --- |
 | Coordinator | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1` | `org.hyprshelld.Coordinator1` |
+| Audio | `org.hyprshelld.Audio1` | `/org/hyprshelld/Audio1` | `org.hyprshelld.Audio1` |
 | System Tray | `org.hyprshelld.Tray1` | `/org/hyprshelld/Tray1` | `org.hyprshelld.Tray1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
@@ -30,6 +31,29 @@ Searchd is a separately owned, D-Bus-activatable session service and owns the
 Search1 interface. Its systemd user unit belongs to `hyprshelld.target`, while
 Settings and other independent clients can activate it through the installed
 session-bus service file when the shell target is stopped.
+
+## Audio
+
+`hyprshelld-audiod.service` follows the current default output through
+libpulse. It starts with the shell and has no D-Bus activation file. The
+session interface exposes output availability, percent and mute state.
+It does not enumerate devices, application streams or microphones.
+
+`GetState() → (bub)` reports availability, the loudest channel as an integer
+percentage and mute. When unavailable the reply is `false, 0, false`.
+`StateChanged(bubb)` carries the same fields and a feedback flag. An output
+change or loss cancels feedback even if the new output has identical levels.
+Only changes on the same available output request feedback. Clients must
+discard stale replies and state from a previous service owner.
+
+`SetVolume(u)` accepts 0 through 100. `AdjustVolume(i)` takes a nonzero delta
+from −100 through 100. Both preserve channel proportions and mute state.
+Readings can exceed 100 when another mixer applies gain. A positive step
+at or above 100 leaves the output unchanged. `SetMuted(b)` and `ToggleMute()`
+leave the saved level alone. Writes are serialized against the selected
+output. Requests fail on output loss or replacement and are never replayed
+after reconnect. Invalid arguments return `InvalidArgs`, a full pending
+queue returns `LimitsExceeded` and unavailable outputs return `Failed`.
 
 ## System Tray
 
@@ -292,7 +316,8 @@ accepted; health changes only after systemd reports recovery.
 
 `ComponentStates` maps each managed unit name to its systemd state.
 `ControlComponent` accepts `start`, `stop`, or `restart` for
-`hyprshelld-bard.service`, `hyprshelld-dockd.service`, `hyprshelld-trayd.service`,
+`hyprshelld-audiod.service`, `hyprshelld-bard.service`,
+`hyprshelld-dockd.service`, `hyprshelld-trayd.service`,
 `hyprshelld-launcherd.service`, `hyprshelld-surfaced.service`,
 `hyprshelld-configd.service`, `hyprshelld-componentd.service`,
 `hyprshelld-compositord.service`, `hyprshelld-searchd.service`, and

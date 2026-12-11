@@ -108,6 +108,10 @@ calendar sync, file mount, transfer or indexer. Packagers should follow the
 [registration and scope requirements](../tools/BUILDING.md#configure-build-and-test)
 and qualify an authorized test account before distributing an enabled build.
 
+Desktop volume controls use `libpulse` with the audio server in your session.
+On PipeWire, use `pipewire-pulse`. A session already using PulseAudio can
+keep it. The rest of the shell works without an available audio output.
+
 WirePlumber is optional for lock-screen volume controls in an existing PipeWire
 user session. Without it, locking and the other available controls still work.
 

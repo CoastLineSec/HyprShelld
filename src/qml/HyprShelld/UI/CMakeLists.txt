@@ -63,6 +63,7 @@ qt_add_qml_module(
         BarWidgetRegion.qml
         BarWidgetSlot.qml
         NotificationButton.qml
+        VolumeIndicator.qml
         SystemTrayWidget.qml
         TrayArtwork.qml
         TrayOrder.js

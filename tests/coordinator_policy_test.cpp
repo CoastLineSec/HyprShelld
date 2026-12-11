@@ -15,6 +15,7 @@ const QString colorUnit = QStringLiteral("hyprshelld-colord.service");
 const QString barUnit = QStringLiteral("hyprshelld-bard.service");
 const QString dockUnit = QStringLiteral("hyprshelld-dockd.service");
 const QString trayUnit = QStringLiteral("hyprshelld-trayd.service");
+const QString audioUnit = QStringLiteral("hyprshelld-audiod.service");
 const QString launcherUnit = QStringLiteral("hyprshelld-launcherd.service");
 const QString surfaceUnit = QStringLiteral("hyprshelld-surfaced.service");
 
@@ -39,6 +40,7 @@ private slots:
                 launcherUnit,
                 dockUnit,
                 trayUnit,
+                audioUnit,
             })
         );
         QVERIFY(CoordinatorPolicy::isKnown(configUnit));
@@ -49,6 +51,7 @@ private slots:
         QVERIFY(CoordinatorPolicy::isKnown(surfaceUnit));
         QVERIFY(CoordinatorPolicy::isKnown(barUnit));
         QVERIFY(CoordinatorPolicy::isKnown(trayUnit));
+        QVERIFY(CoordinatorPolicy::isKnown(audioUnit));
         QVERIFY(CoordinatorPolicy::isKnown(launcherUnit));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld-launchd.service")));
         QVERIFY(!CoordinatorPolicy::isKnown(QStringLiteral("hyprshelld.service")));

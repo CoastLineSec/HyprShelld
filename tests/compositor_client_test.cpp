@@ -3572,7 +3572,10 @@ private slots:
             const bool runtimeAvailable = type == QStringLiteral("dispatcher")
                 || (type == QStringLiteral("hyprshelld")
                     && (id == QStringLiteral("hyprshelld.launcher")
-                        || id == QStringLiteral("hyprshelld.lock")));
+                        || id == QStringLiteral("hyprshelld.lock")
+                        || id == QStringLiteral("hyprshelld.media.volumeUp")
+                        || id == QStringLiteral("hyprshelld.media.volumeDown")
+                        || id == QStringLiteral("hyprshelld.media.toggleMute")));
             QCOMPARE(action.value(QStringLiteral("runtimeAvailable")).toBool(),
                      runtimeAvailable);
             QCOMPARE(action.value(QStringLiteral("unavailableReason")).toString().isEmpty(),
