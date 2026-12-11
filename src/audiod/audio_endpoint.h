@@ -1,6 +1,9 @@
 #pragma once
 
+#include "playback_mixer.h"
+
 #include <pulse/glib-mainloop.h>
+#include <memory>
 #include <pulse/pulseaudio.h>
 
 #include <QDBusConnection>
@@ -38,6 +41,7 @@ protected:
     void adjustLevel(int delta);
     void setMuted(bool muted);
     void toggleMute();
+    PlaybackMixer *playback() const { return playback_.get(); }
 
 private:
     struct Device {
@@ -89,6 +93,7 @@ private:
     static void writeFinished(pa_context *, int, void *);
 
     const bool input_;
+    std::unique_ptr<PlaybackMixer> playback_;
     QDBusConnection bus_;
     pa_glib_mainloop *loop_ = nullptr;
     pa_context *context_ = nullptr;

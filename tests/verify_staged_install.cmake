@@ -327,6 +327,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/BarToolTip.qml"
     "${qml_root}/HyprShelld/UI/AudioButton.qml"
     "${qml_root}/HyprShelld/UI/AudioPanel.qml"
+    "${qml_root}/HyprShelld/UI/PlaybackMixer.qml"
     "${qml_root}/HyprShelld/UI/BarHeightControl.qml"
     "${qml_root}/HyprShelld/UI/LauncherButton.qml"
     "${qml_root}/HyprShelld/UI/LauncherActionDrawer.qml"
