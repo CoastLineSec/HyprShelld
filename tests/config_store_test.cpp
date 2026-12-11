@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 39;
+constexpr int currentConfigFormatVersion = 40;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -230,6 +230,114 @@ private slots:
     QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
     QCOMPARE(current.value("controlStyle").toString(), QStringLiteral("simple"));
     QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void version39AddsTrayDefaultsAndPreservesOtherSettings() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    auto original = store.load();
+    QVERIFY(original.success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 39);
+    old.remove("tray");
+    old.insert("controlStyle", "structured");
+    old.insert("timeFormatSharing", true);
+    old.insert("dockPinnedDesktopIds", QJsonArray{"org.example.Mail.desktop"});
+    old.insert("revision", "9007199254740993");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.recoveryState, ConfigRecoveryState::Normal);
+    original.state.controlStyle = QStringLiteral("structured");
+    original.state.timeFormatSharing = true;
+    original.state.dockPinnedDesktopIds = {QStringLiteral("org.example.Mail.desktop")};
+    original.state.revision = 9007199254740993ULL;
+    QCOMPARE(migrated.state, original.state);
+    const auto current = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(current.value("tray").toObject(), (QJsonObject{
+        {"visibleLimit", 0}, {"iconSpacing", 8}, {"expansion", "popup"},
+        {"tint", "none"}, {"tintStrength", 70}, {"order", QJsonArray{}}, {"hidden", QJsonArray{}}
+    }));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void trayPreferencesRejectDamagedSnapshotsAndInvalidWrites() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    saved.tray = {.visibleLimit = 20, .iconSpacing = 0, .expansion = "inline",
+                  .tint = "secondary", .tintStrength = 100,
+                  .order = {"Mail", "mail", "Cloud Drive"}, .hidden = {"Cloud Drive"}};
+    ++saved.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, saved);
+    const auto bytes = readFile(paths.activeFile);
+    const auto expected = QJsonDocument::fromJson(bytes).object();
+    const QList<QPair<QString, QJsonValue>> invalidFields{
+        {"visibleLimit", -1}, {"visibleLimit", 21}, {"visibleLimit", 4294967296LL},
+        {"iconSpacing", 7.5}, {"iconSpacing", true}, {"iconSpacing", 21},
+        {"expansion", "unknown"}, {"tint", "custom"}, {"tintStrength", 101},
+        {"tintStrength", QJsonValue::Undefined}, {"order", "Mail"}, {"order", QJsonArray{1}},
+        {"order", QJsonArray{"Mail", "Mail"}}, {"hidden", QJsonArray{""}},
+        {"hidden", QJsonArray{" Mail"}}, {"hidden", QJsonArray{"A\nB"}},
+        {"hidden", QJsonArray{QStringLiteral("Mail\u202e")}},
+        {"hidden", QJsonArray{QStringLiteral("Mail\U000e0001")}},
+        {"hidden", QJsonArray{QString(257, u'x')}}, {"unknown", true}
+    };
+    for (const auto &[field, value] : invalidFields) {
+      auto damaged = expected;
+      auto tray = damaged.value("tray").toObject();
+      tray.insert(field, value);
+      damaged.insert("tray", tray);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(damaged).toJson()));
+      const auto loaded = store.load();
+      QVERIFY2(loaded.success, qPrintable(loaded.error));
+      QCOMPARE(loaded.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(loaded.state, saved);
+      QCOMPARE(readFile(paths.activeFile), bytes);
+    }
+    auto invalid = saved;
+    ++invalid.revision;
+    invalid.tray.hidden.append("Cloud Drive");
+    QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
+    QVERIFY(!store.persist(invalid, saved, std::nullopt, error));
+    QVERIFY(!store.retireLegacyWorkspaceSettings(invalid, error));
+    invalid.tray = saved.tray;
+    invalid.tray.tintStrength = 101;
+    QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
+    QCOMPARE(readFile(paths.activeFile), bytes);
+    QCOMPARE(readFile(paths.recoveryFile), bytes);
+  }
+
+  void trayIdListsAreIndependentlyBounded() {
+    QTemporaryDir directory;
+    const ConfigStore store(pathsFor(directory.path()));
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto full = initial.state;
+    for (int i = 0; i < 256; ++i) {
+      const auto id = QString::number(i).rightJustified(256, u'界');
+      full.tray.order.append(id);
+      full.tray.hidden.prepend(id);
+    }
+    ++full.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, full, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, full);
+    auto extra = full;
+    ++extra.revision;
+    extra.tray.hidden.append("extra");
+    QVERIFY(!store.persist(full, extra, std::nullopt, error));
+    extra.tray.hidden = {};
+    extra.tray.order.append("extra");
+    QVERIFY(!store.persist(full, extra, std::nullopt, error));
+    QCOMPARE(store.load().state, full);
   }
 
   void controlStyleRejectsInvalidWritesAndRecoversLastGoodChoice() {
@@ -2318,7 +2426,7 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 50);
+    QCOMPARE(object.size(), 51);
     QCOMPARE(object.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));

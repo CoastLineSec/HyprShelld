@@ -44,6 +44,7 @@ Control {
     required property bool workspaceOccupiedOnly
     required property string workspaceScrollMode
     property var widgetOrder: null
+    property var trayPreferences: ({})
     property bool configurationAvailable: true
     property bool workspaceComponentEnabled: true
     property bool timeComponentEnabled: true
@@ -148,12 +149,13 @@ Control {
     Component {
         id: previewTray
         SystemTrayWidget {
+            preferences: root.trayPreferences
             edge: root.barEdge
             interactive: false
             // Settings never acquires a tray lease or reads running applications.
             items: [
-                { token: "cloud", title: qsTr("Cloud storage"), iconSource: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2378b7ff' d='M6 19a5 5 0 0 1-1-10a7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z'/%3E%3C/svg%3E" },
-                { token: "chat", title: qsTr("Chat"), iconSource: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2353c8a5' d='M12 2a10 9 0 1 1-4 17l-5 2 1-5a10 9 0 0 1 8-14'/%3E%3Cpath stroke='white' stroke-width='2' d='M7 9h10M7 13h6'/%3E%3C/svg%3E" }
+                { token: "cloud", id: "preview-cloud", title: qsTr("Cloud storage"), iconSource: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2378b7ff' d='M6 19a5 5 0 0 1-1-10a7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z'/%3E%3C/svg%3E" },
+                { token: "chat", id: "preview-chat", title: qsTr("Chat"), iconSource: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2353c8a5' d='M12 2a10 9 0 1 1-4 17l-5 2 1-5a10 9 0 0 1 8-14'/%3E%3Cpath stroke='white' stroke-width='2' d='M7 9h10M7 13h6'/%3E%3C/svg%3E" }
             ]
         }
     }

@@ -116,6 +116,27 @@
     <property name="DockItemSpacing" type="u" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="TrayVisibleLimit" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayIconSpacing" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayExpansion" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayTint" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayTintStrength" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayOrder" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="TrayHidden" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="NotificationHistoryEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -527,6 +548,25 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetDockItemSpacing">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <method name="SetTrayAppearance">
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="spacing" type="u" direction="in"/>
+      <arg name="expansion" type="s" direction="in"/>
+      <arg name="tint" type="s" direction="in"/>
+      <arg name="strength" type="u" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetTrayOrganization">
+      <arg name="order" type="as" direction="in"/>
+      <arg name="hidden" type="as" direction="in"/>
+      <arg name="expectedOrder" type="as" direction="in"/>
+      <arg name="expectedHidden" type="as" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetTrayPreferences">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

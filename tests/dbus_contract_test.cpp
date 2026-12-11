@@ -269,6 +269,27 @@ private slots:
             QStringLiteral("property=DockItemSpacing:u:read"),
             QStringLiteral("annotation=property:DockItemSpacing:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayVisibleLimit:u:read"),
+            QStringLiteral("annotation=property:TrayVisibleLimit:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayIconSpacing:u:read"),
+            QStringLiteral("annotation=property:TrayIconSpacing:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayExpansion:s:read"),
+            QStringLiteral("annotation=property:TrayExpansion:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayTint:s:read"),
+            QStringLiteral("annotation=property:TrayTint:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayTintStrength:u:read"),
+            QStringLiteral("annotation=property:TrayTintStrength:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayOrder:as:read"),
+            QStringLiteral("annotation=property:TrayOrder:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=TrayHidden:as:read"),
+            QStringLiteral("annotation=property:TrayHidden:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=NotificationHistoryEnabled:b:read"),
             QStringLiteral("annotation=property:NotificationHistoryEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -608,6 +629,21 @@ private slots:
             QStringLiteral("arg=method:SetDockItemSpacing:revision:t:out"),
             QStringLiteral("method=ResetDockItemSpacing"),
             QStringLiteral("arg=method:ResetDockItemSpacing:revision:t:out"),
+            QStringLiteral("method=SetTrayAppearance"),
+            QStringLiteral("arg=method:SetTrayAppearance:limit:u:in"),
+            QStringLiteral("arg=method:SetTrayAppearance:spacing:u:in"),
+            QStringLiteral("arg=method:SetTrayAppearance:expansion:s:in"),
+            QStringLiteral("arg=method:SetTrayAppearance:tint:s:in"),
+            QStringLiteral("arg=method:SetTrayAppearance:strength:u:in"),
+            QStringLiteral("arg=method:SetTrayAppearance:revision:t:out"),
+            QStringLiteral("method=SetTrayOrganization"),
+            QStringLiteral("arg=method:SetTrayOrganization:order:as:in"),
+            QStringLiteral("arg=method:SetTrayOrganization:hidden:as:in"),
+            QStringLiteral("arg=method:SetTrayOrganization:expectedOrder:as:in"),
+            QStringLiteral("arg=method:SetTrayOrganization:expectedHidden:as:in"),
+            QStringLiteral("arg=method:SetTrayOrganization:revision:t:out"),
+            QStringLiteral("method=ResetTrayPreferences"),
+            QStringLiteral("arg=method:ResetTrayPreferences:revision:t:out"),
             QStringLiteral("method=SetNotificationHistoryEnabled"),
             QStringLiteral("arg=method:SetNotificationHistoryEnabled:enabled:b:in"),
             QStringLiteral("arg=method:SetNotificationHistoryEnabled:revision:t:out"),

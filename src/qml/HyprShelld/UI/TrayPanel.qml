@@ -9,7 +9,10 @@ FocusScope {
     required property TrayButton trigger
     required property var client
     readonly property bool vertical: trigger?.vertical ?? false
-    readonly property bool showingMenu: !trigger?.overflow || !!client.menuToken
+    readonly property bool organizing: trigger?.organizing ?? false
+    readonly property bool showingMenu: !organizing && (!trigger?.overflow || !!client.menuToken)
+    readonly property bool offerActions: !!trigger?.tray?.organizer && !client.menuCanGoBack
+        && !!application && trigger.tray.validId(application.id)
     readonly property var application: showingMenu
         ? client.items.find(row => row.token === client.menuToken) : null
     readonly property bool canGoBack: !!trigger?.overflow || client.menuCanGoBack
@@ -50,24 +53,39 @@ FocusScope {
 
     Keys.onEscapePressed: dismissRequested()
 
+    Loader {
+        id: actions
+        anchors.fill: parent
+        anchors.margins: 10
+        active: root.organizing
+        focus: active
+        sourceComponent: TrayActions {
+            tray: root.trigger?.tray ?? null
+            entry: root.client.items.find(row => row.token === root.trigger?.organizeToken)
+            onDismissRequested: root.dismissRequested()
+        }
+    }
+
     ListView {
         id: strip
+        readonly property int cell: root.trigger?.stripCell ?? 36
         objectName: "trayOverflowList"
         anchors.fill: parent
         anchors.margins: 10
-        visible: !root.showingMenu
+        visible: !root.showingMenu && !root.organizing
         focus: visible
         orientation: root.vertical ? ListView.Vertical : ListView.Horizontal
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         model: root.trigger?.overflowItems || []
+        acceptedButtons: Qt.NoButton
         keyNavigationWraps: true
         ScrollBar.vertical: ScrollBar { policy: root.vertical ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
         ScrollBar.horizontal: ScrollBar { policy: root.vertical ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
         WheelHandler {
             enabled: !root.vertical && strip.contentWidth > strip.width
             onWheel: event => {
-                const dx = event.pixelDelta.y || event.angleDelta.y / 120 * 36;
+                const dx = event.pixelDelta.y || event.angleDelta.y / 120 * strip.cell;
                 strip.contentX = Math.max(0, Math.min(strip.contentWidth - strip.width, strip.contentX - dx));
                 event.accepted = true;
             }
@@ -75,11 +93,14 @@ FocusScope {
         delegate: TrayButton {
             required property var modelData
             entry: modelData
+            tray: root.trigger?.tray ?? null
+            inPanel: true
+            onOrganizeRequested: itemToken => root.trigger?.showActions(itemToken)
             client: root.client
             edge: root.trigger?.edge ?? "top"
             iconResolver: root.trigger?.iconResolver
-            width: root.vertical ? strip.width : 36
-            height: root.vertical ? 36 : strip.height
+            width: root.vertical ? strip.width : strip.cell
+            height: root.vertical ? strip.cell : strip.height
             onPanelRequested: root.client.openMenu(token)
             onActivated: root.dismissRequested()
         }
@@ -131,11 +152,23 @@ FocusScope {
             flat: true
             onClicked: root.dismissRequested()
         }
+        ShellButton {
+            id: organize
+            objectName: "trayOrganize"
+            visible: root.offerActions
+            enabled: !!root.trigger?.tray?.canEdit
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 34
+            text: qsTr("Organize icon…")
+            onClicked: root.trigger.showActions(root.client.menuToken)
+        }
         ListView {
             id: menu
             objectName: "trayMenu"
             anchors.fill: parent
             anchors.topMargin: 38
+            anchors.bottomMargin: organize.visible ? 38 : 0
             focus: root.showingMenu
             clip: true
             boundsBehavior: Flickable.StopAtBounds

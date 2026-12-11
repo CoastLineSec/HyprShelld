@@ -63,7 +63,10 @@ while a bar needs the [System Tray widget](bar.md#use-the-system-tray).
 All displays share one host. Locking the session, hiding the bar or opening
 a fullscreen window keeps the host running. Disabling the last tray widget
 releases the host and removes the inactive service from **Desktop services**.
-There is no need to start it manually.
+There is no need to start it manually. The configuration service keeps the
+[tray preferences](bar.md#customize-the-system-tray) when the host stops.
+Organization uses saved app IDs. App titles, tooltips, icons and temporary
+registration tokens are excluded from those preferences.
 
 A service that repeatedly crashes appears as failed. Its peers keep running.
 Individual controls apply to the current run. The next shell start requests

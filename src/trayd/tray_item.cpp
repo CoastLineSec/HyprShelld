@@ -1,5 +1,7 @@
 #include "tray_item.h"
 
+#include "config/config_values.h"
+
 #include <QBuffer>
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
@@ -114,8 +116,9 @@ QString themeIcon(const QVariantMap &values, const QString &key)
 
 QVariantMap metadata(const QVariantMap &values)
 {
-    const auto id = text(values, QStringLiteral("Id"), 256);
-    if (id.isEmpty())
+    // Truncating or collapsing spaces would merge distinct saved application IDs.
+    const auto id = values.value(QStringLiteral("Id"));
+    if (id.metaType().id() != QMetaType::QString || !ConfigValues::isValidTrayId(id.toString()))
         return {};
 
     auto status = text(values, QStringLiteral("Status"), 32);
@@ -238,7 +241,8 @@ void TrayItem::refresh()
         }
         const auto next = reply.isError() ? QVariantMap{} : metadata(reply.value());
         if (next.isEmpty()) {
-            if (validatedVersion_ != version || reply.error().type() == QDBusError::UnknownObject) {
+            if (!reply.isError() || validatedVersion_ != version
+                || reply.error().type() == QDBusError::UnknownObject) {
                 emit expired();
                 return;
             }

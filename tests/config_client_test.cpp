@@ -493,6 +493,110 @@ private slots:
     QVERIFY(!client.dockEnabled());
   }
 
+  void trayPreferencesPersistAndRejectStaleOrganization() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    HyprShelld::ConfigClient peer(bus_, nullptr);
+    QTRY_VERIFY(client.trayPreferencesSupported() && peer.trayPreferencesSupported());
+    const QVariantMap defaults{{"visibleLimit", 0U}, {"iconSpacing", 8U},
+                               {"expansion", "popup"}, {"tint", "none"}, {"tintStrength", 70U},
+                               {"order", QStringList{}}, {"hidden", QStringList{}}};
+    QCOMPARE(client.trayPreferences(), defaults);
+    QSignalSpy changed(&peer, &HyprShelld::ConfigClient::trayPreferencesChanged);
+    client.setTrayAppearance(5, 0, "inline", "secondary", 90);
+    QVERIFY(client.busy());
+    QTRY_VERIFY(!client.busy());
+    QVERIFY2(client.lastErrorName().isEmpty(), qPrintable(client.lastErrorMessage()));
+    QVariantMap expected{{"visibleLimit", 5U}, {"iconSpacing", 0U},
+                         {"expansion", "inline"}, {"tint", "secondary"}, {"tintStrength", 90U},
+                         {"order", QStringList{}}, {"hidden", QStringList{}}};
+    QTRY_COMPARE(peer.trayPreferences(), expected);
+    const QStringList order{"Cloud Drive", "Chat", "chat"};
+    const QStringList hidden{"Chat"};
+    client.setTrayOrganization(order, hidden, {}, {});
+    QTRY_VERIFY(!client.busy());
+    expected["order"] = order;
+    expected["hidden"] = hidden;
+    QTRY_COMPARE(peer.trayPreferences(), expected);
+    QCOMPARE(changed.count(), 2);
+
+    // A drag begun before another window changed visibility cannot overwrite it.
+    peer.setTrayOrganization({"chat", "Cloud Drive", "Chat"}, {}, order, {});
+    QTRY_VERIFY(!peer.busy());
+    QCOMPARE(peer.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.TrayOrganizationChanged"));
+    QCOMPARE(peer.lastErrorOperation(), QStringLiteral("tray-preferences"));
+    QCOMPARE(peer.trayPreferences(), expected);
+    QCOMPARE(peer.revision(), 2ULL);
+    stopService();
+    QTRY_VERIFY(!client.trayPreferencesSupported() && !peer.trayPreferencesSupported());
+    QCOMPARE(client.trayPreferences(), expected);
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.trayPreferencesSupported() && peer.trayPreferencesSupported());
+    QCOMPARE(client.trayPreferences(), expected);
+    peer.setTrayOrganization(order, {}, order, hidden);
+    QTRY_VERIFY(!peer.busy());
+    expected["hidden"] = QStringList{};
+    QTRY_COMPARE(client.trayPreferences(), expected);
+    peer.resetTrayPreferences();
+    QTRY_VERIFY(!peer.busy());
+    QTRY_COMPARE(client.trayPreferences(), defaults);
+    peer.resetTrayPreferences();
+    QTRY_VERIFY(!peer.busy());
+    QCOMPARE(peer.revision(), 4ULL);
+    QCOMPARE(changed.count(), 4);
+  }
+
+  void invalidTrayEditsDoNotReachTheService() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.trayPreferencesSupported());
+    const auto before = client.trayPreferences();
+    QVERIFY(client.isValidTrayId("Cloud Drive"));
+    QVERIFY(!client.isValidTrayId(QStringLiteral("A\u202eB")));
+    QVERIFY(!client.isValidTrayId("invalid "));
+    client.setTrayAppearance(21, 0, "popup", "primary", 100);
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayAppearance"));
+    client.setTrayOrganization({"chat", "chat"}, {}, {}, {});
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayOrganization"));
+    client.setTrayOrganization({}, {"chat"}, {}, {"bad\nID"});
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("tray-preferences"));
+    QCOMPARE(client.trayPreferences(), before);
+    QCOMPARE(client.revision(), 0ULL);
+  }
+
+  void previousAuthorityCannotEditTrayPreferences() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    for (const auto *key : {"TrayVisibleLimit", "TrayIconSpacing", "TrayExpansion", "TrayTint",
+                            "TrayTintStrength", "TrayOrder", "TrayHidden"})
+      QCOMPARE(previous.remove(QString::fromLatin1(key)), 1);
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.available());
+    QVERIFY(client.dockItemSpacingSupported());
+    QVERIFY(!client.trayPreferencesSupported());
+    QCOMPARE(client.trayPreferences().value("visibleLimit").toUInt(), 0U);
+    QCOMPARE(client.trayPreferences().value("iconSpacing").toUInt(), 8U);
+    client.setTrayAppearance(4, 6, "inline", "primary", 80);
+    client.setTrayOrganization({"chat"}, {}, {}, {});
+    client.resetTrayPreferences();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("tray-preferences"));
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
   void previousDockAuthorityProvidesSizeWithoutSpacingEdits() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -1611,6 +1715,24 @@ private slots:
     QTest::newRow("dock-wrong-type") << QVariantMap{{"DockEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-no-revision") << QVariantMap{{"DockEnabled", true}};
     QTest::newRow("dock-reused-revision") << QVariantMap{{"DockEnabled", true}, {"Revision", qulonglong(0)}};
+    const QVariantMap tray{{"TrayVisibleLimit", 5U}, {"TrayIconSpacing", 6U},
+                           {"TrayExpansion", "inline"}, {"TrayTint", "monochrome"},
+                           {"TrayTintStrength", 100U}, {"TrayOrder", QStringList{"chat"}},
+                           {"TrayHidden", QStringList{}}};
+    QTest::newRow("tray-no-revision") << tray;
+    QTest::newRow("tray-incomplete") << QVariantMap{{"TrayOrder", QStringList{"chat"}}, {"Revision", qulonglong(1)}};
+    auto invalidTray = tray;
+    invalidTray["Revision"] = qulonglong(0);
+    QTest::newRow("tray-reused-revision") << invalidTray;
+    const QVariantMap malformedTrayFields{{"TrayIconSpacing", 1}, {"TrayTint", "warning"},
+                                          {"TrayVisibleLimit", 21U}, {"TrayOrder", QVariantList{"chat"}},
+                                          {"TrayHidden", QStringList{"a", "a"}}};
+    for (auto it = malformedTrayFields.cbegin(); it != malformedTrayFields.cend(); ++it) {
+      auto update = tray;
+      update["Revision"] = qulonglong(1);
+      update[it.key()] = it.value();
+      QTest::newRow(qPrintable(QStringLiteral("tray-invalid-") + it.key())) << update;
+    }
     QTest::newRow("dock-spacing-wrong-type") << QVariantMap{{"DockItemSpacing", 12}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-spacing-out-of-range") << QVariantMap{{"DockItemSpacing", 33U}, {"Revision", qulonglong(1)}};
     QTest::newRow("dock-spacing-no-revision") << QVariantMap{{"DockItemSpacing", 0U}};
@@ -1678,6 +1800,7 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     const auto layout = client.lockLoginSettings();
+    const auto tray = client.trayPreferences();
     QVERIFY(QMetaObject::invokeMethod(&client, "propertiesChanged", Qt::DirectConnection,
         Q_ARG(QString, interfaceName), Q_ARG(QVariantMap, properties), Q_ARG(QStringList, QStringList())));
     QVERIFY(!client.available());
@@ -1687,6 +1810,7 @@ private slots:
     QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));
     QCOMPARE(client.lockLoginSettings(), layout);
+    QCOMPARE(client.trayPreferences(), tray);
     QVERIFY(client.standaloneDockOutput().isEmpty());
     QCOMPARE(client.dockItemSpacing(), 8U);
     QVERIFY(client.connectedFrameOutput().isEmpty());

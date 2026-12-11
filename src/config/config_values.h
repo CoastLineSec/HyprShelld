@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace HyprShelld::ConfigValues {
 
@@ -41,6 +43,50 @@ inline constexpr unsigned int defaultDockItemSpacing = 8U;
 
 [[nodiscard]] inline constexpr bool isValidDockItemSpacing(qint64 spacing) {
   return spacing >= minimumDockItemSpacing && spacing <= maximumDockItemSpacing;
+}
+
+inline constexpr unsigned int defaultTrayVisibleLimit = 0U;
+inline constexpr unsigned int maximumTrayVisibleLimit = 20U;
+inline constexpr unsigned int defaultTrayIconSpacing = 8U;
+inline constexpr unsigned int maximumTrayIconSpacing = 20U;
+inline const QString defaultTrayExpansion = QStringLiteral("popup");
+inline const QString defaultTrayTint = QStringLiteral("none");
+inline constexpr unsigned int defaultTrayTintStrength = 70U;
+inline constexpr qsizetype maximumTrayIds = 256;
+
+[[nodiscard]] inline bool isValidTrayAppearance(qint64 limit, qint64 spacing,
+                                               const QString &expansion, const QString &tint,
+                                               qint64 strength) {
+  return limit >= 0 && limit <= maximumTrayVisibleLimit &&
+         spacing >= 0 && spacing <= maximumTrayIconSpacing &&
+         (expansion == defaultTrayExpansion || expansion == QStringLiteral("inline")) &&
+         (tint == defaultTrayTint || tint == QStringLiteral("monochrome") ||
+          tint == QStringLiteral("primary") || tint == QStringLiteral("secondary")) &&
+         strength >= 0 && strength <= 100;
+}
+
+[[nodiscard]] inline bool isValidTrayId(const QString &id) {
+  if (id.isEmpty() || id.size() > 256 || id != id.trimmed() || !id.isValidUtf16())
+    return false;
+  for (const auto codePoint : id.toUcs4()) {
+    const auto category = QChar::category(codePoint);
+    if (category == QChar::Other_Control || category == QChar::Other_Format ||
+        category == QChar::Separator_Line || category == QChar::Separator_Paragraph)
+      return false;
+  }
+  return true;
+}
+
+[[nodiscard]] inline bool isValidTrayIds(const QStringList &ids) {
+  if (ids.size() > maximumTrayIds)
+    return false;
+  QSet<QString> seen;
+  for (const auto &id : ids) {
+    if (!isValidTrayId(id) || seen.contains(id))
+      return false;
+    seen.insert(id);
+  }
+  return true;
 }
 
 inline constexpr unsigned int minimumFrameRailThickness = 2U;

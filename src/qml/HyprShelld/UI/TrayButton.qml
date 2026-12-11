@@ -10,6 +10,14 @@ AbstractButton {
     required property var entry
     required property var client
     property var iconResolver
+    property var tray: null
+    property bool inPanel: false
+    property string organizeToken: ""
+    readonly property bool organizing: !!organizeToken
+    readonly property bool draggable: !overflow && !!tray?.canEdit && tray.validId(entry?.id || "")
+    readonly property bool dragging: !!token && tray?.drag?.token === token
+    readonly property real displacement: tray?.offset(token) ?? 0
+    readonly property bool inlineExpanded: overflow && !!tray?.expanded
     property string edge: "top"
     property bool selected: false
     property bool overflow: false
@@ -21,19 +29,46 @@ AbstractButton {
         ? overflowItems.some(row => row.status === "NeedsAttention")
         : entry?.status === "NeedsAttention"
 
-    readonly property bool showingOverflow: overflow && !client?.menuToken
-    readonly property int stripLength: Math.min(10, overflowItems.length) * 36 + 20
+    readonly property bool showingOverflow: overflow && !organizing && !client?.menuToken
+    readonly property int stripCell: (tray?.cell ?? 32) + 4
+    readonly property int stripLength: Math.min(10, overflowItems.length) * stripCell + 20
     readonly property int panelWidth: showingOverflow ? (vertical ? 56 : stripLength) : 294
-    readonly property int panelHeight: showingOverflow ? (vertical ? stripLength : 56)
-        : Math.min(420, Math.max(132, 58 + (client?.menuEntries || []).reduce(
+    readonly property int panelHeight: organizing ? 230 : showingOverflow ? (vertical ? stripLength : 56)
+        : Math.min(420, Math.max(132, (tray?.organizer ? 96 : 58) + (client?.menuEntries || []).reduce(
             (height, row) => height + (row.separator ? 9 : 34), 0)))
 
     signal panelRequested()
     signal activated()
+    signal expansionRequested()
+    signal organizeRequested(string itemToken)
+
+    function showActions(itemToken: string) {
+        if (!tray?.canEdit || !itemToken)
+            return;
+        organizeToken = itemToken;
+        if (selected)
+            client.closeMenu();
+        else
+            panelRequested();
+    }
+
+    function organize() {
+        if (!draggable)
+            return;
+        if (inPanel)
+            organizeRequested(token);
+        else
+            showActions(token);
+    }
 
     function invoke(context: bool) {
         if (!enabled || !client)
             return;
+        organizeToken = "";
+        if (overflow && tray?.inlineMode && (!context || inlineExpanded)) {
+            expansionRequested();
+            return;
+        }
         if (overflow || ((context || entry?.menuOnly) && entry?.hasMenu)) {
             panelRequested();
             return;
@@ -49,7 +84,13 @@ AbstractButton {
     implicitWidth: FrameGeometry.trayCellSize
     implicitHeight: implicitWidth
     hoverEnabled: true
-    text: overflow ? qsTr("More tray icons") : entry?.title || entry?.id || qsTr("Application")
+    text: inlineExpanded ? qsTr("Collapse tray icons") : overflow ? qsTr("More tray icons")
+        : entry?.title || entry?.id || qsTr("Application")
+    z: dragging ? 2 : 0
+    transform: Translate {
+        x: root.vertical ? 0 : root.displacement
+        y: root.vertical ? root.displacement : 0
+    }
     Accessible.name: text
     Accessible.description: attention ? qsTr("Needs attention. %1").arg(hint) : hint
     Accessible.ignored: !enabled
@@ -59,12 +100,70 @@ AbstractButton {
     onClicked: { if (pressedToken === token) invoke(false); }
     Keys.onReturnPressed: click()
     Keys.onEnterPressed: click()
-    Keys.onMenuPressed: invoke(true)
+    Keys.onMenuPressed: event => {
+        if (event.modifiers & Qt.ShiftModifier)
+            organize();
+        else
+            invoke(true);
+    }
+    Keys.onPressed: event => {
+        if (!(event.modifiers & Qt.ControlModifier) || !draggable)
+            return;
+        if (event.key === (vertical ? Qt.Key_Up : Qt.Key_Left))
+            event.accepted = tray.edit(token, "earlier");
+        else if (event.key === (vertical ? Qt.Key_Down : Qt.Key_Right))
+            event.accepted = tray.edit(token, "later");
+    }
+    DragHandler {
+        id: dragHandler
+        target: null
+        enabled: root.draggable
+        acceptedButtons: Qt.LeftButton
+        xAxis.enabled: !root.vertical
+        yAxis.enabled: root.vertical
+        property string sourceToken: ""
+        onGrabChanged: (transition, point) => {
+            if (transition === PointerDevice.GrabExclusive) {
+                sourceToken = root.token;
+                root.tray.beginDrag(sourceToken, root.inPanel, root.vertical ? root.height : root.width);
+            } else if (transition === PointerDevice.UngrabExclusive || transition === PointerDevice.CancelGrabExclusive) {
+                root.tray?.finishDrag(sourceToken, transition === PointerDevice.UngrabExclusive);
+                sourceToken = "";
+            }
+        }
+        onActiveTranslationChanged: {
+            if (sourceToken)
+                root.tray?.shiftDrag(sourceToken, root.vertical ? activeTranslation.y : activeTranslation.x);
+        }
+    }
+    Component.onDestruction: { if (dragHandler.sourceToken) tray?.finishDrag(dragHandler.sourceToken, false); }
     TapHandler {
         acceptedButtons: Qt.RightButton
         property string pressedToken: ""
-        onPressedChanged: { if (pressed) pressedToken = root.token; }
-        onTapped: { if (pressedToken === root.token) root.invoke(true); }
+        // A bar without keyboard focus may never receive Shift on Wayland.
+        // A held right button also works for apps with native-only menus.
+        property bool held: false
+        longPressThreshold: 0.5
+        onPressedChanged: {
+            if (pressed) {
+                pressedToken = root.token;
+                held = false;
+            }
+        }
+        onLongPressed: {
+            if (pressedToken === root.token && root.draggable) {
+                held = true;
+                root.organize();
+            }
+        }
+        onTapped: {
+            if (held || pressedToken !== root.token)
+                return;
+            if (root.draggable && (point.modifiers & Qt.ShiftModifier))
+                root.organize();
+            else
+                root.invoke(true);
+        }
     }
 
     background: Rectangle {
@@ -72,9 +171,9 @@ AbstractButton {
         width: Math.min(32, parent.width)
         height: Math.min(32, parent.height)
         radius: ControlMetrics.radius(height)
-        color: root.down ? ShellTheme.surfacePressed
+        color: root.dragging || root.down ? ShellTheme.surfacePressed
             : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
+        border.width: root.dragging || root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
         border.color: root.visualFocus || !root.selected ? ShellTheme.primary : ShellTheme.outline
     }
 
@@ -84,7 +183,8 @@ AbstractButton {
             width: 16
             height: 16
             visible: root.overflow
-            rotation: root.edge === "top" ? 0 : root.edge === "bottom" ? 180 : root.edge === "left" ? -90 : 90
+            rotation: (root.inlineExpanded ? 180 : 0)
+                + (root.edge === "top" ? 0 : root.edge === "bottom" ? 180 : root.edge === "left" ? -90 : 90)
             ShapePath {
                 strokeColor: ShellTheme.onSurface
                 strokeWidth: 1.9
@@ -94,34 +194,13 @@ AbstractButton {
                 PathSvg { path: "M3,6 L8,11 L13,6" }
             }
         }
-        Image {
-            id: themed
+        TrayArtwork {
             anchors.centerIn: parent
-            width: 19
-            height: 19
-            sourceSize: Qt.size(24, 24)
-            source: root.entry?.iconName && root.iconResolver ? root.iconResolver(root.entry.iconName) : ""
-            fillMode: Image.PreserveAspectFit
-        }
-        Image {
-            id: pixmap
-            anchors.centerIn: parent
-            width: themed.width
-            height: themed.height
-            source: themed.status !== Image.Ready ? root.entry?.iconSource || "" : ""
-            sourceSize: Qt.size(24, 24)
-            cache: false
-            fillMode: Image.PreserveAspectFit
-        }
-        Text {
-            anchors.centerIn: parent
-            visible: !root.overflow && themed.status !== Image.Ready && pixmap.status !== Image.Ready
-            text: Array.from(root.text.trim())[0]?.toUpperCase() || "?"
-            textFormat: Text.PlainText
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
+            visible: !root.overflow
+            entry: root.entry
+            iconResolver: root.iconResolver
+            preferences: root.tray?.preferences
+            label: root.text
         }
         Rectangle {
             objectName: "trayAttention"
@@ -143,7 +222,7 @@ AbstractButton {
         parent: root
         popupType: Popup.Window
         delay: 500
-        visible: root.enabled && root.visible && root.hovered && !root.selected && !root.down
+        visible: root.enabled && root.visible && root.hovered && !root.selected && !root.down && !root.tray?.drag
         text: root.hint
         horizontalPadding: 12
         verticalPadding: 8

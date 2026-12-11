@@ -73,6 +73,7 @@ class ArchPackageContract(unittest.TestCase):
                     "src/qml/HyprShelld/UI/FrameOutlinePath.js",
                     "src/settings/DesktopLayoutSettingsPage.qml",
                     "src/settings/FrameDimensionEditor.qml",
+                    "src/settings/SystemTraySettings.qml",
                     "src/qml/HyprShelld/UI/FrameGeometry.qml",
                     "src/launcherd/shell.qml",
                     "src/dockd/shell.qml",

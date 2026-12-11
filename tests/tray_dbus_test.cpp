@@ -388,6 +388,33 @@ private slots:
         QCOMPARE(items().keys(), QStringList{token});
     }
 
+    void preservesExactIdentifiersAndWithdrawsMalformedItems()
+    {
+        QVERIFY(bus_.registerService(renderer));
+        QVERIFY(startHost());
+        Peer client("tray-identity");
+        TrayApplication app;
+        QVERIFY(client.bus.registerObject(itemPath, &app, QDBusConnection::ExportAllContents));
+        const QString full(256, u'x');
+        const QStringList invalidIds{full + u'y', " Cloud Drive", "Cloud Drive ",
+                                     "Cloud\tDrive", QStringLiteral("Cloud\u202eDrive"), ""};
+        for (const auto &invalid : invalidIds) {
+            app.id = QStringLiteral("Cloud  Drive");
+            QCOMPARE(registerItem(client.bus, itemPath).type(), QDBusMessage::ReplyMessage);
+            QTRY_COMPARE(items().size(), 1);
+            const auto token = items().firstKey();
+            QCOMPARE(item(token).value("Id").toString(), app.id);
+            app.id = full;
+            emit app.NewTitle();
+            QTRY_COMPARE(item(token).value("Id").toString(), full);
+
+            app.id = invalid;
+            emit app.NewTitle();
+            QTRY_VERIFY(items().isEmpty());
+            QCOMPARE(activate(bus_, token).type(), QDBusMessage::ErrorMessage);
+        }
+    }
+
     void routesByRegistrationAndRejectsImpersonation()
     {
         QVERIFY(bus_.registerService(renderer));

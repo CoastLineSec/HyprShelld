@@ -153,6 +153,8 @@ Item {
             edge: root.barEdge
             items: SessionLockState.desktopVisible ? TrayClient.items : []
             client: TrayClient
+            preferences: ConfigClient.trayPreferences
+            organizer: ConfigClient
             iconResolver: name => Quickshell.iconPath(name, true)
             interactive: root.interactive && SessionLockState.desktopVisible
             keyboardNavigationEnabled: root.keyboardNavigationEnabled

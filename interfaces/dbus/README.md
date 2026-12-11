@@ -49,7 +49,7 @@ is another `a{sv}` with these fields.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `Id` | `s` | Application identifier, at most 256 UTF-16 units. Different registrations can share it. |
+| `Id` | `s` | Exact application identifier, validated as a Config1 tray ID. Registrations can share it. |
 | `Title` | `s` | Plain text, at most 512 UTF-16 units |
 | `IconName` | `s` | Theme icon name, empty for unsupported names, paths and URLs |
 | `IconPng` | `ay` | Optional icon pixels re-encoded as PNG, at most 96 × 96 pixels and 65,536 bytes |
@@ -386,6 +386,31 @@ each change, together with each earlier property whose value changed. A
 client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
+
+Snapshot version 40 adds the shared `tray` preferences. Earlier snapshots use
+the defaults. A tray change publishes all seven properties below with
+`Revision` after persistence. Each method returns the saved revision, and
+repeating the current values leaves it unchanged.
+
+- `SetTrayAppearance(limit, spacing, expansion, tint, strength)` updates
+  `TrayVisibleLimit` (0 for automatic or 1–20), `TrayIconSpacing` (0–20 logical
+  pixels), `TrayExpansion` (`popup` or `inline`), `TrayTint` (`none`, `monochrome`,
+  `primary` or `secondary`) and `TrayTintStrength` (0–100 percent). The defaults
+  are 0, 8, `popup`, `none` and 70, respectively.
+- `SetTrayOrganization(order, hidden, expectedOrder, expectedHidden)` replaces
+  `TrayOrder` and `TrayHidden` together if both expected lists still match.
+  Capture them before starting a drag or edit. On `TrayOrganizationChanged`,
+  reload both lists before retrying. Appearance changes do not invalidate a
+  pending organization edit.
+- `ResetTrayPreferences()` restores the appearance defaults and clears both
+  lists. It leaves widget placement and enablement unchanged.
+
+Each list holds up to 256 unique, case-sensitive StatusNotifierItem IDs. An
+ID must contain 1–256 UTF-16 units, with no surrounding whitespace, control
+or format characters, or line or paragraph separators. A hidden ID may also
+have an ordering preference. Keep per-registration tokens, item titles and
+tooltips out of these lists. Invalid requests return `InvalidTrayAppearance`
+or `InvalidTrayOrganization` in the Config1 error namespace.
 
 `ConnectedFrameEnabled` enables the frame on the displays selected by
 `ConnectedFrameOutput`. `SetConnectedFrameEnabled` and

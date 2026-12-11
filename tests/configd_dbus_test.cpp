@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 39;
+constexpr int expectedSnapshotVersion = 40;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -193,6 +193,84 @@ private slots:
     bus_.unregisterService(busName);
     bus_.unregisterService(startupBusName);
     resetSignalCapture();
+  }
+
+  void trayPreferencesAreAtomicAndRejectStaleEdits() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal(true));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    const QStringList order{"Cloud Drive", "mail", "Mail"};
+    const QStringList hidden{"mail"};
+    QCOMPARE(proxy.trayVisibleLimit(), 0U);
+    QCOMPARE(proxy.trayIconSpacing(), 8U);
+    QCOMPARE(proxy.trayExpansion(), QStringLiteral("popup"));
+    QCOMPARE(proxy.trayTint(), QStringLiteral("none"));
+    QCOMPARE(proxy.trayTintStrength(), 70U);
+    QVERIFY(proxy.trayOrder().isEmpty());
+    QVERIFY(proxy.trayHidden().isEmpty());
+    const auto initial = QJsonDocument::fromJson(readFile(activeFile_)).object();
+    QCOMPARE(proxy.SetTrayAppearance(20, 0, "inline", "primary", 100).value(), 1ULL);
+    QTRY_COMPARE(signalCount_, 1);
+    QCOMPARE(lastChanged_, (QVariantMap{
+        {"TrayVisibleLimit", 20U}, {"TrayIconSpacing", 0U}, {"TrayExpansion", "inline"},
+        {"TrayTint", "primary"}, {"TrayTintStrength", 100U},
+        {"TrayOrder", QStringList{}}, {"TrayHidden", QStringList{}}, {"Revision", 1ULL}
+    }));
+    QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object().value("tray").toObject()
+                 .value("tintStrength").toInt(), 100);
+    QCOMPARE(proxy.SetTrayOrganization(order, hidden, {}, {}).value(), 2ULL);
+    QTRY_COMPARE(signalCount_, 2);
+    QCOMPARE(lastChanged_.size(), 8);
+    QCOMPARE(lastChanged_.value("TrayOrder").toStringList(), order);
+    QCOMPARE(lastChanged_.value("TrayHidden").toStringList(), hidden);
+    QCOMPARE(lastChanged_.value("TrayExpansion").toString(), QStringLiteral("inline"));
+    QCOMPARE(proxy.SetTrayOrganization(order, hidden, order, hidden).value(), 2ULL);
+    const auto persisted = readFile(activeFile_);
+    QCOMPARE(persisted, bytesSeenAtSignal_);
+    QCOMPARE(readFile(recoveryFile_), persisted);
+
+    for (auto stale : {proxy.SetTrayOrganization({}, {}, {}, hidden),
+                       proxy.SetTrayOrganization({}, {}, order, {})}) {
+      stale.waitForFinished();
+      QVERIFY(stale.isError());
+      QCOMPARE(stale.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.TrayOrganizationChanged"));
+    }
+    for (auto invalid : {proxy.SetTrayOrganization({"a", "a"}, {}, order, hidden),
+                         proxy.SetTrayOrganization({}, {" trailing "}, order, hidden),
+                         proxy.SetTrayOrganization({}, {}, {""}, hidden)}) {
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayOrganization"));
+    }
+    for (auto invalid : {proxy.SetTrayAppearance(21, 0, "inline", "primary", 100),
+                         proxy.SetTrayAppearance(10, 21, "inline", "secondary", 100),
+                         proxy.SetTrayAppearance(10, 0, "inline", "monochrome", 101),
+                         proxy.SetTrayAppearance(10, 0, "other", "none", 100),
+                         proxy.SetTrayAppearance(10, 0, "inline", "other", 100)}) {
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayAppearance"));
+    }
+    QCOMPARE(signalCount_, 2);
+    QCOMPARE(readFile(activeFile_), persisted);
+    QCOMPARE(proxy.revision(), 2ULL);
+    QCOMPARE(proxy.SetTrayAppearance(1, 20, "popup", "monochrome", 0).value(), 3ULL);
+    QTRY_COMPARE(signalCount_, 3);
+    QCOMPARE(proxy.trayOrder(), order);
+    QCOMPARE(proxy.trayHidden(), hidden);
+    QCOMPARE(proxy.SetTrayOrganization(order, {}, order, hidden).value(), 4ULL);
+    QTRY_COMPARE(signalCount_, 4);
+    stopService();
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QCOMPARE(proxy.trayOrder(), order);
+    QVERIFY(proxy.trayHidden().isEmpty());
+    QCOMPARE(proxy.trayTint(), QStringLiteral("monochrome"));
+    QCOMPARE(proxy.ResetTrayPreferences().value(), 5ULL);
+    QCOMPARE(proxy.ResetTrayPreferences().value(), 5ULL);
+    auto expected = initial;
+    expected.insert("revision", "5");
+    QCOMPARE(QJsonDocument::fromJson(readFile(activeFile_)).object(), expected);
   }
 
   void dockPinSignalsKeepBothLegacyViewsInSync() {
@@ -761,7 +839,7 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 50);
+    QCOMPARE(persisted.size(), 51);
     QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
@@ -1690,6 +1768,9 @@ private slots:
     auto failedStyle = proxy.SetControlStyle(QStringLiteral("fluid"));
     failedStyle.waitForFinished();
 
+    auto failedTray = proxy.SetTrayOrganization({"Mail"}, {"Mail"}, {}, {});
+    failedTray.waitForFinished();
+
     auto failedFavorites = proxy.SetLauncherFavoriteDesktopIds(
         QStringList{QStringLiteral("missing.desktop")});
     failedFavorites.waitForFinished();
@@ -1723,6 +1804,11 @@ private slots:
     QCOMPARE(failedStyle.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QCOMPARE(proxy.controlStyle(), QStringLiteral("simple"));
+    QVERIFY(failedTray.isError());
+    QCOMPARE(failedTray.error().name(),
+             QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QVERIFY(proxy.trayOrder().isEmpty());
+    QVERIFY(proxy.trayHidden().isEmpty());
     QVERIFY(failedFavorites.isError());
     QCOMPARE(failedFavorites.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));

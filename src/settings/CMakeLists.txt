@@ -121,6 +121,7 @@ qt_add_qml_module(
         WallpaperTransitionCard.qml
         WallpaperTransitionPreview.qml
         WorkspaceSwitcherSettings.qml
+        SystemTraySettings.qml
         WorkspaceRuleEditor.qml
         WorkspaceRuleSummaryList.qml
         WindowsLayoutPage.qml

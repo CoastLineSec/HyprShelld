@@ -39,6 +39,47 @@ const QString invalidSearchExperienceError =
 const QString invalidSearchFilesystemError =
     QStringLiteral("org.hyprshelld.Config1.Error.InvalidSearchFilesystem");
 
+const QString trayOperation = QStringLiteral("tray-preferences");
+
+QVariantMap defaultTrayPreferences() {
+  return {{QStringLiteral("visibleLimit"), ConfigValues::defaultTrayVisibleLimit},
+          {QStringLiteral("iconSpacing"), ConfigValues::defaultTrayIconSpacing},
+          {QStringLiteral("expansion"), ConfigValues::defaultTrayExpansion},
+          {QStringLiteral("tint"), ConfigValues::defaultTrayTint},
+          {QStringLiteral("tintStrength"), ConfigValues::defaultTrayTintStrength},
+          {QStringLiteral("order"), QStringList{}},
+          {QStringLiteral("hidden"), QStringList{}}};
+}
+
+std::optional<QVariantMap> decodeTrayPreferences(const QVariantMap &properties) {
+  const auto limit = properties.value(QStringLiteral("TrayVisibleLimit"));
+  const auto spacing = properties.value(QStringLiteral("TrayIconSpacing"));
+  const auto expansion = properties.value(QStringLiteral("TrayExpansion"));
+  const auto tint = properties.value(QStringLiteral("TrayTint"));
+  const auto strength = properties.value(QStringLiteral("TrayTintStrength"));
+  const auto order = properties.value(QStringLiteral("TrayOrder"));
+  const auto hidden = properties.value(QStringLiteral("TrayHidden"));
+  if (limit.metaType().id() != QMetaType::UInt ||
+      spacing.metaType().id() != QMetaType::UInt ||
+      expansion.metaType().id() != QMetaType::QString ||
+      tint.metaType().id() != QMetaType::QString ||
+      strength.metaType().id() != QMetaType::UInt ||
+      order.metaType() != QMetaType::fromType<QStringList>() ||
+      hidden.metaType() != QMetaType::fromType<QStringList>() ||
+      !ConfigValues::isValidTrayAppearance(limit.toUInt(), spacing.toUInt(),
+          expansion.toString(), tint.toString(), strength.toUInt()) ||
+      !ConfigValues::isValidTrayIds(order.toStringList()) ||
+      !ConfigValues::isValidTrayIds(hidden.toStringList()))
+    return std::nullopt;
+  return QVariantMap{{QStringLiteral("visibleLimit"), limit},
+                     {QStringLiteral("iconSpacing"), spacing},
+                     {QStringLiteral("expansion"), expansion},
+                     {QStringLiteral("tint"), tint},
+                     {QStringLiteral("tintStrength"), strength},
+                     {QStringLiteral("order"), order},
+                     {QStringLiteral("hidden"), hidden}};
+}
+
 QVariantList filesystemRootsToVariantList(const SearchFilesystemRoots &roots) {
   QVariantList values;
   values.reserve(roots.size());
@@ -106,6 +147,7 @@ ConfigClient::ConfigClient(QDBusConnection connection, QObject *parent)
       barHeight_(ConfigValues::defaultBarHeight),
       dockIconSize_(ConfigValues::defaultDockIconSize),
       dockItemSpacing_(ConfigValues::defaultDockItemSpacing),
+      trayPreferences_(defaultTrayPreferences()),
       frameRailThickness_(ConfigValues::defaultFrameRailThickness),
       frameInnerRadius_(ConfigValues::defaultFrameInnerRadius),
       standaloneDockEdge_(ConfigValues::defaultStandaloneDockEdge),
@@ -206,6 +248,8 @@ bool ConfigClient::dockItemSpacingSupported() const { return available_ && dockI
 uint ConfigClient::minimumDockItemSpacing() const { return ConfigValues::minimumDockItemSpacing; }
 uint ConfigClient::maximumDockItemSpacing() const { return ConfigValues::maximumDockItemSpacing; }
 uint ConfigClient::defaultDockItemSpacing() const { return ConfigValues::defaultDockItemSpacing; }
+QVariantMap ConfigClient::trayPreferences() const { return trayPreferences_; }
+bool ConfigClient::trayPreferencesSupported() const { return available_ && trayPreferencesSupported_; }
 uint ConfigClient::frameRailThickness() const { return frameRailThickness_; }
 bool ConfigClient::frameRailThicknessSupported() const { return available_ && frameRailThicknessSupported_; }
 uint ConfigClient::minimumFrameRailThickness() const { return ConfigValues::minimumFrameRailThickness; }
@@ -625,6 +669,51 @@ void ConfigClient::resetDockItemSpacing() {
     return;
   }
   beginMutation(interface_->ResetDockItemSpacing(), QStringLiteral("dock-item-spacing"));
+}
+
+bool ConfigClient::isValidTrayId(const QString &id) const {
+  return ConfigValues::isValidTrayId(id);
+}
+
+bool ConfigClient::canEditTrayPreferences() {
+  if (trayPreferencesSupported() && !busy())
+    return true;
+  setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+           tr("Tray settings are unavailable or another change is still saving."), trayOperation);
+  return false;
+}
+
+void ConfigClient::setTrayAppearance(uint limit, uint spacing, const QString &expansion,
+                                     const QString &tint, uint strength) {
+  if (!canEditTrayPreferences())
+    return;
+  if (!ConfigValues::isValidTrayAppearance(limit, spacing, expansion, tint, strength)) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayAppearance"),
+             tr("Choose a supported tray icon limit, spacing, expansion and tint."), trayOperation);
+    return;
+  }
+  beginMutation(interface_->SetTrayAppearance(limit, spacing, expansion, tint, strength),
+                trayOperation);
+}
+
+void ConfigClient::setTrayOrganization(const QStringList &order, const QStringList &hidden,
+                                       const QStringList &expectedOrder,
+                                       const QStringList &expectedHidden) {
+  if (!canEditTrayPreferences())
+    return;
+  if (!ConfigValues::isValidTrayIds(order) || !ConfigValues::isValidTrayIds(hidden) ||
+      !ConfigValues::isValidTrayIds(expectedOrder) || !ConfigValues::isValidTrayIds(expectedHidden)) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidTrayOrganization"),
+             tr("The tray icon list contains invalid or duplicate application IDs."), trayOperation);
+    return;
+  }
+  beginMutation(interface_->SetTrayOrganization(order, hidden, expectedOrder, expectedHidden),
+                trayOperation);
+}
+
+void ConfigClient::resetTrayPreferences() {
+  if (canEditTrayPreferences())
+    beginMutation(interface_->ResetTrayPreferences(), trayOperation);
 }
 
 void ConfigClient::setFrameRailThickness(uint thickness) {
@@ -1718,6 +1807,11 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       completeTupleSupplied(searchExperienceProperties);
   const auto searchFilesystemSupplied =
       completeTupleSupplied(searchFilesystemProperties);
+  const auto traySupplied = completeTupleSupplied(
+      {QStringLiteral("TrayVisibleLimit"), QStringLiteral("TrayIconSpacing"),
+       QStringLiteral("TrayExpansion"), QStringLiteral("TrayTint"),
+       QStringLiteral("TrayTintStrength"), QStringLiteral("TrayOrder"),
+       QStringLiteral("TrayHidden")});
   const auto timePreferencesSupplied = completeTupleSupplied(
       {QStringLiteral("TimeHourCycle"), QStringLiteral("TimeLocale"),
        QStringLiteral("TimeLeadingZero"), QStringLiteral("TimeShowPeriod")});
@@ -1726,6 +1820,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       !nightLightSupplied.has_value() ||
       !searchExperienceSupplied.has_value() ||
       !searchFilesystemSupplied.has_value() ||
+      !traySupplied.has_value() ||
       !timePreferencesSupplied.has_value() || !typographySupplied.has_value()) {
     return false;
   }
@@ -1736,6 +1831,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("DockIconSize")) ||
        properties.contains(QStringLiteral("DockItemSpacing")) ||
+       *traySupplied ||
        properties.contains(QStringLiteral("FrameRailThickness")) ||
        properties.contains(QStringLiteral("FrameInnerRadius")) ||
        properties.contains(QStringLiteral("DockPins")) ||
@@ -1841,6 +1937,18 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextDockItemSpacing = ConfigValues::defaultDockItemSpacing;
     nextDockItemSpacingSupported = false;
+  }
+  auto nextTrayPreferences = trayPreferences_;
+  bool nextTraySupported = trayPreferencesSupported_;
+  if (*traySupplied) {
+    const auto decoded = decodeTrayPreferences(properties);
+    if (!decoded)
+      return false;
+    nextTrayPreferences = *decoded;
+    nextTraySupported = true;
+  } else if (requireComplete) {
+    nextTrayPreferences = defaultTrayPreferences();
+    nextTraySupported = false;
   }
   auto nextFrameRailThickness = frameRailThickness_;
   bool nextFrameRailThicknessSupported = frameRailThicknessSupported_;
@@ -2639,6 +2747,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool iconSizeSupportChanged = nextDockIconSizeSupported != dockIconSizeSupported_;
   const bool itemSpacingChanged = nextDockItemSpacing != dockItemSpacing_;
   const bool itemSpacingSupportChanged = nextDockItemSpacingSupported != dockItemSpacingSupported_;
+  const bool trayChanged = nextTrayPreferences != trayPreferences_;
+  const bool traySupportChanged = nextTraySupported != trayPreferencesSupported_;
   const bool thicknessChanged = nextFrameRailThickness != frameRailThickness_;
   const bool thicknessSupportChanged = nextFrameRailThicknessSupported != frameRailThicknessSupported_;
   const bool radiusChanged = nextFrameInnerRadius != frameInnerRadius_;
@@ -2788,6 +2898,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (dockIconSizeSupported_ && nextDockIconSizeSupported && iconSizeChanged) ||
          (dockItemSpacingSupported_ && nextDockItemSpacingSupported && itemSpacingChanged) ||
+         (trayPreferencesSupported_ && nextTraySupported && trayChanged) ||
          (frameRailThicknessSupported_ && nextFrameRailThicknessSupported && thicknessChanged) ||
          (frameInnerRadiusSupported_ && nextFrameInnerRadiusSupported && radiusChanged) ||
          (dockPinSupported_ && nextDockPinSupported && dockPinChanged) ||
@@ -2829,6 +2940,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   dockIconSizeSupported_ = nextDockIconSizeSupported;
   dockItemSpacing_ = nextDockItemSpacing;
   dockItemSpacingSupported_ = nextDockItemSpacingSupported;
+  trayPreferences_ = nextTrayPreferences;
+  trayPreferencesSupported_ = nextTraySupported;
   frameRailThickness_ = nextFrameRailThickness;
   frameRailThicknessSupported_ = nextFrameRailThicknessSupported;
   frameInnerRadius_ = nextFrameInnerRadius;
@@ -2968,6 +3081,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (iconSizeSupportChanged && available_) emit dockIconSizeSupportedChanged();
   if (itemSpacingChanged) emit dockItemSpacingChanged();
   if (itemSpacingSupportChanged && available_) emit dockItemSpacingSupportedChanged();
+  if (trayChanged) emit trayPreferencesChanged();
+  if (traySupportChanged && available_) emit trayPreferencesSupportedChanged();
   if (thicknessChanged) emit frameRailThicknessChanged();
   if (thicknessSupportChanged && available_) emit frameRailThicknessSupportChanged();
   if (radiusChanged) emit frameInnerRadiusChanged();
@@ -3082,6 +3197,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
             const auto ownerChanged = (operation == QStringLiteral("control-style") ||
+                                       operation == trayOperation ||
                                        radiusMutation || thicknessMutation || connectedFrameMutation ||
                                        dockMutation || dockPinMutation || attachmentMutation || outputMutation || barVisibilityMutation ||
                                        wallpaperMutation ||
@@ -3100,7 +3216,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
               if (error.type() == QDBusError::ServiceUnknown) {
                 setAvailable(false);
               }
-              if (timeMutation)
+              if (timeMutation || operation == trayOperation)
                 refresh();
             } else if (!available_) {
               refresh();
@@ -3162,6 +3278,7 @@ void ConfigClient::setAvailable(bool available) {
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (dockIconSizeSupported_) emit dockIconSizeSupportedChanged();
   if (dockItemSpacingSupported_) emit dockItemSpacingSupportedChanged();
+  if (trayPreferencesSupported_) emit trayPreferencesSupportedChanged();
   if (frameRailThicknessSupported_) emit frameRailThicknessSupportChanged();
   if (frameInnerRadiusSupported_) emit frameInnerRadiusSupportChanged();
   if (dockPinSupported_) emit dockPinSupportChanged();

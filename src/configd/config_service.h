@@ -29,6 +29,13 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint DockIconSize READ dockIconSize)
   Q_PROPERTY(uint DockItemSpacing READ dockItemSpacing)
+  Q_PROPERTY(uint TrayVisibleLimit READ trayVisibleLimit)
+  Q_PROPERTY(uint TrayIconSpacing READ trayIconSpacing)
+  Q_PROPERTY(QString TrayExpansion READ trayExpansion)
+  Q_PROPERTY(QString TrayTint READ trayTint)
+  Q_PROPERTY(uint TrayTintStrength READ trayTintStrength)
+  Q_PROPERTY(QStringList TrayOrder READ trayOrder)
+  Q_PROPERTY(QStringList TrayHidden READ trayHidden)
   Q_PROPERTY(uint FrameRailThickness READ frameRailThickness)
   Q_PROPERTY(uint FrameInnerRadius READ frameInnerRadius)
   Q_PROPERTY(bool DockPinDropSupported READ dockPinDropSupported CONSTANT)
@@ -152,6 +159,13 @@ public:
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint dockIconSize() const;
   [[nodiscard]] uint dockItemSpacing() const;
+  [[nodiscard]] uint trayVisibleLimit() const;
+  [[nodiscard]] uint trayIconSpacing() const;
+  [[nodiscard]] QString trayExpansion() const;
+  [[nodiscard]] QString trayTint() const;
+  [[nodiscard]] uint trayTintStrength() const;
+  [[nodiscard]] QStringList trayOrder() const;
+  [[nodiscard]] QStringList trayHidden() const;
   [[nodiscard]] uint frameRailThickness() const;
   [[nodiscard]] uint frameInnerRadius() const;
   [[nodiscard]] bool dockPinDropSupported() const { return true; }
@@ -274,6 +288,11 @@ public slots:
   qulonglong ResetDockIconSize();
   qulonglong SetDockItemSpacing(uint spacing);
   qulonglong ResetDockItemSpacing();
+  qulonglong SetTrayAppearance(uint limit, uint spacing, const QString &expansion,
+                               const QString &tint, uint strength);
+  qulonglong SetTrayOrganization(const QStringList &order, const QStringList &hidden,
+                                 const QStringList &expectedOrder, const QStringList &expectedHidden);
+  qulonglong ResetTrayPreferences();
   qulonglong SetFrameRailThickness(uint thickness);
   qulonglong ResetFrameRailThickness();
   qulonglong SetFrameInnerRadius(uint radius);
