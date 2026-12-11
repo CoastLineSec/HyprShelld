@@ -119,6 +119,7 @@ void AudioEndpoint::disconnectBackend()
 
 void AudioEndpoint::retry()
 {
+    routeRecoveryAttempts_ = 0;
     disconnectBackend();
     publish({}, {});
     while (!pending_.isEmpty())
@@ -280,6 +281,18 @@ void AudioEndpoint::finishScan(int end)
     deadline_.stop();
     if (dirty_) {
         refresh();
+        return;
+    }
+    // A PipeWire-Pulse client connected before the policy metadata appeared
+    // can keep receiving the unresolved alias even after fresh clients see a
+    // real default. Reopen before issuing the first tokens for these devices.
+    // A selected monitor has a concrete name and remains intentionally absent.
+    if (devices_.isEmpty() && !discovered_.isEmpty() && !snapshot_.available() && pending_.isEmpty()
+            && defaultName_ == (input_ ? "@DEFAULT_SOURCE@" : "@DEFAULT_SINK@")
+            && routeRecoveryAttempts_ < 2) {
+        ++routeRecoveryAttempts_;
+        disconnectBackend();
+        reconnect_.start(routeRecoveryAttempts_ == 1 ? initialDelay : 1000);
         return;
     }
     publish(snapshot_, std::move(discovered_));

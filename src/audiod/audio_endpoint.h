@@ -108,6 +108,7 @@ private:
     QSet<uint32_t> mutedInputs_;
     DefaultDevice snapshot_;
     pa_cvolume balance_{};
+    unsigned routeRecoveryAttempts_ = 0;
     bool dirty_ = false;
     bool protectionRequested_ = false;
     bool selectionAcknowledged_ = false;
