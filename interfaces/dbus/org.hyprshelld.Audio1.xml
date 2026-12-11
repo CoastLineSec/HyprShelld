@@ -9,6 +9,19 @@
       <arg name="volume" type="u" direction="out"/>
       <arg name="muted" type="b" direction="out"/>
     </method>
+    <!-- Parallel lists of live opaque tokens and plain display labels.
+         The selected token is empty if no default output is confirmed.
+         Tokens expire on removal or loss of the audio connection. -->
+    <method name="GetOutputs">
+      <arg name="tokens" type="as" direction="out"/>
+      <arg name="labels" type="as" direction="out"/>
+      <arg name="selected" type="s" direction="out"/>
+    </method>
+    <!-- Succeeds after the sound server reports the requested default.
+         OutputsChanged may arrive before the reply. -->
+    <method name="SetDefaultOutput">
+      <arg name="token" type="s" direction="in"/>
+    </method>
     <!-- Writes preserve channel proportions and never apply amplification. -->
     <method name="SetVolume">
       <arg name="volume" type="u" direction="in"/>
@@ -20,6 +33,7 @@
       <arg name="muted" type="b" direction="in"/>
     </method>
     <method name="ToggleMute"/>
+    <signal name="OutputsChanged"/>
     <!-- Only changes observed on the same output request on-screen feedback.
          Discovery, replacement and loss of an output always clear feedback. -->
     <signal name="StateChanged">

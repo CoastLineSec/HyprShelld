@@ -295,8 +295,12 @@ bool parseInstance(
             componentId.toString() == QLatin1StringView(systemTrayComponentId)
             && factory == QLatin1StringView(systemTrayComponentFactory)
             && settingsValue.toObject().isEmpty();
+        const auto audioFactory =
+            componentId.toString() == QLatin1StringView(audioComponentId)
+            && factory == QLatin1StringView(audioComponentFactory)
+            && settingsValue.toObject().isEmpty();
         if (!workspaceFactory && !launcherFactory && !timeFactory
-            && !notificationsFactory && !systemTrayFactory) {
+            && !notificationsFactory && !systemTrayFactory && !audioFactory) {
             appendError(
                 errors,
                 path,

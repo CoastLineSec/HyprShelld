@@ -59,7 +59,9 @@ handles the color picker, wallpaper transitions, lock shortcut and on-screen
 volume display. A screen that is already locked has its own service.
 
 **Audio** (`hyprshelld-audiod.service`) follows volume and mute on the
-default output. It reconnects automatically if your audio server restarts.
+default output. The [Audio widget](bar.md#adjust-volume-and-choose-an-output)
+also uses it to list outputs and switch the default. It reconnects automatically
+if your audio server restarts.
 Stopping Audio leaves applications playing at their current levels and
 disables the shell's [volume shortcuts](keyboard-shortcuts.md) and indicator.
 The rest of the shell keeps running.

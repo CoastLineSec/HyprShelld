@@ -85,12 +85,13 @@ private slots:
         );
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
+        const auto audioId = QString::fromLatin1(HyprShelld::Components::audioComponentId);
         const auto timeId = QString::fromLatin1(
             HyprShelld::Components::timeComponentId
         );
         QCOMPARE(
             first.catalog->componentIds(),
-            QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+            QStringList({audioId, QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          launcherId, notificationsId, trayId, timeId, workspaceId})
         );
@@ -146,6 +147,13 @@ private slots:
             QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
+        const auto *audio = first.catalog->find(audioId);
+        QVERIFY(audio);
+        QVERIFY(audio->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
+        QCOMPARE(audio->manifest.runtime.factory,
+            QLatin1StringView(HyprShelld::Components::audioComponentFactory));
+        QVERIFY(audio->settingsSchema.isEmpty());
+        QVERIFY(audio->manifest.requestedCapabilities.isEmpty());
         const auto *time = first.catalog->find(timeId);
         QVERIFY(time != nullptr);
         QCOMPARE(time->manifest.id, timeId);
@@ -166,6 +174,8 @@ private slots:
                               << QStringLiteral("missing Notifications");
         QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)
                               << QStringLiteral("missing System Tray");
+        QTest::newRow("audio") << QString::fromLatin1(HyprShelld::Components::audioComponentId)
+                              << QStringLiteral("missing Audio");
     }
 
     void missingProtectedStatusWidgetIsRejected()

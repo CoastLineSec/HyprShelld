@@ -58,6 +58,13 @@ Item {
         && String(root.activation.factory || "") === "launcher"
         && root.authorityValid
         && root.launcherSettingsValid
+    readonly property bool audioFactorySupported: root.activation
+        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.audio"
+        && root.activation.componentType === "bar-widget"
+        && root.activation.runtimeKind === "builtin-v1"
+        && root.activation.factory === "audio"
+        && root.activation.compiledFallback === false
+        && root.authorityValid && root.hasExactKeys(root.settings, [])
     readonly property bool trayFactorySupported: root.activation
         && root.activation.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
         && root.activation.componentType === "bar-widget"
@@ -138,13 +145,28 @@ Item {
         uprightOnSide: root.verticalBar
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
-            || root.timeFactorySupported || root.notificationsFactorySupported || root.trayFactorySupported
+            || root.timeFactorySupported || root.notificationsFactorySupported
+            || root.trayFactorySupported || root.audioFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
                 : root.timeFactorySupported ? timeComponent
+                : root.audioFactorySupported ? audioComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
+    }
+
+    Component {
+        id: audioComponent
+        AudioButton {
+            id: speaker
+            audio: AudioClient
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === speaker
+            onClicked: root.panelRequested(speaker, BarWidgetPopout.Audio)
+        }
     }
 
     Component {

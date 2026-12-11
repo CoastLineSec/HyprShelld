@@ -254,6 +254,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manife
 install(FILES "components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-tray")
 
+install(FILES "components/io.github.coastlinesec.hyprshelld.audio/manifest.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.audio")
+
 set(hyprshelld_applications_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/applications")
 file(MAKE_DIRECTORY "${hyprshelld_applications_binary_dir}")
 

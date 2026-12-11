@@ -80,15 +80,26 @@ private slots:
         QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
     }
 
-    void validatesProtectedSystemTrayIdentityAndCapabilities()
+    void validatesProtectedStatusWidgetIdentityAndCapabilities_data()
     {
-        const auto bytes = readTestData(
-            "../data/components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"
-        );
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("factory");
+        QTest::newRow("tray") << QString::fromLatin1(systemTrayComponentId)
+                              << QString::fromLatin1(systemTrayComponentFactory);
+        QTest::newRow("audio") << QString::fromLatin1(audioComponentId)
+                               << QString::fromLatin1(audioComponentFactory);
+    }
+
+    void validatesProtectedStatusWidgetIdentityAndCapabilities()
+    {
+        QFETCH(QString, id);
+        QFETCH(QString, factory);
+        const auto file = QStringLiteral("../data/components/%1/manifest.json").arg(id);
+        const auto bytes = readTestData(qPrintable(file));
         const auto parsed = parseComponentManifest(bytes, ComponentOrigin::System);
         QVERIFY(parsed);
-        QCOMPARE(parsed.value->id, QLatin1StringView(systemTrayComponentId));
-        QCOMPARE(parsed.value->runtime.factory, QLatin1StringView(systemTrayComponentFactory));
+        QCOMPARE(parsed.value->id, id);
+        QCOMPARE(parsed.value->runtime.factory, factory);
         QVERIFY(!parsed.value->settingsSchema);
         QVERIFY(parsed.value->requestedCapabilities.isEmpty());
         QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());

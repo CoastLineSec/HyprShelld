@@ -358,7 +358,8 @@ private slots:
         );
         QCOMPARE(
             listReply.arguments().at(0).toStringList(),
-            QStringList({QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+            QStringList({QString::fromLatin1(HyprShelld::Components::audioComponentId),
+                         QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          launcherId, QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId, id})

@@ -28,6 +28,8 @@ const QString notificationsId = QString::fromLatin1(Components::notificationsCom
 const QString bellInstanceId = QString::fromLatin1(Components::notificationsDefaultInstanceId);
 const QString trayId = QString::fromLatin1(Components::systemTrayComponentId);
 const QString trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+const QString audioId = QString::fromLatin1(Components::audioComponentId);
+const QString audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
 const QString timeId = QString::fromLatin1(Components::timeComponentId);
 const QString timeInstanceId = QString::fromLatin1(Components::timeDefaultInstanceId);
 const QString workspaceInstanceId = QString::fromLatin1(
@@ -65,22 +67,32 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
     return *parsed.value;
 }
 
-Components::ComponentConfiguration preTrayConfiguration()
+Components::ComponentConfiguration preAudioConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(audioId);
+    state.instances.remove(audioInstanceId);
+    state.bars[mainLayoutId].end.removeAll(audioInstanceId);
+    return state;
+}
+
+Components::ComponentConfiguration preTrayConfiguration()
+{
+    auto state = preAudioConfiguration();
     state.components.remove(trayId);
     state.instances.remove(trayInstanceId);
     state.bars[mainLayoutId].end.removeAll(trayInstanceId);
     return state;
 }
 
-void addDormantTray(Components::ComponentConfiguration &state)
+void addDormantWidget(Components::ComponentConfiguration &state,
+                      const QString &componentId, const QString &instanceId)
 {
     const auto defaults = protectedDefaultConfiguration();
-    state.components.insert(trayId, defaults.components.value(trayId));
-    state.components[trayId].enabled = false;
-    state.instances.insert(trayInstanceId, defaults.instances.value(trayInstanceId));
-    state.bars[mainLayoutId].end.append(trayInstanceId);
+    state.components.insert(componentId, defaults.components.value(componentId));
+    state.components[componentId].enabled = false;
+    state.instances.insert(instanceId, defaults.instances.value(instanceId));
+    state.bars[mainLayoutId].end.append(instanceId);
 }
 
 Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
@@ -380,10 +392,10 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 7);
-        QCOMPARE(loaded.state.instances.size(), 5);
+        QCOMPARE(loaded.state.components.size(), 8);
+        QCOMPARE(loaded.state.instances.size(), 6);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
-        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, bellInstanceId}));
+        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, audioInstanceId, bellInstanceId}));
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -504,7 +516,8 @@ private slots:
         expected.components.insert(timeId, defaults.components.value(timeId));
         expected.instances.insert(timeInstanceId, defaults.instances.value(timeInstanceId));
         expected.bars[mainLayoutId].center.append(timeInstanceId);
-        addDormantTray(expected);
+        addDormantWidget(expected, trayId, trayInstanceId);
+        addDormantWidget(expected, audioId, audioInstanceId);
         expected.revision = 1;
         QCOMPARE(reloaded.state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile),
@@ -559,7 +572,8 @@ private slots:
             expected = protectedDefaultConfiguration();
             expected.revision = previous.revision + 1;
         } else if (expected.bars.contains(mainLayoutId)) {
-            addDormantTray(expected);
+            addDormantWidget(expected, trayId, trayInstanceId);
+            addDormantWidget(expected, audioId, audioInstanceId);
             ++expected.revision;
         }
         QCOMPARE(loaded.state, expected);
@@ -569,26 +583,38 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), expectedBytes);
     }
 
-    void trayUpgradeRespectsExistingChoices_data()
+    void statusWidgetUpgradeRespectsExistingChoices_data()
     {
+        QTest::addColumn<bool>("audio");
         QTest::addColumn<QString>("scenario");
         for (const auto *name : {"stock", "reordered", "custom-settings", "disabled-bell",
-                                 "disabled-widget", "named-output", "different-bar", "removed-tray",
-                                 "disabled-tray", "disabled-instance", "moved-tray", "occupied-id",
-                                 "exhausted-revision", "unknown-digest", "unsupported-tray"})
-            QTest::newRow(name) << QString::fromLatin1(name);
+                                 "disabled-widget", "named-output", "different-bar", "removed",
+                                 "disabled-component", "disabled-instance", "moved", "occupied-id",
+                                 "exhausted-revision", "unknown-digest", "unsupported"}) {
+            QTest::addRow("tray-%s", name) << false << QString::fromLatin1(name);
+            QTest::addRow("audio-%s", name) << true << QString::fromLatin1(name);
+        }
+        QTest::newRow("audio-disabled-tray") << true << QStringLiteral("disabled-tray");
+        QTest::newRow("audio-custom-end") << true << QStringLiteral("custom-end");
     }
 
-    void trayUpgradeRespectsExistingChoices()
+    void statusWidgetUpgradeRespectsExistingChoices()
     {
+        QFETCH(bool, audio);
         QFETCH(QString, scenario);
+        const auto &componentId = audio ? audioId : trayId;
+        const auto &widgetId = audio ? audioInstanceId : trayInstanceId;
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
-        auto previous = preTrayConfiguration();
+        auto previous = audio ? preAudioConfiguration() : preTrayConfiguration();
         previous.revision = 23;
         auto live = catalog();
-        if (scenario == QStringLiteral("reordered")) {
+        if (scenario == QStringLiteral("disabled-tray")) {
+            previous.components[trayId].enabled = false;
+        } else if (scenario == QStringLiteral("custom-end")) {
+            previous.bars[mainLayoutId].end.swapItemsAt(0, 1);
+        } else if (scenario == QStringLiteral("reordered")) {
             previous.bars[mainLayoutId].start.swapItemsAt(0, 1);
         } else if (scenario == QStringLiteral("custom-settings")) {
             previous.instances[workspaceInstanceId].settings.insert(QStringLiteral("occupiedOnly"), true);
@@ -602,28 +628,28 @@ private slots:
             };
         } else if (scenario == QStringLiteral("different-bar")) {
             previous.bars.insert(QStringLiteral("custom"), previous.bars.take(mainLayoutId));
-        } else if (scenario == QStringLiteral("removed-tray")) {
-            previous.components.insert(trayId, protectedDefaultConfiguration().components.value(trayId));
-        } else if (scenario == QStringLiteral("disabled-tray")) {
-            addDormantTray(previous);
+        } else if (scenario == QStringLiteral("removed")) {
+            previous.components.insert(componentId, protectedDefaultConfiguration().components.value(componentId));
+        } else if (scenario == QStringLiteral("disabled-component")) {
+            addDormantWidget(previous, componentId, widgetId);
         } else if (scenario == QStringLiteral("disabled-instance")) {
-            addDormantTray(previous);
-            previous.components[trayId].enabled = true;
-            previous.instances[trayInstanceId].enabled = false;
-        } else if (scenario == QStringLiteral("moved-tray")) {
-            addDormantTray(previous);
-            previous.components[trayId].enabled = true;
-            previous.bars[mainLayoutId].end.removeAll(trayInstanceId);
-            previous.bars[mainLayoutId].start.prepend(trayInstanceId);
+            addDormantWidget(previous, componentId, widgetId);
+            previous.components[componentId].enabled = true;
+            previous.instances[widgetId].enabled = false;
+        } else if (scenario == QStringLiteral("moved")) {
+            addDormantWidget(previous, componentId, widgetId);
+            previous.components[componentId].enabled = true;
+            previous.bars[mainLayoutId].end.removeAll(widgetId);
+            previous.bars[mainLayoutId].start.prepend(widgetId);
         } else if (scenario == QStringLiteral("occupied-id")) {
-            previous.instances.insert(trayInstanceId, previous.instances.take(bellInstanceId));
-            previous.bars[mainLayoutId].end = {trayInstanceId};
+            previous.instances.insert(widgetId, previous.instances.take(bellInstanceId));
+            previous.bars[mainLayoutId].end.last() = widgetId;
         } else if (scenario == QStringLiteral("exhausted-revision")) {
             previous.revision = std::numeric_limits<quint64>::max();
         } else if (scenario == QStringLiteral("unknown-digest")) {
-            live.entries[trayId].packageDigest = QString(64, QLatin1Char('e'));
-        } else if (scenario == QStringLiteral("unsupported-tray")) {
-            live.entries[trayId].activationSupported = false;
+            live.entries[componentId].packageDigest = QString(64, QLatin1Char('e'));
+        } else if (scenario == QStringLiteral("unsupported")) {
+            live.entries[componentId].activationSupported = false;
         }
 
         auto expected = previous;
@@ -632,9 +658,16 @@ private slots:
             expected.revision = previous.revision + 1;
         } else if (scenario == QStringLiteral("reordered") || scenario == QStringLiteral("custom-settings")
                    || scenario == QStringLiteral("disabled-bell") || scenario == QStringLiteral("disabled-widget")
+                   || scenario == QStringLiteral("disabled-tray") || scenario == QStringLiteral("custom-end")
                    || scenario == QStringLiteral("named-output")) {
-            addDormantTray(expected);
+            addDormantWidget(expected, componentId, widgetId);
             ++expected.revision;
+        }
+        // Upgrading from before the tray can introduce both widgets in one revision.
+        if (!audio && scenario != QStringLiteral("stock") && expected.bars.contains(mainLayoutId)
+            && previous.revision < std::numeric_limits<quint64>::max()) {
+            addDormantWidget(expected, audioId, audioInstanceId);
+            expected.revision = previous.revision + 1;
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
@@ -766,7 +799,7 @@ private slots:
         QVERIFY(initial.available);
         auto next = initial.state;
         next.revision = 4;
-        next.instances.first().settings.insert(
+        next.instances[workspaceInstanceId].settings.insert(
             QStringLiteral("occupiedOnly"), true
         );
         QString error;
@@ -1051,7 +1084,7 @@ private slots:
         previous.bars[QStringLiteral("main")].start = {numbersId};
         previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
-            namesId, dormantInstanceId, trayInstanceId,
+            namesId, dormantInstanceId, trayInstanceId, audioInstanceId,
         };
 
         const auto bytes = Components::serializeComponentConfiguration(
@@ -1237,7 +1270,7 @@ private slots:
         candidates.append(unknown);
 
         auto malformed = previousWorkspaceConfiguration();
-        malformed.instances.first().settings.insert(
+        malformed.instances[workspaceInstanceId].settings.insert(
             QStringLiteral("labelMode"), QStringLiteral("icons")
         );
         candidates.append(malformed);
@@ -1396,7 +1429,7 @@ private slots:
         };
         const auto loaded = ComponentStore(paths).load(catalog(), legacy);
         QVERIFY2(loaded.available, qPrintable(loaded.error));
-        const auto settings = loaded.state.instances.first().settings;
+        const auto settings = loaded.state.instances.value(workspaceInstanceId).settings;
         QCOMPARE(
             settings.value(QStringLiteral("showIdentifiers")).toBool(),
             showIdentifiers
@@ -1463,7 +1496,7 @@ private slots:
             const auto loaded = ComponentStore(paths).load(catalog(), legacy);
             QVERIFY2(loaded.available, qPrintable(loaded.error));
             QCOMPARE(
-                loaded.state.instances.first().settings,
+                loaded.state.instances.value(workspaceInstanceId).settings,
                 Components::workspaceSwitcherDefaultSettings()
             );
             QCOMPARE(
@@ -1495,7 +1528,7 @@ private slots:
         const auto loaded = ComponentStore(paths).load(catalog(), invalid);
         QVERIFY2(loaded.available, qPrintable(loaded.error));
         QCOMPARE(
-            loaded.state.instances.first().settings,
+            loaded.state.instances.value(workspaceInstanceId).settings,
             Components::workspaceSwitcherDefaultSettings()
         );
     }

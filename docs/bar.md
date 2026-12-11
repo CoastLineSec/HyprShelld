@@ -15,18 +15,19 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the **Date & Time** widget, the **System Tray**, the **Notifications** bell and the display name.
+the **Date & Time** widget, the **System Tray**, the **Audio** speaker,
+the **Notifications** bell and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, System Tray, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, System Tray, Audio, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The calendar, tray panel and notification center close
+gap on a floating bar. The calendar, tray, audio panel and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -53,7 +54,7 @@ regional order. Hover over the widget for the full date and time. Workspace indi
 bottom, with names and application icons upright beneath their indicator.
 Long names shorten to fit the bar. If the list outgrows its space, you can
 scroll through it, and switching workspaces brings the active one into view.
-The launcher and notification bell also stay upright. The dot on a bell
+The launcher, speaker and notification bell also stay upright. The dot on a bell
 with active notifications appears at its upper right. The same layout appears
 in a connected frame and in the Bar preview. The monitor name and the
 service-health indicator also stay upright on side bars. Long monitor names
@@ -103,9 +104,35 @@ To enable a disabled component, open **Settings → Components → Bar Widgets**
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
 
+## Adjust volume and choose an output
+
+The **Audio** speaker appears between System Tray and Notifications on a
+new or unchanged default bar. If you customized your layout, enable **Audio**
+under **Settings → Components → Bar Widgets**. Move it under
+**Settings → Bar → Widget order**. The preview uses a sample level.
+
+- **Scroll over the speaker** to adjust the default output. Each wheel
+  notch changes the level by five percentage points.
+- **Middle-click** to mute or unmute without changing the level.
+- **Click** to open the volume slider and output list. The speaker beside
+  the slider also toggles mute. You can adjust the level while muted.
+
+Choose an output such as speakers or headphones. With the panel open,
+press **Tab** to reach the output list, use the arrow keys to move and
+press **Enter** to select. The selected mark follows the audio server's
+confirmed default, including changes made in other mixers.
+Each output keeps its own level. Changing the default may leave individual
+apps on a device they explicitly selected. If a switch fails, **Retry**
+refreshes the list so you can choose an available output again.
+
+The slider goes up to 100%. A higher level set by another mixer appears in
+the warning color. Press **Escape** or return to an application to close
+the panel. Hiding the widget keeps [volume shortcuts](keyboard-shortcuts.md)
+available. If no output appears, [check the audio service](troubleshooting.md#volume-keys-or-the-volume-indicator-do-nothing).
+
 ## Use the system tray
 
-Apps that publish a status icon appear beside the bell. With no icons, the
+Apps that publish a status icon appear together in the tray. With no icons, the
 tray takes up no space. The tray starts enabled on new and unchanged default
 bars. If you customized your bar before upgrading, enable **System Tray**
 under **Settings → Components → Bar Widgets**, then choose its position in

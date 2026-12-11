@@ -361,6 +361,12 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing System Tray"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(audioComponentId))) {
+        return {
+            std::nullopt,
+            QStringLiteral("System component catalog is missing Audio"),
+        };
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(timeComponentId))) {
         return {
             std::nullopt,

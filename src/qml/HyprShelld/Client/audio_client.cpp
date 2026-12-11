@@ -2,6 +2,11 @@
 
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
+#include <utility>
 
 namespace HyprShelld {
 namespace {
@@ -14,6 +19,32 @@ QDBusMessage request(const QString &owner, const QString &method, const QVariant
     call.setAutoStartService(false);
     call.setArguments(arguments);
     return call;
+}
+
+bool decodeOutputs(const QStringList &tokens, const QStringList &labels, const QString &selected,
+                   QVariantList &outputs)
+{
+    if (tokens.size() > 128 || labels.size() != tokens.size() || selected.size() > 128)
+        return false;
+    static const QRegularExpression unsafe(QStringLiteral(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>])"));
+    QSet<QString> seen;
+    for (qsizetype index = 0; index < tokens.size(); ++index) {
+        const auto &token = tokens.at(index);
+        const auto &label = labels.at(index);
+        if (token.size() > 128 || token.trimmed().isEmpty() || token.contains(unsafe) || seen.contains(token)
+            || label.size() > 96 || label.trimmed().isEmpty() || label.contains(unsafe))
+            return false;
+        seen.insert(token);
+        outputs.append(QVariantMap{{"token", token}, {"label", label}});
+    }
+    return selected.isEmpty() || seen.contains(selected);
+}
+
+bool hasToken(const QVariantList &outputs, const QString &token)
+{
+    return std::any_of(outputs.cbegin(), outputs.cend(), [&token](const QVariant &output) {
+        return output.toMap().value("token").toString() == token;
+    });
 }
 } // namespace
 
@@ -28,6 +59,13 @@ AudioClient::AudioClient(QObject *parent)
     if (!bus_.connect({}, path, service, QStringLiteral("StateChanged"),
                       this, SLOT(receiveState(QDBusMessage))))
         return;
+
+    bus_.connect({}, path, service, QStringLiteral("OutputsChanged"),
+                 this, SLOT(receiveOutputsChanged(QDBusMessage)));
+    selectionTimeout_.setSingleShot(true);
+    selectionTimeout_.setInterval(3000);
+    connect(&selectionTimeout_, &QTimer::timeout, this,
+            [this] { finishSelection(OutputFailure::Selection); });
 
     auto query = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
         QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
@@ -47,9 +85,15 @@ void AudioClient::changeOwner(const QString &owner)
     ++observation_;
     retry_.stop();
     owner_ = owner;
+    outputRead_ = nullptr;
+    outputDirty_ = false;
+    publishOutputs({}, {});
+    finishSelection(outputPending() ? OutputFailure::Selection : OutputFailure::None);
     publish(false, 0, false, false);
-    if (!owner.isEmpty())
+    if (!owner.isEmpty()) {
         fetchState();
+        fetchOutputs();
+    }
 }
 
 void AudioClient::fetchState()
@@ -133,6 +177,127 @@ bool AudioClient::setMuted(bool muted)
 bool AudioClient::toggleMute()
 {
     return send("ToggleMute", {});
+}
+
+QString AudioClient::outputError() const
+{
+    if (outputFailure_ == OutputFailure::Refresh)
+        return tr("Could not load audio outputs.");
+    if (outputFailure_ == OutputFailure::Selection)
+        return tr("Could not switch the audio output.");
+    return {};
+}
+
+void AudioClient::receiveOutputsChanged(const QDBusMessage &message)
+{
+    if (!owner_.isEmpty() && message.service() == owner_ && message.signature().isEmpty())
+        fetchOutputs();
+}
+
+void AudioClient::refreshOutputs()
+{
+    if (owner_.isEmpty()) {
+        finishSelection(OutputFailure::Refresh);
+        return;
+    }
+    if (!outputPending())
+        finishSelection(OutputFailure::None);
+    fetchOutputs();
+}
+
+void AudioClient::fetchOutputs()
+{
+    // Keep one read in flight. An invalidated snapshot must never revive
+    // a device that was unplugged while the request was outstanding.
+    if (outputRead_) {
+        outputDirty_ = true;
+        return;
+    }
+    auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(request(owner_, "GetOutputs"), 2000), this);
+    outputRead_ = read;
+    connect(read, &QDBusPendingCallWatcher::finished, this, [this, read] {
+        read->deleteLater();
+        if (read != outputRead_)
+            return;
+        outputRead_ = nullptr;
+        if (outputDirty_) {
+            outputDirty_ = false;
+            fetchOutputs();
+            return;
+        }
+        const QDBusPendingReply<QStringList, QStringList, QString> reply = *read;
+        QVariantList outputs;
+        if (reply.isError() || read->reply().signature() != "asass"
+            || !decodeOutputs(reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), outputs)) {
+            publishOutputs({}, {});
+            finishSelection(OutputFailure::Refresh);
+            return;
+        }
+        publishOutputs(std::move(outputs), reply.argumentAt<2>());
+        if (outputPending() && !hasToken(outputs_, requestedOutput_))
+            finishSelection(OutputFailure::Selection);
+        else if (outputFailure_ == OutputFailure::Refresh
+                 || (outputPending() && selectedOutput_ == requestedOutput_))
+            finishSelection(OutputFailure::None);
+    });
+}
+
+void AudioClient::publishOutputs(QVariantList outputs, const QString &selected)
+{
+    const bool listChanged = outputs_ != outputs;
+    const bool selectionChanged = selectedOutput_ != selected;
+    outputs_ = std::move(outputs);
+    selectedOutput_ = selected;
+    if (listChanged)
+        emit outputsChanged();
+    if (selectionChanged)
+        emit selectedOutputChanged();
+}
+
+bool AudioClient::selectOutput(const QString &token)
+{
+    if (outputPending())
+        return false;
+    if (owner_.isEmpty() || outputRead_ || !hasToken(outputs_, token)) {
+        finishSelection(OutputFailure::Selection);
+        return false;
+    }
+    if (selectedOutput_ == token) {
+        finishSelection(OutputFailure::None);
+        return true;
+    }
+    requestedOutput_ = token;
+    outputFailure_ = OutputFailure::None;
+    auto *write = new QDBusPendingCallWatcher(
+        bus_.asyncCall(request(owner_, "SetDefaultOutput", {token}), 3000), this);
+    outputWrite_ = write;
+    connect(write, &QDBusPendingCallWatcher::finished, this, [this, write] {
+        write->deleteLater();
+        if (write != outputWrite_)
+            return;
+        outputWrite_ = nullptr;
+        if (write->isError() || !write->reply().signature().isEmpty()) {
+            finishSelection(OutputFailure::Selection);
+            return;
+        }
+        // Acceptance precedes the server's route change. Only a snapshot
+        // can confirm it, even if the signal arrived before the reply.
+        selectionTimeout_.start();
+        fetchOutputs();
+    });
+    emit outputStatusChanged();
+    return true;
+}
+
+void AudioClient::finishSelection(OutputFailure failure)
+{
+    selectionTimeout_.stop();
+    outputWrite_ = nullptr;
+    if (!outputPending() && failure == outputFailure_)
+        return;
+    requestedOutput_.clear();
+    outputFailure_ = failure;
+    emit outputStatusChanged();
 }
 
 } // namespace HyprShelld

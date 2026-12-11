@@ -36,6 +36,9 @@ const QString propertiesInterface = QStringLiteral(
 const QString workspaceId = QString::fromLatin1(
     Components::workspaceSwitcherId
 );
+const QString workspaceInstanceId = QString::fromLatin1(
+    Components::workspaceSwitcherDefaultInstanceId
+);
 const QString previousWorkspaceDigest = QStringLiteral(
     "f4febcab5a093a803d35b93ae5300df3149f9bff5a571c759c771fe61699f0f7"
 );
@@ -62,8 +65,8 @@ Components::ComponentConfiguration previousWorkspaceConfiguration()
     state.revision = 12;
     state.components[workspaceId].packageDigest = previousWorkspaceDigest;
     state.components[workspaceId].enabled = false;
-    state.instances.first().enabled = false;
-    state.instances.first().settings = {
+    state.instances[workspaceInstanceId].enabled = false;
+    state.instances[workspaceInstanceId].settings = {
         {QStringLiteral("labelMode"), QStringLiteral("names")},
         {QStringLiteral("showApplications"), true},
         {QStringLiteral("maximumApplications"), 5},
@@ -81,12 +84,11 @@ QByteArray withInstanceSetting(
 {
     auto root = QJsonDocument::fromJson(snapshot).object();
     auto instances = root.value(QStringLiteral("instances")).toObject();
-    const auto instanceId = instances.begin().key();
-    auto instance = instances.value(instanceId).toObject();
+    auto instance = instances.value(workspaceInstanceId).toObject();
     auto settings = instance.value(QStringLiteral("settings")).toObject();
     settings.insert(key, value);
     instance.insert(QStringLiteral("settings"), settings);
-    instances.insert(instanceId, instance);
+    instances.insert(workspaceInstanceId, instance);
     root.insert(QStringLiteral("instances"), instances);
     auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
     bytes.append('\n');
@@ -243,12 +245,11 @@ public:
     {
         auto root = QJsonDocument::fromJson(snapshot_).object();
         auto instances = root.value(QStringLiteral("instances")).toObject();
-        auto iterator = instances.begin();
-        auto instance = iterator.value().toObject();
+        auto instance = instances.value(workspaceInstanceId).toObject();
         auto settings = instance.value(QStringLiteral("settings")).toObject();
         settings.insert(QStringLiteral("occupiedOnly"), true);
         instance.insert(QStringLiteral("settings"), settings);
-        iterator.value() = instance;
+        instances.insert(workspaceInstanceId, instance);
         root.insert(QStringLiteral("instances"), instances);
         ++revision_;
         root.insert(QStringLiteral("revision"), QString::number(revision_));
@@ -427,7 +428,7 @@ private slots:
 
         auto snapshot = client.snapshot();
         auto instances = snapshot.value(QStringLiteral("instances")).toMap();
-        const auto instanceId = instances.constBegin().key();
+        const auto &instanceId = workspaceInstanceId;
         auto instance = instances.value(instanceId).toMap();
         auto settings = instance.value(QStringLiteral("settings")).toMap();
         settings.insert(QStringLiteral("occupiedOnly"), true);
@@ -830,8 +831,7 @@ private slots:
         const auto instances = snapshot.value(
             QStringLiteral("instances")
         ).toObject();
-        const auto settings = instances.begin()
-                                  .value()
+        const auto settings = instances.value(workspaceInstanceId)
                                   .toObject()
                                   .value(QStringLiteral("settings"))
                                   .toObject();
@@ -930,8 +930,7 @@ private slots:
         const auto instances = snapshot.value(
             QStringLiteral("instances")
         ).toObject();
-        const auto settings = instances.begin()
-                                  .value()
+        const auto settings = instances.value(workspaceInstanceId)
                                   .toObject()
                                   .value(QStringLiteral("settings"))
                                   .toObject();
@@ -955,8 +954,7 @@ private slots:
         const auto migratedInstances = migrated.value(
             QStringLiteral("instances")
         ).toObject();
-        const auto migratedSettings = migratedInstances.begin()
-                                          .value()
+        const auto migratedSettings = migratedInstances.value(workspaceInstanceId)
                                           .toObject()
                                           .value(QStringLiteral("settings"))
                                           .toObject();
@@ -1153,8 +1151,20 @@ private slots:
         bus.unregisterObject(objectPath);
     }
 
-    void customBarCanEnableTrayWithoutChangingAnyPlacement()
+    void customBarCanEnableStatusWidgetWithoutChangingAnyPlacement_data()
     {
+        QTest::addColumn<QString>("widgetId");
+        QTest::addColumn<QString>("instanceId");
+        QTest::newRow("tray") << QString::fromLatin1(Components::systemTrayComponentId)
+                              << QString::fromLatin1(Components::systemTrayDefaultInstanceId);
+        QTest::newRow("audio") << QString::fromLatin1(Components::audioComponentId)
+                               << QString::fromLatin1(Components::audioDefaultInstanceId);
+    }
+
+    void customBarCanEnableStatusWidgetWithoutChangingAnyPlacement()
+    {
+        QFETCH(QString, widgetId);
+        QFETCH(QString, instanceId);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         auto bus = QDBusConnection::sessionBus();
@@ -1167,12 +1177,10 @@ private slots:
             QByteArrayView(Tests::readBytes(paths.defaultsFile)), live
         );
         QVERIFY(parsed);
-        const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
-        const auto trayInstanceId = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         auto previous = *parsed.value;
-        previous.components.remove(trayId);
-        previous.instances.remove(trayInstanceId);
-        previous.bars.first().end.removeAll(trayInstanceId);
+        previous.components.remove(widgetId);
+        previous.instances.remove(instanceId);
+        previous.bars.first().end.removeAll(instanceId);
         previous.bars.first().start.swapItemsAt(0, 1);
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
@@ -1188,16 +1196,16 @@ private slots:
         const auto dormant = ComponentStore(paths).load(live);
         QVERIFY(dormant.available && dormant.writable);
         QCOMPARE(dormant.state.revision, 1ULL);
-        QVERIFY(!dormant.state.components.value(trayId).enabled);
-        QVERIFY(dormant.state.instances.value(trayInstanceId).enabled);
-        QCOMPARE(dormant.state.bars.first().end.last(), trayInstanceId);
+        QVERIFY(!dormant.state.components.value(widgetId).enabled);
+        QVERIFY(dormant.state.instances.value(instanceId).enabled);
+        QCOMPARE(dormant.state.bars.first().end.last(), instanceId);
 
-        client.setComponentEnabled(trayId, live.entries.value(trayId).packageDigest, true);
+        client.setComponentEnabled(widgetId, live.entries.value(widgetId).packageDigest, true);
         QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 2ULL, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
         QVERIFY(client.lastErrorName().isEmpty());
         auto expected = dormant.state;
-        expected.components[trayId].enabled = true;
+        expected.components[widgetId].enabled = true;
         ++expected.revision;
         QCOMPARE(ComponentStore(paths).load(live).state, expected);
         bus.unregisterService(serviceName);
@@ -1530,7 +1538,7 @@ private slots:
             before.value(QStringLiteral("instances")).toMap().size()
         );
         const auto workspaceInstance = client.snapshot()
-            .value(QStringLiteral("instances")).toMap().constBegin().value()
+            .value(QStringLiteral("instances")).toMap().value(workspaceInstanceId)
             .toMap();
         QCOMPARE(
             workspaceInstance.value(QStringLiteral("settings")).toMap()
@@ -1679,7 +1687,7 @@ private slots:
         const auto instances = client.snapshot()
                                    .value(QStringLiteral("instances")).toMap();
         QCOMPARE(
-            instances.constBegin().value().toMap()
+            instances.value(workspaceInstanceId).toMap()
                 .value(QStringLiteral("settings")).toMap()
                 .value(QStringLiteral("occupiedOnly")).toBool(),
             true
@@ -1748,7 +1756,7 @@ private slots:
         const auto instances = client.snapshot()
                                    .value(QStringLiteral("instances")).toMap();
         QCOMPARE(
-            instances.constBegin().value().toMap()
+            instances.value(workspaceInstanceId).toMap()
                 .value(QStringLiteral("settings")).toMap()
                 .value(QStringLiteral("occupiedOnly")).toBool(),
             true
@@ -1894,8 +1902,7 @@ private slots:
         const auto instances = snapshot.value(
             QStringLiteral("instances")
         ).toObject();
-        const auto settings = instances.begin()
-                                  .value()
+        const auto settings = instances.value(workspaceInstanceId)
                                   .toObject()
                                   .value(QStringLiteral("settings"))
                                   .toObject();

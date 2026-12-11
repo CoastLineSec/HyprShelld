@@ -217,33 +217,10 @@ AbstractButton {
         }
     }
 
-    ToolTip {
-        id: tip
+    BarToolTip {
         parent: root
-        popupType: Popup.Window
-        delay: 500
+        edge: root.edge
         visible: root.enabled && root.visible && root.hovered && !root.selected && !root.down && !root.tray?.drag
         text: root.hint
-        horizontalPadding: 12
-        verticalPadding: 8
-        width: Math.min(344, implicitWidth)
-        background: Rectangle {
-            color: ShellTheme.floating
-            radius: ControlMetrics.radius(height)
-            border.width: 1
-            border.color: ShellTheme.outline
-        }
-        x: root.vertical ? (root.edge === "left" ? root.width + 4 : -implicitWidth - 4) : (root.width - implicitWidth) / 2
-        y: root.vertical ? (root.height - implicitHeight) / 2 : (root.edge === "top" ? root.height + 4 : -implicitHeight - 4)
-        contentItem: Text {
-            text: tip.text
-            textFormat: Text.PlainText
-            color: ShellTheme.onSurface
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: 13
-            maximumLineCount: 5
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
-        }
     }
 }

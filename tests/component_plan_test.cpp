@@ -169,6 +169,9 @@ private slots:
         QTest::newRow("tray") << QString::fromLatin1(systemTrayDefaultInstanceId)
                               << QString::fromLatin1(systemTrayComponentId)
                               << QString::fromLatin1(systemTrayComponentFactory);
+        QTest::newRow("audio") << QString::fromLatin1(audioDefaultInstanceId)
+                              << QString::fromLatin1(audioComponentId)
+                              << QString::fromLatin1(audioComponentFactory);
     }
 
     void statusWidgetPlanHonorsPlacementAndBuiltinAuthority()
