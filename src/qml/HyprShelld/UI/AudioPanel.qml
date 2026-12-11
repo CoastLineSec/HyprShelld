@@ -8,6 +8,9 @@ FocusScope {
 
     required property var audio
     property bool microphone: false
+    property Component playbackContent
+    property bool applicationsPage: false
+    onEnabledChanged: { if (!enabled) applicationsPage = false; }
     readonly property bool adjustable: audio.available && !audio.devicePending
     readonly property int level: slider.pressed ? Math.round(slider.value) : audio.volume
     readonly property bool compact: height < 168
@@ -16,7 +19,7 @@ FocusScope {
 
     objectName: root.microphone ? "microphonePanel" : "audioPanel"
     implicitWidth: FrameGeometry.audioPanelWidth
-    implicitHeight: FrameGeometry.audioPanelHeight(audio.devices.length, showError)
+    implicitHeight: applicationsPage ? FrameGeometry.playbackPanelHeight : FrameGeometry.audioPanelHeight(audio.devices.length, showError)
     focus: true
     clip: true
 
@@ -86,8 +89,8 @@ FocusScope {
         enabled: root.adjustable
         focus: true
         Accessible.name: root.microphone ? qsTr("Microphone gain") : qsTr("Output volume")
-        KeyNavigation.tab: outputs
-        KeyNavigation.down: outputs
+        KeyNavigation.tab: pageSwitch.visible ? pageSwitch : outputs
+        KeyNavigation.down: root.applicationsPage ? playback : outputs
 
         // Coalesce drag events, but always send the last position on release.
         // A hotplug or external default switch invalidates the ongoing drag.
@@ -140,15 +143,42 @@ FocusScope {
         id: heading
         anchors.left: parent.left
         anchors.leftMargin: 18
-        anchors.right: parent.right
-        anchors.rightMargin: 18
+        anchors.right: pageSwitch.visible ? pageSwitch.left : parent.right
+        anchors.rightMargin: pageSwitch.visible ? 6 : 18
         y: mute.y + mute.height + 20
         height: 22
-        text: root.microphone ? (root.audio.devicePending ? qsTr("Switching input…") : qsTr("Input device"))
+        text: root.applicationsPage ? qsTr("Applications")
+            : root.microphone ? (root.audio.devicePending ? qsTr("Switching input…") : qsTr("Input device"))
             : root.audio.devicePending ? qsTr("Switching output…") : qsTr("Output device")
         font.pixelSize: 13
         font.weight: Font.Medium
         color: ShellTheme.onSurfaceMuted
+    }
+    ShellButton {
+        id: pageSwitch
+        objectName: "audioPageSwitch"
+        visible: !root.microphone && !!root.playbackContent
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: heading.verticalCenter
+        height: 30
+        text: root.applicationsPage ? qsTr("Outputs") : qsTr("Applications")
+        Accessible.name: root.applicationsPage ? qsTr("Show output devices") : qsTr("Show application volume controls")
+        onClicked: root.applicationsPage = !root.applicationsPage
+        KeyNavigation.tab: root.applicationsPage ? playback : outputs
+        KeyNavigation.down: root.applicationsPage ? playback : outputs
+    }
+    Loader {
+        id: playback
+        active: root.enabled && root.applicationsPage && !root.microphone
+        visible: active
+        focus: active
+        sourceComponent: root.playbackContent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 12
+        anchors.top: heading.bottom
+        anchors.bottom: parent.bottom
     }
     ListView {
         id: outputs
@@ -164,7 +194,7 @@ FocusScope {
         anchors.bottomMargin: root.showError ? 52 : 10
         model: root.audio.devices
         clip: true
-        visible: count > 0
+        visible: !root.applicationsPage && count > 0
         boundsBehavior: Flickable.StopAtBounds
         activeFocusOnTab: true
         keyNavigationEnabled: true
@@ -239,12 +269,12 @@ FocusScope {
         objectName: root.microphone ? "microphoneEmpty" : "audioEmpty"
         anchors.fill: outputs
         anchors.leftMargin: 8
-        visible: outputs.count === 0
+        visible: !root.applicationsPage && outputs.count === 0
         text: root.microphone ? qsTr("No microphones available") : qsTr("No outputs available")
     }
     Caption {
         objectName: root.microphone ? "microphoneError" : "audioError"
-        visible: root.showError
+        visible: !root.applicationsPage && root.showError
         anchors.left: parent.left
         anchors.leftMargin: 18
         anchors.right: retry.left
@@ -259,7 +289,7 @@ FocusScope {
     ShellButton {
         id: retry
         objectName: root.microphone ? "microphoneRetry" : "audioRetry"
-        visible: root.showError
+        visible: !root.applicationsPage && root.showError
         enabled: !root.audio.devicePending
         anchors.right: parent.right
         anchors.bottom: parent.bottom

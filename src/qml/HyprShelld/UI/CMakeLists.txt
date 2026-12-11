@@ -71,6 +71,7 @@ qt_add_qml_module(
         BarToolTip.qml
         AudioButton.qml
         AudioPanel.qml
+        PlaybackMixer.qml
         SystemTrayWidget.qml
         TrayArtwork.qml
         TrayOrder.js

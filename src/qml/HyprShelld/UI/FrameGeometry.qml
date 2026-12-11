@@ -87,6 +87,7 @@ QtObject {
     readonly property int calendarPanelHeight: 324
 
     readonly property int audioPanelWidth: 320
+    readonly property int playbackPanelHeight: 352
     readonly property int audioOutputRowHeight: 40
     function audioPanelHeight(count: int, error: bool): int {
         return 140 + audioOutputRowHeight * Math.max(1, Math.min(5, count)) + (error ? 42 : 0);

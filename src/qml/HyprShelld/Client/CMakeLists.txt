@@ -64,6 +64,8 @@ qt_add_qml_module(
         accounts_client.h
         audio_client.cpp
         audio_client.h
+        playback_client.cpp
+        playback_client.h
         shared_calendar_choices.cpp
         shared_calendar_choices.h
         bar_agenda_reader.cpp

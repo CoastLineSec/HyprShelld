@@ -50,7 +50,7 @@ double AudioEndpoint::DefaultDevice::decibels() const
 }
 
 AudioEndpoint::AudioEndpoint(const QDBusConnection &bus, Direction direction)
-    : input_(direction == Direction::Input), bus_(bus)
+    : input_(direction == Direction::Input), playback_(input_ ? nullptr : std::make_unique<PlaybackMixer>(bus)), bus_(bus)
 {
     reconnect_.setSingleShot(true);
     connect(&reconnect_, &QTimer::timeout, this, &AudioEndpoint::connectBackend);
@@ -104,6 +104,8 @@ void AudioEndpoint::connectBackend()
 
 void AudioEndpoint::disconnectBackend()
 {
+    if (playback_)
+        playback_->setContext(nullptr);
     deadline_.stop();
     if (context_) {
         pa_context_set_state_callback(context_, nullptr, nullptr);
@@ -143,7 +145,7 @@ void AudioEndpoint::contextChanged(pa_context *context, void *data)
     if (state == PA_CONTEXT_READY) {
         pa_context_set_subscribe_callback(context, backendChanged, data);
         const auto mask = pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SERVER
-            | (self.input_ ? PA_SUBSCRIPTION_MASK_SOURCE : PA_SUBSCRIPTION_MASK_SINK));
+            | (self.input_ ? PA_SUBSCRIPTION_MASK_SOURCE : PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SINK_INPUT));
         self.track(pa_context_subscribe(context, mask, subscribed, data));
     } else if (!PA_CONTEXT_IS_GOOD(state)) {
         self.retry();
@@ -161,6 +163,8 @@ void AudioEndpoint::subscribed(pa_context *context, int success, void *data)
     }
     self.deadline_.stop();
     self.reconnect_.setInterval(0);
+    if (self.playback_)
+        self.playback_->setContext(context);
     self.refresh();
 }
 
@@ -170,6 +174,10 @@ void AudioEndpoint::backendChanged(pa_context *context, pa_subscription_event_ty
     auto &self = *static_cast<AudioEndpoint *>(data);
     if (context != self.context_)
         return;
+    if ((event & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SINK_INPUT && self.playback_) {
+        self.playback_->streamChanged(pa_subscription_event_type_t(event & PA_SUBSCRIPTION_EVENT_TYPE_MASK), index);
+        return;
+    }
     const auto facility = self.input_ ? PA_SUBSCRIPTION_EVENT_SOURCE : PA_SUBSCRIPTION_EVENT_SINK;
     if ((event & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == facility
             && (event & PA_SUBSCRIPTION_EVENT_TYPE_MASK) == PA_SUBSCRIPTION_EVENT_REMOVE) {

@@ -27,6 +27,26 @@
       <arg name="labels" type="as" direction="out"/>
       <arg name="selected" type="s" direction="out"/>
     </method>
+    <!-- Active writable playback streams grouped by application ID or live client.
+         Tokens expire when the last member disappears. The group reports the
+         loudest channel across its streams and whether all members are muted. -->
+    <method name="GetPlaybackApplications">
+      <arg name="tokens" type="as" direction="out"/>
+      <arg name="labels" type="as" direction="out"/>
+      <arg name="volumes" type="au" direction="out"/>
+      <arg name="muted" type="ab" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out2" value="QList&lt;uint&gt;"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out3" value="QList&lt;bool&gt;"/>
+    </method>
+    <method name="SetApplicationVolume">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="level" type="u" direction="in"/>
+    </method>
+    <method name="SetApplicationMuted">
+      <arg name="token" type="s" direction="in"/>
+      <arg name="muted" type="b" direction="in"/>
+    </method>
+    <signal name="PlaybackApplicationsChanged"/>
     <!-- Succeeds after the sound server reports the requested default.
          OutputsChanged may arrive before the reply. -->
     <method name="SetDefaultOutput">

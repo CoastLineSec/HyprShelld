@@ -130,6 +130,22 @@ the warning color. Press **Escape** or return to an application to close
 the panel. Hiding the widget keeps [volume shortcuts](keyboard-shortcuts.md)
 available. If no output appears, [check the audio service](troubleshooting.md#volume-keys-or-the-volume-indicator-do-nothing).
 
+### Adjust an application's volume
+
+Click the speaker, then **Applications**. Each active playback application
+has its own volume slider and mute button. For example, you can mute a
+browser while music continues at its current level. **Outputs** takes you
+back to the device list. The slider above the application list still
+controls the default output. In the application list, use the up and down
+arrow keys to choose a row. Space toggles mute. Enter focuses its slider
+so the left and right arrow keys can adjust the level.
+
+Streams with the same application ID share one row. If an application
+omits its ID, streams from the same sound-server client share a row.
+The slider shows the loudest channel in the group and preserves the
+relative levels as you adjust it. A group shows **Muted** when all its
+streams are muted. Rows disappear when their last playback stream ends.
+
 ### Show a number beside the speaker or microphone
 
 In **Settings → Bar → Widget order**, choose **Configure…** beside the

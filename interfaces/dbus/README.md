@@ -37,8 +37,8 @@ session-bus service file when the shell target is stopped.
 
 `hyprshelld-audiod.service` follows the current default output through
 libpulse. It starts with the shell and has no D-Bus activation file. The
-session interface exposes output availability, percent, mute and the list
-of output devices. Application streams and microphones are excluded.
+session interface exposes output availability, percent, mute, output
+devices and an on-demand application playback mixer.
 
 `GetState() → (bub)` reports availability, the loudest channel as an integer
 percentage and mute. When unavailable the reply is `false, 0, false`.
@@ -70,6 +70,19 @@ output. Requests fail on output loss or replacement and are never replayed
 after reconnect. Invalid arguments return `InvalidArgs`, a full pending
 queue returns `LimitsExceeded` and unavailable outputs return `Failed`.
 
+`GetPlaybackApplications() → (as, as, au, ab)` lists up to 128 groups
+of writable playback streams. The parallel arrays contain opaque live
+tokens, plain application names, loudest channel percentages and all-muted
+flags. The Applications view refreshes on `PlaybackApplicationsChanged()`.
+Groups use application ID, or sound-server client identity when no usable
+ID exists. Tokens expire on removal of the last member or reconnection.
+The interface excludes capture activity and media titles.
+
+`SetApplicationVolume(su)` accepts a group token and 0–100%.
+`SetApplicationMuted(sb)` sets mute explicitly. Each request targets
+streams present for that group when the request was accepted. On error,
+refresh to read the observed state, including any partial change.
+
 Both device interfaces provide `GetDecibels() → (bd)` and
 `DecibelsChanged(bd)`. The boolean identifies a device with a known dB
 scale. The double gives its loudest channel's gain relative to normal,
@@ -83,8 +96,8 @@ an older service or a device lacks this information.
 The supervised audio service also hosts `org.hyprshelld.Microphone1`.
 `GetInputs() → (as, as, s)` returns tokens, labels and the confirmed
 default capture input. Output monitors are excluded. The service opens
-control connections only. It does not collect microphone samples or
-inspect application streams.
+control connections only. Microphone controls expose input device metadata
+without capturing samples or enumerating recording clients.
 
 `GetState() → (bub)` reports availability, gain and mute. Clients refresh
 on `InputsChanged()` and observe gain and mute through `StateChanged(bubb)`.

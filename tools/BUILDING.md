@@ -30,7 +30,7 @@ The build and checks require:
   The Evolution mail application is not required.
 - `libpulse` for speaker and microphone controls, including the
   `libpulse-mainloop-glib` pkg-config module. The isolated `audio-dbus`
-  test also uses `pipewire`, `pipewire-pulse`, `wireplumber`, `pw-cli` and `pactl`
+  test also uses `pipewire`, `pipewire-pulse`, `wireplumber`, `pw-cli`, `pacat` and `pactl`
   with a temporary runtime directory and virtual outputs.
 - libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime
   connections whose credentials are owned by HyprShelld also need a persistent

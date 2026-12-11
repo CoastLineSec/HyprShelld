@@ -1,4 +1,9 @@
 #include <QDBusConnectionInterface>
+#include <QDBusMetaType>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QDBusMessage>
 #include <QDBusPendingReply>
 #include <QDBusReply>
@@ -42,10 +47,12 @@ public:
     QList<QVariantList> states;
     QVariantList lastGain;
     int outputChanges = 0;
+    int playbackChanges = 0;
     QVariantList last() const { return states.isEmpty() ? QVariantList{} : states.last(); }
 
 public slots:
     void gainChanged(bool supported, double gain) { lastGain = {supported, gain}; }
+    void playbackChanged() { ++playbackChanges; }
     void outputsChanged() { ++outputChanges; }
 
     void changed(bool available, uint level, bool muted, bool feedback)
@@ -92,6 +99,20 @@ class AudioDbusTest final : public QObject {
     Devices outputs() { return devices(call("GetOutputs")); }
     Devices inputs() { return devices(micCall("GetInputs")); }
 
+    struct Playback {
+        QStringList tokens, labels;
+        QList<uint> levels;
+        QList<bool> muted;
+    };
+
+    Playback playback()
+    {
+        const QDBusPendingReply<QStringList, QStringList, QList<uint>, QList<bool>> reply = call("GetPlaybackApplications");
+        if (reply.isError())
+            return {};
+        return {reply.argumentAt<0>(), reply.argumentAt<1>(), reply.argumentAt<2>(), reply.argumentAt<3>()};
+    }
+
     bool start(QProcess &process, const QString &program, const QStringList &args = {})
     {
         process.setProcessEnvironment(env_);
@@ -111,6 +132,40 @@ class AudioDbusTest final : public QObject {
     }
 
     QByteArray pactl(const QStringList &args) { return run("/usr/bin/pactl", args); }
+
+    QString streamIndex(const QString &title)
+    {
+        const auto streams = QJsonDocument::fromJson(pactl({"-f", "json", "list", "sink-inputs"})).array();
+        for (const auto &stream : streams)
+            if (stream.toObject().value("properties").toObject().value("media.name").toString() == title)
+                return QString::number(stream.toObject().value("index").toInt());
+        return {};
+    }
+
+    void play(QProcess &player, const QString &app, const QString &label, const QString &title, int volume = 65536)
+    {
+        QStringList args{"--playback", "--raw", "--channels=2", "--device=speakers",
+                         "--client-name=" + label, "--stream-name=" + title, "--volume=" + QString::number(volume)};
+        if (!app.isEmpty())
+            args << "--property=application.id=" + app;
+        args << "/dev/zero";
+        QVERIFY(start(player, "/usr/bin/pacat", args));
+        QTRY_VERIFY(!streamIndex(title).isEmpty());
+    }
+
+    QList<int> streamLevels(const QString &index)
+    {
+        const auto streams = QJsonDocument::fromJson(pactl({"-f", "json", "list", "sink-inputs"})).array();
+        for (const auto &entry : streams) {
+            const auto stream = entry.toObject();
+            if (stream.value("index").toInt() == index.toInt()) {
+                const auto volume = stream.value("volume").toObject();
+                return {volume.value("front-left").toObject().value("value").toInt(),
+                        volume.value("front-right").toObject().value("value").toInt()};
+            }
+        }
+        return {};
+    }
 
     void startPulse()
     {
@@ -153,6 +208,8 @@ class AudioDbusTest final : public QObject {
 private slots:
     void initTestCase()
     {
+        qDBusRegisterMetaType<QList<uint>>();
+        qDBusRegisterMetaType<QList<bool>>();
         QVERIFY(bus_.isConnected());
         // Refuse an existing desktop bus even if the test is invoked by hand.
         const auto services = bus_.interface()->registeredServiceNames();
@@ -161,6 +218,7 @@ private slots:
             QVERIFY(name == "org.freedesktop.DBus" || name == bus_.baseService());
         QVERIFY(bus_.connect(service, path, service, "StateChanged", &observer_,
                              SLOT(changed(bool,uint,bool,bool))));
+        QVERIFY(bus_.connect(service, path, service, "PlaybackApplicationsChanged", &observer_, SLOT(playbackChanged())));
         QVERIFY(bus_.connect(service, path, service, "DecibelsChanged", &observer_, SLOT(gainChanged(bool,double))));
         QVERIFY(bus_.connect(service, path, service, "OutputsChanged", &observer_, SLOT(outputsChanged())));
         QVERIFY(bus_.connect(service, microphonePath, microphone, "StateChanged", &microphoneObserver_,
@@ -236,12 +294,149 @@ private slots:
         QVERIFY(!bus_.interface()->isServiceRegistered(microphone).value());
     }
 
+    void playbackGroupsPreserveStreamBalanceMuteAndSpeakerState()
+    {
+        QCOMPARE(call("GetPlaybackApplications").signature(), "asasauab");
+        QVERIFY(playback().tokens.isEmpty());
+        startGraph();
+        addSink("speakers");
+        addInput("fixture-source", "Private microphone");
+        QProcess first, second, other;
+        const auto cleanup = qScopeGuard([&] { stop(other); stop(second); stop(first); });
+        play(first, "org.example.Player", "Player", "Secret movie");
+        play(second, "org.example.Player", "Player", "Confidential track");
+        play(other, "org.example.Other", "Other", "Private conversation");
+        QTRY_COMPARE(playback().labels, QStringList({"Other", "Player"}));
+        const auto group = playback().tokens.at(1);
+        QVERIFY(!QUuid::fromString(group).isNull());
+        const auto a = streamIndex("Secret movie");
+        const auto b = streamIndex("Confidential track");
+        const auto c = streamIndex("Private conversation");
+        const auto otherLevels = streamLevels(c);
+        const auto speaker = state();
+        const auto mic = micState();
+        QCOMPARE(pactl({"set-sink-input-volume", a, "32768", "16384"}), "");
+        QCOMPARE(pactl({"set-sink-input-volume", b, "16384", "8192"}), "");
+        QCOMPARE(pactl({"set-sink-input-mute", a, "1"}), "");
+        QTRY_COMPARE(playback().levels.value(1), 50U);
+        QCOMPARE(playback().muted, QList<bool>({false, false}));
+        QCOMPARE(call("SetApplicationVolume", {group, 101U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QCOMPARE(call("SetApplicationVolume", {group, 0U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(a), QList<int>({0, 0}));
+        QTRY_COMPARE(streamLevels(b), QList<int>({0, 0}));
+        const auto changes = observer_.playbackChanges;
+        QCOMPARE(call("SetApplicationVolume", {group, 100U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(observer_.playbackChanges > changes);
+        QTRY_COMPARE(streamLevels(a), QList<int>({65536, 32768}));
+        QTRY_COMPARE(streamLevels(b), QList<int>({32768, 16384}));
+        QCOMPARE(pactl({"set-sink-input-mute", b, "1"}), "");
+        QTRY_COMPARE(playback().muted, QList<bool>({false, true})); // Gain edits kept the first stream muted.
+        QCOMPARE(call("SetApplicationMuted", {group, false}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(playback().muted, QList<bool>({false, false}));
+        QCOMPARE(call("SetApplicationMuted", {group, true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(playback().muted, QList<bool>({false, true}));
+        QCOMPARE(pactl({"set-sink-input-volume", a, "0%"}), "");
+        QCOMPARE(pactl({"set-sink-input-volume", b, "81920", "40960"}), "");
+        QTRY_COMPARE(playback().levels.value(1), 125U);
+        QCOMPARE(call("SetApplicationVolume", {group, 50U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(a), QList<int>({0, 0}));
+        QTRY_COMPARE(streamLevels(b), QList<int>({32768, 16384}));
+        QCOMPARE(call("SetApplicationVolume", {group, 0U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(playback().levels.value(1), 0U);
+        QCOMPARE(call("SetApplicationVolume", {group, 100U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(a), QList<int>({0, 0}));
+        QTRY_COMPARE(streamLevels(b), QList<int>({65536, 32768}));
+        QCOMPARE(playback().tokens.at(1), group);
+        QCOMPARE(streamLevels(c), otherLevels);
+        QCOMPARE(state(), speaker);
+        QCOMPARE(micState(), mic);
+        QVERIFY(pactl({"list", "short", "source-outputs"}).isEmpty());
+    }
+
+    void playbackWritesUseOnlyKnownSurvivingMembers()
+    {
+        startGraph();
+        addSink("speakers");
+        QProcess old, added;
+        const auto cleanup = qScopeGuard([&] { stop(added); stop(old); });
+        const QString id = "org.example.Player";
+        play(old, id, "Player", "Original");
+        QTRY_COMPARE(playback().tokens.size(), 1);
+        const auto token = playback().tokens.first();
+        const auto original = streamIndex("Original");
+        play(added, id, "Player", "Added", 0);
+        const auto later = streamIndex("Added");
+        // A previously undisclosed stream cannot inherit an old mute gesture.
+        QCOMPARE(call("SetApplicationMuted", {token, true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!playback().muted.value(0, true));
+        QCOMPARE(call("SetApplicationVolume", {token, 0U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(original), QList<int>({0, 0}));
+        stop(added);
+        QTRY_VERIFY(streamIndex("Added").isEmpty());
+        play(added, id, "Player", "New silent stream", 0);
+        const auto silent = streamIndex("New silent stream");
+        QVERIFY(silent != later);
+        QCOMPARE(playback().tokens, QStringList{token});
+        QCOMPARE(call("SetApplicationVolume", {token, 75U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(original), QList<int>({49152, 49152}));
+        QCOMPARE(streamLevels(silent), QList<int>({0, 0}));
+        stop(old);
+        QTRY_VERIFY(streamIndex("Original").isEmpty());
+        QCOMPARE(playback().tokens, QStringList{token});
+        stop(added);
+        QTRY_VERIFY(streamIndex("New silent stream").isEmpty());
+        play(added, id, "Player", "Replacement");
+        QCOMPARE(call("SetApplicationVolume", {token, 20U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QTRY_COMPARE(playback().tokens.size(), 1);
+        QVERIFY(playback().tokens.first() != token);
+        QCOMPARE(streamLevels(streamIndex("Replacement")), QList<int>({65536, 65536}));
+    }
+
+    void playbackTokensExpireOnCloseAndFallbackClientsStaySeparate()
+    {
+        startGraph();
+        addSink("speakers");
+        QProcess left, right, hidden;
+        const auto cleanup = qScopeGuard([&] { stop(hidden); stop(right); stop(left); });
+        play(left, {}, "Unknown player", "Secret alpha");
+        QTRY_COMPARE(playback().labels, QStringList{"Unknown player"});
+        const auto first = playback().tokens.first();
+        play(right, {}, "Unknown player", "Secret beta");
+        QTRY_COMPARE(playback().labels, QStringList({"Unknown player", "Unknown player (2)"}));
+        const auto other = streamIndex("Secret beta");
+        QCOMPARE(call("SetApplicationVolume", {first, 25U}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(streamLevels(other), QList<int>({65536, 65536}));
+        stop(left);
+        QTRY_VERIFY(!playback().tokens.contains(first));
+        play(left, {}, "Unknown player", "Replacement");
+        QTRY_COMPARE(playback().tokens.size(), 2);
+        QCOMPARE(call("SetApplicationMuted", {first, true}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+        QVERIFY(!playback().muted.contains(true));
+        play(hidden, {}, "/private/path/to/a/program", "Sensitive filename");
+        QTRY_COMPARE(playback().labels, QStringList({"Application", "Unknown player", "Unknown player (2)"}));
+        const auto oldTokens = playback().tokens;
+        stop(pulse_);
+        QTRY_VERIFY(playback().tokens.isEmpty());
+        startPulse();
+        addSink("speakers");
+        stop(left);
+        play(left, {}, "Unknown player", "Replacement");
+        QTRY_VERIFY(!playback().tokens.isEmpty());
+        for (const auto &token : oldTokens)
+            QCOMPARE(call("SetApplicationVolume", {token, 25U}).errorName(), "org.freedesktop.DBus.Error.InvalidArgs");
+    }
+
     void preciseGainUsesTheLoudestChannelBeforeMute()
     {
         QCOMPARE(call("GetDecibels").arguments(), QVariantList({false, 0.0}));
         startGraph();
         addSink("speakers");
         addInput("desk", "Desk microphone");
+        // Publishing a capture node and selecting it are separate policy events.
+        QCOMPARE(pactl({"set-default-source", "desk"}), "");
+        const auto deskToken = inputs().tokenFor("Desk microphone");
+        QVERIFY(!deskToken.isEmpty());
+        QTRY_COMPARE(inputs().selected, deskToken);
         QCOMPARE(pactl({"set-source-volume", "desk", "50%"}), "");
         QTRY_COMPARE(micState().at(1).toUInt(), 50U);
         const auto microphoneGain = micCall("GetDecibels").arguments();

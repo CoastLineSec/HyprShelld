@@ -21,6 +21,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property bool popoutTookFocus: false
     property bool popoutOpen: false
     property int popoutKind: BarWidgetPopout.NoPanel
+    property bool mixerExpanded: false
     readonly property bool microphonePanel: popoutKind === BarWidgetPopout.Microphone
     readonly property bool devicePanel: microphonePanel || popoutKind === BarWidgetPopout.Audio
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
@@ -61,7 +62,8 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
-        : popoutKind === BarWidgetPopout.Audio ? FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0)
+        : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
+            : FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0))
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
 
@@ -69,6 +71,11 @@ PanelWindow { // qmllint disable uncreatable-type
         id: audioContent
         AudioPanel {
             audio: AudioClient
+            onApplicationsPageChanged: root.mixerExpanded = applicationsPage
+            Component.onDestruction: root.mixerExpanded = false
+            playbackContent: Component {
+                PlaybackMixer { client: PlaybackClient {} }
+            }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
         }
     }

@@ -11,6 +11,7 @@ class AudioService final : public AudioEndpoint {
 public:
     explicit AudioService(const QDBusConnection &bus) : AudioEndpoint(bus, Direction::Output)
     {
+        connect(playback(), &PlaybackMixer::changed, this, &AudioService::PlaybackApplicationsChanged);
         connect(this, &AudioEndpoint::devicesChanged, this, &AudioService::OutputsChanged);
         connect(this, &AudioEndpoint::stateChanged, this, &AudioService::StateChanged);
         connect(this, &AudioEndpoint::decibelsChanged, this, &AudioService::DecibelsChanged);
@@ -23,6 +24,21 @@ public slots:
     {
         devices(tokens, labels, selected);
     }
+    Q_SCRIPTABLE void GetPlaybackApplications(QStringList &, QStringList &, QList<uint> &, QList<bool> &)
+    {
+        setDelayedReply(true);
+        playback()->list(message());
+    }
+    Q_SCRIPTABLE void SetApplicationVolume(const QString &token, uint level)
+    {
+        setDelayedReply(true);
+        playback()->setVolume(message(), token, level);
+    }
+    Q_SCRIPTABLE void SetApplicationMuted(const QString &token, bool muted)
+    {
+        setDelayedReply(true);
+        playback()->setMuted(message(), token, muted);
+    }
     Q_SCRIPTABLE void SetDefaultOutput(const QString &token) { selectDevice(token); }
     Q_SCRIPTABLE void SetVolume(uint volume) { setLevel(volume); }
     Q_SCRIPTABLE void AdjustVolume(int delta) { adjustLevel(delta); }
@@ -31,6 +47,7 @@ public slots:
 
 signals:
     Q_SCRIPTABLE void DecibelsChanged(bool supported, double gain);
+    Q_SCRIPTABLE void PlaybackApplicationsChanged();
     Q_SCRIPTABLE void OutputsChanged();
     Q_SCRIPTABLE void StateChanged(bool available, uint volume, bool muted, bool feedback);
 };

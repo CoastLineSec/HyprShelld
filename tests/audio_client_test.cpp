@@ -1,4 +1,7 @@
 #include "audio_client.h"
+#include "playback_client.h"
+
+#include <QDBusMetaType>
 
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
@@ -7,6 +10,7 @@
 
 using HyprShelld::AudioClient;
 using HyprShelld::MicrophoneClient;
+using HyprShelld::PlaybackClient;
 
 namespace {
 const QString service = QStringLiteral("org.hyprshelld.Audio1");
@@ -30,6 +34,13 @@ public:
     bool rejectWrites = false;
     QDBusMessage heldReply;
     QStringList actions;
+    QStringList appTokens{"browser", "music"};
+    QStringList appLabels{"Browser", "Music"};
+    QList<uint> appVolumes{45, 70};
+    QList<bool> appMuted{true, false};
+    int playbackReads = 0;
+    bool holdPlayback = false;
+    QDBusMessage heldPlayback;
 
     QStringList tokens{"built-in", "dock"};
     QStringList labels{"Speakers", "Headphones"};
@@ -45,6 +56,29 @@ public:
     QDBusMessage heldSelection;
 
 public slots:
+    QStringList GetPlaybackApplications(QStringList &labels, QList<uint> &volumes, QList<bool> &muted)
+    {
+        ++playbackReads;
+        labels = appLabels;
+        volumes = appVolumes;
+        muted = appMuted;
+        if (holdPlayback) {
+            holdPlayback = false;
+            setDelayedReply(true);
+            heldPlayback = message().createReply({appTokens, labels, QVariant::fromValue(volumes), QVariant::fromValue(muted)});
+        }
+        return appTokens;
+    }
+    void SetApplicationVolume(const QString &token, uint level)
+    {
+        actions << QStringLiteral("volume %1 %2").arg(token).arg(level);
+    }
+    void SetApplicationMuted(const QString &token, bool muted)
+    {
+        actions << QStringLiteral("mute %1 %2").arg(token).arg(muted);
+        if (rejectWrites)
+            sendErrorReply(QDBusError::Failed, "private diagnostic");
+    }
     bool GetState(uint &level, bool &silent)
     {
         ++reads;
@@ -112,6 +146,7 @@ public slots:
 
 signals:
     void DecibelsChanged(bool supported, double gain);
+    void PlaybackApplicationsChanged();
     void OutputsChanged();
     void StateChanged(bool available, uint level, bool muted, bool feedback);
 };
@@ -188,6 +223,8 @@ class AudioClientTest final : public QObject {
 private slots:
     void initTestCase()
     {
+        qDBusRegisterMetaType<QList<uint>>();
+        qDBusRegisterMetaType<QList<bool>>();
         QVERIFY(first_.isConnected());
         QVERIFY(second_.isConnected());
         QCOMPARE(first_.interface()->activatableServiceNames().value(),
@@ -233,6 +270,81 @@ private slots:
         QTRY_VERIFY(client.muted());
         QCOMPARE(client.decibels(), -18.06);
         QCOMPARE(feedback.size(), 0);
+    }
+
+    void applicationMixerOwnsRowsForItsLifetime()
+    {
+        AudioHost speaker;
+        QVERIFY(publish(first_, speaker));
+        AudioClient output;
+        QTRY_VERIFY(output.available());
+        QCOMPARE(speaker.playbackReads, 0);
+        {
+            PlaybackClient mixer;
+            QTRY_COMPARE(mixer.rowCount(), 2);
+            const int volume = mixer.roleNames().key("volume");
+            const int muted = mixer.roleNames().key("muted");
+            const QPersistentModelIndex music(mixer.index(1));
+            QCOMPARE(music.data(volume).toUInt(), 70U);
+            mixer.setVolume("unknown", 12);
+            mixer.setVolume("music", 101);
+            mixer.setVolume("music", 29);
+            QTRY_COMPARE(speaker.actions, QStringList{"volume music 29"});
+            QCOMPARE(music.data(volume).toUInt(), 70U);
+            speaker.appTokens.removeFirst();
+            speaker.appLabels.removeFirst();
+            speaker.appVolumes = {29};
+            speaker.appMuted = {true};
+            emit speaker.PlaybackApplicationsChanged();
+            QTRY_COMPARE(mixer.rowCount(), 1);
+            QCOMPARE(music.row(), 0);
+            QCOMPARE(music.data(volume).toUInt(), 29U);
+            QVERIFY(music.data(muted).toBool());
+            speaker.rejectWrites = true;
+            mixer.setMuted("music", false);
+            QTRY_VERIFY(!mixer.error().isEmpty());
+            QVERIFY(!mixer.error().contains("private diagnostic"));
+            mixer.refresh();
+            QTRY_VERIFY(mixer.error().isEmpty());
+            speaker.appLabels = {"unsafe<text>"};
+            emit speaker.PlaybackApplicationsChanged();
+            QTRY_COMPARE(mixer.rowCount(), 0);
+            QVERIFY(!music.isValid());
+            QVERIFY(!mixer.error().isEmpty());
+        }
+        const int reads = speaker.playbackReads;
+        emit speaker.PlaybackApplicationsChanged();
+        emit speaker.StateChanged(true, 17, false, false);
+        QTRY_COMPARE(output.volume(), 17U);
+        QCOMPARE(speaker.playbackReads, reads);
+    }
+
+    void playbackSnapshotCannotRestoreAnOldOwnersRows()
+    {
+        AudioHost first;
+        first.holdPlayback = true;
+        QVERIFY(publish(first_, first));
+        PlaybackClient mixer;
+        QTRY_COMPARE(first.playbackReads, 1);
+        QVERIFY(first_.unregisterService(service));
+        QTRY_VERIFY(!mixer.loading() && !mixer.error().isEmpty());
+        AudioHost second;
+        second.appTokens = {"new"};
+        second.appLabels = {"New player"};
+        second.appVolumes = {7};
+        second.appMuted = {false};
+        QVERIFY(publish(second_, second));
+        QTRY_COMPARE(mixer.rowCount(), 1);
+        QVERIFY(first_.send(first.heldPlayback));
+        emit first.PlaybackApplicationsChanged();
+        second.appVolumes = {12};
+        emit second.PlaybackApplicationsChanged();
+        QTRY_COMPARE(mixer.index(0).data(mixer.roleNames().key("volume")).toUInt(), 12U);
+        QCOMPARE(mixer.rowCount(), 1);
+        mixer.setMuted("music", true);
+        mixer.setMuted("new", true);
+        QTRY_COMPARE(second.actions, QStringList{"mute new 1"});
+        QVERIFY(first.actions.isEmpty());
     }
 
     void inputAndOutputAreIndependent()
