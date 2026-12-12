@@ -14,19 +14,27 @@ ColumnLayout {
     readonly property var methods: ["auto", "manual", "disabled"]
     property string method: "auto"
     property bool showRoutes: false
-    readonly property var values: ({
-        method: method,
-        addresses: method === "disabled" ? [] : entries(addresses.text),
-        gateway: method === "disabled" ? "" : gateway.text.trim(),
-        autoDns: autoDns.checked,
-        dns: method === "disabled" ? [] : entries(dns.text),
-        routes: method === "disabled" ? [] : routes.text.split("\n").map(value => value.trim()).filter(Boolean)
-    })
+    property bool supportsDomains: false
+    readonly property var values: {
+        const result = {
+            method: method,
+            addresses: method === "disabled" ? [] : entries(addresses.text),
+            gateway: method === "disabled" ? "" : gateway.text.trim(),
+            autoDns: autoDns.checked,
+            dns: method === "disabled" ? [] : entries(dns.text),
+            routes: method === "disabled" ? [] : routes.text.split("\n").map(value => value.trim()).filter(Boolean)
+        };
+        if (supportsDomains)
+            result.domains = method === "disabled" ? [] : entries(domains.text);
+        return result;
+    }
 
     function entries(text: string): var {
         return text.trim().split(/[\s,]+/).filter(Boolean);
     }
     function load(values) {
+        supportsDomains = values.domains !== undefined;
+        domains.text = (values.domains ?? []).join(", ");
         method = values.method;
         addresses.text = (values.addresses ?? []).join(", ");
         gateway.text = values.gateway ?? "";
@@ -89,6 +97,21 @@ ColumnLayout {
             Accessible.name: qsTr("%1 DNS servers").arg(root.label)
             placeholderText: root.v6 ? "2001:db8::53, 2001:db8::54" : "192.0.2.53, 192.0.2.54"
             selectByMouse: true
+        }
+        Caption { visible: root.supportsDomains; text: qsTr("DNS search and routing domains") }
+        ShellTextField {
+            id: domains
+            objectName: root.family + "Domains"
+            Layout.fillWidth: true
+            visible: root.supportsDomains
+            Accessible.name: qsTr("%1 DNS domains").arg(root.label)
+            placeholderText: "example.org, ~internal.example.org"
+            selectByMouse: true
+        }
+        Caption {
+            visible: root.supportsDomains
+            text: qsTr("Prefix a routing-only domain with ~. Use ~. to route all other DNS queries to this link.")
+            color: ShellTheme.onSurfaceMuted
         }
         ShellButton {
             objectName: root.family + "ShowRoutes"

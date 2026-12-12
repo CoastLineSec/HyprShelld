@@ -1,4 +1,5 @@
 #include "network_ip_client.h"
+#include "network/dns_domain.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -6,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace HyprShelld {
 namespace {
@@ -109,6 +111,7 @@ void NetworkIpClient::load(const QString &id, const QString &name)
     description_.clear();
     scope_.clear();
     dns_.clear();
+    details_.clear();
     interface_ = name;
     if ((!id.startsWith(u"iwd:") && !id.startsWith(u"nm:")) || !validName.match(name).hasMatch()
         || name == u"." || name == u".." || name.contains(QChar::Null)) {
@@ -125,6 +128,22 @@ void NetworkIpClient::load(const QString &id, const QString &name)
 
 QString NetworkIpClient::validate(const QVariantMap &settings) const
 {
+    const auto checkDomains = [](const QVariant &value) {
+        const auto entries = value.toStringList();
+        QSet<QString> seen;
+        for (const auto &entry : entries) {
+            if (!validDnsDomain(entry) || seen.contains(entry.toLower())) return false;
+            seen.insert(entry.toLower());
+        }
+        return entries.size() <= 64;
+    };
+    if (!checkDomains(settings.value("linkDomains"))) return tr("Enter unique DNS domains. Prefix a routing-only domain with ~.");
+    if (settings.contains("profile")) {
+        const auto profile = settings.value("profile").toMap();
+        const auto name = profile.value("name").toString();
+        if (name.trimmed().isEmpty() || name.toUtf8().size() > 255 || name.contains(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f-\\x9f]"))))
+            return tr("Enter a profile name of up to 255 bytes without control characters.");
+    }
     for (const bool v6 : {false, true}) {
         const QString family = v6 ? QStringLiteral("IPv6") : QStringLiteral("IPv4");
         const auto ip = settings.value(family.toLower()).toMap();
@@ -134,6 +153,7 @@ QString NetworkIpClient::validate(const QVariantMap &settings) const
         const auto dns = ip.value("dns").toStringList();
         const auto routes = ip.value("routes").toStringList();
         const auto gateway = ip.value("gateway").toString();
+        if (!checkDomains(ip.value("domains"))) return tr("Enter unique %1 DNS domains. Prefix a routing-only domain with ~.").arg(family);
         if (mode == u"disabled" && (!addresses.isEmpty() || !gateway.isEmpty() || !dns.isEmpty() || !routes.isEmpty()))
             return tr("Remove the addresses, gateway, DNS and routes for disabled %1.").arg(family);
         if (mode == u"manual" && addresses.isEmpty()) return tr("Enter at least one %1 address with a prefix.").arg(family);
@@ -224,6 +244,7 @@ void NetworkIpClient::finish(const QString &verb, const QVariantMap &reply)
         description_ = reply.value("description").toString();
         scope_ = reply.value("scope").toString();
         dns_ = reply.value("effectiveDns").toStringList();
+        details_ = reply.value("details").toMap();
         if (revision_.isEmpty() || config_.isEmpty()) { setPhase(QStringLiteral("error"), tr("The profile could not be read.")); return; }
         setPhase(QStringLiteral("ready"));
     } else if (verb == u"apply") {

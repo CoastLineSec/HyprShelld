@@ -60,6 +60,19 @@ RequiredForOnline=no
         with self.assertRaises(profile.ProfileError):
             profile.decode(self.initial+"[Route]\nDestination=10.0.0.0/8\nTable=99\n")
 
+    def test_link_domains_roundtrip_and_older_editor(self):
+        config, _, _ = profile.decode(self.initial + "[Network]\nDomains=\nDomains=private.test ~.\n")
+        self.assertEqual(config["linkDomains"], ["private.test", "~."])
+        config["linkDomains"] = ["~internal.test", "search.test"]
+        result = profile.render(self.identity, self.initial, config)
+        self.assertEqual(profile.decode(result)[0], config)
+        del config["linkDomains"]
+        legacy = profile.render(self.identity, result, config)
+        self.assertEqual(profile.decode(legacy)[0]["linkDomains"], ["~internal.test", "search.test"])
+        for value in ["bad domain", "~", "escape\n[Match]", "a..test"]:
+            with self.subTest(value=value), self.assertRaises(profile.ProfileError):
+                profile.render(self.identity, result, dict(config, linkDomains=[value]))
+
     def test_dropin_can_reset_dns_and_addresses(self):
         config, _, _ = profile.decode(
             self.initial + "[Network]\nDNS=\nDNS=192.0.2.55\nAddress=198.51.100.8/24\nAddress=\n")
