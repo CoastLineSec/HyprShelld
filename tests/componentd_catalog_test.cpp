@@ -95,7 +95,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({audioId, QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, microphoneId, networkId, notificationsId, trayId, timeId, workspaceId})
+                         launcherId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -177,6 +177,8 @@ private slots:
                               << QStringLiteral("missing Notifications");
         QTest::newRow("network") << QString::fromLatin1(HyprShelld::Components::networkComponentId)
                                  << QStringLiteral("missing Network");
+        QTest::newRow("power") << QString::fromLatin1(HyprShelld::Components::powerComponentId)
+                                 << QStringLiteral("missing Power");
         QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)
                               << QStringLiteral("missing System Tray");
         QTest::newRow("audio") << QString::fromLatin1(HyprShelld::Components::audioComponentId)

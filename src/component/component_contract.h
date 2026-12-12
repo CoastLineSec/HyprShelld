@@ -25,6 +25,8 @@ inline constexpr auto notificationsComponentFactory = "notifications";
 inline constexpr auto systemTrayComponentId =
     "io.github.coastlinesec.hyprshelld.system-tray";
 inline constexpr auto systemTrayComponentFactory = "system-tray";
+inline constexpr auto powerComponentId = "io.github.coastlinesec.hyprshelld.power";
+inline constexpr auto powerComponentFactory = "power";
 inline constexpr auto networkComponentId =
     "io.github.coastlinesec.hyprshelld.network";
 inline constexpr auto networkComponentFactory = "network";

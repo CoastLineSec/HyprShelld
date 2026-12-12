@@ -60,6 +60,7 @@ The build and checks require:
   does not open or qualify a permission prompt. Read the
   [permission safety guidance](../docs/permissions.md#before-enabling-enforcement)
   before enabling enforcement.
+- Install `hyprshutdown` 0.1.2 or newer on the target desktop for the Power widget’s logout, restart and shutdown actions.
 - Python with `jsonschema` (`python-jsonschema`), Node.js (`nodejs`), the Lua
   interpreter/compiler (`lua` and `luac`, from `lua`), and
   `desktop-file-validate` (`desktop-file-utils`). The checks use these for JSON

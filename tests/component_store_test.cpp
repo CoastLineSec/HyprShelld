@@ -32,6 +32,8 @@ const QString audioId = QString::fromLatin1(Components::audioComponentId);
 const QString audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
 const QString microphoneId = QString::fromLatin1(Components::microphoneComponentId);
 const QString microphoneInstanceId = QString::fromLatin1(Components::microphoneDefaultInstanceId);
+const QString powerId = QString::fromLatin1(Components::powerComponentId);
+const QString powerInstanceId = QString::fromLatin1(Components::powerDefaultInstanceId);
 const QString networkId = QString::fromLatin1(Components::networkComponentId);
 const QString networkInstanceId = QString::fromLatin1(Components::networkDefaultInstanceId);
 const QString timeId = QString::fromLatin1(Components::timeComponentId);
@@ -71,9 +73,18 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
     return *parsed.value;
 }
 
-Components::ComponentConfiguration preNetworkConfiguration()
+Components::ComponentConfiguration prePowerConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(powerId);
+    state.instances.remove(powerInstanceId);
+    state.bars[mainLayoutId].end.removeAll(powerInstanceId);
+    return state;
+}
+
+Components::ComponentConfiguration preNetworkConfiguration()
+{
+    auto state = prePowerConfiguration();
     state.components.remove(networkId);
     state.instances.remove(networkInstanceId);
     state.bars[mainLayoutId].end.removeAll(networkInstanceId);
@@ -420,10 +431,10 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 10);
-        QCOMPARE(loaded.state.instances.size(), 8);
+        QCOMPARE(loaded.state.components.size(), 11);
+        QCOMPARE(loaded.state.instances.size(), 9);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
-        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId}));
+        QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId, powerInstanceId}));
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
         QCOMPARE(
             loaded.state.bars.first().start,
@@ -548,6 +559,7 @@ private slots:
         addDormantWidget(expected, audioId, audioInstanceId);
         addDormantWidget(expected, microphoneId, microphoneInstanceId);
         addDormantWidget(expected, networkId, networkInstanceId);
+        addDormantWidget(expected, powerId, powerInstanceId);
         expected.revision = 1;
         QCOMPARE(reloaded.state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile),
@@ -606,6 +618,7 @@ private slots:
             addDormantWidget(expected, audioId, audioInstanceId);
             addDormantWidget(expected, microphoneId, microphoneInstanceId);
             addDormantWidget(expected, networkId, networkInstanceId);
+            addDormantWidget(expected, powerId, powerInstanceId);
             ++expected.revision;
         }
         QCOMPARE(loaded.state, expected);
@@ -793,6 +806,7 @@ private slots:
             QTest::addRow("audio-%s", name) << audioId << QString::fromLatin1(name);
             QTest::addRow("microphone-%s", name) << microphoneId << QString::fromLatin1(name);
             QTest::addRow("network-%s", name) << networkId << QString::fromLatin1(name);
+            QTest::addRow("power-%s", name) << powerId << QString::fromLatin1(name);
         }
         QTest::newRow("audio-disabled-tray") << audioId << QStringLiteral("disabled-tray");
         QTest::newRow("microphone-disabled-audio") << microphoneId << QStringLiteral("disabled-audio");
@@ -807,13 +821,15 @@ private slots:
         QFETCH(QString, scenario);
         const auto &widgetId = componentId == trayId ? trayInstanceId
             : componentId == audioId ? audioInstanceId
-            : componentId == microphoneId ? microphoneInstanceId : networkInstanceId;
+            : componentId == microphoneId ? microphoneInstanceId
+            : componentId == networkId ? networkInstanceId : powerInstanceId;
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         auto previous = componentId == trayId ? preTrayConfiguration()
             : componentId == audioId ? preAudioConfiguration()
-            : componentId == microphoneId ? preMicrophoneConfiguration() : preNetworkConfiguration();
+            : componentId == microphoneId ? preMicrophoneConfiguration()
+            : componentId == networkId ? preNetworkConfiguration() : prePowerConfiguration();
         previous.revision = 23;
         auto live = catalog();
         if (scenario == QStringLiteral("disabled-audio")) {
@@ -877,14 +893,16 @@ private slots:
         }
         // Later widgets are available to enable even when an older migration
         // preserves an intentionally removed or customized predecessor.
-        if (componentId != networkId && scenario != QStringLiteral("stock")
+        if (componentId != powerId && scenario != QStringLiteral("stock")
             && expected.bars.contains(mainLayoutId)
             && previous.revision < std::numeric_limits<quint64>::max()) {
             if (componentId == trayId)
                 addDormantWidget(expected, audioId, audioInstanceId);
-            if (componentId != microphoneId)
+            if (componentId == trayId || componentId == audioId)
                 addDormantWidget(expected, microphoneId, microphoneInstanceId);
-            addDormantWidget(expected, networkId, networkInstanceId);
+            if (componentId != networkId)
+                addDormantWidget(expected, networkId, networkInstanceId);
+            addDormantWidget(expected, powerId, powerInstanceId);
             expected.revision = previous.revision + 1;
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
@@ -1302,7 +1320,7 @@ private slots:
         previous.bars[QStringLiteral("main")].start = {numbersId};
         previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
-            namesId, dormantInstanceId, trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId,
+            namesId, dormantInstanceId, trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, powerInstanceId,
         };
 
         const auto bytes = Components::serializeComponentConfiguration(

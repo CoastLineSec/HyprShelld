@@ -78,6 +78,7 @@ TestCase {
             {tag: "bar", destination: "bar", page: "bar"},
             {tag: "dock", destination: "dock", page: "dock"},
             {tag: "frame", destination: "frame", page: "frame"},
+            {tag: "power", destination: "power", page: "power"},
             {tag: "network", destination: "network", page: "network"},
             {tag: "audio", destination: "audio", page: "audio"},
             {tag: "time", destination: "time", page: "time"},

@@ -419,7 +419,6 @@ void ComponentConfigClient::addComponentToBar(
             return;
         }
         instance.insert(QStringLiteral("enabled"), true);
-        instance.insert(QStringLiteral("settings"), QVariantMap{});
         instances.insert(instanceId, instance);
     }
 

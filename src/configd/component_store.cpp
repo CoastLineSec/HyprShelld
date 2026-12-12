@@ -618,7 +618,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             next.components.insert(id, {.packageDigest = entry->packageDigest, .enabled = stock});
             next.instances.insert(widgetId, {.componentId = id, .enabled = true,
                 .settings = Components::statusWidgetDefaults(id)});
-            if (stock)
+            if (stock && !before.isEmpty())
                 main->end.insert(main->end.indexOf(before), widgetId);
             else
                 main->end.append(widgetId);
@@ -652,6 +652,14 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                         stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, microphoneInstanceId, bellId});
+        const auto networkInstanceId = QString::fromLatin1(Components::networkDefaultInstanceId);
+        introduceWidget(QString::fromLatin1(Components::powerComponentId),
+                        QString::fromLatin1(Components::powerDefaultInstanceId),
+                        QLatin1StringView("1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78"), {},
+                        stockTray && stockWidget(networkId, networkInstanceId, Components::networkWidgetDefaults())
+                            && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
+                            && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
+                            && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId});
     }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
     const auto calendardCatalog = catalog.entries.constFind(calendardId);
@@ -904,6 +912,7 @@ bool protectedDefaultMatchesCatalog(
     };
     if (!validStatusWidget(Components::notificationsComponentId, Components::notificationsDefaultInstanceId)
         || !validStatusWidget(Components::systemTrayComponentId, Components::systemTrayDefaultInstanceId)
+        || !validStatusWidget(Components::powerComponentId, Components::powerDefaultInstanceId)
         || !validStatusWidget(Components::networkComponentId, Components::networkDefaultInstanceId)
         || !validStatusWidget(Components::audioComponentId, Components::audioDefaultInstanceId)
         || !validStatusWidget(Components::microphoneComponentId, Components::microphoneDefaultInstanceId)
@@ -942,7 +951,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 10
+    if (state.revision != 0 || state.components.size() != 11
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -962,7 +971,7 @@ bool protectedDefaultMatchesCatalog(
         || !launcherDesired->enabled
         || !launcherDesired->grantedCapabilities.isEmpty()
         || !launcherDesired->settings.isEmpty()
-        || state.instances.size() != 8
+        || state.instances.size() != 9
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -982,7 +991,8 @@ bool protectedDefaultMatchesCatalog(
             QString::fromLatin1(Components::networkDefaultInstanceId),
             QString::fromLatin1(Components::audioDefaultInstanceId),
             QString::fromLatin1(Components::microphoneDefaultInstanceId),
-            QString::fromLatin1(Components::notificationsDefaultInstanceId)}) {
+            QString::fromLatin1(Components::notificationsDefaultInstanceId),
+            QString::fromLatin1(Components::powerDefaultInstanceId)}) {
         error = QStringLiteral(
             "Protected component defaults do not match the compiled first-run composition"
         );

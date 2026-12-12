@@ -523,6 +523,13 @@ ShellRoot {
                 if (section) args.push("--anchor", section);
                 Quickshell.execDetached(args);
             }
+            onPowerSettingsRequested: instanceId => {
+                root.clearPopout();
+                const args = ["hyprshelld-settings", "--route", "settings.power"];
+                if (instanceId)
+                    args.push("--power-widget", instanceId);
+                Quickshell.execDetached(args);
+            }
             onTimeSettingsRequested: {
                 root.clearPopout();
                 Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.time"]);

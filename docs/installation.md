@@ -32,6 +32,7 @@ Use Arch Linux x86-64 and the dependency versions in the
 The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 257 or newer, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer, and hyprpicker
 0.4.7 or newer, hyprlock 0.9.6 or newer, hypridle 0.1.8 or newer, and Fontconfig.
+The Power widget uses hyprshutdown 0.1.2 or newer for logout, restart and shutdown.
 The recipe builds a private Hyprlock 0.9.6 derivative with the coordinated
 [lock-screen controls](lock-login.md#use-the-lock-screen-controls); it does not
 replace the distribution's `hyprlock` executable or PAM policy. Installing

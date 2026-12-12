@@ -169,6 +169,9 @@ private slots:
         QTest::newRow("network") << QString::fromLatin1(networkDefaultInstanceId)
                               << QString::fromLatin1(networkComponentId)
                               << QString::fromLatin1(networkComponentFactory);
+        QTest::newRow("power") << QString::fromLatin1(powerDefaultInstanceId)
+                              << QString::fromLatin1(powerComponentId)
+                              << QString::fromLatin1(powerComponentFactory);
         QTest::newRow("tray") << QString::fromLatin1(systemTrayDefaultInstanceId)
                               << QString::fromLatin1(systemTrayComponentId)
                               << QString::fromLatin1(systemTrayComponentFactory);
@@ -199,7 +202,8 @@ private slots:
             .factory = factory,
         });
         configuration.components.insert(component, {.enabled = true, .packageDigest = digestB});
-        configuration.instances.insert(widget, {.componentId = component, .enabled = true});
+        configuration.instances.insert(widget, {.componentId = component, .enabled = true,
+            .settings = statusWidgetDefaults(component)});
         configuration.barLayouts[QStringLiteral("main")].end = {widget};
 
         const auto plan = buildSurfacePlan(catalog, configuration);

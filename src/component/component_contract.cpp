@@ -1110,6 +1110,8 @@ QLatin1StringView statusWidgetFactory(QStringView componentId)
         return QLatin1StringView(notificationsComponentFactory);
     if (componentId == QLatin1StringView(systemTrayComponentId))
         return QLatin1StringView(systemTrayComponentFactory);
+    if (componentId == QLatin1StringView(powerComponentId))
+        return QLatin1StringView(powerComponentFactory);
     if (componentId == QLatin1StringView(networkComponentId))
         return QLatin1StringView(networkComponentFactory);
     if (componentId == QLatin1StringView(audioComponentId))
@@ -1146,7 +1148,8 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == statusFactory
         && (manifest.id == QLatin1StringView(notificationsComponentId) || isAudioWidget(manifest.id)
-            || manifest.id == QLatin1StringView(networkComponentId) || !manifest.settingsSchema);
+            || manifest.id == QLatin1StringView(networkComponentId)
+            || manifest.id == QLatin1StringView(powerComponentId) || !manifest.settingsSchema);
     const auto supportedTime = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(timeComponentId)
         && manifest.type == ComponentType::BarWidget
@@ -1183,7 +1186,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Network, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Power, Network, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

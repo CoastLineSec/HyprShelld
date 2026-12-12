@@ -16,6 +16,8 @@ target_link_libraries(
     PUBLIC
         Qt6::Core
         hyprshelld-searchd-core
+    PRIVATE
+        hyprshelld-component-core
 )
 
 qt_add_executable(
@@ -74,6 +76,7 @@ qt_add_qml_module(
         IncomingFirewallCard.qml
         FirewallPage.qml
         NetworkIpPage.qml
+        PowerSettingsPage.qml
         NetworkPerformancePage.qml
         NetworkSharingPage.qml
         BarNetworkSample.qml

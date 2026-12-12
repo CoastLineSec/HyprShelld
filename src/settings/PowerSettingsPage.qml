@@ -1,0 +1,198 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+ScrollView {
+    id: root
+    objectName: "powerSettingsPage"
+
+    required property var order
+    required property var snapshot
+    required property var catalog
+    required property bool writable
+    required property bool busy
+    required property string errorText
+    property string instanceId: ""
+    readonly property string componentId: "io.github.coastlinesec.hyprshelld.power"
+    readonly property var entry: Array.from(catalog || []).find(item =>
+        item.id === componentId && item.origin === "system" && item.runtime?.factory === "power")
+    readonly property var record: snapshot?.components?.[componentId]
+    readonly property bool matched: !!entry && !!record
+        && entry.packageDigest === record.packageDigest && entry.activationSupported !== false
+    readonly property var rows: !order ? [] : [ ...order.start, ...order.center, ...order.end ]
+        .filter(item => item.factory === "power")
+    readonly property int selectedIndex: instanceId ? rows.findIndex(item => item.id === instanceId) : (rows.length ? 0 : -1)
+    readonly property var row: rows[selectedIndex] || null
+    readonly property var definitions: Array.from(entry?.settingsDefinitions || [])
+        .filter(item => item.scope === "instance" && item.type === "boolean")
+    readonly property bool canEdit: writable && !busy && !!order && !order.protectedLayout && matched
+
+    signal instanceRequested(string id)
+    signal enableRequested(string digest, bool value)
+    signal addRequested(string digest)
+    signal saveRequested(var changes)
+
+    function placementLabel(item) {
+        const region = item.region === "start" ? qsTr("Start") : item.region === "center" ? qsTr("Center") : qsTr("End");
+        return qsTr("%1 · position %2").arg(region).arg(item.position);
+    }
+
+    function editInstance(key, value) {
+        if (!canEdit || !row?.available || typeof value !== "boolean")
+            return;
+        const instance = snapshot.instances[row.id];
+        if (order.revision !== snapshot.revision || instance?.componentId !== componentId)
+            return;
+        const next = JSON.parse(JSON.stringify(snapshot));
+        if (key === "enabled")
+            next.instances[row.id].enabled = value;
+        else if (definitions.some(definition => definition.key === key))
+            next.instances[row.id].settings[key] = value;
+        else
+            return;
+        saveRequested(next);
+    }
+
+    clip: true
+    contentWidth: availableWidth
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    component Heading: Label {
+        Layout.fillWidth: true
+        Layout.topMargin: 12
+        color: ShellTheme.onSurface
+        font.pixelSize: 20
+        font.weight: Font.DemiBold
+        wrapMode: Text.Wrap
+        Accessible.role: Accessible.Heading
+    }
+
+    component Option: RowLayout {
+        id: option
+        required property string label
+        property string detail: ""
+        required property bool value
+        required property string controlName
+        signal chosen(bool newValue)
+        Layout.fillWidth: true
+        spacing: 18
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Label {
+                Layout.fillWidth: true
+                text: option.label
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: option.detail
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurfaceMuted
+            }
+        }
+        ShellSwitch {
+            objectName: option.controlName
+            checked: option.value
+            Accessible.name: option.label
+            Accessible.description: option.detail
+            onClicked: {
+                const desired = checked;
+                // Keep showing the saved choice until the settings service acknowledges it.
+                checked = Qt.binding(() => option.value);
+                option.chosen(desired);
+            }
+        }
+    }
+
+    ColumnLayout {
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        x: (root.availableWidth - width) / 2
+        spacing: 8
+
+        Heading {
+            text: qsTr("Power")
+            Layout.topMargin: 24
+            font.pixelSize: 28
+        }
+        Option {
+            controlName: "enablePowerWidget"
+            label: qsTr("Enable Power widget")
+            detail: qsTr("Show session and power actions on the bar or connected frame.")
+            value: root.matched && root.record.enabled
+            enabled: root.canEdit && root.rows.length > 0
+            onChosen: newValue => root.enableRequested(root.entry.packageDigest, newValue)
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            color: ShellTheme.onSurfaceMuted
+            wrapMode: Text.Wrap
+            text: !root.order ? qsTr("Waiting for component settings.")
+                : !root.entry ? qsTr("The Power widget is unavailable.")
+                : (root.record && !root.matched) || root.order.protectedLayout || !root.writable
+                    ? qsTr("The current component configuration is read-only.")
+                : !root.rows.length ? qsTr("There is no Power widget on the main bar.")
+                : !root.row ? qsTr("This Power widget is no longer on the main bar. Choose another placement.") : ""
+        }
+        ShellButton {
+            objectName: "addPowerWidget"
+            text: qsTr("Add Power to the bar")
+            visible: !!root.entry && !!root.order && root.rows.length === 0
+            enabled: root.writable && !root.busy && !root.order?.protectedLayout
+                && (!root.record || root.matched)
+            onClicked: root.addRequested(root.entry.packageDigest)
+        }
+        ShellComboBox {
+            id: placementPicker
+            objectName: "powerWidgetPlacement"
+            Layout.fillWidth: true
+            visible: root.rows.length > 1 || (root.rows.length === 1 && !root.row)
+            Accessible.name: qsTr("Power widget placement")
+            model: root.rows.map(item => root.placementLabel(item))
+            currentIndex: root.selectedIndex
+            displayText: currentIndex < 0 ? qsTr("Choose a placement") : currentText
+            onActivated: index => root.instanceRequested(root.rows[index].id)
+        }
+        Option {
+            controlName: "showPowerInstance"
+            label: qsTr("Show this widget")
+            visible: !!root.row && (root.rows.length > 1 || !root.row.instanceEnabled)
+            value: root.row?.instanceEnabled ?? false
+            enabled: root.canEdit && root.row?.available === true
+            onChosen: newValue => root.editInstance("enabled", newValue)
+        }
+        Heading {
+            text: qsTr("Menu actions")
+            visible: !!root.row
+        }
+        Repeater {
+            model: root.row ? root.definitions : []
+            delegate: Option {
+                required property var modelData
+                label: modelData.label
+                detail: modelData.description || ""
+                controlName: "powerSetting-" + modelData.key
+                value: root.row?.settings?.[modelData.key] ?? modelData.defaultValue
+                enabled: root.canEdit && root.row?.available === true
+                onChosen: newValue => root.editInstance(modelData.key, newValue)
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: root.errorText
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: ShellTheme.error
+            Accessible.role: Accessible.AlertMessage
+        }
+        Item { implicitHeight: 12 }
+    }
+}

@@ -1,5 +1,7 @@
 #include "settings_route_intent.h"
 
+#include "component/component_configuration.h"
+
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 
@@ -12,6 +14,8 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Power:
+    return QStringLiteral("power");
   case Destination::Network:
     return QStringLiteral("network");
   case Destination::Audio:
@@ -208,6 +212,7 @@ resolveSettingsRouteIntent(const QStringView routeId,
       .anchor = route->anchor,
       .destinationToken = *destination,
       .anchorToken = *anchor,
+      .powerWidgetId = {},
   };
 }
 
@@ -230,6 +235,10 @@ parseSettingsCommandLine(const QStringList &arguments) {
       QStringLiteral("anchorId"));
   parser.addOption(routeOption);
   parser.addOption(anchorOption);
+  const QCommandLineOption powerWidgetOption(
+      QStringLiteral("power-widget"), QStringLiteral("Select a Power widget placement."),
+      QStringLiteral("instanceId"));
+  parser.addOption(powerWidgetOption);
 
   if (!parser.parse(arguments))
     return errorResult(parser.errorText());
@@ -247,6 +256,12 @@ parseSettingsCommandLine(const QStringList &arguments) {
 
   const auto routeValues = parser.values(routeOption);
   const auto anchorValues = parser.values(anchorOption);
+  const auto widgetIds = parser.values(powerWidgetOption);
+  if (!widgetIds.isEmpty()
+      && (widgetIds.size() != 1 || routeValues != QStringList{QStringLiteral("settings.power")}
+          || widgetIds.first().size() != 36 || !Components::isLowercaseUuidV4(widgetIds.first()))) {
+    return errorResult(QStringLiteral("--power-widget requires settings.power and one lowercase version 4 UUID."));
+  }
   if (routeValues.size() > 1)
     return errorResult(QStringLiteral("The --route option may be used once."));
   if (anchorValues.size() > 1) {
@@ -266,12 +281,13 @@ parseSettingsCommandLine(const QStringList &arguments) {
 
   const QString anchor =
       anchorValues.isEmpty() ? QString{} : anchorValues.constFirst();
-  const auto intent =
+  auto intent =
       resolveSettingsRouteIntent(routeValues.constFirst(), anchor);
   if (!intent) {
     return errorResult(
         QStringLiteral("Unknown Settings route or anchor pair."));
   }
+  intent->powerWidgetId = widgetIds.value(0);
   return {
       .action = SettingsCommandLineAction::Launch,
       .route = intent,

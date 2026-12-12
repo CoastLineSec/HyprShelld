@@ -86,6 +86,8 @@ private slots:
         QTest::addColumn<QString>("factory");
         QTest::newRow("network") << QString::fromLatin1(networkComponentId)
                               << QString::fromLatin1(networkComponentFactory);
+        QTest::newRow("power") << QString::fromLatin1(powerComponentId)
+                              << QString::fromLatin1(powerComponentFactory);
         QTest::newRow("tray") << QString::fromLatin1(systemTrayComponentId)
                               << QString::fromLatin1(systemTrayComponentFactory);
         QTest::newRow("audio") << QString::fromLatin1(audioComponentId)
@@ -104,7 +106,8 @@ private slots:
         QVERIFY(parsed);
         QCOMPARE(parsed.value->id, id);
         QCOMPARE(parsed.value->runtime.factory, factory);
-        QCOMPARE(parsed.value->settingsSchema.has_value(), isAudioWidget(id));
+        const bool supportsSettings = id != QLatin1StringView(systemTrayComponentId);
+        QCOMPARE(parsed.value->settingsSchema.has_value(), supportsSettings);
         QVERIFY(parsed.value->requestedCapabilities.isEmpty());
         QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());
         QVERIFY(!parseComponentManifest(bytes, ComponentOrigin::User));
@@ -113,7 +116,7 @@ private slots:
         QVERIFY(!validateCurrentHostSupport(changed).isEmpty());
         changed = *parsed.value;
         changed.settingsSchema = QStringLiteral("settings.schema.json");
-        QCOMPARE(validateCurrentHostSupport(changed).isEmpty(), isAudioWidget(id));
+        QCOMPARE(validateCurrentHostSupport(changed).isEmpty(), supportsSettings);
         changed = *parsed.value;
         changed.requestedCapabilities.append({
             .id = QString::fromLatin1(launcherOpenCapability),
