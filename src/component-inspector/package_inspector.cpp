@@ -802,7 +802,7 @@ PackageInspectionResult inspectComponentPackage(
         );
     }
     QByteArray declarativeRuntime;
-    if (manifest.value->runtime.kind == RuntimeKind::DeclarativeV1) {
+    if (isDeclarativeRuntime(manifest.value->runtime.kind)) {
         const auto entrypointIndex = fileIndexes.constFind(
             manifest.value->runtime.entrypoint
         );

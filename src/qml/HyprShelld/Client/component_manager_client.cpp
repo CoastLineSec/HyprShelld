@@ -542,6 +542,7 @@ std::optional<DecodedComponent> decodeComponent(
         runtime.insert(QStringLiteral("factory"), arguments.at(14).toString());
         break;
     case Components::RuntimeKind::DeclarativeV1:
+    case Components::RuntimeKind::DeclarativeAreaV1:
     case Components::RuntimeKind::QmlFullTrustV1:
         if (!arguments.at(14).toString().isEmpty()
             || !arguments.at(16).toStringList().isEmpty()) {
@@ -662,7 +663,7 @@ std::optional<DecodedComponent> decodeComponent(
     ).isEmpty();
     const auto requiresDeclarativeRuntime = hostSupported
         && parsed.origin == Components::ComponentOrigin::User
-        && parsed.runtime.kind == Components::RuntimeKind::DeclarativeV1;
+        && Components::isDeclarativeRuntime(parsed.runtime.kind);
     return DecodedComponent{
         .presentation = QVariantMap{
             {QStringLiteral("id"), parsed.id},

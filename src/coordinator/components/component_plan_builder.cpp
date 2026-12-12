@@ -76,26 +76,6 @@ bool isExactLauncherCatalogEntry(const RuntimeCatalogEntry &entry)
             == QStringList{QString::fromLatin1(launcherOpenCapability)};
 }
 
-bool isExactDeclarativeCatalogEntry(const RuntimeCatalogEntry &entry)
-{
-    return entry.componentType == QStringLiteral("bar-widget")
-        && digestPattern().match(entry.packageDigest).hasMatch()
-        && entry.origin == QStringLiteral("user")
-        && entry.removable
-        && entry.componentApiVersion
-            == QLatin1StringView(currentComponentApiVersion)
-        && entry.runtimeKind == QStringLiteral("declarative-v1")
-        && entry.factory.isEmpty()
-        && !entry.runtimeEntryPoint.isEmpty()
-        && entry.runtimeArguments.isEmpty()
-        && entry.capabilityIds.isEmpty()
-        && entry.dependencyIds.isEmpty()
-        && !entry.declarativeRuntime.isEmpty()
-        && entry.declarativeDocument.has_value()
-        && serializeDeclarativeDocument(*entry.declarativeDocument)
-            == entry.declarativeRuntime;
-}
-
 bool isStatelessBuiltinEntry(const RuntimeCatalogEntry &entry,
                             QLatin1StringView factory)
 {
@@ -164,6 +144,28 @@ const QStringList *desiredRegionByName(
 }
 
 } // namespace
+
+bool isSupportedDeclarativeBarEntry(const RuntimeCatalogEntry &entry)
+{
+    return entry.componentType == QStringLiteral("bar-widget")
+        && digestPattern().match(entry.packageDigest).hasMatch()
+        && entry.origin == QStringLiteral("user")
+        && entry.removable
+        && entry.componentApiVersion
+            == QLatin1StringView(currentComponentApiVersion)
+        && isDeclarativeRuntime(entry.runtimeKind)
+        && entry.factory.isEmpty()
+        && !entry.runtimeEntryPoint.isEmpty()
+        && entry.runtimeArguments.isEmpty()
+        && (entry.runtimeKind == QStringLiteral("declarative-area-v1")
+                ? entry.capabilityIds == QStringList{QString::fromLatin1(approximateLocationCapability)}
+                : entry.capabilityIds.isEmpty())
+        && entry.dependencyIds.isEmpty()
+        && !entry.declarativeRuntime.isEmpty()
+        && entry.declarativeDocument.has_value()
+        && serializeDeclarativeDocument(*entry.declarativeDocument)
+            == entry.declarativeRuntime;
+}
 
 ValidationResult<SurfacePlan> buildSurfacePlan(
     const RuntimeCatalogSnapshot &catalog,
@@ -385,7 +387,7 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     *desiredComponent
                 );
                 const auto declarativeValid =
-                    isExactDeclarativeCatalogEntry(*catalogEntry)
+                    isSupportedDeclarativeBarEntry(*catalogEntry)
                     && layoutId == QLatin1StringView(defaultBarLayoutId)
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredInstance->settings.isEmpty()

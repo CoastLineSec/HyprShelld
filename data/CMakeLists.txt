@@ -197,6 +197,7 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor2.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.PluginPermissions1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Search1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Color1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Audio1.xml"

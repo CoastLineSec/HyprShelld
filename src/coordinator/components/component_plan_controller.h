@@ -79,6 +79,8 @@ public:
         QString &error
     );
 
+    [[nodiscard]] const Components::RuntimeCatalogEntry *installedAreaPlugin(
+        const QString &componentId, const QString &digest) const;
     void beginHydration();
     [[nodiscard]] bool acceptSnapshots(
         const Components::RuntimeCatalogSnapshot &catalog,

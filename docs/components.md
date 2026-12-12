@@ -128,11 +128,30 @@ project endorsement. HyprShelld has no online component store or background
 package updater. A newly installed package is disabled and is not placed,
 granted capabilities, or executed merely by installation.
 
-The supported third-party visual runtime is a limited,
-data-only plain-text bar widget. A package may be inspectable and installable
-without having a compatible runtime; do not assume that every listed component
-type can run. Data-only widgets cannot request capabilities or dependencies.
-Unsupported requests leave a package installed but disabled.
+HyprShelld can render a plain-text widget and an interactive area widget on the
+main bar. The area widget can ask for permission to use approximate location.
+An unsupported runtime, capability, or dependency keeps the package inactive.
+
+## Manage a widget's location permission
+
+Open an area widget on the bar and select **Use my approximate location**.
+The shell prompt identifies the third-party plugin by name and ID. Choose
+the scope you want.
+
+| Choice | When the widget can ask for an area |
+| --- | --- |
+| **Allow once** | Once, while this panel is open. The next request asks again. |
+| **Allow while using this version** | On an explicit request while the widget is open. Applies to this installed package revision. |
+| **Don’t allow** | Further requests are declined until you change the decision. |
+
+Open **Settings → Components** and find the installed widget under **Bar
+Widgets**. Choose **Revoke access** to clear a remembered allowance, or **Ask
+next time** to clear a denial. Another plugin needs its own permission.
+Closing the panel or locking the desktop cancels an outstanding request.
+
+Only the test desktop currently has an area provider. A normal installation
+displays **Approximate location is unavailable** immediately and saves no new
+permission. The automatic time-zone setting is independent of widget permissions.
 
 ## Add a compatible widget to the bar
 

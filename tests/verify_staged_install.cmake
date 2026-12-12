@@ -214,6 +214,7 @@ set(required_files
     "${data_root}/hyprshelld/defaults/hyprland.json"
     "${data_root}/hyprshelld/defaults/hyprland-template.json"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ComponentRuntime1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.PluginPermissions1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Compositor2.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Search1.xml"
@@ -351,6 +352,10 @@ foreach(path IN LISTS required_files)
         message(FATAL_ERROR "Staged installation is missing: ${path}")
     endif()
 endforeach()
+
+if(EXISTS "${bin_root}/hyprshelld-area-fixture-coordinator")
+    message(FATAL_ERROR "The test location provider must stay out of the installation")
+endif()
 
 foreach(shell IN ITEMS bard dockd launcherd surfaced)
     file(STRINGS "${data_root}/hyprshelld/${shell}/shell.qml" shell_id REGEX "^//@ pragma ShellId ")

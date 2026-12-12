@@ -250,8 +250,7 @@ QByteArray ComponentManagerService::GetDeclarativeRuntime(
         );
         return {};
     }
-    if (entry->manifest.runtime.kind
-            != Components::RuntimeKind::DeclarativeV1
+    if (!Components::isDeclarativeRuntime(entry->manifest.runtime.kind)
         || entry->declarativeRuntime.isEmpty()) {
         reportError(
             runtimeUnavailableError,

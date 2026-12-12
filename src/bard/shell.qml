@@ -43,6 +43,7 @@ ShellRoot {
 
     readonly property bool desktopVisible: SessionLockState.desktopVisible
     onDesktopVisibleChanged: {
+        ComponentRuntimeClient.setDesktopVisible(desktopVisible);
         if (!desktopVisible) {
             clearPopout();
             updateBanner();
@@ -335,6 +336,7 @@ ShellRoot {
     }
 
     Component.onCompleted: {
+        ComponentRuntimeClient.setDesktopVisible(root.desktopVisible);
         root.authorizeRuntimePlan();
         root.updateBanner();
     }
@@ -344,6 +346,11 @@ ShellRoot {
 
     Connections {
         target: ComponentRuntimeClient
+
+        function onAvailableChanged() {
+            if (ComponentRuntimeClient.available)
+                ComponentRuntimeClient.setDesktopVisible(root.desktopVisible);
+        }
 
         function onPlanChanged() {
             Qt.callLater(root.authorizeRuntimePlan);

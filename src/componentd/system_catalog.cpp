@@ -454,7 +454,7 @@ CatalogLoadResult SystemCatalog::withUserEntries(
             }
             settingsSchema = std::move(*parsed.value);
         }
-        if (manifest.runtime.kind == RuntimeKind::DeclarativeV1) {
+        if (isDeclarativeRuntime(manifest.runtime.kind)) {
             const auto document = parseDeclarativeDocument(
                 entry.declarativeRuntime,
                 settingsSchema.has_value() ? &*settingsSchema : nullptr

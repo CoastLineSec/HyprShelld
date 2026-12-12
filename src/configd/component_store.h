@@ -81,6 +81,14 @@ public:
         const Components::ComponentConfiguration &next,
         QString &error
     ) const;
+    [[nodiscard]] QString pluginDecision(
+        const QString &componentId, const QString &digest, const QString &operation, QString &error
+    ) const;
+    [[nodiscard]] bool savePluginDecision(
+        const QString &componentId, const QString &digest, const QString &operation,
+        const QString &decision, QString &error
+    ) const;
+    [[nodiscard]] bool forgetPluginDecisions(const QString &componentId, QString &error) const;
     [[nodiscard]] bool persistRevocation(
         const Components::ComponentConfiguration &state, QString &error
     ) const;

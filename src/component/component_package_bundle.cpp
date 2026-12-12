@@ -508,7 +508,7 @@ ValidationErrors materializeComponentPackageBundle(
         return errors;
     }
 
-    if (manifest.value->runtime.kind == RuntimeKind::DeclarativeV1) {
+    if (isDeclarativeRuntime(manifest.value->runtime.kind)) {
         const auto document = parseDeclarativeDocument(
             QByteArrayView(contentsByPath.value(
                 manifest.value->runtime.entrypoint

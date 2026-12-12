@@ -300,7 +300,7 @@ bool parseInstance(
             );
             return false;
         }
-    } else if (kind.toString() == QStringLiteral("declarative-v1")) {
+    } else if (isDeclarativeRuntime(kind.toString())) {
         if (!requireExactKeys(
                 runtime,
                 {

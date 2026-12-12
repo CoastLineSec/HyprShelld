@@ -444,6 +444,7 @@ void validateOptionalUrl(
         }
         break;
     case RuntimeKind::DeclarativeV1:
+    case RuntimeKind::DeclarativeAreaV1:
     case RuntimeKind::QmlFullTrustV1:
         rejectUnknownFields(
             object,
@@ -730,6 +731,7 @@ QString toString(const RuntimeKind kind)
     switch (kind) {
     case RuntimeKind::BuiltinV1: return QStringLiteral("builtin-v1");
     case RuntimeKind::DeclarativeV1: return QStringLiteral("declarative-v1");
+    case RuntimeKind::DeclarativeAreaV1: return QStringLiteral("declarative-area-v1");
     case RuntimeKind::QmlFullTrustV1:
         return QStringLiteral("qml-full-trust-v1");
     case RuntimeKind::ProcessV1: return QStringLiteral("process-v1");
@@ -761,6 +763,9 @@ std::optional<RuntimeKind> runtimeKindFromString(const QString &value)
     }
     if (value == QStringLiteral("declarative-v1")) {
         return RuntimeKind::DeclarativeV1;
+    }
+    if (value == QStringLiteral("declarative-area-v1")) {
+        return RuntimeKind::DeclarativeAreaV1;
     }
     if (value == QStringLiteral("qml-full-trust-v1")) {
         return RuntimeKind::QmlFullTrustV1;
@@ -1062,7 +1067,7 @@ ValidationResult<ComponentManifest> parseComponentManifest(
     const auto visualType = manifest.type == ComponentType::BarWidget
         || manifest.type == ComponentType::DesktopWidget;
     const auto visualRuntime = manifest.runtime.kind == RuntimeKind::BuiltinV1
-        || manifest.runtime.kind == RuntimeKind::DeclarativeV1
+        || isDeclarativeRuntime(manifest.runtime.kind)
         || manifest.runtime.kind == RuntimeKind::QmlFullTrustV1;
     const auto processType = manifest.type == ComponentType::ShellApplication
         || manifest.type == ComponentType::ShellService;
@@ -1080,6 +1085,11 @@ ValidationResult<ComponentManifest> parseComponentManifest(
         result.value = std::move(manifest);
     }
     return result;
+}
+
+bool isDeclarativeRuntime(QStringView kind)
+{
+    return kind == QLatin1StringView("declarative-v1") || kind == QLatin1StringView("declarative-area-v1");
 }
 
 bool isAudioWidget(QStringView componentId)
@@ -1159,13 +1169,13 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.type == ComponentType::BarWidget
         && manifest.componentApiVersion
             == QLatin1StringView(currentComponentApiVersion)
-        && manifest.runtime.kind == RuntimeKind::DeclarativeV1;
+        && isDeclarativeRuntime(manifest.runtime.kind);
     if (!supportedBuiltin && !supportedDeclarative) {
         addError(
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative-v1 user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {
@@ -1178,12 +1188,16 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
     }
 
     if (supportedDeclarative) {
-        if (!manifest.requestedCapabilities.isEmpty()) {
+        const bool areaWidget = manifest.runtime.kind == RuntimeKind::DeclarativeAreaV1;
+        const bool declaresArea = manifest.requestedCapabilities.size() == 1
+            && manifest.requestedCapabilities.first().id == QLatin1StringView(approximateLocationCapability);
+        if (areaWidget ? !declaresArea : !manifest.requestedCapabilities.isEmpty()) {
             addError(
                 errors,
                 QStringLiteral("$.requestedCapabilities"),
                 QStringLiteral("component.unsupported-capability"),
-                QStringLiteral("The data-only declarative runtime exposes no capabilities.")
+                areaWidget ? QStringLiteral("An area widget must request only location.approximate.")
+                           : QStringLiteral("The text widget exposes no capabilities.")
             );
         }
         return errors;

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<node>
+  <interface name="org.hyprshelld.PluginPermissions1">
+    <!-- Trusted shell controls at /org/hyprshelld/Coordinator1/PluginPermissions.
+         A token belongs to one foreground bar request and expires after 60 seconds. -->
+    <method name="SetDesktopVisible"><arg direction="in" type="b" name="visible"/></method>
+    <method name="Begin">
+      <arg direction="in" type="s" name="instanceId"/>
+      <arg direction="in" type="s" name="surfacePlanDigest"/>
+      <arg direction="out" type="a{sv}" name="result"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="Respond">
+      <arg direction="in" type="s" name="token"/>
+      <arg direction="in" type="s" name="choice"/>
+      <arg direction="out" type="a{sv}" name="result"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="Complete">
+      <arg direction="in" type="s" name="token"/>
+      <arg direction="out" type="a{sv}" name="result"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="Close"><arg direction="in" type="s" name="token"/></method>
+    <method name="GetDecision">
+      <arg direction="in" type="s" name="componentId"/>
+      <arg direction="in" type="s" name="packageDigest"/>
+      <arg direction="out" type="s" name="decision"/>
+    </method>
+    <method name="ResetDecision">
+      <arg direction="in" type="s" name="componentId"/>
+      <arg direction="in" type="s" name="packageDigest"/>
+      <arg direction="out" type="b" name="reset"/>
+    </method>
+    <signal name="RequestExpired"><arg type="s" name="token"/></signal>
+    <signal name="DecisionChanged"><arg type="s" name="componentId"/><arg type="s" name="packageDigest"/></signal>
+  </interface>
+</node>

@@ -28,6 +28,8 @@ struct RuntimeCatalogEntry final {
     std::optional<DeclarativeDocument> declarativeDocument;
     QStringList capabilityIds;
     QStringList dependencyIds;
+    QString name;
+    QString version;
 
     friend bool operator==(
         const RuntimeCatalogEntry &,
@@ -93,6 +95,8 @@ struct RuntimeConfigurationSnapshot final {
         const RuntimeConfigurationSnapshot &
     ) = default;
 };
+
+[[nodiscard]] bool isSupportedDeclarativeBarEntry(const RuntimeCatalogEntry &entry);
 
 [[nodiscard]] ValidationResult<SurfacePlan> buildSurfacePlan(
     const RuntimeCatalogSnapshot &catalog,

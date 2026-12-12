@@ -1,5 +1,7 @@
 #include "component_plan_controller.h"
 
+#include "component/component_contract.h"
+
 #include <QDebug>
 #include <QSet>
 #include <QTimer>
@@ -237,6 +239,21 @@ void ComponentPlanController::beginHydration()
     }
 }
 
+const Components::RuntimeCatalogEntry *ComponentPlanController::installedAreaPlugin(
+    const QString &componentId, const QString &digest) const
+{
+    if (state_ != State::Authoritative || !catalog_) {
+        return nullptr;
+    }
+    const auto it = catalog_->entries.constFind(componentId);
+    if (it == catalog_->entries.cend() || it->packageDigest != digest
+        || it->runtimeKind != QStringLiteral("declarative-area-v1")
+        || !Components::isSupportedDeclarativeBarEntry(*it)) {
+        return nullptr;
+    }
+    return &it.value();
+}
+
 bool ComponentPlanController::acceptSnapshots(
     const Components::RuntimeCatalogSnapshot &catalog,
     const Components::RuntimeConfigurationSnapshot &configuration
@@ -358,7 +375,7 @@ bool ComponentPlanController::preparePending(
          iterator != next.pending.end();) {
         const auto instance = plan.instances.constFind(iterator.key());
         if (instance == plan.instances.cend()
-            || instance->runtimeKind != QStringLiteral("declarative-v1")
+            || !Components::isDeclarativeRuntime(instance->runtimeKind)
             || instance->componentId != iterator->componentId
             || instance->packageDigest != iterator->packageDigest) {
             iterator = next.pending.erase(iterator);
@@ -470,7 +487,7 @@ bool ComponentPlanController::authorizeSurfacePlan(
             error = QStringLiteral("The main surface plan is inconsistent");
             return false;
         }
-        if (iterator->runtimeKind != QStringLiteral("declarative-v1")) {
+        if (!Components::isDeclarativeRuntime(iterator->runtimeKind)) {
             continue;
         }
         const auto key = ComponentRuntimeHealthStore::recordKey(
@@ -548,7 +565,7 @@ const Components::SurfaceInstance *ComponentPlanController::matchingInstance(
     }
     const auto instance = artifact_->plan.instances.constFind(instanceId);
     if (instance == artifact_->plan.instances.cend()
-        || instance->runtimeKind != QStringLiteral("declarative-v1")
+        || !Components::isDeclarativeRuntime(instance->runtimeKind)
         || instance->componentId != componentId
         || instance->packageDigest != packageDigest) {
         return nullptr;

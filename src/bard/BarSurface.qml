@@ -26,8 +26,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool devicePanel: microphonePanel || popoutKind === BarWidgetPopout.Audio
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
-        || devicePanel
+        || devicePanel || popoutKind === BarWidgetPopout.ApproximateLocation
     property Item popoutTrigger
+    readonly property Components.DeclarativeComponentFactory areaTrigger: popoutTrigger as Components.DeclarativeComponentFactory
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
     readonly property Components.TimeComponent calendarTrigger: popoutTrigger as Components.TimeComponent
     Connections {
@@ -55,17 +56,32 @@ PanelWindow { // qmllint disable uncreatable-type
         : microphonePanel ? microphoneContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
         : popoutKind === BarWidgetPopout.Tray ? trayContent
+        : popoutKind === BarWidgetPopout.ApproximateLocation ? areaContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.ApproximateLocation ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.ApproximateLocation ? 300
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
         : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
             : FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0))
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
+
+    Component {
+        id: areaContent
+        PluginAreaPanel {
+            id: areaPanel
+            instanceId: root.areaTrigger?.areaInstanceId ?? ""
+            planDigest: root.areaTrigger?.areaPlanDigest ?? ""
+            foreground: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+                && !!root.areaTrigger && areaPanel.Window.active
+            request: PluginAreaRequest { active: areaPanel.foreground }
+        }
+    }
 
     Component {
         id: audioContent

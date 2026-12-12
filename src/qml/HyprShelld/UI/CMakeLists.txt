@@ -81,6 +81,7 @@ qt_add_qml_module(
         NotificationCenter.qml
         BarSampleButton.qml
         BarWidgetPopout.qml
+        PluginAreaPanel.qml
         WidgetPopoutSample.qml
         BarHeightControl.qml
         LauncherButton.qml

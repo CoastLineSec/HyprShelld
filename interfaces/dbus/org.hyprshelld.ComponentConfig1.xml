@@ -25,9 +25,34 @@
       <arg name="revision" type="t" direction="out"/>
       <arg name="catalogDigest" type="s" direction="out"/>
     </method>
+    <!-- Only the current coordinator may read or write per-package consent. -->
+    <method name="GetPluginDecision">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="digest" type="s" direction="in"/>
+      <arg name="operation" type="s" direction="in"/>
+      <arg name="decision" type="s" direction="out"/>
+    </method>
+    <method name="GetActivePluginDecision">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="digest" type="s" direction="in"/>
+      <arg name="operation" type="s" direction="in"/>
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="expectedConfigurationRevision" type="t" direction="in"/>
+      <arg name="decision" type="s" direction="out"/>
+    </method>
+    <method name="SetPluginDecision">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="digest" type="s" direction="in"/>
+      <arg name="operation" type="s" direction="in"/>
+      <arg name="expectedDecision" type="s" direction="in"/>
+      <arg name="decision" type="s" direction="in"/>
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="expectedConfigurationRevision" type="t" direction="in"/>
+      <arg name="saved" type="b" direction="out"/>
+    </method>
     <!-- ComponentManager1 clears all authority for an ID before removal.
-         For a new install or version change it clears any saved authority
-         for the incoming digest before those bytes become available. -->
+         Installation clears saved plugin decisions and incoming activation.
+         Replacing an area widget also invalidates the outgoing active instance. -->
     <method name="ClearPackageActivation">
       <arg name="componentId" type="s" direction="in"/>
       <arg name="matchingDesiredDigest" type="s" direction="in"/>

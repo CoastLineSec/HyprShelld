@@ -1456,7 +1456,7 @@ while it runs. Losing a catalog or configuration service leaves that authority i
 Retained, unavailable, malformed, and locally stale plans strip every
 third-party instance; protected built-ins may remain. An authoritative plan
 may request only factories compiled into bard's built-in allowlist or the
-trusted `declarative-v1` text-pill renderer. Declarative plan entries inline
+trusted text-pill renderer for `declarative-v1` and `declarative-area-v1`. Declarative plan entries inline
 only coordinator-resolved plain text, an optional plain-text tooltip, and a
 bounded maximum width. Desired enablement, component settings, output
 matching, and bar placement still come from ComponentConfig1. Version one
@@ -1488,13 +1488,29 @@ mode instead of activating untracked content. The recovery snapshot is the
 durable commit point; a failed active-file mirror is repaired from its newer
 revision on load.
 
+## Plugin permissions
+
+The coordinator exposes `org.hyprshelld.PluginPermissions1` at
+`/org/hyprshelld/Coordinator1/PluginPermissions`. Bard identifies an
+active area widget by its instance ID and authoritative plan digest on
+`Begin`. The coordinator resolves package identity and version from the
+catalog. Its token belongs to the requesting bar connection and expires
+after 60 seconds. `Respond` handles the trusted prompt and `Complete`
+delivers at most one area result. Closing the panel, locking the session,
+or invalidating the active plan cancels pending delivery.
+
+Settings reads or resets a decision for an installed package digest.
+Configd owns durable allow-while-using and deny records. The coordinator
+alone can submit a confirmed decision. Ordinary configuration snapshots
+carry no authority for this operation.
+
 ## Component manager
 
 ComponentManager1 exposes one joined catalog containing protected built-ins and
 locally installed per-user packages. `ListComponents` returns the complete
 sorted ID set and the catalog digest that owns it. A caller passes that digest
 to `GetComponent` so metadata and the trusted settings schema cannot be combined
-across catalog generations. For `declarative-v1`, the caller then passes both
+across catalog generations. For either declarative runtime, the caller then passes both
 that catalog digest and the entry's exact package digest to
 `GetDeclarativeRuntime`. The reply contains only compact canonical JSON for the
 manager-validated trusted primitive; it never exposes or asks bard to open
@@ -1523,10 +1539,10 @@ used by another sender, and are consumed by the first install attempt.
 `InstallInspectedPackage` commits only the exact reviewed archive digest into
 the exact catalog generation shown during review; a concurrent catalog change
 fails closed without consuming the inspection. Selecting another package with the same component ID uses
-that operation for an update, reinstall, or downgrade. Installation never
-mutates enablement, grants, or placements. A first install is inert; an exact
-reinstall may make already-authorized retained state for that identical digest
-effective again. Compatible data-only declarative bar widgets can otherwise be
+that operation for an update, reinstall, or downgrade. A first install and a changed package version clear previous activation and grants.
+Explicit removal also clears permission decisions. Reviewing and installing a
+removed digest again leaves it disabled. Reinstalling an identical, still-installed
+package keeps its current state. Compatible data-only declarative bar widgets can otherwise be
 activated later through ComponentConfig1;
 reserved QML, process, and desktop-widget runtimes remain explicitly
 unsupported and inert. After an update changes a package digest, the old

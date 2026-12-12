@@ -61,6 +61,7 @@ public:
         const QString &packageDigest,
         const QString &surfacePlanDigest
     );
+    Q_INVOKABLE void setDesktopVisible(bool visible);
     Q_INVOKABLE bool authorizeCurrentPlan();
     Q_INVOKABLE bool cancelCurrentPlanAuthorization();
     Q_INVOKABLE void reportActivationFailed(

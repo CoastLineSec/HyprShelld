@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import HyprShelld.Client
+import HyprShelld.UI
 
 Item {
     id: root
@@ -29,11 +30,12 @@ Item {
         && /^[0-9a-f]{64}$/.test(
             String(root.activation.surfacePlanDigest || "")
         )
+    readonly property bool areaWidget: root.activation?.runtimeKind === "declarative-area-v1"
     readonly property bool declarativeSupported:
         root.activation
         && root.activation.compiledFallback === false
         && String(root.activation.componentType || "") === "bar-widget"
-        && String(root.activation.runtimeKind || "") === "declarative-v1"
+        && (root.areaWidget || root.activation.runtimeKind === "declarative-v1")
         && String(root.activation.factory || "").length === 0
         && root.digestValid
         && root.planDigestValid
@@ -160,6 +162,12 @@ Item {
             displayText: String(root.activation.declarativeText)
             tooltipText: String(root.activation.declarativeTooltip)
             maximumWidth: Number(root.activation.declarativeMaximumWidth)
+            areaInstanceId: root.areaWidget ? String(root.activation.instanceId) : ""
+            areaPlanDigest: root.areaWidget ? String(root.activation.surfacePlanDigest) : ""
+            interactive: root.interactive
+            keyboardNavigationEnabled: root.keyboardNavigationEnabled
+            id: declarativePill
+            onAreaRequested: root.panelRequested(declarativePill, BarWidgetPopout.ApproximateLocation)
         }
     }
 }

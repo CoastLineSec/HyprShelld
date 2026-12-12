@@ -134,7 +134,7 @@
           "runtime": {
             "properties": {
               "kind": {
-                "enum": ["builtin-v1", "declarative-v1", "qml-full-trust-v1"]
+                "enum": ["builtin-v1", "declarative-v1", "declarative-area-v1", "qml-full-trust-v1"]
               }
             }
           }
@@ -194,7 +194,7 @@
           "additionalProperties": false,
           "required": ["kind", "entrypoint"],
           "properties": {
-            "kind": {"enum": ["declarative-v1", "qml-full-trust-v1"]},
+            "kind": {"enum": ["declarative-v1", "declarative-area-v1", "qml-full-trust-v1"]},
             "entrypoint": {"$ref": "#/$defs/entrypoint"}
           }
         },

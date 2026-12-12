@@ -533,6 +533,56 @@ private slots:
         ));
     }
 
+    void areaPermissionRequiresTheExactRuntimeDeclaration_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QStringList>("operations");
+        QTest::addColumn<bool>("supported");
+        const QString area = QStringLiteral("declarative-area-v1");
+        const QString location = QString::fromLatin1(approximateLocationCapability);
+        QTest::newRow("opt-in") << area << QStringList{location} << true;
+        QTest::newRow("missing-operation") << area << QStringList{} << false;
+        QTest::newRow("extra-operation") << area << QStringList{location, QStringLiteral("example.extra")} << false;
+        QTest::newRow("ordinary-widget") << QStringLiteral("declarative-v1") << QStringList{location} << false;
+    }
+
+    void areaPermissionRequiresTheExactRuntimeDeclaration()
+    {
+        QFETCH(QString, kind);
+        QFETCH(QStringList, operations);
+        QFETCH(bool, supported);
+        QTemporaryDir directory;
+        auto entries = validEntries();
+        auto manifest = QJsonDocument::fromJson(entries[0].contents).object();
+        auto runtime = manifest.value(QStringLiteral("runtime")).toObject();
+        runtime.insert(QStringLiteral("kind"), kind);
+        manifest.insert(QStringLiteral("runtime"), runtime);
+        QJsonArray requests;
+        for (const auto &operation : operations) {
+            requests.append(QJsonObject{
+                {QStringLiteral("id"), operation},
+                {QStringLiteral("reason"), QStringLiteral("Show the selected area.")},
+            });
+        }
+        manifest.insert(QStringLiteral("requestedCapabilities"), requests);
+        entries[0].contents = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
+        entries[2].contents = integrityBytes(entries.sliced(0, 2));
+        const auto path = directory.filePath(QStringLiteral("area.zip"));
+        QVERIFY(writeArchive(path, entries));
+        QByteArray bundle;
+        const auto result = inspect(path, &bundle);
+        QVERIFY(result);
+        const auto bytes = serializePackageInspectionReport(*result.report);
+        QVERIFY(parsePackageInspectionReport(bytes));
+        QCOMPARE(QJsonDocument::fromJson(bytes).object().value(QStringLiteral("activationState")).toString(),
+                 supported ? QStringLiteral("supported") : QStringLiteral("unsupported"));
+        QBuffer reader(&bundle);
+        QVERIFY(reader.open(QIODevice::ReadOnly));
+        QTemporaryDir destination;
+        const auto errors = materializeComponentPackageBundle(reader, *result.report, destination.path());
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.value(0).message));
+    }
+
     void requestedCapabilitiesKeepDeclarativePackageInert()
     {
         QTemporaryDir directory;

@@ -60,7 +60,7 @@
 
     <!--
       Returns only the canonical, manager-validated data document for a
-      declarative-v1 component. Package paths and author-controlled executable
+      declarative bar component. Package paths and author-controlled executable
       sources never cross this boundary.
 
       Errors:
@@ -120,10 +120,9 @@
 
     <!--
       Commits the exact staged bytes described by an accepted inspection.
-      The transaction does not mutate enablement, grants, or placements. A new
-      or changed digest stays inert until an explicit ComponentConfig1 change;
-      reinstalling an identical, previously authorized digest may make its
-      retained desired state and placements effective again.
+      A new or changed installation revokes prior activation and grants.
+      Saved placements survive. Reinstalling an identical package still in
+      the catalog keeps its current state.
 
       Errors:
         org.hyprshelld.ComponentManager1.Error.StaleCatalogDigest

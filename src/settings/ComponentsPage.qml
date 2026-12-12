@@ -215,12 +215,12 @@ Page {
             return false;
         }
         const bars = root.configSnapshot.layouts.bars;
-        const declarativeV1 = component.origin === "user"
+        const declarative = component.origin === "user"
             && component.type === "bar-widget"
             && component.runtime
-            && component.runtime.kind === "declarative-v1"
+            && ["declarative-v1", "declarative-area-v1"].includes(component.runtime.kind)
             && component.activationSupported !== false;
-        const layouts = declarativeV1 ? [bars.main] : Object.values(bars);
+        const layouts = declarative ? [bars.main] : Object.values(bars);
         return layouts.some(layout => {
             if (!layout || typeof layout !== "object"
                     || Array.isArray(layout) || !layout.regions
