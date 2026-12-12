@@ -20,22 +20,24 @@ public:
     explicit SessionLockState(QObject *parent = nullptr);
     ~SessionLockState() override;
 
-    bool desktopVisible() const { return desktopVisible_; }
+    enum class State { Unknown, Unlocked, Locked };
+    State state() const { return state_; }
+    bool desktopVisible() const { return state_ == State::Unlocked; }
 
 signals:
     void desktopVisibleChanged();
+    void stateChanged();
 
 private:
     class Extension;
     friend class SessionLockStateTest;
     void subscribe(wl_display *display, wl_registry *registry, uint32_t global);
     void resetSubscription();
-    void setDesktopVisible(bool visible);
+    void setState(State state);
 
     hyprland_lock_notification_v1 *notification_ = nullptr;
     wl_callback *initialSync_ = nullptr;
-    bool locked_ = false;
-    bool desktopVisible_ = false;
+    State state_ = State::Unknown;
 };
 
 } // namespace HyprShelld

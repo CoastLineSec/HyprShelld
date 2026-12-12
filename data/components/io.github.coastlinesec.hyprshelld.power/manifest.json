@@ -1,10 +1,10 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.power",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "bar-widget",
   "name": "Power",
-  "description": "Lock, suspend or gracefully end your Hyprland session.",
+  "description": "Lock, suspend, hibernate or gracefully end your Hyprland session.",
   "authors": [
     {
       "name": "CoastLineSec",

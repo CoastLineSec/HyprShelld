@@ -15,10 +15,18 @@ FocusScope {
     focus: true
     implicitHeight: Math.ceil(body.implicitHeight + 2 * viewport.anchors.margins)
 
+    readonly property bool hibernateVisible: displaySettings.showHibernate && actions.hibernateSupported
+    onHibernateVisibleChanged: {
+        if (!hibernateVisible && pending === "hibernate")
+            pending = "";
+    }
+
     readonly property var choices: [
         { id: "lock", label: qsTr("Lock"), visible: displaySettings.showLock },
         { id: "suspend", label: qsTr("Suspend"), visible: displaySettings.showSuspend,
           question: qsTr("Put this computer to sleep?") },
+        { id: "hibernate", label: qsTr("Hibernate"), visible: hibernateVisible,
+          question: qsTr("Save your session to disk and hibernate?") },
         { id: "logout", label: qsTr("Log out"), visible: displaySettings.showLogout,
           question: qsTr("Close your apps and log out?") },
         { id: "reboot", label: qsTr("Restart"), visible: displaySettings.showReboot,
@@ -121,9 +129,10 @@ FocusScope {
             }
 
             Label {
+                objectName: "powerActionMessage"
                 Layout.fillWidth: true
                 visible: text !== ""
-                text: root.actions.errorText || (root.confirming ? root.reason(root.pending) : "")
+                text: root.confirming ? root.reason(root.pending) : root.actions.errorText
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 color: ShellTheme.onSurface

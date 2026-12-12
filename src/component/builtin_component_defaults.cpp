@@ -77,6 +77,7 @@ QJsonObject powerWidgetDefaults()
     return {
         {QStringLiteral("showLock"), true},
         {QStringLiteral("showSuspend"), true},
+        {QStringLiteral("showHibernate"), true},
         {QStringLiteral("showLogout"), true},
         {QStringLiteral("showReboot"), true},
         {QStringLiteral("showPowerOff"), true},

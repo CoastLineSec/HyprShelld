@@ -85,8 +85,11 @@ The sidebar's **Workspaces** page changes compositor workspace behavior.
 
 Open **Settings → Power** or choose **Power settings** from the bar’s Power
 menu. The menu opens preferences for the widget you clicked. You can show or
-hide **Lock**, **Suspend**, **Log out**, **Restart** and **Shut down** for each
-placement. When you open the page directly, use the placement selector to
+hide **Lock**, **Suspend**, **Hibernate**, **Log out**, **Restart** and **Shut down**
+for each placement. Hibernate appears when the system reports support. If an
+application temporarily blocks it, the Power menu shows the reason. Your
+visibility preference is saved even when Hibernate is unavailable on a different
+machine. When you open the page directly, use the placement selector to
 choose among multiple Power widgets. On an upgraded bar, turn on **Enable
 Power widget**. If the bar has no saved placement, choose **Add Power to the
 bar**.
@@ -99,6 +102,11 @@ down use hyprshutdown to ask open windows to close before the session ends.
 If a restart or shutdown needs administrator authentication, the menu explains
 why the action is unavailable. You can save your work, log out and use the
 login screen’s power controls.
+
+Suspend and Hibernate follow the saved **Lock & Login → Automatic locking**
+settings. When both **Enable automatic locking** and **Lock before sleep** are
+on, the Power menu waits for Hyprland to confirm the screen is locked before
+requesting sleep. [Automatic locking](lock-login.md#choose-automatic-locking)
 
 ## Manage saved Wi-Fi networks
 

@@ -14,6 +14,7 @@ class PowerActions : public QObject {
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY changed FINAL)
     Q_PROPERTY(bool busy READ busy NOTIFY changed FINAL)
     Q_PROPERTY(QVariantMap unavailableReasons READ unavailableReasons NOTIFY changed FINAL)
+    Q_PROPERTY(bool hibernateSupported READ hibernateSupported NOTIFY changed FINAL)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed FINAL)
 
 public:
@@ -23,6 +24,7 @@ public:
     bool active() const { return active_; }
     bool busy() const { return !pendingAction_.isEmpty(); }
     QVariantMap unavailableReasons() const { return reasons_; }
+    bool hibernateSupported() const { return hibernateSupported_; }
     QString errorText() const { return error_; }
     void setActive(bool active);
     Q_INVOKABLE void refresh();
@@ -34,7 +36,7 @@ signals:
 
 private:
     void inspect(const QString &action);
-    void dispatch(const QString &action);
+    void dispatch(const QString &action, bool lockBeforeSleep, const QString &permission);
     void complete(const QString &error);
     QDBusConnection system_;
     QDBusConnection session_;
@@ -46,6 +48,7 @@ private:
     QString pendingAction_;
     QString error_;
     quint64 generation_ = 0;
+    bool hibernateSupported_ = false;
     bool active_ = false;
     bool inspecting_ = false;
     bool dispatched_ = false;

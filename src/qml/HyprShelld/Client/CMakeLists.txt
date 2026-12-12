@@ -101,6 +101,8 @@ qt_add_qml_module(
         launcher_models.cpp
         launcher_models.h
         lock_client.h
+        sleep_transition.cpp
+        sleep_transition.h
         session_lock_state.cpp
         session_lock_state.h
         idle_lock_client.cpp
@@ -227,6 +229,7 @@ target_link_libraries(
     PRIVATE
         hyprshelld-network-metrics
         hyprshelld-lock-notify-protocol
+        hyprshelld-idle-runtime
         hyprshelld-calendar-app-preference
         hyprshelld-time-zones
         Qt6::Concurrent

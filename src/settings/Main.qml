@@ -3612,6 +3612,8 @@ ApplicationWindow {
                 Loader {
                     active: root.visible && root.currentPage === "power"
                     sourceComponent: PowerSettingsPage {
+                        PowerActions { id: powerCapabilities; active: true }
+                        hibernateSupported: powerCapabilities.hibernateSupported
                         instanceId: root.powerInstanceId
                         order: barPage.widgetOrder
                         snapshot: barPage.widgetSnapshot

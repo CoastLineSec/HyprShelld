@@ -15,6 +15,7 @@ TestCase {
     function catalog() {
         return [{id: pkg, name: "Power", origin: "system", packageDigest: "a", runtime: {factory: "power"},
             settingsDefinitions: [
+                {scope: "instance", type: "boolean", key: "showHibernate", label: "Hibernate", defaultValue: true},
                 {scope: "instance", type: "boolean", key: "showLogout", label: "Log out", defaultValue: true},
                 {scope: "instance", type: "boolean", key: "confirmActions", label: "Confirm power actions", defaultValue: true}
             ]}];
@@ -35,6 +36,7 @@ TestCase {
             catalog: testCase.catalog()
             snapshot: testCase.snapshot()
             order: WidgetOrder.describe(snapshot, catalog)
+            hibernateSupported: false
             writable: true
             busy: false
             errorText: ""
@@ -66,6 +68,26 @@ TestCase {
         view.instanceId = "first";
         tryCompare(confirmation, "checked", true);
         tryCompare(findChild(view, "powerSetting-showLogout"), "checked", false);
+    }
+    function test_hibernatePreferenceFollowsCapabilityAndPlacement() {
+        const view = createTemporaryObject(page, this, {instanceId: "second"});
+        write.target = view;
+        const key = "powerSetting-showHibernate";
+        verify(!findChild(view, key));
+        view.hibernateSupported = true;
+        tryVerify(() => !!findChild(view, key));
+        verify(findChild(view, key).checked);
+        findChild(view, key).click();
+        compare(write.count, 1);
+        const saved = write.signalArguments[0][0];
+        compare(saved.instances.second.settings.showHibernate, false);
+        compare(saved.instances.first.settings, {showLogout: false});
+        view.snapshot = saved;
+        view.hibernateSupported = false;
+        tryVerify(() => !findChild(view, key));
+        compare(write.count, 1);
+        view.hibernateSupported = true;
+        tryVerify(() => !!findChild(view, key) && !findChild(view, key).checked);
     }
     function test_disabledWidgetCanBeConfiguredBeforeEnabling() {
         const source = snapshot();
