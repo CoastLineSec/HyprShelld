@@ -92,6 +92,11 @@ iwd shares its saved profiles across its Wi-Fi adapters. If NetworkManager
 controls one of those adapters, Settings leaves the shared iwd store alone
 and offers the profiles exposed by NetworkManager.
 
+For a new work or school network, choose the network and enter the authentication
+method, server name and CA certificate supplied by your administrator. For a
+guest network that needs a browser login, choose **Sign in to network**.
+[Enterprise Wi-Fi and browser sign-in](bar.md#join-or-switch-wi-fi-networks)
+
 ## Change IP addresses, DNS and routes
 
 1. Open **Settings → Network → IP and DNS settings**. Choose the connected Wi-Fi or Ethernet interface. The page shows which connection the change affects.
@@ -100,6 +105,11 @@ and offers the profiles exposed by NetworkManager.
 4. Select **Keep settings** while the countdown is running to save the change. You can revert immediately or let the timer restore the previous configuration. Closing Settings also lets the timer expire.
 
 With NetworkManager, changes apply to the selected active profile. The native editor requires Python 3 and systemd-networkd 262 or later. It creates a profile for the Ethernet interface or for the Wi-Fi interface and connected network name, preserving the original administrator profile. The editor explains when a configuration needs its original tool.
+
+Enter a DNS search domain such as `example.org` to resolve short names on
+that network, or a routing domain such as `~example.org` to send queries
+for that domain to the link's DNS servers. NetworkManager keeps these lists
+per address family. The native editor applies them to the whole link.
 
 ## Share a connection or connect a VPN
 
