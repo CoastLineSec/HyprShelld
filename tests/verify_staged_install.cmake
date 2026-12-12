@@ -109,6 +109,14 @@ set(data_root "${STAGE_DIRECTORY}${INSTALL_DATADIR}")
 set(qml_root "${STAGE_DIRECTORY}${INSTALL_QMLDIR}")
 set(systemd_root "${STAGE_DIRECTORY}${INSTALL_SYSTEMD_UNIT_DIR}")
 
+# Qualification binaries must stay out of the desktop even when built.
+file(GLOB_RECURSE worker_fixtures LIST_DIRECTORIES false
+    "${STAGE_DIRECTORY}/hyprshelld-worker-runner"
+    "${STAGE_DIRECTORY}/hyprshelld-worker-calculation")
+if(worker_fixtures)
+    message(FATAL_ERROR "Worker qualification fixtures reached the installation: ${worker_fixtures}")
+endif()
+
 set(required_files
     "${STAGE_DIRECTORY}${INSTALL_EDS_CREDENTIAL_MODULE_DIR}/libhyprshelld-credentials.so"
     "${data_root}/doc/hyprshelld/README.md"
