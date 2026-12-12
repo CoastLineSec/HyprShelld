@@ -132,9 +132,15 @@ HyprShelld can render a plain-text widget and an interactive area widget on the
 main bar. The area widget can ask for permission to use approximate location.
 An unsupported runtime, capability, or dependency keeps the package inactive.
 
-## Manage a widget's location permission
+## Choose an area for a widget
 
-Open an area widget on the bar and select **Use my approximate location**.
+Open the widget on the standalone bar or connected frame. Choose **Enter a city
+or region**, type the name you want the widget to show, then choose **Save city**.
+This works offline. Reopen the widget to see the saved city, change it, or clear
+it. The choice belongs to this widget's installed version. Another widget can
+have a different city.
+
+To look up your current area, choose **Use my approximate location**.
 The shell prompt identifies the third-party plugin by name and ID. Choose
 the scope you want.
 
@@ -149,9 +155,16 @@ Widgets**. Choose **Revoke access** to clear a remembered allowance, or **Ask
 next time** to clear a denial. Another plugin needs its own permission.
 Closing the panel or locking the desktop cancels an outstanding request.
 
-Only the test desktop currently has an area provider. A normal installation
-displays **Approximate location is unavailable** immediately and saves no new
-permission. The automatic time-zone setting is independent of widget permissions.
+Automatic lookup requires the desktop's XDG Location portal, a working location
+backend and the offline city list supplied by `gweather-locations` on Arch.
+HyprShelld requests city-level accuracy and uses that list to find a nearby
+city. The widget receives a label such as **Canberra area**. HyprShelld keeps
+the detected result only for the open request. Your saved city remains available
+the next time you open the widget.
+
+If you decline access, or the desktop cannot determine a nearby city, you can
+still enter one yourself. Widget permissions and the automatic time-zone setting
+are independent.
 
 ## Add a compatible widget to the bar
 

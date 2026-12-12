@@ -21,6 +21,7 @@ TestCase {
             property alias panel: panel
             property alias permission: permission
             property alias row: row
+            property alias manual: manualBackend
             QtObject {
                 id: permission
                 property string componentId: "org.example.area"
@@ -38,12 +39,24 @@ TestCase {
                 function reset() { calls = ["reset"]; }
                 function refresh() { calls = ["refresh"]; }
             }
+            QtObject {
+                id: manualBackend
+                property string city: ""
+                property bool busy: false
+                property bool failed: false
+                property string opened: ""
+                signal saved()
+                function open(id, digest) { opened = id + "/" + digest; }
+                function close() { opened = ""; city = ""; }
+                function save(label) { city = label.trim(); saved(); }
+            }
             PluginAreaPanel {
                 id: panel
                 width: parent.width
                 height: 300
                 foreground: true
                 request: permission
+                manual: manualBackend
                 instanceId: "instance"
                 planDigest: "plan"
             }
@@ -79,6 +92,35 @@ TestCase {
         service.calls = [];
         window.panel.instanceId = "replacement";
         compare(service.calls, ["close"]);
+    }
+
+    function test_manualCityAfterDenialAndLaterClear() {
+        const window = createTemporaryObject(fixture, null);
+        const panel = window.panel;
+        const control = n => findChild(panel, n);
+        window.permission.status = "denied";
+        const edit = control("editManualCity");
+        verify(edit.visible && edit.enabled);
+        compare(window.manual.opened, "instance/plan");
+        edit.click();
+        const field = control("manualCityField");
+        verify(field.visible);
+        verify(!control("saveManualCity").enabled);
+        field.text = "  St. John's  ";
+        field.accepted();
+        compare(window.manual.city, "St. John's");
+        verify(!panel.editingCity);
+        compare(edit.text, "Change city");
+        verify(!window.permission.calls.includes("begin"));
+        edit.click();
+        window.panel.foreground = false;
+        verify(!panel.editingCity);
+        compare(field.text, "");
+        compare(window.manual.opened, "");
+        window.panel.foreground = true;
+        window.manual.city = "St. John's";
+        control("clearManualCity").click();
+        compare(window.manual.city, "");
     }
 
     function test_settingsActionsOnlyRemoveAuthority() {

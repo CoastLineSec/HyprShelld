@@ -88,7 +88,9 @@ public:
         const QString &componentId, const QString &digest, const QString &operation,
         const QString &decision, QString &error
     ) const;
-    [[nodiscard]] bool forgetPluginDecisions(const QString &componentId, QString &error) const;
+    [[nodiscard]] QString manualArea(const QString &id, const QString &digest, QString &error) const;
+    [[nodiscard]] bool saveManualArea(const QString &id, const QString &digest, const QString &label, QString &error) const;
+    [[nodiscard]] bool forgetPluginState(const QString &componentId, QString &error) const;
     [[nodiscard]] bool persistRevocation(
         const Components::ComponentConfiguration &state, QString &error
     ) const;

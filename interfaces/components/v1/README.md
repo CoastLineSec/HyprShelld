@@ -73,6 +73,12 @@ it no access. The coordinator checks user consent for the active instance.
 Permission decisions belong to the exact installed package digest and live
 outside the editable component configuration.
 
+The host supplies a manual city editor as well. Its saved plain-text label is
+private to the component ID and installed digest and survives closing the panel.
+Automatic lookup returns a transient city-area label to the open panel. The
+host owns the provider session, coordinates and offline city lookup. The
+document gains no provider handle, location stream or executable callback.
+
 All JSON is UTF-8, has an object root, is limited to nesting depth 32, and must
 not contain duplicate object keys. Manifests are limited to 128 KiB,
 settings schemas to 256 KiB, and integrity metadata to 512 KiB. A package is

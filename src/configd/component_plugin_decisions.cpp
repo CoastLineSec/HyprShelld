@@ -1,4 +1,5 @@
 #include "component_store.h"
+#include "component/declarative_document.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -59,20 +60,16 @@ bool storedDecision(const QString &decision)
     return decision == QStringLiteral("deny") || decision == QStringLiteral("allow-while-using");
 }
 
-} // namespace
-
-QString ComponentStore::pluginDecision(const QString &id, const QString &digest,
-                                       const QString &operation, QString &error) const
+std::optional<QJsonObject> readRecord(const ComponentPaths &paths, const QByteArray &name, QString &error)
 {
-    const auto dir = openDirectory(decisionDirectory(paths_), false, error);
+    const auto dir = openDirectory(decisionDirectory(paths), false, error);
     if (dir < 0)
-        return error.isEmpty() ? QStringLiteral("ask") : QString();
+        return {};
     const auto closeDirectory = qScopeGuard([dir] { ::close(dir); });
-    const int fd = ::openat(dir, recordName(id).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    const int fd = ::openat(dir, name.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
     if (fd < 0) {
-        if (errno == ENOENT)
-            return QStringLiteral("ask");
-        error = QStringLiteral("Cannot read the plugin permission decision");
+        if (errno != ENOENT)
+            error = QStringLiteral("Cannot read the private widget record");
         return {};
     }
     const auto closeFile = qScopeGuard([fd] { ::close(fd); });
@@ -81,16 +78,66 @@ QString ComponentStore::pluginDecision(const QString &id, const QString &digest,
     if (::fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid()
         || (st.st_mode & 0777) != 0600 || st.st_nlink != 1 || st.st_size > maximumRecordBytes
         || !file.open(fd, QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) {
-        error = QStringLiteral("The plugin permission record is unreadable or has unsafe permissions");
+        error = QStringLiteral("The private widget record is unreadable or has unsafe permissions");
         return {};
     }
     const auto bytes = file.read(maximumRecordBytes + 1);
-    const auto record = QJsonDocument::fromJson(bytes).object();
-    const auto decision = record.value(QStringLiteral("decision")).toString();
-    const auto savedDigest = record.value(QStringLiteral("digest")).toString();
-    if (file.error() != QFileDevice::NoError || bytes.size() != st.st_size || record.size() != 5
-        || record.value(QStringLiteral("format")) != 1 || record.value(QStringLiteral("id")) != id
-        || record.value(QStringLiteral("operation")) != operation
+    const auto doc = QJsonDocument::fromJson(bytes);
+    if (file.error() != QFileDevice::NoError || bytes.size() != st.st_size || !doc.isObject()) {
+        error = QStringLiteral("The private widget record is invalid");
+        return {};
+    }
+    return doc.object();
+}
+
+bool eraseRecord(const ComponentPaths &paths, const QByteArray &name, QString &error)
+{
+    const auto dir = openDirectory(decisionDirectory(paths), false, error);
+    if (dir < 0)
+        return error.isEmpty();
+    const auto closeDirectory = qScopeGuard([dir] { ::close(dir); });
+    if ((::unlinkat(dir, name.constData(), 0) < 0 && errno != ENOENT) || ::fsync(dir) < 0) {
+        error = QStringLiteral("Cannot clear the private widget record");
+        return false;
+    }
+    return true;
+}
+
+bool writeRecord(const ComponentPaths &paths, const QByteArray &name, const QJsonObject &record, QString &error)
+{
+    const auto path = decisionDirectory(paths);
+    const auto dir = openDirectory(path, true, error);
+    if (dir < 0)
+        return false;
+    const auto closeDirectory = qScopeGuard([dir] { ::close(dir); });
+    const auto bytes = QJsonDocument(record).toJson(QJsonDocument::Compact);
+    QSaveFile file(QDir(path).filePath(QString::fromLatin1(name)));
+    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        || file.write(bytes) != bytes.size() || !file.flush() || ::fsync(file.handle()) < 0 || !file.commit()) {
+        error = QStringLiteral("Cannot save the private widget record");
+        return false;
+    }
+    if (::fsync(dir) < 0) {
+        // A failed acknowledgement must not leave a newly allowed version usable.
+        ::unlinkat(dir, name.constData(), 0);
+        error = QStringLiteral("Cannot synchronize the private widget record");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+QString ComponentStore::pluginDecision(const QString &id, const QString &digest,
+                                       const QString &operation, QString &error) const
+{
+    const auto record = readRecord(paths_, recordName(id), error);
+    if (!record)
+        return error.isEmpty() ? QStringLiteral("ask") : QString();
+    const auto decision = record->value(QStringLiteral("decision")).toString();
+    const auto savedDigest = record->value(QStringLiteral("digest")).toString();
+    if (record->size() != 5 || record->value(QStringLiteral("format")) != 1 || record->value(QStringLiteral("id")) != id
+        || record->value(QStringLiteral("operation")) != operation
         || !Components::isFullSha256Digest(savedDigest) || !storedDecision(decision)) {
         error = QStringLiteral("The plugin permission record is invalid");
         return {};
@@ -98,52 +145,55 @@ QString ComponentStore::pluginDecision(const QString &id, const QString &digest,
     return savedDigest == digest ? decision : QStringLiteral("ask");
 }
 
-bool ComponentStore::forgetPluginDecisions(const QString &id, QString &error) const
-{
-    const auto dir = openDirectory(decisionDirectory(paths_), false, error);
-    if (dir < 0)
-        return error.isEmpty();
-    const auto closeDirectory = qScopeGuard([dir] { ::close(dir); });
-    if ((::unlinkat(dir, recordName(id).constData(), 0) < 0 && errno != ENOENT) || ::fsync(dir) < 0) {
-        error = QStringLiteral("Cannot clear the saved plugin permission decision");
-        return false;
-    }
-    return true;
-}
-
 bool ComponentStore::savePluginDecision(const QString &id, const QString &digest, const QString &operation,
                                         const QString &decision, QString &error) const
 {
     if (decision == QStringLiteral("ask"))
-        return forgetPluginDecisions(id, error);
+        return eraseRecord(paths_, recordName(id), error);
     if (!storedDecision(decision)) {
         error = QStringLiteral("Only foreground permission and denial can be saved");
         return false;
     }
-    const auto path = decisionDirectory(paths_);
-    const auto dir = openDirectory(path, true, error);
-    if (dir < 0)
-        return false;
-    const auto closeDirectory = qScopeGuard([dir] { ::close(dir); });
-    const auto name = recordName(id);
-    const auto bytes = QJsonDocument(QJsonObject{
+    return writeRecord(paths_, recordName(id), {
         {QStringLiteral("format"), 1}, {QStringLiteral("id"), id}, {QStringLiteral("digest"), digest},
         {QStringLiteral("operation"), operation}, {QStringLiteral("decision"), decision},
-    }).toJson(QJsonDocument::Compact);
-    QSaveFile file(QDir(path).filePath(QString::fromLatin1(name)));
-    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
-        || file.write(bytes) != bytes.size() || !file.flush() || ::fsync(file.handle()) < 0 || !file.commit()) {
-        error = QStringLiteral("Cannot save the plugin permission decision");
+    }, error);
+}
+
+QString ComponentStore::manualArea(const QString &id, const QString &digest, QString &error) const
+{
+    const auto record = readRecord(paths_, recordName(id) + ".city", error);
+    if (!record)
+        return {};
+    const auto savedDigest = record->value(QStringLiteral("digest")).toString();
+    const auto label = record->value(QStringLiteral("city")).toString();
+    if (record->size() != 4 || record->value(QStringLiteral("format")) != 1 || record->value(QStringLiteral("id")) != id
+        || !Components::isFullSha256Digest(savedDigest) || !Components::isValidDeclarativeResolvedText(label)) {
+        error = QStringLiteral("The saved city is invalid");
+        return {};
+    }
+    return savedDigest == digest ? label : QString();
+}
+
+bool ComponentStore::saveManualArea(const QString &id, const QString &digest, const QString &label, QString &error) const
+{
+    const auto name = recordName(id) + ".city";
+    if (label.isEmpty())
+        return eraseRecord(paths_, name, error);
+    if (!Components::isValidDeclarativeResolvedText(label)) {
+        error = QStringLiteral("Enter a city or region of up to 128 characters");
         return false;
     }
-    if (::fsync(dir) < 0) {
-        // A failed acknowledgement must not leave a newly allowed version usable.
-        if (decision == QStringLiteral("allow-while-using"))
-            ::unlinkat(dir, name.constData(), 0);
-        error = QStringLiteral("Cannot synchronize the saved plugin permission decision");
-        return false;
-    }
-    return true;
+    return writeRecord(paths_, name, {
+        {QStringLiteral("format"), 1}, {QStringLiteral("id"), id}, {QStringLiteral("digest"), digest},
+        {QStringLiteral("city"), label},
+    }, error);
+}
+
+bool ComponentStore::forgetPluginState(const QString &id, QString &error) const
+{
+    const auto name = recordName(id);
+    return eraseRecord(paths_, name, error) && eraseRecord(paths_, name + ".city", error);
 }
 
 } // namespace HyprShelld

@@ -22,6 +22,17 @@
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
     <method name="Close"><arg direction="in" type="s" name="token"/></method>
+    <method name="GetManualArea">
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="surfacePlanDigest" type="s" direction="in"/>
+      <arg name="city" type="s" direction="out"/>
+    </method>
+    <method name="SetManualArea">
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="surfacePlanDigest" type="s" direction="in"/>
+      <arg name="label" type="s" direction="in"/>
+      <arg name="saved" type="b" direction="out"/>
+    </method>
     <method name="GetDecision">
       <arg direction="in" type="s" name="componentId"/>
       <arg direction="in" type="s" name="packageDigest"/>

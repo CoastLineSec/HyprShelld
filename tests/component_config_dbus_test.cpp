@@ -478,6 +478,29 @@ private slots:
             return callMethod(coordinator, set, {a, aDigest, operation, before, ask, QString(), QVariant::fromValue(0ULL)});
         };
 
+        const auto cityGet = QStringLiteral("GetManualArea");
+        const auto citySet = QStringLiteral("SetManualArea");
+        const auto cityArgs = [&](const QString &id, const QString &digest, const QString &instance) {
+            return QVariantList{id, digest, instance, QVariant::fromValue(revision)};
+        };
+        const auto saveCity = [&](const QString &id, const QString &digest, const QString &instance, const QString &label) {
+            auto args = cityArgs(id, digest, instance);
+            args.append(label);
+            return callMethod(coordinator, citySet, args);
+        };
+        const auto label = QStringLiteral("St. John's");
+        QCOMPARE(callMethod(bus, cityGet, cityArgs(a, aDigest, aInstance)).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(callMethod(coordinator, cityGet, cityArgs(a, bDigest, aInstance)).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(saveCity(a, aDigest, bInstance, label).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(saveCity(a, aDigest, aInstance, label).arguments(), QVariantList{true});
+        QCOMPARE(saveCity(a, aDigest, aInstance, QString(129, QLatin1Char('x'))).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(saveCity(a, aDigest, aInstance, QStringLiteral("City\nRegion")).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(callMethod(coordinator, cityGet, cityArgs(a, aDigest, aInstance)).arguments(), QVariantList{label});
+        QCOMPARE(callMethod(coordinator, cityGet, cityArgs(b, bDigest, bInstance)).arguments(), QVariantList{QString()});
+        QCOMPARE(ComponentStore(paths).manualArea(a, bDigest, error), QString());
+        QVERIFY(error.isEmpty());
+        QVERIFY(!Tests::readBytes(paths.activeFile).contains(label.toUtf8()));
+        QVERIFY(!Tests::readBytes(paths.recoveryFile).contains(label.toUtf8()));
         QCOMPARE(callMethod(bus, get, {a, aDigest, operation}).type(), QDBusMessage::ErrorMessage);
         QCOMPARE(callMethod(bus, set, {a, aDigest, operation, ask, allow, aInstance, QVariant::fromValue(revision)}).type(),
                  QDBusMessage::ErrorMessage);
@@ -523,6 +546,8 @@ private slots:
         QCOMPARE(readActive(aInstance, revision).type(), QDBusMessage::ErrorMessage);
         QCOMPARE(update(allow, deny).type(), QDBusMessage::ErrorMessage);
         QCOMPARE(reset(allow).arguments(), QVariantList{true});
+        QCOMPARE(callMethod(coordinator, cityGet, cityArgs(a, aDigest, aInstance)).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(ComponentStore(paths).manualArea(a, aDigest, error), label);
         QCOMPARE(read(a, aDigest).arguments(), QVariantList{ask});
         disabled.components[a].enabled = true;
         disabled.revision = revision;
@@ -536,6 +561,8 @@ private slots:
 
         const auto incoming = QString(64, QLatin1Char('3'));
         QCOMPARE(callMethod(manager, QStringLiteral("ClearPackageActivation"), {a, incoming, live.digest}).arguments(), QVariantList{true});
+        QCOMPARE(ComponentStore(paths).manualArea(a, aDigest, error), QString());
+        QVERIFY(error.isEmpty());
         // A once-only operation on the outgoing installed widget must lose its
         // active handle even before the catalog change reaches Configd.
         QCOMPARE(service.revision(), revision + 1);
@@ -550,6 +577,11 @@ private slots:
         QCOMPARE(read(a, incoming).arguments(), QVariantList{ask});
         service.applyCatalog(live);
         QCOMPARE(read(a, aDigest).arguments(), QVariantList{ask});
+        QCOMPARE(read(b, bDigest).arguments(), QVariantList{allow});
+
+        QCOMPARE(saveCity(b, bDigest, bInstance, label).arguments(), QVariantList{true});
+        QCOMPARE(saveCity(b, bDigest, bInstance, {}).arguments(), QVariantList{true});
+        QCOMPARE(callMethod(coordinator, cityGet, cityArgs(b, bDigest, bInstance)).arguments(), QVariantList{QString()});
         QCOMPARE(read(b, bDigest).arguments(), QVariantList{allow});
 
         // An inaccessible permission directory fails closed for both reads and writes.

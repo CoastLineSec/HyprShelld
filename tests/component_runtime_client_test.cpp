@@ -7,6 +7,8 @@
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusMessage>
+#include <QSignalSpy>
+#include <QTimer>
 #include <QtTest>
 
 #include <memory>
@@ -439,11 +441,41 @@ class DelayedPermission final : public QObject, protected QDBusContext {
 public:
     QDBusMessage pending;
     QString closedToken;
+    QString manualInstance;
+    QString writtenCity;
+    QDBusMessage manualReply;
 public slots:
+    QString GetManualArea(const QString &instance, const QString &)
+    {
+        if (instance == QStringLiteral("previous")) {
+            setDelayedReply(true);
+            manualReply = message();
+            return {};
+        }
+        return QStringLiteral("Current city");
+    }
+    bool SetManualArea(const QString &instance, const QString &, const QString &city)
+    {
+        manualInstance = instance;
+        writtenCity = city;
+        return true;
+    }
     QVariantMap Begin(const QString &, const QString &)
     {
         setDelayedReply(true);
         pending = message();
+        return {};
+    }
+    QVariantMap Complete(const QString &)
+    {
+        setDelayedReply(true);
+        const auto request = message();
+        const auto bus = connection();
+        // A genuine first fix can arrive after the six-second control RPC timeout.
+        QTimer::singleShot(6400, this, [bus, request] {
+            const QVariantMap result{{"status", "area"}, {"area", "Delayed region"}};
+            bus.send(request.createReply(QVariantList{result}));
+        });
         return {};
     }
     void Close(const QString &token) { closedToken = token; }
@@ -516,6 +548,52 @@ private slots:
         QTRY_COMPARE(permission.closedToken, QStringLiteral("late"));
         if (client)
             QCOMPARE(client->status(), QStringLiteral("idle"));
+        serviceBus_.unregisterObject(path);
+    }
+
+    void pendingPermissionLookupAllowsTimeForFirstFix()
+    {
+        const auto path = QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions");
+        DelayedPermission permission;
+        QVERIFY(serviceBus_.registerObject(path, &permission, QDBusConnection::ExportAllSlots));
+        QVERIFY(service_.start());
+        HyprShelld::PluginAreaRequest client;
+        client.setActive(true);
+        client.begin(QStringLiteral("instance"), QStringLiteral("digest"));
+        QTRY_COMPARE(permission.pending.type(), QDBusMessage::MethodCallMessage);
+        const QVariantMap ready{{"status", "ready"}, {"token", "already-authorized"}, {"componentId", "org.example.area"}};
+        QVERIFY(serviceBus_.send(permission.pending.createReply(QVariantList{ready})));
+        QTRY_COMPARE_WITH_TIMEOUT(client.status(), QStringLiteral("area"), 10000);
+        QCOMPARE(client.area(), QStringLiteral("Delayed region"));
+        serviceBus_.unregisterObject(path);
+    }
+
+    void manualCityDropsLateRepliesWhenSwitchingWidgets()
+    {
+        const auto path = QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions");
+        DelayedPermission permission;
+        QVERIFY(serviceBus_.registerObject(path, &permission, QDBusConnection::ExportAllSlots));
+        QVERIFY(service_.start());
+        HyprShelld::PluginManualArea manual;
+        manual.open(QStringLiteral("previous"), QStringLiteral("planA"));
+        QTRY_COMPARE(permission.manualReply.type(), QDBusMessage::MethodCallMessage);
+        manual.open(QStringLiteral("current"), QStringLiteral("planB"));
+        QTRY_COMPARE(manual.city(), QStringLiteral("Current city"));
+        QVERIFY(!manual.failed());
+        QVERIFY(serviceBus_.send(permission.manualReply.createReply(QVariantList{QStringLiteral("Previous private city")})));
+        QSignalSpy saved(&manual, &HyprShelld::PluginManualArea::saved);
+        manual.save(QStringLiteral("  Que\u0301bec  "));
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(permission.manualInstance, QStringLiteral("current"));
+        QCOMPARE(permission.writtenCity, QStringLiteral("Qu\u00e9bec"));
+        QCOMPARE(manual.city(), permission.writtenCity);
+        manual.save({});
+        QTRY_COMPARE(saved.count(), 2);
+        QVERIFY(manual.city().isEmpty());
+        manual.close();
+        manual.save(QStringLiteral("Closed panel"));
+        QCOMPARE(saved.count(), 2);
+        QVERIFY(!manual.busy());
         serviceBus_.unregisterObject(path);
     }
 

@@ -80,6 +80,7 @@ PanelWindow { // qmllint disable uncreatable-type
             foreground: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
                 && !!root.areaTrigger && areaPanel.Window.active
             request: PluginAreaRequest { active: areaPanel.foreground }
+            manual: PluginManualArea {}
         }
     }
 

@@ -1,6 +1,10 @@
 qt_add_library(
     hyprshelld-coordinator-core
     STATIC
+        components/area_catalog.cpp
+        components/area_catalog.h
+        components/portal_area_provider.cpp
+        components/portal_area_provider.h
         components/plugin_permission_service.cpp
         components/plugin_permission_service.h
         coordinator_policy.cpp
