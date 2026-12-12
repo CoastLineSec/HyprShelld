@@ -21,6 +21,11 @@ public:
     void join(const QString &adapter, const QString &network, const QString &password) override;
     void disconnectWifi(const QString &adapter) override;
     void cancel() override;
+    void setRadioEnabled(const QString &id, bool enabled) override;
+    void setWiredConnected(const QString &id, bool connected) override;
+    void joinHidden(const QString &adapter, const QString &ssid, const QString &security, const QString &password) override;
+    void setAutoConnect(const QString &id, bool enabled) override;
+    void forgetNetwork(const QString &id) override;
 
 private slots:
     void networkEvent(const QDBusMessage &message);
@@ -39,7 +44,7 @@ private:
         int strength = -1;
         bool connected = false;
     };
-    enum class Action { Idle, Scan, Join, Disconnect, Save };
+    enum class Action { Idle, Scan, Join, Disconnect, Save, Radio, WiredJoin, WiredDisconnect, Profile };
     void setOwner(const QString &owner);
     void discover();
     void applyEvent(const QDBusMessage &message);
@@ -50,6 +55,12 @@ private:
     bool begin(Action action, const QString &adapter, const QString &progress);
     void finish(const QString &progress, const QString &problem = {});
     void updateProgress();
+    void activate(const QString &adapter, const QString &profile, const QString &specific,
+                  const Interfaces &settings = {});
+    void activateWifi(const QString &adapter, const Candidate &candidate, const QString &password);
+    void publishProfiles();
+    void updateProfile(const QString &id, bool forget, bool enabled);
+    void requestDisconnect(const QString &adapter);
     void stopActivation();
     void retireProfile(const QString &path);
     QStringList availableProfiles(const QString &adapter) const;
@@ -63,6 +74,7 @@ private:
     bool loading_ = false;
     QHash<QString, Interfaces> profiles_;
     QHash<QString, quint64> profileRequests_;
+    QHash<QString, QString> savedPaths_;
     quint64 sequence_ = 0;
     QMap<QPair<QString, QString>, Candidate> candidates_;
     QTimer deadline_;
@@ -72,6 +84,7 @@ private:
     QString newProfile_;
     qint64 previousScan_ = -1;
     bool requestAccepted_ = false;
+    bool requestedPower_ = false;
     bool cancelling_ = false;
     quint64 operation_ = 0;
 };

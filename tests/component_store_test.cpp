@@ -693,24 +693,29 @@ private slots:
         QCOMPARE(store.load(live).state, expected);
     }
 
-    void networkChooserUpgradePreservesUserLayout_data()
+    void networkUpgradePreservesUserLayout_data()
     {
         QTest::addColumn<QString>("layout");
-        QTest::newRow("stock") << QStringLiteral("stock");
-        QTest::newRow("disabled-and-moved") << QStringLiteral("custom");
-        QTest::newRow("instance-removed") << QStringLiteral("removed");
+        QTest::addColumn<QString>("oldDigest");
+        const QString initial = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
+        const QString chooser = QStringLiteral("071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067");
+        for (const auto &digest : {initial, chooser}) {
+            for (auto layout : {"stock", "custom", "removed"})
+                QTest::addRow("%s-%s", qPrintable(digest.left(8)), layout) << QString::fromLatin1(layout) << digest;
+        }
     }
 
-    void networkChooserUpgradePreservesUserLayout()
+    void networkUpgradePreservesUserLayout()
     {
         QFETCH(QString, layout);
+        QFETCH(QString, oldDigest);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
         ComponentStore store(paths);
         auto previous = protectedDefaultConfiguration();
         previous.revision = 12;
-        previous.components[networkId].packageDigest = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
+        previous.components[networkId].packageDigest = oldDigest;
         if (layout == u"custom") {
             previous.components[networkId].enabled = false;
             previous.instances[networkInstanceId].enabled = false;

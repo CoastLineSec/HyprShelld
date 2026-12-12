@@ -35,6 +35,8 @@ constexpr auto networkInitialPackageDigest =
     "721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb";
 constexpr auto networkChooserPackageDigest =
     "071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067";
+constexpr auto networkManagementPackageDigest =
+    "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
 constexpr auto audioDisplayPackageDigest =
@@ -514,9 +516,11 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto networkId = QString::fromLatin1(Components::networkComponentId);
     const auto network = next.components.find(networkId);
     const auto networkCatalog = catalog.entries.constFind(networkId);
-    if (network != next.components.end() && network->packageDigest == QLatin1StringView(networkInitialPackageDigest)
+    if (network != next.components.end()
+        && (network->packageDigest == QLatin1StringView(networkInitialPackageDigest)
+            || network->packageDigest == QLatin1StringView(networkChooserPackageDigest))
         && network->grantedCapabilities.isEmpty() && network->settings.isEmpty()
-        && networkCatalog != catalog.entries.cend() && networkCatalog->packageDigest == QLatin1StringView(networkChooserPackageDigest)
+        && networkCatalog != catalog.entries.cend() && networkCatalog->packageDigest == QLatin1StringView(networkManagementPackageDigest)
         && networkCatalog->origin == Components::ComponentOrigin::System && networkCatalog->type == Components::ComponentType::BarWidget
         && networkCatalog->runtimeKind == Components::RuntimeKind::BuiltinV1 && networkCatalog->activationSupported
         && networkCatalog->requestedCapabilities.isEmpty()
@@ -637,7 +641,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                             && main->end == QStringList{trayInstanceId, audioInstanceId, bellId});
         introduceWidget(networkId,
                         QString::fromLatin1(Components::networkDefaultInstanceId),
-                        QLatin1StringView(networkChooserPackageDigest), audioInstanceId,
+                        QLatin1StringView(networkManagementPackageDigest), audioInstanceId,
                         stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, microphoneInstanceId, bellId});

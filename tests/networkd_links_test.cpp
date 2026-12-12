@@ -42,7 +42,7 @@ public:
             QStringLiteral("networkd-fixture-%1").arg(++sequence));
     QTemporaryDir sys;
     QList<LinkRow> links;
-    QMap<QString, QString> states;
+    QMap<QString, QString> states, admin;
     QStringList unexpected, reads;
     QString hold;
     QDBusMessage delayed;
@@ -81,6 +81,11 @@ public:
     {
         if (call.path() == root && call.interface() == name + u".Manager" && call.member() == u"ListLinks")
             return connection.send(call.createReply(QVariant::fromValue(links)));
+        if (call.interface() == properties && call.member() == u"GetAll"
+            && call.arguments() == QVariantList{link} && states.contains(call.path())) {
+            const QVariantMap props{{"OperationalState", states.value(call.path())}, {"AdministrativeState", admin.value(call.path())}};
+            return connection.send(call.createReply(props));
+        }
         if (call.interface() == properties && call.member() == u"Get"
             && call.arguments() == QVariantList{link, QStringLiteral("OperationalState")} && states.contains(call.path())) {
             reads << call.path();
@@ -144,6 +149,32 @@ private slots:
         QVERIFY(!f.reads.contains(root + "/link/_3"));
         QVERIFY(f.unexpected.isEmpty());
     }
+    void wiredControlsRequireManagedPhysicalEthernet()
+    {
+        Fixture f;
+        f.add(2, "wired", "ethernet", "no-carrier");
+        f.add(3, "other", "ethernet", "routable");
+        f.add(4, "bridge", "virtual", "routable");
+        f.admin[root + "/link/_2"] = "configured";
+        f.admin[root + "/link/_3"] = "unmanaged";
+        for (const auto &name : {"wired", "other", "bridge"}) {
+            QFile flags(f.sys.filePath(QString::fromLatin1(name) + "/flags"));
+            QVERIFY(flags.open(QIODevice::WriteOnly));
+            flags.write("0x1003");
+        }
+        QVERIFY(f.start());
+        HyprShelld::NetworkdLinks links(QDBusConnection::sessionBus(), nullptr, f.sys.path(), true);
+        QTRY_COMPARE(links.wiredLinks().size(), 1);
+        const auto row = links.wiredLinks().front().toMap();
+        QCOMPARE(row.value("name"), "wired");
+        QCOMPARE(row.value("state"), "no-carrier");
+        QVERIFY(row.value("connected").toBool()); // an unplugged port can still be administratively up
+        f.admin[root + "/link/_2"] = "unmanaged";
+        f.change(2, "off");
+        QTRY_VERIFY(links.wiredLinks().isEmpty());
+        QVERIFY(!links.matchesWiredDevice(99, "wired"));
+    }
+
     void olderReplyCannotRestoreAWithdrawnLink()
     {
         Fixture f;

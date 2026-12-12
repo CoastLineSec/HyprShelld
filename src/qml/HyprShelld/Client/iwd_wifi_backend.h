@@ -1,10 +1,13 @@
 #pragma once
 
 #include "wifi_backend.h"
+#include "networkd_links.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QMap>
+#include <QPointer>
+#include <QProcess>
 #include <QTimer>
 #include <functional>
 #include <memory>
@@ -21,6 +24,12 @@ public:
     void scan(const QString &adapter) override;
     void join(const QString &adapter, const QString &network, const QString &password) override;
     void disconnectWifi(const QString &adapter) override;
+    void joinHidden(const QString &adapter, const QString &ssid, const QString &security,
+                    const QString &password) override;
+    void setRadioEnabled(const QString &id, bool enabled) override;
+    void setWiredConnected(const QString &id, bool connected) override;
+    void setAutoConnect(const QString &id, bool enabled) override;
+    void forgetNetwork(const QString &id) override;
     void cancel() override;
 
 private slots:
@@ -38,16 +47,28 @@ private:
     void finish(const QString &problem = {});
     void clearAgent();
     void connectNetwork();
+    void registerAgent(const QString &password);
+    bool canManageSaved() const;
+    void checkWiredTarget();
+    void savedAction(const QString &id, const QString &method, const QVariantList &args);
+    void completeAction(const QDBusMessage &reply);
+    void startManagement(const QString &label);
+    void cancelJoinedNetwork();
     void readSignalStrength(const QString &adapter, quint64 revision);
     void readAddressState(const QString &adapter, const QString &name, quint64 revision);
 
     QDBusConnection bus_;
+    NetworkdLinks links_;
     QTimer refreshTimer_;
+    QPointer<QProcess> wiredRequest_;
+    QString wiredOwner_, wiredName_;
+    int wiredIndex_ = 0;
     QString owner_, networkdOwner_, discoveryError_;
     QStringList excluded_;
-    QMap<QString, QVariantMap> stations_, found_;
+    QMap<QString, QVariantMap> stations_, found_, known_;
     quint64 revision_ = 0, operation_ = 0;
-    QString targetStation_, targetNetwork_, agentPath_;
+    QString targetStation_, targetNetwork_, hiddenSsid_, agentPath_;
+    bool management_ = false, hiddenCancellation_ = false;
     bool connectSent_ = false, agentRegistered_ = false;
     std::unique_ptr<IwdWifiAgent> agent_;
 };

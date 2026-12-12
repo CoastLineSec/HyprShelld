@@ -67,6 +67,8 @@ qt_add_qml_module(
         NetworkIcon.qml
         NetworkButton.qml
         NetworkPanel.qml
+        HiddenWifiForm.qml
+        SavedWifiNetworks.qml
         WifiChooser.qml
         NotificationButton.qml
         VolumeIndicator.qml

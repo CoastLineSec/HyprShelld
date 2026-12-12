@@ -22,6 +22,8 @@ const QString objectManager = QStringLiteral("org.freedesktop.DBus.ObjectManager
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString deviceIface = nm + QStringLiteral(".Device");
 const QString wireless = deviceIface + QStringLiteral(".Wireless");
+const QString ethernet = deviceIface + QStringLiteral(".Wired");
+const QString lan = QStringLiteral("802-3-ethernet");
 const QString apIface = nm + QStringLiteral(".AccessPoint");
 const QString activeIface = nm + QStringLiteral(".Connection.Active");
 const QString profileIface = nm + QStringLiteral(".Settings.Connection");
@@ -43,7 +45,9 @@ QString operationError(const QDBusMessage &reply)
 {
     const auto name = reply.errorName();
     if (name.contains(u"Permission") || name.contains(u"Denied") || name.contains(u"NotAuthorized"))
-        return QObject::tr("Permission to change this Wi-Fi connection was denied.");
+        return QObject::tr("Permission to change the network configuration was denied.");
+    if (name.contains(u"VersionIdMismatch"))
+        return QObject::tr("This saved network changed. Review the updated settings and try again.");
     if (name.contains(u"Unknown") || name.contains(u"NotActive"))
         return QObject::tr("The adapter or network is no longer available.");
     if (name.contains(u"Invalid") || name.contains(u"Secret"))
@@ -102,7 +106,7 @@ NmWifiBackend::NmWifiBackend(const QDBusConnection &bus, QObject *parent)
     qDBusRegisterMetaType<Objects>();
     deadline_.setSingleShot(true);
     connect(&deadline_, &QTimer::timeout, this, [this] {
-        if (action_ == Action::Join && !cancelling_) {
+        if ((action_ == Action::Join || action_ == Action::WiredJoin) && !cancelling_) {
             cancelling_ = true;
             if (!activation_.isEmpty()) stopActivation();
         } else {
@@ -121,7 +125,7 @@ NmWifiBackend::NmWifiBackend(const QDBusConnection &bus, QObject *parent)
 
 NmWifiBackend::~NmWifiBackend()
 {
-    if (action_ == Action::Join && !cancelling_) abandonActivation(bus_, owner_, activation_);
+    if ((action_ == Action::Join || action_ == Action::WiredJoin) && !cancelling_) abandonActivation(bus_, owner_, activation_);
 }
 
 void NmWifiBackend::setOwner(const QString &owner)
@@ -216,7 +220,7 @@ void NmWifiBackend::networkEvent(const QDBusMessage &message)
     if (iface == properties && message.signature() == u"sa{sv}as") {
         const auto changedInterface = message.arguments()[0].toString();
         if (changedInterface != nm && changedInterface != deviceIface && changedInterface != wireless
-            && changedInterface != apIface && changedInterface != activeIface) return;
+            && changedInterface != apIface && changedInterface != activeIface && changedInterface != ethernet && changedInterface != profileIface) return;
     }
     if (loading_) { pendingEvents_.append(message); return; }
     applyEvent(message);
@@ -237,13 +241,13 @@ void NmWifiBackend::applyEvent(const QDBusMessage &message)
         for (const auto &iface : args[1].toStringList()) {
             it->remove(iface);
             if (iface == profileIface) retireProfile(path.path());
-            if (iface == activeIface && path.path() == activation_ && action_ == Action::Join)
-                finish({}, cancelling_ ? QString{} : tr("The Wi-Fi connection ended before it was ready."));
+            if (iface == activeIface && path.path() == activation_ && (action_ == Action::Join || action_ == Action::WiredJoin))
+                finish({}, cancelling_ ? QString{} : tr("The connection ended before it was ready."));
         }
         if (it->isEmpty()) objects_.erase(it);
     } else if (message.interface() == properties && member == u"PropertiesChanged" && message.signature() == u"sa{sv}as") {
         const auto iface = args[0].toString();
-        if (iface != nm && iface != deviceIface && iface != wireless && iface != apIface && iface != activeIface) return;
+        if (iface != nm && iface != deviceIface && iface != wireless && iface != apIface && iface != activeIface && iface != ethernet && iface != profileIface) return;
         auto &values = objects_[QDBusObjectPath(message.path())][iface];
         values.insert(qdbus_cast<QVariantMap>(args[1]));
         for (const auto &key : args[2].toStringList()) values.remove(key);
@@ -252,10 +256,10 @@ void NmWifiBackend::applyEvent(const QDBusMessage &message)
     } else if (message.interface() == profileIface && member == u"Updated") {
         retireProfile(message.path());
     } else if (message.interface() == activeIface && member == u"StateChanged" && message.signature() == u"uu"
-               && action_ == Action::Join && message.path() == activation_ && args[0].toUInt() == 4) {
+               && (action_ == Action::Join || action_ == Action::WiredJoin) && message.path() == activation_ && args[0].toUInt() == 4) {
         const uint reason = args[1].toUInt();
         const auto problem = reason == 9 || reason == 10 ? tr("Authentication failed. Check the Wi-Fi password and retry.")
-            : reason == 5 ? tr("The network did not provide a usable address.") : tr("Could not join the Wi-Fi network.");
+            : reason == 5 ? tr("The network did not provide a usable address.") : tr("The connection could not be established.");
         finish({}, cancelling_ ? QString{} : problem);
     }
 }
@@ -275,7 +279,20 @@ void NmWifiBackend::loadProfile(const QString &path)
         if (profileRequests_.value(path) != serial) return;
         profileRequests_.remove(path);
         const bool valid = reply.type() == QDBusMessage::ReplyMessage && reply.signature() == u"a{sa{sv}}";
-        profiles_.insert(path, valid ? qdbus_cast<Interfaces>(reply.arguments().constFirst()) : Interfaces{});
+        Interfaces summary;
+        if (valid) {
+            const auto settings = qdbus_cast<Interfaces>(reply.arguments().first());
+            if (settings.contains(wlan)) {
+                const auto connection = settings.value("connection");
+                const auto wifi = settings.value(wlan);
+                for (const auto &key : {"uuid", "type", "id", "interface-name", "autoconnect"})
+                    if (connection.contains(key)) summary["connection"].insert(key, connection.value(key));
+                for (const auto &key : {"ssid", "mode", "bssid", "hidden"})
+                    if (wifi.contains(key)) summary[wlan].insert(key, wifi.value(key));
+                summary[securitySetting].insert("key-mgmt", settings.value(securitySetting).value("key-mgmt"));
+            }
+        }
+        profiles_.insert(path, summary);
         rebuild();
     });
 }
@@ -310,17 +327,33 @@ void NmWifiBackend::rebuild()
     adapters.clear();
     networks.clear();
     claimedInterfaces.clear();
+    radios.clear();
+    wired.clear();
     candidates_.clear();
+    bool hasManagedWifi = false;
+    bool hasOtherWifi = false;
     const auto global = props(managerPath, nm);
     bool claimsReady = !owner_.isEmpty() && global.contains("Devices");
     for (const auto &adapter : paths(global.value("Devices"))) {
         const auto dev = props(adapter, deviceIface);
         if (!dev.contains("DeviceType")) { claimsReady = false; continue; }
-        if (dev.value("DeviceType").toUInt() != 2) continue;
+        const auto type = dev.value("DeviceType").toUInt();
+        if (type != 2 && type != 1) continue;
         const auto iface = dev.value("Interface").toString();
         if (!dev.contains("Managed") || iface.isEmpty()) { claimsReady = false; continue; }
-        if (!dev.value("Managed").toBool()) continue;
+        if (!dev.value("Managed").toBool()) {
+            hasOtherWifi |= type == 2;
+            continue;
+        }
         claimedInterfaces << iface;
+        if (type == 1) {
+            const uint state = dev.value("State").toUInt();
+            const bool carrier = props(adapter, ethernet).value("Carrier").toBool();
+            wired.append(QVariantMap{{"id", adapter}, {"name", iface}, {"connected", state == 100},
+                {"canConnect", carrier && state == 30}, {"canDisconnect", state >= 40 && state <= 100}, {"state", carrier ? stateLabel(state) : tr("Cable unplugged")}});
+            continue;
+        }
+        hasManagedWifi = true;
         const auto wifi = props(adapter, wireless);
         const uint state = dev.value("State").toUInt();
         QString stateText = stateLabel(state);
@@ -328,7 +361,10 @@ void NmWifiBackend::rebuild()
             stateText = tr("Wi-Fi is hardware blocked");
         else if (global.contains("WirelessEnabled") && !global.value("WirelessEnabled").toBool())
             stateText = tr("Wi-Fi is turned off");
-        adapters.append(QVariantMap{{"id", adapter}, {"name", iface}, {"connected", state == 100}, {"state", stateText}});
+        const bool powered = global.value("WirelessEnabled", true).toBool()
+            && global.value("WirelessHardwareEnabled", true).toBool();
+        adapters.append(QVariantMap{{"id", adapter}, {"name", iface}, {"connected", state == 100},
+            {"powered", powered}, {"canScan", powered && state >= 30 && state <= 100}, {"state", stateText}});
         const auto activeAp = pathOf(wifi.value("ActiveAccessPoint"));
         const auto available = availableProfiles(adapter);
         for (const auto &profile : available) loadProfile(profile);
@@ -356,6 +392,13 @@ void NmWifiBackend::rebuild()
         }
     }
     if (!owner_.isEmpty()) ownershipKnown = claimsReady;
+    if (hasManagedWifi && global.contains("WirelessEnabled")) {
+        const bool hardware = global.value("WirelessHardwareEnabled", true).toBool();
+        radios.append(QVariantMap{{"id", managerPath}, {"name", tr("Wi-Fi (all radios)")},
+            {"enabled", global.value("WirelessEnabled").toBool()}, {"canToggle", hardware && !hasOtherWifi && ownershipKnown},
+            {"state", !hardware ? tr("Hardware blocked") : hasOtherWifi ? tr("NetworkManager does not manage every Wi-Fi adapter") : QString{}}});
+    }
+    publishProfiles();
     for (auto it = candidates_.cbegin(); it != candidates_.cend(); ++it) {
         networks.append(QVariantMap{{"id", it.key().second}, {"adapter", it.key().first}, {"name", networkDisplayName(QString::fromUtf8(it->ssid))},
             {"security", it->security}, {"saved", !it->profile.isEmpty()}, {"connected", it->connected}, {"strength", it->strength}});
@@ -364,12 +407,181 @@ void NmWifiBackend::rebuild()
     emit changed();
 }
 
+void NmWifiBackend::publishProfiles()
+{
+    savedNetworks.clear();
+    savedPaths_.clear();
+    QSet<QString> activeProfiles;
+    for (auto item = objects_.cbegin(); item != objects_.cend(); ++item) {
+        const auto active = item->value(activeIface);
+        if (active.value("State").toUInt() == 2)
+            activeProfiles.insert(pathOf(active.value("Connection")));
+    }
+    for (auto item = objects_.cbegin(); item != objects_.cend(); ++item) {
+        if (!item->contains(profileIface)) continue;
+        const auto properties = item->value(profileIface);
+        // Volatile, unsaved and external profiles are runtime state.
+        if (properties.value("Unsaved").toBool() || (properties.value("Flags").toUInt() & (1u | 4u | 8u))) continue;
+        const auto path = item.key().path();
+        loadProfile(path);
+        const auto profile = profiles_.value(path);
+        const auto connection = profile.value("connection");
+        const auto id = connection.value("uuid").toString();
+        const auto mode = profile.value(wlan).value("mode").toString();
+        if (id.isEmpty() || connection.value("type") != wlan || (!mode.isEmpty() && mode != u"infrastructure")) continue;
+        savedPaths_.insert(id, path);
+        savedNetworks.append(QVariantMap{{"id", id},
+            {"name", networkDisplayName(connection.value("id").toString())},
+            {"interfaceName", connection.value("interface-name").toString()},
+            {"autoConnect", connection.value("autoconnect", true).toBool()}, {"connected", activeProfiles.contains(path)}});
+    }
+}
+
+void NmWifiBackend::setRadioEnabled(const QString &id, bool value)
+{
+    if (busy) return;
+    if (id != managerPath || radios.isEmpty() || !radios.first().toMap().value("canToggle").toBool()) {
+        finish({}, tr("The wireless radio is unavailable or managed elsewhere."));
+        return;
+    }
+    if (radios.first().toMap().value("enabled").toBool() == value) { finish({}); return; }
+    if (!begin(Action::Radio, id, tr("Changing Wi-Fi power…"))) return;
+    requestedPower_ = value;
+    call(managerPath, properties, "Set", {nm, "WirelessEnabled", QVariant::fromValue(QDBusVariant(value))},
+         [this, serial = operation_](const QDBusMessage &reply) {
+        if (serial != operation_) return;
+        if (reply.type() == QDBusMessage::ErrorMessage) { finish({}, operationError(reply)); return; }
+        requestAccepted_ = true;
+        updateProgress();
+    }, true);
+}
+
+void NmWifiBackend::setWiredConnected(const QString &adapter, bool value)
+{
+    if (!begin(value ? Action::WiredJoin : Action::WiredDisconnect, adapter,
+               value ? tr("Connecting Ethernet…") : tr("Disconnecting Ethernet…"))) return;
+    const auto state = props(adapter, deviceIface).value("State").toUInt();
+    if ((value && state == 100) || (!value && state <= 30)) { finish({}); return; }
+    if (!value) {
+        requestDisconnect(adapter);
+        return;
+    }
+    if (!props(adapter, ethernet).value("Carrier").toBool()) {
+        finish({}, tr("Connect an Ethernet cable and try again."));
+        return;
+    }
+    if (!availableProfiles(adapter).isEmpty()) {
+        // NM chooses the best compatible profile and keeps all of its original settings.
+        activate(adapter, "/", "/");
+        return;
+    }
+    // An adapter with no profile can still be brought up with automatic addressing.
+    const auto *account = getpwuid(getuid());
+    if (!account || !account->pw_name) { finish({}, tr("Could not identify the local user.")); return; }
+    const auto name = props(adapter, deviceIface).value("Interface").toString();
+    const Interfaces settings{{"connection", {{"type", lan}, {"id", tr("Ethernet %1").arg(name)},
+        {"interface-name", name}, {"permissions", QStringList{QStringLiteral("user:%1:").arg(QString::fromLocal8Bit(account->pw_name))}}}},
+        {lan, {}}};
+    activate(adapter, {}, "/", settings);
+}
+
+void NmWifiBackend::joinHidden(const QString &adapter, const QString &ssid, const QString &type, const QString &password)
+{
+    if (busy) return;
+    Candidate candidate;
+    candidate.ssid = ssid.toUtf8();
+    candidate.security = type;
+    candidate.ap = QStringLiteral("/");
+    if (candidate.ssid.isEmpty() || candidate.ssid.size() > 32 || (type != u"open" && type != u"personal")) {
+        finish({}, tr("Enter a network name and choose its security."));
+        return;
+    }
+    const auto name = props(adapter, deviceIface).value("Interface").toString();
+    if (!profileRequests_.isEmpty()) {
+        finish({}, tr("Saved networks are loading. Try again shortly."));
+        return;
+    }
+    for (const auto &path : std::as_const(savedPaths_)) {
+        const auto profile = profiles_.value(path);
+        const auto wifi = profile.value(wlan);
+        const auto device = profile.value("connection").value("interface-name").toString();
+        const auto key = profile.value(securitySetting).value("key-mgmt").toString();
+        if (wifi.value("ssid").toByteArray() == candidate.ssid && wifi.value("hidden").toBool()
+            && (device.isEmpty() || device == name)
+            && (type == u"open" ? key.isEmpty() || key == u"owe" : key == u"wpa-psk" || key == u"sae")) {
+            candidate.profile = path;
+            break;
+        }
+    }
+    if (type == u"personal") {
+        if (candidate.profile.isEmpty() && password.isEmpty()) {
+            finish({}, tr("A password is required for this network."));
+            return;
+        }
+        candidate.keyManagement = QStringLiteral("wpa-psk");
+    }
+    activateWifi(adapter, candidate, password);
+}
+
+void NmWifiBackend::setAutoConnect(const QString &id, bool enabled) { updateProfile(id, false, enabled); }
+void NmWifiBackend::forgetNetwork(const QString &id) { updateProfile(id, true, false); }
+
+void NmWifiBackend::updateProfile(const QString &id, bool forget, bool enabled)
+{
+    if (busy) return;
+    const auto path = savedPaths_.value(id);
+    if (path.isEmpty()) { finish({}, tr("This saved network is no longer available.")); return; }
+    if (!begin(Action::Profile, id, forget ? tr("Forgetting saved network…") : tr("Saving auto-connect preference…"))) return;
+    const auto done = [this, serial = operation_, path](const QDBusMessage &reply) {
+        if (serial != operation_) return;
+        retireProfile(path);
+        finish({}, reply.type() == QDBusMessage::ErrorMessage ? operationError(reply) : QString{});
+        discover();
+    };
+    if (forget) {
+        call(path, profileIface, "Delete", {}, done, true);
+        return;
+    }
+    // Read the revision before the snapshot. Update2 rejects the edit if any setting,
+    // including a field beyond the shell's UI, changes before the write.
+    call(path, properties, "Get", {profileIface, "VersionId"},
+         [this, id, path, enabled, done, serial = operation_](const QDBusMessage &versionReply) {
+        if (serial != operation_) return;
+        const auto version = versionReply.arguments().value(0).value<QDBusVariant>().variant().toULongLong();
+        if (versionReply.type() != QDBusMessage::ReplyMessage || !version) {
+            finish({}, tr("NetworkManager could not confirm the version of this saved network."));
+            return;
+        }
+        call(path, profileIface, "GetSettings", {}, [this, id, path, version, enabled, done, serial](const QDBusMessage &reply) {
+            if (serial != operation_) return;
+            if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != u"a{sa{sv}}") {
+                finish({}, operationError(reply)); return;
+            }
+            auto settings = qdbus_cast<Interfaces>(reply.arguments().first());
+            if (settings.value("connection").value("uuid") != id || savedPaths_.value(id) != path) {
+                finish({}, tr("The selected profile changed. Review the saved network and try again."));
+                return;
+            }
+            if (settings.value("connection").value("autoconnect", true).toBool() == enabled) {
+                done(reply);
+                return;
+            }
+            settings["connection"]["autoconnect"] = enabled;
+            // GetSettings omits secrets. NM retains existing secrets on an update containing none.
+            call(path, profileIface, "Update2", {QVariant::fromValue(settings), uint(1), QVariantMap{{"version-id",version}}}, done, true);
+        });
+    });
+}
+
 bool NmWifiBackend::begin(Action action, const QString &adapter, const QString &progress)
 {
     if (busy) return false;
-    const auto device = props(adapter, deviceIface);
-    if (!ownershipKnown || !device.value("Managed").toBool() || device.value("DeviceType").toUInt() != 2
-        || !claimedInterfaces.contains(device.value("Interface").toString())) {
+    const bool usesDevice = action != Action::Profile && action != Action::Radio;
+    const auto device = usesDevice ? props(adapter, deviceIface) : QVariantMap{};
+    const uint expectedType = action == Action::WiredJoin || action == Action::WiredDisconnect ? 1 : 2;
+    if (!ownershipKnown || owner_.isEmpty() || (usesDevice && (!device.value("Managed").toBool()
+        || device.value("DeviceType").toUInt() != expectedType
+        || !claimedInterfaces.contains(device.value("Interface").toString())))) {
         finish({}, tr("This adapter is no longer managed by NetworkManager."));
         return false;
     }
@@ -428,25 +640,38 @@ void NmWifiBackend::join(const QString &adapter, const QString &network, const Q
     if (candidate.security == u"personal" && candidate.profile.isEmpty() && password.isEmpty()) {
         finish({}, tr("A password is required for this network.")); return;
     }
+    activateWifi(adapter, candidate, password);
+}
+
+void NmWifiBackend::activateWifi(const QString &adapter, const Candidate &candidate, const QString &password)
+{
     if (!begin(Action::Join, adapter, tr("Connecting to %1…").arg(networkDisplayName(QString::fromUtf8(candidate.ssid))))) return;
-    const bool create = candidate.profile.isEmpty();
-    QVariantList args;
-    if (create) {
+    Interfaces settings;
+    if (candidate.profile.isEmpty()) {
         // Scope new profiles to the initiating local user. NetworkManager owns the stored credential.
         const auto *account = getpwuid(getuid());
         if (!account || !account->pw_name) { finish({}, tr("Could not identify the local user.")); return; }
-        Interfaces settings;
         settings["connection"] = {{"type", wlan}, {"id", networkDisplayName(QString::fromUtf8(candidate.ssid))},
             {"permissions", QStringList{QStringLiteral("user:%1:").arg(QString::fromLocal8Bit(account->pw_name))}}};
         settings[wlan] = {{"ssid", candidate.ssid}, {"mode", "infrastructure"}};
+        if (candidate.ap == u"/") settings[wlan].insert("hidden", true);
         if (!candidate.keyManagement.isEmpty()) {
             settings[securitySetting].insert("key-mgmt", candidate.keyManagement);
             if (candidate.security == u"personal") settings[securitySetting].insert("psk", password);
         }
-        args << QVariant::fromValue(settings) << pathArg(adapter) << pathArg(candidate.ap)
+    }
+    activate(adapter, candidate.profile, candidate.ap, settings);
+}
+
+void NmWifiBackend::activate(const QString &adapter, const QString &profile, const QString &specific, const Interfaces &settings)
+{
+    const bool create = !settings.isEmpty();
+    QVariantList args;
+    if (create) {
+        args << QVariant::fromValue(settings) << pathArg(adapter) << pathArg(specific)
              << QVariantMap{{"persist", "volatile"}};
     } else {
-        args << pathArg(candidate.profile) << pathArg(adapter) << pathArg(candidate.ap);
+        args << pathArg(profile) << pathArg(adapter) << pathArg(specific);
     }
     call(managerPath, nm, create ? "AddAndActivateConnection2" : "ActivateConnection", args,
          [this, create, serial = operation_](const QDBusMessage &reply) {
@@ -465,6 +690,11 @@ void NmWifiBackend::join(const QString &adapter, const QString &network, const Q
 void NmWifiBackend::disconnectWifi(const QString &adapter)
 {
     if (!begin(Action::Disconnect, adapter, tr("Disconnecting…"))) return;
+    requestDisconnect(adapter);
+}
+
+void NmWifiBackend::requestDisconnect(const QString &adapter)
+{
     call(adapter, deviceIface, "Disconnect", {}, [this, serial = operation_](const QDBusMessage &reply) {
         if (serial != operation_) return;
         if (reply.type() == QDBusMessage::ErrorMessage) { finish({}, operationError(reply)); return; }
@@ -476,20 +706,27 @@ void NmWifiBackend::disconnectWifi(const QString &adapter)
 void NmWifiBackend::updateProgress()
 {
     if (!busy) return;
+    if (action_ == Action::Profile) return;
+    if (action_ == Action::Radio) {
+        if (requestAccepted_ && props(managerPath, nm).value("WirelessEnabled").toBool() == requestedPower_)
+            finish({});
+        return;
+    }
     const auto device = props(target_, deviceIface);
-    if (!device.value("Managed").toBool() || device.value("DeviceType").toUInt() != 2) {
-        finish({}, tr("The wireless adapter is no longer available.")); return;
+    if (!device.value("Managed").toBool()) {
+        finish({}, tr("The network adapter is no longer available.")); return;
     }
     if (!requestAccepted_ || cancelling_) return;
     const uint state = device.value("State").toUInt();
     if (action_ == Action::Scan) {
         if (props(target_, wireless).value("LastScan", -1).toLongLong() != previousScan_) finish(tr("Scan complete"));
-    } else if (action_ == Action::Disconnect) {
+    } else if (action_ == Action::Disconnect || action_ == Action::WiredDisconnect) {
         if (state <= 30) finish(tr("Disconnected"));
-    } else if (action_ == Action::Join) {
+    } else if (action_ == Action::Join || action_ == Action::WiredJoin) {
         const auto active = props(activation_, activeIface);
         if (active.value("State").toUInt() == 4) {
-            finish({}, tr("Could not join the Wi-Fi network. Check the credentials and retry."));
+            finish({}, action_ == Action::WiredJoin ? tr("Could not activate the wired connection.")
+                                                    : tr("Could not join the Wi-Fi network. Check the credentials and retry."));
         } else if (active.value("State").toUInt() == 2) {
             if (newProfile_.isEmpty()) { finish(tr("Connected")); return; }
             action_ = Action::Save;
@@ -518,7 +755,7 @@ void NmWifiBackend::stopActivation()
 
 void NmWifiBackend::cancel()
 {
-    if (action_ == Action::Join && !cancelling_) {
+    if ((action_ == Action::Join || action_ == Action::WiredJoin) && !cancelling_) {
         cancelling_ = true;
         status = tr("Cancelling…");
         emit changed();

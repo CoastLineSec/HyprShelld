@@ -10,6 +10,8 @@
 #include <QLockFile>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 namespace HyprShelld {
 
 WifiClient::WifiClient(QObject *parent) : QObject(parent) {}
@@ -57,10 +59,10 @@ void WifiClient::releaseProviders()
         connect(nm, &WifiBackend::changed, pending, [nm, iwd] {
             iwd->setExcludedInterfaces(nm->ownershipKnown ? nm->claimedInterfaces : QStringList{"*"});
         });
-        auto reservation = std::shared_ptr<QLockFile>(std::move(operationLock_));
-        connect(operation_, &WifiBackend::changed, pending, [backend = operation_, pending, reservation] {
+        auto reservations = std::make_shared<Reservations>(std::move(reservations_));
+        connect(operation_, &WifiBackend::changed, pending, [backend = operation_, pending, reservations] {
             if (!backend->busy) {
-                if (reservation && reservation->isLocked()) reservation->unlock();
+                reservations->clear();
                 pending->deleteLater();
             }
         });
@@ -73,7 +75,7 @@ void WifiClient::releaseProviders()
     operation_ = nullptr;
     nm_ = nullptr;
     iwd_ = nullptr;
-    operationLock_.reset();
+    reservations_.clear();
 }
 
 void WifiClient::providerChanged()
@@ -81,7 +83,7 @@ void WifiClient::providerChanged()
     if (sender() != iwd_ && nm_ && iwd_) {
         iwd_->setExcludedInterfaces(nm_->ownershipKnown ? nm_->claimedInterfaces : QStringList{"*"});
     }
-    if (!busy()) operationLock_.reset();
+    if (!busy()) reservations_.clear();
     emit changed();
 }
 
@@ -95,18 +97,18 @@ QString WifiClient::error() const
     if (!localError_.isEmpty()) return localError_;
     if (operation_ && !operation_->error.isEmpty()) return operation_->error;
     if (nm_ && !nm_->ownershipKnown) return nm_->error;
-    if (adapters().isEmpty() && iwd_) return iwd_->error;
+    if (adapters().isEmpty() && radios().isEmpty() && wired().isEmpty() && iwd_) return iwd_->error;
     return {};
 }
 
 QString WifiClient::status() const
 {
     if (busy() && !operation_->status.isEmpty()) return operation_->status;
-    if (nm_ && !nm_->ownershipKnown) return tr("Checking which service manages Wi-Fi…");
+    if (nm_ && !nm_->ownershipKnown) return tr("Checking which service manages the network adapters…");
     return {};
 }
 
-QVariantList WifiClient::rows(bool listNetworks) const
+QVariantList WifiClient::rows(Inventory inventory) const
 {
     QVariantList out;
     if (!nm_ || !iwd_) return out;
@@ -114,104 +116,181 @@ QVariantList WifiClient::rows(bool listNetworks) const
         const bool standalone = backend == iwd_;
         if (standalone && !nm_->ownershipKnown) continue;
         const QString prefix = standalone ? QStringLiteral("iwd:") : QStringLiteral("nm:");
-        QStringList allowed;
-        for (const auto &item : backend->adapters) {
-            auto row = item.toMap();
-            if (standalone && nm_->claimedInterfaces.contains(row.value("name").toString())) continue;
-            const QString id = row.value("id").toString();
-            if (id.isEmpty()) continue;
-            allowed.append(id);
-            if (!listNetworks) {
-                row["id"] = prefix + id;
-                out.append(row);
+        QStringList allowedAdapters;
+        if (inventory == &WifiBackend::networks) {
+            for (const auto &device : backend->adapters) {
+                const auto adapter = device.toMap();
+                if (!standalone || !nm_->claimedInterfaces.contains(adapter.value("name").toString()))
+                    allowedAdapters.append(adapter.value("id").toString());
             }
         }
-        if (!listNetworks) continue;
-        for (const auto &item : backend->networks) {
+        for (const auto &item : backend->*inventory) {
             auto row = item.toMap();
-            if (!allowed.contains(row.value("adapter").toString())) continue;
-            row["id"] = prefix + row.value("id").toString();
-            row["adapter"] = prefix + row.value("adapter").toString();
+            const QString id = row.value("id").toString();
+            if (id.isEmpty()) continue;
+            if (standalone && (inventory == &WifiBackend::adapters || inventory == &WifiBackend::wired)
+                && nm_->claimedInterfaces.contains(row.value("name").toString())) continue;
+            if (inventory == &WifiBackend::networks) {
+                const QString adapter = row.value("adapter").toString();
+                if (!allowedAdapters.contains(adapter)) continue;
+                row["adapter"] = prefix + adapter;
+            }
+            row["id"] = prefix + id;
             out.append(row);
         }
     }
     return out;
 }
 
-QVariantList WifiClient::adapters() const { return rows(false); }
-QVariantList WifiClient::networks() const { return rows(true); }
+QVariantList WifiClient::adapters() const { return rows(&WifiBackend::adapters); }
+QVariantList WifiClient::networks() const { return rows(&WifiBackend::networks); }
+QVariantList WifiClient::radios() const { return rows(&WifiBackend::radios); }
+QVariantList WifiClient::wired() const { return rows(&WifiBackend::wired); }
+QVariantList WifiClient::savedNetworks() const { return rows(&WifiBackend::savedNetworks); }
 
-void WifiClient::scan(const QString &adapter) { perform(Action::Scan, adapter); }
-void WifiClient::disconnectWifi(const QString &adapter) { perform(Action::Disconnect, adapter); }
-
-void WifiClient::join(const QString &adapter, const QString &network, const QString &password)
+void WifiClient::reject(const QString &message)
 {
-    perform(Action::Join, adapter, network, password);
+    localError_ = message;
+    emit changed();
 }
 
-void WifiClient::perform(Action action, const QString &adapter, const QString &network, const QString &password)
+bool WifiClient::reserveResources(QStringList names)
+{
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty()) return false;
+    names.removeDuplicates();
+    names.sort();
+    Reservations acquired;
+    for (const QString &name : names) {
+        const auto key = QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex();
+        auto lock = std::make_unique<QLockFile>(
+            QDir(runtime).filePath(QStringLiteral("hyprshelld-wifi-%1.lock").arg(QString::fromLatin1(key))));
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock()) return false;
+        acquired.push_back(std::move(lock));
+    }
+    reservations_ = std::move(acquired);
+    return true;
+}
+
+void WifiClient::perform(Inventory inventory, const QString &id, const Dispatch &dispatch, bool reserve)
 {
     if (!active_ || busy()) return;
-    localError_.clear();
     operation_ = nullptr;
-    QString name;
-    const auto devices = adapters();
-    for (const auto &item : devices) {
+    localError_.clear();
+    QVariantMap selected;
+    const auto items = rows(inventory);
+    for (const auto &item : items) {
         const auto row = item.toMap();
-        if (row.value("id") == adapter) {
-            name = row.value("name").toString();
+        if (row.value("id") == id) {
+            selected = row;
             break;
         }
     }
-    if (name.isEmpty()) {
-        localError_ = tr("The selected Wi-Fi adapter is no longer available.");
-        emit changed();
+    if (selected.isEmpty() || !nm_->ownershipKnown) {
+        reject(tr("The selected network or adapter is no longer available."));
         return;
     }
-    if (action == Action::Join) {
-        bool found = false;
-        const auto available = networks();
-        for (const auto &item : available) {
-            const auto row = item.toMap();
-            if (row.value("adapter") == adapter && row.value("id") == network) {
-                found = true;
-                break;
+    auto *backend = id.startsWith(u"nm:") ? nm_ : iwd_;
+    if (reserve) {
+        QStringList names;
+        if (inventory == &WifiBackend::adapters || inventory == &WifiBackend::wired) {
+            names.append(selected.value("name").toString());
+        } else {
+            // Radio switches and profiles may affect several interfaces. A widget
+            // joining on one of them must finish before Settings changes it.
+            names.append((inventory == &WifiBackend::radios ? QStringLiteral("radio:") : QStringLiteral("profile:")) + id);
+            const QString bound = selected.value("interfaceName").toString();
+            for (const auto &device : backend->adapters) {
+                const QString name = device.toMap().value("name").toString();
+                if (!name.isEmpty() && (bound.isEmpty() || name == bound)) names.append(name);
             }
         }
-        if (!found) {
-            localError_ = tr("The selected Wi-Fi network is no longer available. Scan again.");
-            emit changed();
+        if (!reserveResources(names)) {
+            reject(tr("Could not reserve the network settings. Another change may be in progress."));
             return;
         }
     }
-
-    // Settings and the shell are independent processes. Reserve the device for one
-    // user operation while leaving other adapters free. A scan takes no credentials.
-    if (action != Action::Scan) {
-        const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-        const auto key = QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex();
-        if (!runtime.isEmpty()) {
-            operationLock_ = std::make_unique<QLockFile>(
-                QDir(runtime).filePath(QStringLiteral("hyprshelld-wifi-%1.lock").arg(QString::fromLatin1(key))));
-            operationLock_->setStaleLockTime(0);
-        }
-        if (!operationLock_ || !operationLock_->tryLock()) {
-            localError_ = tr("Could not reserve this Wi-Fi adapter. Another connection change may be in progress.");
-            operationLock_.reset();
-            emit changed();
-            return;
-        }
-    }
-
-    operation_ = adapter.startsWith(u"iwd:") ? iwd_ : nm_;
-    const auto deviceId = adapter.sliced(adapter.indexOf(u':') + 1);
-    switch (action) {
-    case Action::Scan: operation_->scan(deviceId); break;
-    case Action::Disconnect: operation_->disconnectWifi(deviceId); break;
-    case Action::Join: operation_->join(deviceId, network.sliced(network.indexOf(u':') + 1), password); break;
-    }
-    if (!busy()) operationLock_.reset();
+    operation_ = backend;
+    dispatch(*backend, id.sliced(id.indexOf(u':') + 1));
+    if (!busy()) reservations_.clear();
     emit changed();
+}
+
+void WifiClient::scan(const QString &adapter)
+{
+    perform(&WifiBackend::adapters, adapter, [](auto &backend, const QString &id) { backend.scan(id); }, false);
+}
+
+void WifiClient::disconnectWifi(const QString &adapter)
+{
+    perform(&WifiBackend::adapters, adapter, [](auto &backend, const QString &id) { backend.disconnectWifi(id); });
+}
+
+void WifiClient::join(const QString &adapter, const QString &network, const QString &password)
+{
+    if (!active_ || busy()) return;
+    const auto available = networks();
+    const bool found = std::any_of(available.cbegin(), available.cend(), [&](const QVariant &item) {
+        const auto row = item.toMap();
+        return row.value("adapter") == adapter && row.value("id") == network;
+    });
+    if (!found) {
+        reject(tr("The selected Wi-Fi network is no longer available. Scan again."));
+        return;
+    }
+    perform(&WifiBackend::adapters, adapter, [&](auto &backend, const QString &id) {
+        backend.join(id, network.sliced(network.indexOf(u':') + 1), password);
+    });
+}
+
+void WifiClient::joinHidden(const QString &adapter, const QString &ssid, const QString &security,
+                            const QString &password)
+{
+    if (!active_ || busy()) return;
+    if (ssid.isEmpty() || ssid.toUtf8().size() > 32 || ssid.contains(QChar::Null)) {
+        reject(tr("Enter a network name between 1 and 32 UTF-8 bytes."));
+        return;
+    }
+    if (security != u"personal" && security != u"open" && security != u"auto") {
+        reject(tr("Select a supported Wi-Fi security type."));
+        return;
+    }
+    if (security == u"open" && !password.isEmpty()) {
+        reject(tr("An open Wi-Fi network does not use a password."));
+        return;
+    }
+    perform(&WifiBackend::adapters, adapter, [&](auto &backend, const QString &id) {
+        backend.joinHidden(id, ssid, security, password);
+    });
+}
+
+void WifiClient::setRadioEnabled(const QString &id, bool enabled)
+{
+    perform(&WifiBackend::radios, id, [enabled](auto &backend, const QString &radio) {
+        backend.setRadioEnabled(radio, enabled);
+    });
+}
+
+void WifiClient::setWiredConnected(const QString &id, bool connected)
+{
+    perform(&WifiBackend::wired, id, [connected](auto &backend, const QString &link) {
+        backend.setWiredConnected(link, connected);
+    });
+}
+
+void WifiClient::setAutoConnect(const QString &id, bool enabled)
+{
+    perform(&WifiBackend::savedNetworks, id, [enabled](auto &backend, const QString &profile) {
+        backend.setAutoConnect(profile, enabled);
+    });
+}
+
+void WifiClient::forgetNetwork(const QString &id)
+{
+    perform(&WifiBackend::savedNetworks, id, [](auto &backend, const QString &profile) {
+        backend.forgetNetwork(profile);
+    });
 }
 
 void WifiClient::cancel()
