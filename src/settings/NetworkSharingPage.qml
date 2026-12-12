@@ -38,14 +38,22 @@ Page {
     ScrollView {
         id: scroll
         anchors.fill: parent
+        clip: true
         contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
-            width: scroll.availableWidth
+            width: Math.max(0, Math.min(scroll.availableWidth, 820) - 48)
+            x: (scroll.availableWidth - width) / 2
             spacing: 10
-            ShellButton { text: qsTr("Back to Network"); onClicked: root.backRequested() }
+            ShellButton {
+                Layout.topMargin: 20
+                text: qsTr("Back to Network")
+                onClicked: root.backRequested()
+            }
             Caption {
                 text: qsTr("Hotspot and VPN")
-                font.pixelSize: 26
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
             RowLayout {

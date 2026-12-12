@@ -174,11 +174,49 @@ private slots:
         qputenv("DBUS_SYSTEM_BUS_ADDRESS", address);
     }
     void joinsAndScopesAgent();
+    void enterpriseAgentSuppliesOnlyTheSelectedAccount();
     void radioHiddenAndKnownNetworks();
     void progressAndRegistrationConflict();
     void closesMidJoinAndReleasesAdapter();
     void mixedProviderHandover();
 };
+
+void IwdWifiTest::enterpriseAgentSuppliesOnlyTheSelectedAccount()
+{
+    IwdFixture provider;
+    auto &network = provider.objects[QDBusObjectPath(personal)][iwd + ".Network"];
+    network["Type"] = QStringLiteral("8021x");
+    network["KnownNetwork"] = path(saved);
+    provider.objects[QDBusObjectPath(saved)][iwd + ".KnownNetwork"]["Type"] = QStringLiteral("8021x");
+    QVERIFY(provider.start());
+    HyprShelld::IwdWifiBackend backend(QDBusConnection::sessionBus());
+    QTRY_COMPARE(backend.networks.size(), 2);
+    provider.defer = true;
+    backend.joinEnterprise(station, personal, {{"identity", "fixture-user"}, {"password", "fixture-secret"}});
+    QTRY_COMPARE(provider.connected, personal);
+    auto request = [&](const QString &method, const QVariantList &args) {
+        auto call = QDBusMessage::createMethodCall(provider.agentOwner, provider.agentPath, iwd + ".Agent", method);
+        call.setArguments(args);
+        return QDBusPendingCallWatcher(provider.bus.asyncCall(call, 2000));
+    };
+    auto personalRequest = request("RequestPassphrase", {path(personal)});
+    QTRY_VERIFY(personalRequest.isFinished());
+    QVERIFY(personalRequest.isError());
+    auto otherNetwork = request("RequestUserNameAndPassword", {path(open)});
+    QTRY_VERIFY(otherNetwork.isFinished());
+    QVERIFY(otherNetwork.isError());
+    auto otherAccount = request("RequestUserPassword", {path(personal), QStringLiteral("other-user")});
+    QTRY_VERIFY(otherAccount.isFinished());
+    QVERIFY(otherAccount.isError());
+    auto permitted = request("RequestUserNameAndPassword", {path(personal)});
+    QTRY_VERIFY(permitted.isFinished());
+    QCOMPARE(permitted.reply().arguments(), QVariantList({"fixture-user", "fixture-secret"}));
+    auto secondRequest = request("RequestUserPassword", {path(personal), QStringLiteral("fixture-user")});
+    QTRY_VERIFY(secondRequest.isFinished());
+    QVERIFY(secondRequest.isError());
+    backend.cancel();
+    QTRY_VERIFY(!backend.busy);
+}
 
 void IwdWifiTest::joinsAndScopesAgent()
 {

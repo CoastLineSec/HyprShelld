@@ -67,17 +67,38 @@ ColumnLayout {
         model: [qsTr("Bytes per second"), qsTr("Bits per second")]
         currentIndex: 0
     }
+    component RateLabel: Caption {
+        required property bool receiving
+        required property string valueText
+        text: (receiving ? qsTr("↓ Receive %1") : qsTr("↑ Send %1")).arg(valueText)
+        color: receiving ? ShellTheme.primary : ShellTheme.onSurfaceMuted
+    }
     Heading { visible: root.live; text: qsTr("Live traffic · last 5 minutes") }
     Caption {
-        visible: root.live
-        text: root.metrics.available
-            ? qsTr("Receive %1   ·   Send %2").arg(Traffic.amount(root.metrics.down, root.bits, true)).arg(Traffic.amount(root.metrics.up, root.bits, true))
-            : root.metrics.status || qsTr("Waiting for hyprhwmon.")
+        visible: root.live && !root.metrics.available
+        text: root.metrics.status || qsTr("Waiting for hyprhwmon.")
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: root.live && root.metrics.available
+        RateLabel { receiving: true; valueText: Traffic.amount(root.metrics.down, root.bits, true) }
+        RateLabel { receiving: false; valueText: Traffic.amount(root.metrics.up, root.bits, true) }
     }
     NetworkTrafficChart {
+        id: liveChart
         Layout.fillWidth: true
         visible: root.live && root.metrics.available
         values: root.metrics.samples
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: liveChart.visible
+        Caption { text: qsTr("5 min ago") }
+        Caption {
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("Peak %1").arg(Traffic.amount(liveChart.maximum, root.bits, true))
+        }
+        Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
     }
     Heading { visible: root.retained; text: qsTr("Recorded usage") }
     ShellComboBox {
@@ -89,10 +110,14 @@ ColumnLayout {
         onActivated: index => root.days = [1, 7, 30][index]
     }
     Caption {
-        visible: root.retained
-        text: root.metrics.history.length > 0
-            ? qsTr("Received %1   ·   Sent %2").arg(Traffic.amount(root.totals.received, false, false)).arg(Traffic.amount(root.totals.sent, false, false))
-            : qsTr("No recorded samples for this interface and period.")
+        visible: root.retained && root.metrics.history.length === 0
+        text: qsTr("No recorded samples for this interface and period.")
+    }
+    RowLayout {
+        visible: root.retained && root.metrics.history.length > 0
+        Layout.fillWidth: true
+        RateLabel { receiving: true; valueText: Traffic.amount(root.totals.received, false, false) }
+        RateLabel { receiving: false; valueText: Traffic.amount(root.totals.sent, false, false) }
     }
     NetworkTrafficChart {
         visible: root.retained && root.metrics.history.length > 0
@@ -104,8 +129,8 @@ ColumnLayout {
     Caption {
         visible: root.retained && root.metrics.history.length > 0
         text: root.metrics.history.length === 0 ? "" : qsTr("Measured from %1 to %2 · %3 minutes covered. Gaps are excluded.")
-            .arg(new Date(root.metrics.history[0].firstMs).toLocaleString(Qt.locale(), Locale.ShortFormat))
-            .arg(new Date(root.metrics.history[root.metrics.history.length - 1].lastMs).toLocaleString(Qt.locale(), Locale.ShortFormat))
+            .arg(ShellTime.formatDateTime(new Date(root.metrics.history[0].firstMs), false))
+            .arg(ShellTime.formatDateTime(new Date(root.metrics.history[root.metrics.history.length - 1].lastMs), false))
             .arg(Number(root.totals.coverageMs / 60000).toLocaleString(Qt.locale(), "f", root.totals.coverageMs < 60000 ? 1 : 0))
     }
     Caption {

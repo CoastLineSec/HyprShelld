@@ -8,19 +8,21 @@ import HyprShelld.Client
 ScrollView {
     id: root
     signal backRequested()
+    clip: true
     contentWidth: availableWidth
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     ColumnLayout {
-        width: root.availableWidth
+        width: Math.max(0, Math.min(root.availableWidth, 1028) - 48)
+        x: (root.availableWidth - width) / 2
         spacing: 14
         ShellButton {
-            Layout.leftMargin: 24
-            Layout.topMargin: 24
+            Layout.topMargin: 20
             text: qsTr("Back to Network")
             onClicked: root.backRequested()
         }
         NetworkTrafficPanel {
             Layout.fillWidth: true
-            Layout.margins: 24
+            Layout.bottomMargin: 24
             settingsPage: true
             interfaceName: connection.interfaceName
             NetworkClient { id: connection; active: root.visible }

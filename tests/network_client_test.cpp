@@ -203,7 +203,10 @@ private slots:
         QTRY_COMPARE(client.connectionName(), "Test Wi-Fi");
         QCOMPARE(client.interfaceName(), "wlan0");
         QCOMPARE(client.kind(), "wifi");
-        QCOMPARE(fixture.reads.size(), 9);
+        QCOMPARE(fixture.reads["Ip4Connectivity"], 1);
+        QCOMPARE(fixture.reads["Ip6Connectivity"], 1);
+        QVERIFY(!fixture.reads.contains("ConnectivityCheckUri"));
+        QCOMPARE(fixture.reads.size(), 11);
         fixture.update(ap, apIface, {{"Strength", QVariant::fromValue<uchar>(61)}});
         QTRY_COMPARE(client.strength(), 61);
         QCOMPARE(fixture.reads["Strength"], 1);
