@@ -1,0 +1,110 @@
+#!/usr/bin/python3 -I
+"""Install server trust for one discovered iwd network. The desktop agent supplies credentials."""
+import base64
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+
+IWD = "net.connman.iwd"
+NM = "org.freedesktop.NetworkManager"
+
+
+def require(value):
+    if not value:
+        raise ValueError("Could not enroll this network.")
+
+
+def query(*args):
+    output = subprocess.run(
+        ["/usr/bin/busctl", "--system", "--auto-start=no", "--timeout=4s", "--json=short", *args],
+        check=True, capture_output=True, timeout=5, env={"PATH": "/usr/bin", "LC_ALL": "C"})
+    return json.loads(output.stdout)["data"]
+
+
+def owner(name):
+    return query("call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                 "GetNameOwner", "s", name)[0]
+
+
+def filename(ssid):
+    raw = ssid.encode("utf-8")
+    require(1 <= len(raw) <= 32 and b"\0" not in raw)
+    return (ssid if re.fullmatch(r"[A-Za-z0-9 _-]+", ssid) else "=" + raw.hex()) + ".8021x"
+
+
+def profile_text(method, server, der):
+    require(method in ("peap", "ttls") and len(server) <= 253 and re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", server))
+    require(0 < len(der) <= 65536)
+    pem = ssl.DER_cert_to_PEM_cert(der)
+    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem)
+    outer = method.upper()
+    inner = "MSCHAPV2" if method == "peap" else "Tunneled-PAP"
+    return (f"[Settings]\nAutoConnect=false\n\n[Security]\nEAP-Method={outer}\nEAP-Identity=anonymous\n"
+            f"EAP-{outer}-ServerDomainMask={server}\nEAP-{outer}-CACert=embed:authority\n"
+            f"EAP-{outer}-Phase2-Method={inner}\n\n[@pem@authority]\n{pem}")
+
+
+def selected_network(request):
+    service = owner(IWD)
+    require(request["owner"] == service)
+    station, network = request["station"], request["network"]
+    require(re.fullmatch(r"/net/connman/iwd/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+", station)
+            and network.startswith(station + "/") and re.fullmatch(r"[A-Za-z0-9_]+", network[len(station)+1:]))
+    dest = query("get-property", service, network, IWD+".Network", "Device")
+    require(dest == station and query("get-property", service, network, IWD+".Network", "Type") == "8021x")
+    # iwd stores known networks globally, including when NM uses it for a different radio.
+    if query("call","org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner","s",NM)[0]:
+        nm = owner(NM)
+        for device in query("get-property",nm,"/org/freedesktop/NetworkManager",NM,"Devices"):
+            if query("get-property",nm,device,NM+".Device","DeviceType") == 2:
+                require(not query("get-property",nm,device,NM+".Device","Managed"))
+    return filename(query("get-property", service, network, IWD+".Network", "Name"))
+
+
+def main():
+    require(os.getuid() == 0 and os.geteuid() == 0 and len(sys.argv) == 1)
+    raw = sys.stdin.buffer.read(100001)
+    require(len(raw) <= 100000)
+    request = json.loads(raw)
+    require(set(request) == {"owner","station","network","method","server","ca"})
+    name = selected_network(request)
+    text = profile_text(request["method"], request["server"], base64.b64decode(request["ca"], validate=True))
+    store = Path("/var/lib/iwd")
+    metadata = store.lstat()
+    require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == 0 and not metadata.st_mode & 0o022)
+    publish(store, name, text, lambda: selected_network(request))
+
+
+def publish(store, name, text, selected):
+    with tempfile.TemporaryDirectory(dir=store, prefix=".hyprshelld-") as staging:
+        pending = Path(staging) / "profile"
+        with open(pending, "x", encoding="ascii", opener=lambda path, flags: os.open(path, flags, 0o600)) as temp:
+            temp.write(text)
+            temp.flush()
+            os.fsync(temp.fileno())
+        require(name == selected())
+        # iwd watches arrivals by rename. RENAME_NOREPLACE also protects administrator profiles.
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+        if rename(-100, os.fsencode(pending), -100, os.fsencode(store / name), 1):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+        directory = os.open(store, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        sys.exit(1)

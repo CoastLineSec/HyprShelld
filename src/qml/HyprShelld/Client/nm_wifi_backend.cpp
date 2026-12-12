@@ -82,7 +82,8 @@ Security security(const QVariantMap &ap)
     const uint flags = ap.value("WpaFlags").toUInt() | ap.value("RsnFlags").toUInt();
     if (flags & 0x400) return {"personal", "sae"};
     if (flags & 0x100) return {"personal", "wpa-psk"};
-    if (flags & (0x200 | 0x2000)) return {"enterprise", "wpa-eap"};
+    if (flags & 0x200) return {"enterprise", "wpa-eap"};
+    if (flags & 0x2000) return {"provisioned", "wpa-eap-suite-b-192"};
     if (flags & (0x800 | 0x1000)) return {"open", "owe"};
     if (!flags && !(ap.value("Flags").toUInt() & 1)) return {"open", {}};
     return {"unsupported", {}};
@@ -634,13 +635,35 @@ void NmWifiBackend::join(const QString &adapter, const QString &network, const Q
     for (const auto &profile : available) {
         if (profileRequests_.contains(profile)) { finish({}, tr("Saved networks are loading. Try again shortly.")); return; }
     }
-    if (candidate.security == u"unsupported" || (candidate.security == u"enterprise" && candidate.profile.isEmpty())) {
+    if (candidate.security == u"unsupported" || ((candidate.security == u"enterprise" || candidate.security == u"provisioned") && candidate.profile.isEmpty())) {
         finish({}, tr("This network requires a configured profile.")); return;
     }
     if (candidate.security == u"personal" && candidate.profile.isEmpty() && password.isEmpty()) {
         finish({}, tr("A password is required for this network.")); return;
     }
     activateWifi(adapter, candidate, password);
+}
+
+void NmWifiBackend::joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &credentials)
+{
+    const auto it = candidates_.constFind(qMakePair(adapter, network));
+    if (it == candidates_.cend() || it->security != u"enterprise" || !it->profile.isEmpty()
+        || credentials.value("ca").toByteArray().isEmpty() || !profileRequests_.isEmpty()) {
+        finish({}, tr("The network or its saved profile changed. Select it again.")); return;
+    }
+    const auto *account = getpwuid(getuid());
+    if (!account || !account->pw_name) { finish({}, tr("Could not identify the local user.")); return; }
+    if (!begin(Action::Join, adapter, tr("Authenticating to the enterprise network…"))) return;
+    const auto method = credentials.value("method").toString();
+    Interfaces settings;
+    settings["connection"] = {{"type",wlan},{"id",networkDisplayName(QString::fromUtf8(it->ssid))},
+        {"permissions",QStringList{QStringLiteral("user:%1:").arg(QString::fromLocal8Bit(account->pw_name))}}};
+    settings[wlan] = {{"ssid",it->ssid},{"mode","infrastructure"}};
+    settings[securitySetting] = {{"key-mgmt","wpa-eap"}};
+    settings["802-1x"] = {{"eap",QStringList{method}},{"phase2-auth",method == u"peap" ? "mschapv2" : "pap"},
+        {"anonymous-identity","anonymous"},{"identity",credentials.value("identity")},{"password",credentials.value("password")},
+        {"ca-cert",credentials.value("ca")},{"domain-match",credentials.value("server")}};
+    activate(adapter, {}, it->ap, settings);
 }
 
 void NmWifiBackend::activateWifi(const QString &adapter, const Candidate &candidate, const QString &password)

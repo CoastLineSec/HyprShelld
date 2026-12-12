@@ -143,6 +143,10 @@ Settings page even when the widget is disabled.
 3. To switch, select another network. To disconnect, select the row marked
    **Connected · Disconnect**. Both views follow the connection change.
 
+For enterprise Wi-Fi, select the network, choose **PEAP · MSCHAPv2** or **TTLS · PAP**, and enter the exact authentication server name and CA certificate supplied by your administrator. NetworkManager saves a user-scoped profile after a successful connection. Standalone iwd saves the server trust for the computer and requests your account credentials when needed. To change a saved trust configuration, forget the profile in Settings and enroll again. An administrator can provision other supported enterprise methods in advance.
+
+A network that requires a browser login can offer **Sign in to network**. Select it to open your browser. NetworkManager supplies its configured connectivity-check address when the active link reports a captive portal. On a standalone networkd link, HyprShelld first checks the network's advertised HTTPS portal API. You enter any credentials in the browser.
+
 If a password is rejected, select the network again to retry. Press **Escape**
 to dismiss password entry or use **Cancel** during an outstanding join.
 An association can succeed while the adapter is still obtaining an IP address.

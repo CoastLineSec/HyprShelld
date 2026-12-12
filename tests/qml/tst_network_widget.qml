@@ -66,6 +66,7 @@ TestCase {
                 property var action: []
                 function setRadioEnabled(id, on) { action = ["radio", id, on]; }
                 function setWiredConnected(id, on) { action = ["wired", id, on]; }
+                function joinEnterprise(adapter, id, form) { action = [adapter, id, form.method, form.server, form.password.length]; busy = true; }
                 function joinHidden(adapter, ssid, security, password) { action = ["hidden", adapter, ssid, security, password.length]; }
                 function setAutoConnect(id, value) { action = ["auto", id, value]; }
                 function forgetNetwork(id) { action = ["forget", id]; }
@@ -96,7 +97,7 @@ TestCase {
         const w = createTemporaryObject(chooserFixture, null);
         tryCompare(w.wifi, "scans", 1);
         tryVerify(() => networkRow(w.panel, "one") !== null);
-        verify(!networkRow(w.panel, "three").enabled);
+        verify(networkRow(w.panel, "three").enabled);
         const personal = networkRow(w.panel, "one");
         compare(personal.Accessible.name, "<i>Garden</i> · Password protected");
         mouseClick(personal);
@@ -126,6 +127,26 @@ TestCase {
         tryVerify(() => networkRow(w.panel, "two")?.modelData.connected === true);
         mouseClick(networkRow(w.panel, "two"));
         compare(w.wifi.left, "wlan0");
+    }
+
+    function test_enterpriseSetup() {
+        const w = createTemporaryObject(chooserFixture, null, {height: 900});
+        tryVerify(() => networkRow(w.panel, "three")?.width > 0);
+        const row = networkRow(w.panel, "three");
+        row.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        tryVerify(() => findChild(w.panel, "enterpriseServer")?.visible === true);
+        const submit = findChild(w.panel, "enterpriseConnect");
+        verify(!submit.enabled);
+        findChild(w.panel, "enterpriseServer").text = "auth.example.test";
+        findChild(w.panel, "enterpriseCa").text = "/tmp/org.pem";
+        findChild(w.panel, "enterpriseUser").text = "test";
+        const secret = findChild(w.panel, "enterprisePassword");
+        secret.text = "fixture-only";
+        compare(secret.echoMode, TextInput.Password);
+        verify(submit.enabled);
+        submit.clicked();
+        compare(w.wifi.action, ["wlan0", "three", "peap", "auth.example.test", 12]);
     }
 
     function test_passwordKeyboardAndClose() {

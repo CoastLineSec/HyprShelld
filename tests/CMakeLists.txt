@@ -393,6 +393,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/EnterpriseWifiForm.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WifiChooser.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/HiddenWifiForm.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SavedWifiNetworks.qml"
@@ -4171,7 +4172,7 @@ set_tests_properties(firewall-client PROPERTIES TIMEOUT 60)
 
 qt_add_executable(hyprshelld-network-client-test network_client_test.cpp)
 target_include_directories(hyprshelld-network-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-network-client-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus)
+target_link_libraries(hyprshelld-network-client-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus Qt6::Network)
 add_test(NAME network-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-network-client-test>")
@@ -4195,3 +4196,9 @@ add_test(NAME audio-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-audio-client-test>")
 set_tests_properties(audio-client PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-network-portal-test network_portal_test.cpp)
+target_include_directories(hyprshelld-network-portal-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client")
+target_link_libraries(hyprshelld-network-portal-test PRIVATE hyprshelld-client Qt6::Test Qt6::Network)
+add_test(NAME network-portal COMMAND hyprshelld-network-portal-test)
+add_test(NAME network-enrollment COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_enrollment_test.py")

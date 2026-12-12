@@ -7,6 +7,8 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QPointer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QUuid>
 #include <algorithm>
@@ -87,12 +89,14 @@ QString problem(const QDBusMessage &reply)
 // Only the selected network on the initiating iwd connection may receive this passphrase.
 class IwdWifiAgent final : public QDBusVirtualObject {
 public:
-    QString owner, network, password;
+    QString owner, network, password, identity;
     std::function<bool()> authorized;
     QString introspect(const QString &) const override
     {
         return QStringLiteral("<interface name='net.connman.iwd.Agent'>"
                               "<method name='RequestPassphrase'><arg type='o' direction='in'/><arg type='s' direction='out'/></method>"
+                              "<method name='RequestUserNameAndPassword'><arg type='o' direction='in'/><arg type='s' direction='out'/><arg type='s' direction='out'/></method>"
+                              "<method name='RequestUserPassword'><arg type='o' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='out'/></method>"
                               "<method name='Release'/><method name='Cancel'><arg type='s' direction='in'/></method></interface>");
     }
     bool handleMessage(const QDBusMessage &msg, const QDBusConnection &bus) override
@@ -100,11 +104,22 @@ public:
         if (msg.interface() != agentInterface) return false;
         if (msg.service() != owner)
             return bus.send(msg.createErrorReply(QDBusError::AccessDenied, QStringLiteral("Unauthorized caller")));
-        if (msg.member() == u"RequestPassphrase" && msg.signature() == u"o" && authorized()
+        if (identity.isEmpty() && msg.member() == u"RequestPassphrase" && msg.signature() == u"o" && authorized()
             && pathValue(msg.arguments().first()) == network && !password.isEmpty()) {
             auto reply = msg.createReply(password);
             password.clear();
             return bus.send(reply);
+        }
+        if (!identity.isEmpty() && !password.isEmpty() && authorized()
+            && !msg.arguments().isEmpty() && pathValue(msg.arguments().first()) == network) {
+            const bool pair = msg.member() == u"RequestUserNameAndPassword" && msg.signature() == u"o";
+            const bool userPassword = msg.member() == u"RequestUserPassword" && msg.signature() == u"os"
+                && (msg.arguments()[1].toString().isEmpty() || msg.arguments()[1].toString() == identity);
+            if (pair || userPassword) {
+                const auto reply = msg.createReply(pair ? QVariantList{identity, password} : QVariantList{password});
+                password.clear();
+                return bus.send(reply);
+            }
         }
         if ((msg.member() == u"Release" && msg.signature().isEmpty())
             || (msg.member() == u"Cancel" && msg.signature() == u"s")) {
@@ -395,6 +410,7 @@ void IwdWifiBackend::clearAgent()
 void IwdWifiBackend::finish(const QString &failure)
 {
     ++operation_;
+    if (enrollment_) { enrollment_->kill(); enrollment_.clear(); }
     clearAgent();
     targetStation_.clear();
     targetNetwork_.clear();
@@ -471,13 +487,80 @@ void IwdWifiBackend::join(const QString &adapter, const QString &network, const 
     registerAgent(security == u"personal" ? password : QString());
 }
 
-void IwdWifiBackend::registerAgent(const QString &password)
+void IwdWifiBackend::joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &credentials)
+{
+    if (!begin(adapter, tr("Signing in to the enterprise network…"))) return;
+    const auto row = found_.value(network);
+    if (row.value("adapter") != adapter || row.value("security").toString() != u"enterprise"
+        || credentials.value("identity").toString().trimmed().isEmpty() || credentials.value("password").toString().isEmpty()) {
+        finish(tr("Select the enterprise network and enter your sign-in details.")); return;
+    }
+    targetNetwork_ = network;
+    const QString identity = credentials.value("identity").toString();
+    const QString password = credentials.value("password").toString();
+    if (row.value("saved").toBool()) {
+        if (credentials.contains("ca")) { finish(tr("The saved network changed. Select it again.")); return; }
+        registerAgent(password, identity);
+        return;
+    }
+    if (!canManageSaved() || !credentials.contains("ca")) {
+        finish(tr("This iwd profile cannot be created while another service manages its adapters.")); return;
+    }
+    const QJsonObject request{{"owner",owner_},{"station",adapter},{"network",network},
+        {"method",credentials.value("method").toString()},{"server",credentials.value("server").toString()},
+        {"ca",QString::fromLatin1(credentials.value("ca").toByteArray().toBase64())}};
+    auto *process = new QProcess(this);
+    enrollment_ = process;
+    const auto serial = operation_;
+    connect(process, &QProcess::started, process, [process, request] {
+        process->write(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        process->closeWriteChannel();
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, serial](QProcess::ProcessError problem) {
+        if (problem != QProcess::FailedToStart) return;
+        process->deleteLater();
+        if (serial == operation_) finish(tr("Could not start enterprise Wi-Fi authorization."));
+    });
+    connect(process, &QProcess::finished, this, [this, process, serial, identity, password](int code, QProcess::ExitStatus state) {
+        process->deleteLater();
+        if (serial != operation_) return;
+        enrollment_.clear();
+        if (state != QProcess::NormalExit || code != 0) {
+            finish(code == 126 ? tr("Enterprise enrollment was cancelled.")
+                               : tr("Could not enroll this network. Check authorization and whether a profile already exists."));
+            return;
+        }
+        awaitEnterpriseProfile(serial, 40, identity, password);
+    });
+    process->start(QStringLiteral("/usr/bin/pkexec"), {QStringLiteral(HYPRSHELLD_IWD_ENROLL)});
+    QTimer::singleShot(120000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
+}
+
+void IwdWifiBackend::awaitEnterpriseProfile(quint64 serial, int attempts, const QString &identity, const QString &password)
+{
+    if (serial != operation_) return;
+    if (!allowed(targetStation_) || !found_.contains(targetNetwork_) || !canManageSaved()) {
+        finish(tr("The Wi-Fi adapter or network changed during enrollment.")); return;
+    }
+    if (found_.value(targetNetwork_).value("saved").toBool()) {
+        registerAgent(password, identity);
+        return;
+    }
+    if (!attempts) { finish(tr("The profile was created. Scan again when iwd has loaded it.")); return; }
+    invalidate();
+    QTimer::singleShot(125, this, [this, serial, attempts, identity, password] {
+        awaitEnterpriseProfile(serial, attempts - 1, identity, password);
+    });
+}
+
+void IwdWifiBackend::registerAgent(const QString &password, const QString &identity)
 {
     agentPath_ = "/org/hyprshelld/WifiAgent/a" + QUuid::createUuid().toString(QUuid::Id128);
     agent_ = std::make_unique<IwdWifiAgent>();
     agent_->owner = owner_;
     agent_->network = targetNetwork_;
     agent_->password = password;
+    agent_->identity = identity;
     agent_->authorized = [this, serial = operation_] {
         return operation_ == serial && connectSent_ && allowed(targetStation_);
     };

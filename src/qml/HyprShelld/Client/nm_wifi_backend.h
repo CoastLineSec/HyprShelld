@@ -19,6 +19,7 @@ public:
     ~NmWifiBackend() override;
     void scan(const QString &adapter) override;
     void join(const QString &adapter, const QString &network, const QString &password) override;
+    void joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &credentials) override;
     void disconnectWifi(const QString &adapter) override;
     void cancel() override;
     void setRadioEnabled(const QString &id, bool enabled) override;

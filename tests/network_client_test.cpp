@@ -1,5 +1,6 @@
 #include "qml/HyprShelld/Client/network_client.h"
 
+#include "qml/HyprShelld/Client/network_portal_client.h"
 #include <QDBusObjectPath>
 #include <QDBusMetaType>
 #include <QDBusVirtualObject>
@@ -32,6 +33,9 @@ public:
         active["Type"] = QStringLiteral("802-11-wireless");
         active["Id"] = QStringLiteral("My profile");
         active["Devices"] = QVariant::fromValue(QList<QDBusObjectPath>{QDBusObjectPath(device)});
+        values[{root, nm}]["ConnectivityCheckUri"] = QStringLiteral("http://probe.example.test/check");
+        values[{device, deviceIface}]["Ip4Connectivity"] = 4u;
+        values[{device, deviceIface}]["Ip6Connectivity"] = 1u;
         values[{device, deviceIface}]["Interface"] = QStringLiteral("wlan0");
         values[{device, wirelessIface}]["ActiveAccessPoint"] = path(ap);
         values[{ap, apIface}]["Ssid"] = QByteArray("Test Wi-Fi");
@@ -160,6 +164,27 @@ public:
 class NetworkClientTest : public QObject {
     Q_OBJECT
 private slots:
+    void portalFollowsTheActiveLink() {
+        NetworkManagerFixture provider;
+        QVERIFY(provider.start());
+        HyprShelld::NetworkClient client;
+        HyprShelld::NetworkPortalClient portal;
+        portal.setConnection(&client);
+        client.setActive(true);
+        QTRY_COMPARE(client.strength(), 83);
+        QVERIFY(!portal.available());
+        provider.update(device, deviceIface, {{"Ip4Connectivity", 2u}});
+        QTRY_VERIFY(portal.available());
+        provider.update(root, nm, {{"ConnectivityCheckUri", QStringLiteral("file:///path")}});
+        QTRY_VERIFY(!portal.available());
+        provider.update(root, nm, {{"ConnectivityCheckUri", QStringLiteral("http://probe.example.test/check")}});
+        QTRY_VERIFY(portal.available());
+        provider.update(device, deviceIface, {{"Ip6Connectivity", 4u}});
+        QTRY_VERIFY(!portal.available());
+        client.setActive(false);
+        QVERIFY(!portal.available());
+    }
+
     void initTestCase()
     {
         // Only the private test bus is reachable by the production client's systemBus().
