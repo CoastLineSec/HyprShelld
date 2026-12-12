@@ -19,6 +19,7 @@ qt_add_library(
         component_catalog_client.h
         component_config_service.cpp
         component_config_service.h
+        component_plugin_decisions.cpp
         component_store.cpp
         component_store.h
         config_service.cpp

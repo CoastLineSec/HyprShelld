@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import HyprShelld.Client
 
 Frame {
     id: root
@@ -215,6 +216,19 @@ Frame {
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
+            }
+
+            Loader {
+                Layout.fillWidth: true
+                active: root.thirdParty && root.component?.runtime?.kind === "declarative-area-v1"
+                visible: active
+                sourceComponent: PluginPermissionRow {
+                    pluginName: root.component.name || root.componentId
+                    preference: PluginPermissionPreference {
+                        componentId: root.componentId
+                        packageDigest: root.component.packageDigest
+                    }
+                }
             }
 
             Label {

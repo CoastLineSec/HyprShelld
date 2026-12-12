@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <tuple>
 #include <utility>
 #include <algorithm>
 
@@ -375,6 +376,199 @@ class ComponentConfigDbusTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void coordinatorNameAloneCannotAccessPluginConsent()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto bus = QDBusConnection::sessionBus();
+        const auto paths = Tests::componentPathsFor(directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE));
+        ComponentConfigService service(ComponentStore(paths), bus);
+        const ComponentConfig1Adaptor adaptor(&service);
+        QVERIFY(bus.registerObject(objectPath, &service, QDBusConnection::ExportAdaptors));
+        QVERIFY(bus.registerService(serviceName));
+        service.applyCatalog(catalog());
+
+        auto peer = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("decision-unmanaged-owner"));
+        const auto name = QStringLiteral("org.hyprshelld.Coordinator1");
+        QVERIFY(peer.registerService(name));
+        QVariantList args{QStringLiteral("org.example.forecast"), QString(64, QLatin1Char('a')),
+                          QString::fromLatin1(Components::approximateLocationCapability)};
+        const auto denied = interfaceName + QStringLiteral(".Error.AccessDenied");
+        QCOMPARE(callMethod(peer, QStringLiteral("GetPluginDecision"), args).errorName(), denied);
+        auto write = args;
+        write << QStringLiteral("ask") << QStringLiteral("allow-while-using");
+        const auto instance = QStringLiteral("82e220dd-e460-4072-827d-211043bdfa3d");
+        args << instance << QVariant::fromValue(0ULL);
+        write << instance << QVariant::fromValue(0ULL);
+        QCOMPARE(callMethod(peer, QStringLiteral("GetActivePluginDecision"), args).errorName(), denied);
+        QCOMPARE(callMethod(peer, QStringLiteral("SetPluginDecision"), write).errorName(), denied);
+        QVERIFY(peer.unregisterService(name));
+    }
+
+    void pluginConsentIsVersionedPrivateAndIndependentOfSettingsSaves()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE));
+        auto live = catalog();
+        const auto a = QStringLiteral("org.example.forecast");
+        const auto b = QStringLiteral("org.example.almanac");
+        const auto aDigest = QString(64, QLatin1Char('1'));
+        const auto bDigest = QString(64, QLatin1Char('2'));
+        const auto aInstance = QStringLiteral("82e220dd-e460-4072-827d-211043bdfa3d");
+        const auto bInstance = QStringLiteral("afdafed1-1310-4aef-9a37-11a4287f4318");
+        const auto operation = QString::fromLatin1(Components::approximateLocationCapability);
+        const auto ask = QStringLiteral("ask");
+        const auto allow = QStringLiteral("allow-while-using");
+        const auto deny = QStringLiteral("deny");
+        const auto get = QStringLiteral("GetPluginDecision");
+        const auto active = QStringLiteral("GetActivePluginDecision");
+        const auto set = QStringLiteral("SetPluginDecision");
+
+        auto baseline = ComponentStore(paths).load(live);
+        QVERIFY(baseline.available);
+        auto state = baseline.state;
+        for (const auto &[id, digest, instance] : {std::tuple{a, aDigest, aInstance}, std::tuple{b, bDigest, bInstance}}) {
+            live.entries.insert(id, {
+                .packageDigest = digest, .type = Components::ComponentType::BarWidget, .origin = Components::ComponentOrigin::User,
+                .requestedCapabilities = {operation}, .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+                .runtimeKind = Components::RuntimeKind::DeclarativeAreaV1, .activationSupported = true,
+                .declarativeRuntime = R"({"documentVersion":1,"type":"text-pill","text":{"literal":"Forecast"}})",
+            });
+            state.components.insert(id, {.packageDigest = digest, .enabled = true});
+            state.instances.insert(instance, {.componentId = id, .enabled = true});
+            state.bars[QStringLiteral("main")].end.append(instance);
+        }
+        const auto unsupported = QStringLiteral("org.example.legacy");
+        const auto legacyDigest = QString(64, QLatin1Char('8'));
+        live.entries.insert(unsupported, {
+            .packageDigest = legacyDigest, .origin = Components::ComponentOrigin::User,
+            .requestedCapabilities = {operation}, .runtimeKind = Components::RuntimeKind::QmlFullTrustV1,
+        });
+        state.components.insert(unsupported, {.packageDigest = legacyDigest, .grantedCapabilities = {operation}});
+        QString error;
+        QVERIFY2(ComponentStore(paths).persist(baseline.state, state, error), qPrintable(error));
+        auto bus = QDBusConnection::sessionBus();
+        auto coordinator = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("decision-coordinator"));
+        const auto coordinatorName = QStringLiteral("org.hyprshelld.Coordinator1");
+        QVERIFY(coordinator.registerService(coordinatorName));
+        auto manager = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("decision-manager"));
+        QVERIFY(manager.registerService(QStringLiteral("org.hyprshelld.ComponentManager1")));
+        ComponentConfigService service(ComponentStore(paths), bus, std::nullopt, nullptr,
+            [owner = coordinator.baseService()](const QDBusConnection &, const QString &caller) {
+                return caller == owner;
+            });
+        const ComponentConfig1Adaptor adaptor(&service);
+        QVERIFY(bus.registerObject(objectPath, &service, QDBusConnection::ExportAdaptors));
+        QVERIFY(bus.registerService(serviceName));
+        service.applyCatalog(live);
+        const auto original = Components::serializeComponentConfiguration(state);
+        qulonglong revision = service.revision();
+        QCOMPARE(revision, state.revision);
+        const auto read = [&](const QString &id, const QString &digest) {
+            return callMethod(coordinator, get, {id, digest, operation});
+        };
+        const auto readActive = [&](const QString &instance, qulonglong rev) {
+            return callMethod(coordinator, active, {a, aDigest, operation, instance, QVariant::fromValue(rev)});
+        };
+        const auto update = [&](const QString &before, const QString &after) {
+            return callMethod(coordinator, set, {a, aDigest, operation, before, after, aInstance, QVariant::fromValue(revision)});
+        };
+        const auto reset = [&](const QString &before) {
+            return callMethod(coordinator, set, {a, aDigest, operation, before, ask, QString(), QVariant::fromValue(0ULL)});
+        };
+
+        QCOMPARE(callMethod(bus, get, {a, aDigest, operation}).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(callMethod(bus, set, {a, aDigest, operation, ask, allow, aInstance, QVariant::fromValue(revision)}).type(),
+                 QDBusMessage::ErrorMessage);
+        QCOMPARE(read(a, bDigest).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(callMethod(coordinator, get, {a, aDigest, QStringLiteral("location.precise")}).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(readActive(bInstance, revision).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(readActive(aInstance, revision).arguments(), QVariantList{ask});
+        QCOMPARE(update(ask, QStringLiteral("allow-once")).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(update(ask, allow).arguments(), QVariantList{true});
+        QCOMPARE(update(ask, deny).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(read(a, aDigest).arguments(), QVariantList{allow});
+        QCOMPARE(read(b, bDigest).arguments(), QVariantList{ask});
+        QCOMPARE(service.revision(), revision);
+        QCOMPARE(Tests::readBytes(paths.activeFile), original);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), original);
+        QCOMPARE(ComponentStore(paths).pluginDecision(a, aDigest, operation, error), allow);
+
+        auto forged = state;
+        forged.components[a].grantedCapabilities = {operation};
+        QCOMPARE(replaceCall(bus, revision, live.digest, Components::serializeComponentConfiguration(forged)).type(),
+                 QDBusMessage::ErrorMessage);
+        const auto ordinary = withInstanceSetting(original, QStringLiteral("occupiedOnly"), true);
+        QCOMPARE(replaceCall(bus, revision, live.digest, ordinary).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(readActive(aInstance, revision).type(), QDBusMessage::ErrorMessage);
+        revision = service.revision();
+        QCOMPARE(readActive(aInstance, revision).arguments(), QVariantList{allow});
+        auto legacy = *Components::parseComponentConfiguration(Tests::readBytes(paths.activeFile), live).value;
+        QVERIFY(legacy.components[unsupported].grantedCapabilities.contains(operation));
+        legacy.components[unsupported].grantedCapabilities.clear();
+        QCOMPARE(replaceCall(bus, revision, live.digest, Components::serializeComponentConfiguration(legacy)).type(),
+                 QDBusMessage::ReplyMessage);
+        revision = service.revision();
+        legacy.revision = revision;
+        legacy.components[unsupported].grantedCapabilities = {operation};
+        QCOMPARE(replaceCall(bus, revision, live.digest, Components::serializeComponentConfiguration(legacy)).type(),
+                 QDBusMessage::ErrorMessage);
+
+        auto disabled = *Components::parseComponentConfiguration(Tests::readBytes(paths.activeFile), live).value;
+        disabled.components[a].enabled = false;
+        QCOMPARE(replaceCall(bus, revision, live.digest, Components::serializeComponentConfiguration(disabled)).type(),
+                 QDBusMessage::ReplyMessage);
+        revision = service.revision();
+        QCOMPARE(readActive(aInstance, revision).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(update(allow, deny).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(reset(allow).arguments(), QVariantList{true});
+        QCOMPARE(read(a, aDigest).arguments(), QVariantList{ask});
+        disabled.components[a].enabled = true;
+        disabled.revision = revision;
+        QCOMPARE(replaceCall(bus, revision, live.digest, Components::serializeComponentConfiguration(disabled)).type(),
+                 QDBusMessage::ReplyMessage);
+        revision = service.revision();
+        QCOMPARE(update(ask, deny).arguments(), QVariantList{true});
+        QCOMPARE(read(a, aDigest).arguments(), QVariantList{deny});
+        QCOMPARE(callMethod(coordinator, set, {b, bDigest, operation, ask, allow, bInstance, QVariant::fromValue(revision)}).arguments(),
+                 QVariantList{true});
+
+        const auto incoming = QString(64, QLatin1Char('3'));
+        QCOMPARE(callMethod(manager, QStringLiteral("ClearPackageActivation"), {a, incoming, live.digest}).arguments(), QVariantList{true});
+        // A once-only operation on the outgoing installed widget must lose its
+        // active handle even before the catalog change reaches Configd.
+        QCOMPARE(service.revision(), revision + 1);
+        QCOMPARE(readActive(aInstance, revision).type(), QDBusMessage::ErrorMessage);
+        revision = service.revision();
+        QCOMPARE(readActive(aInstance, revision).type(), QDBusMessage::ErrorMessage);
+        auto replacement = live;
+        replacement.digest = QString(64, QLatin1Char('4'));
+        replacement.entries[a].packageDigest = incoming;
+        service.applyCatalog(replacement);
+        QCOMPARE(read(a, aDigest).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(read(a, incoming).arguments(), QVariantList{ask});
+        service.applyCatalog(live);
+        QCOMPARE(read(a, aDigest).arguments(), QVariantList{ask});
+        QCOMPARE(read(b, bDigest).arguments(), QVariantList{allow});
+
+        // An inaccessible permission directory fails closed for both reads and writes.
+        const auto permissions = QFileInfo(paths.recoveryFile).dir().filePath(QStringLiteral("plugin-permissions"));
+        QVERIFY(QFile::setPermissions(permissions, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        const auto persistenceError = interfaceName + QStringLiteral(".Error.PersistenceFailed");
+        QCOMPARE(read(b, bDigest).errorName(), persistenceError);
+        QCOMPARE(callMethod(coordinator, set, {b, bDigest, operation, allow, deny, bInstance,
+                     QVariant::fromValue(revision)}).errorName(), persistenceError);
+        QCOMPARE(callMethod(manager, QStringLiteral("ClearPackageActivation"), {b, QString(), live.digest}).errorName(),
+                 persistenceError);
+        QVERIFY(QFile::setPermissions(permissions, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QCOMPARE(read(a, aDigest).arguments(), QVariantList{ask});
+        QCOMPARE(callMethod(manager, QStringLiteral("ClearPackageActivation"), {b, QString(), live.digest}).arguments(), QVariantList{true});
+        QCOMPARE(read(b, bDigest).arguments(), QVariantList{ask});
+        QVERIFY(coordinator.unregisterService(coordinatorName));
+        QCOMPARE(read(a, aDigest).type(), QDBusMessage::ErrorMessage);
+    }
+
     void removalClearsSavedAuthorityAndPreservesTheWidgetLayout()
     {
         QTemporaryDir directory;
@@ -431,6 +625,9 @@ private slots:
     void cleanup()
     {
         auto bus = QDBusConnection::sessionBus();
+        QDBusConnection::disconnectFromBus(QStringLiteral("decision-unmanaged-owner"));
+        QDBusConnection::disconnectFromBus(QStringLiteral("decision-coordinator"));
+        QDBusConnection::disconnectFromBus(QStringLiteral("decision-manager"));
         bus.unregisterService(serviceName);
         bus.unregisterObject(objectPath);
         QDBusConnection::disconnectFromBus(

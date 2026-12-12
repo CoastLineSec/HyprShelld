@@ -11,12 +11,24 @@ Rectangle {
     required property string tooltipText
     required property int maximumWidth
 
+    property string areaInstanceId: ""
+    property string areaPlanDigest: ""
+    property bool interactive: true
+    property bool keyboardNavigationEnabled: false
+    readonly property bool areaWidget: areaInstanceId.length > 0
+    signal areaRequested()
+
+    function activate() {
+        if (root.areaWidget && root.interactive)
+            root.areaRequested();
+    }
+
     objectName: "declarativeTextPill"
     implicitWidth: Math.min(root.maximumWidth, label.implicitWidth + 24)
     implicitHeight: Math.min(28, Math.max(20, label.implicitHeight + 8))
     radius: height / 2
     color: ShellTheme.floating
-    border.color: ShellTheme.primary
+    border.color: root.activeFocus ? ShellTheme.onSurface : ShellTheme.primary
     border.width: 1
     clip: true
 
@@ -34,7 +46,12 @@ Rectangle {
         }
     }
 
-    Accessible.role: Accessible.StaticText
+    activeFocusOnTab: root.areaWidget && root.interactive && root.keyboardNavigationEnabled
+    Keys.onSpacePressed: activate()
+    Keys.onReturnPressed: activate()
+    Keys.onEnterPressed: activate()
+    Accessible.role: root.areaWidget ? Accessible.Button : Accessible.StaticText
+    Accessible.onPressAction: activate()
     Accessible.name: root.displayText
     Accessible.description: root.tooltipText
 
@@ -65,6 +82,11 @@ Rectangle {
                 easing.type: Easing.OutCubic
             }
         }
+    }
+
+    TapHandler {
+        enabled: root.areaWidget && root.interactive
+        onTapped: root.activate()
     }
 
     HoverHandler {

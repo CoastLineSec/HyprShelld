@@ -61,12 +61,21 @@ enum class ComponentType {
     ShellService,
 };
 
+inline constexpr auto approximateLocationCapability = "location.approximate";
+
 enum class RuntimeKind {
     BuiltinV1,
     DeclarativeV1,
+    DeclarativeAreaV1,
     QmlFullTrustV1,
     ProcessV1,
 };
+
+[[nodiscard]] constexpr bool isDeclarativeRuntime(RuntimeKind kind)
+{
+    return kind == RuntimeKind::DeclarativeV1 || kind == RuntimeKind::DeclarativeAreaV1;
+}
+[[nodiscard]] bool isDeclarativeRuntime(QStringView kind);
 
 struct ComponentAuthor final {
     QString name;
@@ -158,7 +167,7 @@ struct ComponentManifest final {
 );
 
 // The current host supports its exact protected built-in factories and the
-// fixed native first-party application entrypoints and data-only declarative-v1
+// fixed native first-party application entrypoints and the data-only declarative
 // bar runtime. Structural parsing
 // remains separate so reserved executable runtimes do not become usable by
 // implication.

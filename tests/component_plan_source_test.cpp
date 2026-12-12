@@ -190,6 +190,42 @@ private slots:
         );
     }
 
+    void stagesAreaWidgetWithoutGrantingLocation()
+    {
+        auto area = extraDeclarativeRecord();
+        area.runtimeKind = QStringLiteral("declarative-area-v1");
+        area.runtimeEntryPoint = QStringLiteral("payload/widget.json");
+        area.declarativeRuntime = R"({"documentVersion":1,"text":{"literal":"Area"},"type":"text-pill"})";
+        area.capabilityIds = {QString::fromLatin1(approximateLocationCapability)};
+        area.capabilityReasons = {QStringLiteral("Show your area.")};
+        const QVector records{workspaceRecord(), area};
+        const QStringList ids{workspaceId, area.componentId};
+        const auto digest = catalogDigest(ids, records);
+        const auto catalog = hydrateRuntimeCatalog(ids, digest, records);
+        QVERIFY2(catalog, qPrintable(catalog.errors.value(0).message));
+
+        const QString widgetId = QStringLiteral("68cd0855-b912-4cf4-a957-a6f854be302c");
+        auto desired = desiredConfiguration(records.first().packageDigest);
+        desired.components.insert(area.componentId, {.packageDigest = area.packageDigest, .enabled = true});
+        desired.instances.insert(widgetId, {.componentId = area.componentId, .enabled = true});
+        desired.bars[QStringLiteral("main")].end.append(widgetId);
+        const auto hydrate = [&]() {
+            return hydrateRuntimeConfiguration(serializeComponentConfiguration(desired), desired.revision,
+                                               digest, catalog.value->configurationCatalog);
+        };
+        const auto configuration = hydrate();
+        QVERIFY2(configuration, qPrintable(configuration.errors.value(0).message));
+        const auto plan = buildSurfacePlan(catalog.value->runtimeCatalog, *configuration.value);
+        QVERIFY2(plan, qPrintable(plan.errors.value(0).message));
+        QCOMPARE(plan.value->instances.value(widgetId).runtimeKind, area.runtimeKind);
+        const auto &entry = catalog.value->runtimeCatalog.entries.value(area.componentId);
+        QCOMPARE(entry.name, area.name);
+        QCOMPARE(entry.version, area.version);
+
+        desired.components[area.componentId].grantedCapabilities = area.capabilityIds;
+        QVERIFY(!hydrate());
+    }
+
     void rejectsDuplicateCatalogIds()
     {
         const auto record = workspaceRecord();

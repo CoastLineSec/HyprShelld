@@ -258,6 +258,7 @@ std::optional<Components::ConfigurationCatalogEntry> decodeCatalogEntry(
         runtime.insert(QStringLiteral("factory"), arguments.at(14).toString());
         break;
     case Components::RuntimeKind::DeclarativeV1:
+    case Components::RuntimeKind::DeclarativeAreaV1:
     case Components::RuntimeKind::QmlFullTrustV1:
         if (!arguments.at(14).toString().isEmpty()
             || !arguments.at(16).toStringList().isEmpty()) {
@@ -555,8 +556,7 @@ void ComponentCatalogClient::fetchNext(
             }
             if (entry->activationSupported
                 && entry->origin == Components::ComponentOrigin::User
-                && entry->runtimeKind
-                    == Components::RuntimeKind::DeclarativeV1) {
+                && Components::isDeclarativeRuntime(entry->runtimeKind)) {
                 fetchDeclarativeRuntime(
                     generation,
                     std::move(componentIds),

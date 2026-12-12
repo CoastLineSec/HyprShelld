@@ -2,7 +2,8 @@
 Description=HyprShelld component manager
 PartOf=hyprshelld.target graphical-session.target
 Requisite=graphical-session.target hyprshelld.service
-After=graphical-session.target hyprshelld.service
+Wants=session-hyprshelld-components.slice
+After=graphical-session.target hyprshelld.service session-hyprshelld-components.slice
 StartLimitIntervalSec=30s
 StartLimitBurst=5
 

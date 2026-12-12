@@ -407,10 +407,15 @@ private slots:
                     QStringLiteral("hyprshelld.target"),
                 })
             );
-            QCOMPARE(
-                sorted(service->words(QStringLiteral("Unit"), QStringLiteral("After"))),
-                sorted({"graphical-session.target", "hyprshelld.service"})
-            );
+            QStringList expectedAfter{"graphical-session.target", "hyprshelld.service"};
+            QStringList expectedWants;
+            if (service == componentd_.get()) {
+                // Keep the helpers' cgroup available between consecutive inspections.
+                expectedWants.append(QStringLiteral("session-hyprshelld-components.slice"));
+                expectedAfter.append(expectedWants);
+            }
+            QCOMPARE(sorted(service->words("Unit", "After")), sorted(expectedAfter));
+            QCOMPARE(service->words("Unit", "Wants"), expectedWants);
             QCOMPARE(
                 service->values(
                     QStringLiteral("Unit"),
@@ -459,7 +464,7 @@ private slots:
             QVERIFY(!service->hasSection(QStringLiteral("Install")));
             QCOMPARE(sorted(service->words("Unit", "Requisite")),
                      sorted({"graphical-session.target", "hyprshelld.service"}));
-            for (const auto *relation : {"Wants", "Requires", "BindsTo", "Upholds"})
+            for (const auto *relation : {"Requires", "BindsTo", "Upholds"})
                 QVERIFY2(service->values("Unit", QString::fromLatin1(relation)).isEmpty(), relation);
         }
 

@@ -204,6 +204,7 @@ ValidationResult<ComponentManifest> validateRecordManifest(
         runtime.insert(QStringLiteral("factory"), record.runtimeFactory);
         break;
     case RuntimeKind::DeclarativeV1:
+    case RuntimeKind::DeclarativeAreaV1:
     case RuntimeKind::QmlFullTrustV1:
         if (!record.runtimeFactory.isEmpty()
             || !record.runtimeArguments.isEmpty()) {
@@ -448,12 +449,12 @@ validateRuntimeCatalogRecord(const RuntimeCatalogComponentRecord &record)
 
     std::optional<DeclarativeDocument> declarativeDocument;
     if (!record.declarativeRuntime.isEmpty()) {
-        if (manifest.value->runtime.kind != RuntimeKind::DeclarativeV1) {
+        if (!isDeclarativeRuntime(manifest.value->runtime.kind)) {
             addError(
                 result.errors,
                 QStringLiteral("$.runtime"),
                 QStringLiteral("component-runtime.unexpected-declarative-runtime"),
-                QStringLiteral("Only declarative-v1 may expose a trusted declarative document.")
+                QStringLiteral("Only declarative widgets may expose a trusted declarative document.")
             );
             return result;
         }
@@ -477,7 +478,7 @@ validateRuntimeCatalogRecord(const RuntimeCatalogComponentRecord &record)
         }
         declarativeDocument = std::move(*parsedDocument.value);
     } else if (manifest.value->origin == ComponentOrigin::User
-        && manifest.value->runtime.kind == RuntimeKind::DeclarativeV1
+        && isDeclarativeRuntime(manifest.value->runtime.kind)
         && validateCurrentHostSupport(*manifest.value).isEmpty()) {
         addError(
             result.errors,
@@ -490,7 +491,7 @@ validateRuntimeCatalogRecord(const RuntimeCatalogComponentRecord &record)
 
     const auto activationSupported =
         validateCurrentHostSupport(*manifest.value).isEmpty()
-        && (manifest.value->runtime.kind != RuntimeKind::DeclarativeV1
+        && (!isDeclarativeRuntime(manifest.value->runtime.kind)
             || declarativeDocument.has_value());
 
     result.value = ValidatedRuntimeCatalogRecord{
@@ -523,6 +524,8 @@ validateRuntimeCatalogRecord(const RuntimeCatalogComponentRecord &record)
             .declarativeDocument = std::move(declarativeDocument),
             .capabilityIds = record.capabilityIds,
             .dependencyIds = record.dependencyIds,
+            .name = record.name,
+            .version = record.version,
         },
     };
     return result;

@@ -758,6 +758,14 @@ add_test(
     COMMAND hyprshelld-component-plan-test
 )
 
+qt_add_executable(hyprshelld-plugin-permissions-test plugin_permissions_test.cpp)
+target_link_libraries(hyprshelld-plugin-permissions-test PRIVATE Qt6::Test hyprshelld-coordinator-core)
+add_test(NAME plugin-permissions COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    -- $<TARGET_FILE:hyprshelld-plugin-permissions-test>)
+
+qt_add_executable(hyprshelld-area-fixture-coordinator area_fixture_coordinator.cpp)
+target_link_libraries(hyprshelld-area-fixture-coordinator PRIVATE hyprshelld-coordinator-entry)
+
 qt_add_executable(
     hyprshelld-component-runtime-health-test
     component_runtime_health_test.cpp

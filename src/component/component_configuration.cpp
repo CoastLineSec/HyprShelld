@@ -300,8 +300,10 @@ bool isSupportedUserDeclarative(
         || entry.type != ComponentType::BarWidget
         || entry.componentApiVersion
             != QLatin1StringView(currentComponentApiVersion)
-        || entry.runtimeKind != RuntimeKind::DeclarativeV1
-        || !entry.requestedCapabilities.isEmpty()
+        || !isDeclarativeRuntime(entry.runtimeKind)
+        || (entry.runtimeKind == RuntimeKind::DeclarativeAreaV1
+                ? entry.requestedCapabilities != QSet<QString>{QString::fromLatin1(approximateLocationCapability)}
+                : !entry.requestedCapabilities.isEmpty())
         || !entry.dependencyIds.isEmpty()
         || entry.declarativeRuntime.isEmpty()) {
         return false;
@@ -897,7 +899,7 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                                 "component-config.declarative-main-layout-required"
                             ),
                             QStringLiteral(
-                                "Enabled declarative-v1 widgets must be placed in the main bar layout."
+                                "Enabled declarative widgets must be placed in the main bar layout."
                             )
                         );
                     }

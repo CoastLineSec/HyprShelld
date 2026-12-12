@@ -84,6 +84,8 @@ qt_add_qml_module(
         component_manager_client.h
         component_runtime_client.cpp
         component_runtime_client.h
+        plugin_permission_client.cpp
+        plugin_permission_client.h
         compositor_client.cpp
         compositor_client.h
         input_device_projection.cpp

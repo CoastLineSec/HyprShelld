@@ -209,7 +209,7 @@ QVariantList ComponentRuntimeClient::barInstances(
         if (instance == acceptedPlan_->instances.cend()) {
             return {};
         }
-        if (instance->runtimeKind == QStringLiteral("declarative-v1")
+        if (Components::isDeclarativeRuntime(instance->runtimeKind)
             && (layoutId != QStringLiteral("main")
                 || !planCurrent()
                 || authorizedSurfacePlanRevision_ != acceptedRevision_)) {
@@ -234,7 +234,7 @@ void ComponentRuntimeClient::reportActivationStable(
     }
     const auto instance = acceptedPlan_->instances.constFind(instanceId);
     if (instance == acceptedPlan_->instances.cend()
-        || instance->runtimeKind != QStringLiteral("declarative-v1")
+        || !Components::isDeclarativeRuntime(instance->runtimeKind)
         || instance->componentId != componentId
         || instance->packageDigest != packageDigest) {
         return;
@@ -254,6 +254,15 @@ void ComponentRuntimeClient::reportActivationStable(
     connection_.asyncCall(message, callTimeoutMs);
 }
 
+void ComponentRuntimeClient::setDesktopVisible(bool visible)
+{
+    auto message = QDBusMessage::createMethodCall(serviceName,
+        QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions"),
+        QStringLiteral("org.hyprshelld.PluginPermissions1"), QStringLiteral("SetDesktopVisible"));
+    message.setArguments({visible});
+    connection_.asyncCall(message, callTimeoutMs);
+}
+
 bool ComponentRuntimeClient::authorizeCurrentPlan()
 {
     if (!planCurrent() || authorizationBusy_) {
@@ -262,7 +271,7 @@ bool ComponentRuntimeClient::authorizeCurrentPlan()
     const auto hasDeclarative = std::ranges::any_of(
         acceptedPlan_->instances,
         [](const auto &instance) {
-            return instance.runtimeKind == QStringLiteral("declarative-v1");
+            return Components::isDeclarativeRuntime(instance.runtimeKind);
         }
     );
     if (!hasDeclarative) {
@@ -364,7 +373,7 @@ void ComponentRuntimeClient::reportActivationFailed(
     }
     const auto instance = acceptedPlan_->instances.constFind(instanceId);
     if (instance == acceptedPlan_->instances.cend()
-        || instance->runtimeKind != QStringLiteral("declarative-v1")
+        || !Components::isDeclarativeRuntime(instance->runtimeKind)
         || instance->componentId != componentId
         || instance->packageDigest != packageDigest) {
         return;
@@ -1122,7 +1131,7 @@ QVariantMap ComponentRuntimeClient::instanceMap(
         {QStringLiteral("packageDigest"), instance.packageDigest},
         {
             QStringLiteral("surfacePlanDigest"),
-            instance.runtimeKind == QStringLiteral("declarative-v1")
+            Components::isDeclarativeRuntime(instance.runtimeKind)
                 ? acceptedDigest_ : QString()
         },
         {QStringLiteral("runtimeKind"), instance.runtimeKind},

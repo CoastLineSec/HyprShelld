@@ -416,7 +416,7 @@ void ComponentPlanHydrator::fetchCatalogRecord(
                 );
                 return;
             }
-            if (record.runtimeKind == QStringLiteral("declarative-v1")) {
+            if (Components::isDeclarativeRuntime(record.runtimeKind)) {
                 fetchDeclarativeRuntime(
                     generation,
                     std::move(componentIds),

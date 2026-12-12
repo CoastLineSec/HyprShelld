@@ -1,5 +1,6 @@
 #include "component_config_service.h"
 #include "application/first_party_application_gate.h"
+#include "application/session_bus_peer.h"
 
 #include <QDBusMessage>
 #include <QDBusConnectionInterface>
@@ -184,11 +185,16 @@ ComponentConfigService::ComponentConfigService(
     ComponentStore store,
     QDBusConnection connection,
     std::optional<LegacyWorkspaceSettings> legacyWorkspaceSettings,
-    QObject *parent
+    QObject *parent,
+    CoordinatorPeerCheck coordinatorPeerCheck
 )
     : QObject(parent)
     , store_(std::move(store))
     , connection_(std::move(connection))
+    , coordinatorPeerCheck_(coordinatorPeerCheck ? std::move(coordinatorPeerCheck)
+          : CoordinatorPeerCheck([](const QDBusConnection &bus, const QString &owner) {
+              return isSessionBusPeer(bus, owner, "hyprshelld.service");
+          }))
     , legacyWorkspaceSettings_(std::move(legacyWorkspaceSettings))
 {
 }
@@ -350,16 +356,120 @@ QByteArray ComponentConfigService::GetSnapshot(
     return Components::serializeComponentConfiguration(state_);
 }
 
+bool ComponentConfigService::callerOwnsService(const QString &serviceName) const
+{
+    if (!calledFromDBus() || !connection_.interface())
+        return false;
+    const auto owner = connection_.interface()->serviceOwner(serviceName);
+    return owner.isValid() && !owner.value().isEmpty() && message().service() == owner.value();
+}
+
+bool ComponentConfigService::acceptsPlugin(const QString &id, const QString &digest, const QString &operation) const
+{
+    if (!callerOwnsService(QStringLiteral("org.hyprshelld.Coordinator1"))
+        || !coordinatorPeerCheck_(connection_, message().service())) {
+        reportError(errorPrefix + QStringLiteral("AccessDenied"),
+                    QStringLiteral("Only the coordinator may access plugin permission decisions"));
+        return false;
+    }
+    if (!available_ || !writable_ || !catalogAvailable_) {
+        reportError(errorPrefix + QStringLiteral("Unavailable"), QStringLiteral("Component configuration is unavailable"));
+        return false;
+    }
+    const auto entry = catalog_.entries.constFind(id);
+    if (operation != QLatin1StringView(Components::approximateLocationCapability)
+        || entry == catalog_.entries.cend() || entry->origin != Components::ComponentOrigin::User
+        || entry->runtimeKind != Components::RuntimeKind::DeclarativeAreaV1
+        || entry->type != Components::ComponentType::BarWidget || !entry->activationSupported
+        || entry->packageDigest != digest || !entry->requestedCapabilities.contains(operation)) {
+        reportError(errorPrefix + QStringLiteral("InvalidPackage"),
+                    QStringLiteral("The installed package does not declare this operation"));
+        return false;
+    }
+    return true;
+}
+
+bool ComponentConfigService::acceptsPluginInstance(const QString &id, const QString &digest, const QString &instanceId,
+                                                    qulonglong expectedConfigurationRevision) const
+{
+    const auto desired = state_.components.constFind(id);
+    const auto instance = state_.instances.constFind(instanceId);
+    const auto bar = state_.bars.constFind(QStringLiteral("main"));
+    if (state_.revision != expectedConfigurationRevision || desired == state_.components.cend()
+        || desired->packageDigest != digest || !desired->enabled || instance == state_.instances.cend()
+        || !instance->enabled || instance->componentId != id || bar == state_.bars.cend()
+        || !(bar->start.contains(instanceId) || bar->center.contains(instanceId) || bar->end.contains(instanceId))) {
+        reportError(errorPrefix + QStringLiteral("InactiveInstance"),
+                    QStringLiteral("The requesting plugin instance is no longer active at that revision"));
+        return false;
+    }
+    return true;
+}
+
+QString ComponentConfigService::GetPluginDecision(const QString &id, const QString &digest, const QString &operation) const
+{
+    if (!acceptsPlugin(id, digest, operation))
+        return {};
+    QString error;
+    const auto decision = store_.pluginDecision(id, digest, operation, error);
+    if (decision.isEmpty())
+        reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
+    return decision;
+}
+
+QString ComponentConfigService::GetActivePluginDecision(const QString &id, const QString &digest, const QString &operation,
+                                                       const QString &instanceId, qulonglong expectedConfigurationRevision) const
+{
+    if (!acceptsPlugin(id, digest, operation) || !acceptsPluginInstance(id, digest, instanceId, expectedConfigurationRevision))
+        return {};
+    QString error;
+    const auto decision = store_.pluginDecision(id, digest, operation, error);
+    if (decision.isEmpty())
+        reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
+    return decision;
+}
+
+bool ComponentConfigService::SetPluginDecision(const QString &id, const QString &digest, const QString &operation,
+                                              const QString &expectedDecision, const QString &decision,
+                                              const QString &instanceId, qulonglong expectedConfigurationRevision)
+{
+    if (!acceptsPlugin(id, digest, operation))
+        return false;
+    if (decision == QStringLiteral("ask")) {
+        if (!instanceId.isEmpty() || expectedConfigurationRevision != 0) {
+            reportError(errorPrefix + QStringLiteral("InvalidDecision"), QStringLiteral("Reset the installed package decision"));
+            return false;
+        }
+    } else if (decision == QStringLiteral("deny") || decision == QStringLiteral("allow-while-using")) {
+        if (!acceptsPluginInstance(id, digest, instanceId, expectedConfigurationRevision))
+            return false;
+    } else {
+        reportError(errorPrefix + QStringLiteral("InvalidDecision"), QStringLiteral("Unknown persistent permission choice"));
+        return false;
+    }
+    QString error;
+    const auto current = store_.pluginDecision(id, digest, operation, error);
+    if (current.isEmpty()) {
+        reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
+        return false;
+    }
+    if (current != expectedDecision) {
+        reportError(errorPrefix + QStringLiteral("StaleDecision"), QStringLiteral("The permission decision changed"));
+        return false;
+    }
+    if (!store_.savePluginDecision(id, digest, operation, decision, error)) {
+        reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
+        return false;
+    }
+    return true;
+}
+
 bool ComponentConfigService::ClearPackageActivation(
     const QString &componentId, const QString &matchingDesiredDigest,
     const QString &expectedCatalogDigest
 )
 {
-    const auto manager = connection_.interface()
-        ? connection_.interface()->serviceOwner(QStringLiteral("org.hyprshelld.ComponentManager1"))
-        : QDBusReply<QString>();
-    if (!calledFromDBus() || !manager.isValid() || manager.value().isEmpty()
-        || message().service() != manager.value()) {
+    if (!callerOwnsService(QStringLiteral("org.hyprshelld.ComponentManager1"))) {
         reportError(errorPrefix + QStringLiteral("AccessDenied"),
                     QStringLiteral("Only the component manager may clear package activation"));
         return false;
@@ -383,8 +493,14 @@ bool ComponentConfigService::ClearPackageActivation(
     }
     auto next = state_;
     auto record = next.components.find(componentId);
+    // An in-flight Allow once has no durable record. Disable the outgoing
+    // location widget before Componentd publishes the incoming catalog.
+    const bool replacingAreaWidget = installed != catalog_.entries.cend()
+        && installed->runtimeKind == Components::RuntimeKind::DeclarativeAreaV1
+        && installed->packageDigest != matchingDesiredDigest;
     const bool changed = record != next.components.end()
-        && (removing || record->packageDigest == matchingDesiredDigest)
+        && (removing || record->packageDigest == matchingDesiredDigest
+            || (replacingAreaWidget && record->packageDigest == installed->packageDigest))
         && (record->enabled || !record->grantedCapabilities.isEmpty());
     if (changed) {
         if (next.revision == std::numeric_limits<quint64>::max()) {
@@ -399,7 +515,7 @@ bool ComponentConfigService::ClearPackageActivation(
     QString error;
     // A previous ordinary settings write may have left an older recovery copy,
     // even when the active record is already disabled or absent.
-    if (!store_.persistRevocation(next, error)) {
+    if (!store_.forgetPluginDecisions(componentId, error) || !store_.persistRevocation(next, error)) {
         reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
         return false;
     }
@@ -461,11 +577,11 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
         return revision();
     }
 
-    QString dormantError;
-    if (!preservesDormantState(*parsed.value, dormantError)) {
+    QString stateError;
+    if (!preservesProtectedState(*parsed.value, stateError)) {
         reportError(
             errorPrefix + QStringLiteral("InvalidSnapshot"),
-            dormantError
+            stateError
         );
         return revision();
     }
@@ -670,7 +786,7 @@ void ComponentConfigService::publishProperties(
     connection_.send(signal);
 }
 
-bool ComponentConfigService::preservesDormantState(
+bool ComponentConfigService::preservesProtectedState(
     const Components::ComponentConfiguration &candidate,
     QString &error
 ) const
@@ -739,6 +855,16 @@ bool ComponentConfigService::preservesDormantState(
 
     for (auto desired = candidate.components.constBegin();
          desired != candidate.components.constEnd(); ++desired) {
+        if (desired->grantedCapabilities.contains(QLatin1StringView(Components::approximateLocationCapability))) {
+            // Older, unsupported packages can already have this literal in their
+            // ordinary settings. Preserve those inert bytes across unrelated saves.
+            const auto previous = state_.components.constFind(desired.key());
+            if (previous == state_.components.cend() || previous->packageDigest != desired->packageDigest
+                || !previous->grantedCapabilities.contains(QLatin1StringView(Components::approximateLocationCapability))) {
+                error = QStringLiteral("Use the shell permission prompt to grant approximate location");
+                return false;
+            }
+        }
         const auto live = catalog_.entries.constFind(desired.key());
         if ((live == catalog_.entries.cend()
              || live->packageDigest != desired->packageDigest)

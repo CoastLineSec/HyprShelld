@@ -61,6 +61,7 @@ qt_add_qml_module(
         BindingsPage.qml
         CompositorRecoveryDialog.qml
         ComponentPill.qml
+        PluginPermissionRow.qml
         ComponentReviewDialog.qml
         ComponentsPage.qml
         ColorsPage.qml

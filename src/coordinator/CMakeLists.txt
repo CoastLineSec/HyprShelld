@@ -1,6 +1,8 @@
 qt_add_library(
     hyprshelld-coordinator-core
     STATIC
+        components/plugin_permission_service.cpp
+        components/plugin_permission_service.h
         coordinator_policy.cpp
         coordinator_policy.h
         coordinator_service.cpp
@@ -41,7 +43,12 @@ target_link_libraries(
         hyprshelld-wallpaper-ipc
         hyprshelld-wallpaper-media
         Qt6::Network
+        hyprshelld-application-gate
 )
+
+target_compile_definitions(hyprshelld-coordinator-core PRIVATE
+    HYPRSHELLD_PERMISSION_BAR_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
+    HYPRSHELLD_PERMISSION_SETTINGS_EXECUTABLE="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
 
 set(HYPRSHELLD_COORDINATOR_ADAPTOR_SOURCES)
 set(HYPRSHELLD_COMPONENT_RUNTIME_ADAPTOR_SOURCES)
@@ -64,27 +71,31 @@ qt_add_dbus_adaptor(
     ComponentRuntime1Adaptor
 )
 
-qt_add_executable(
-    hyprshelld
-    main.cpp
+qt_add_library(
+    hyprshelld-coordinator-entry STATIC
+    coordinator_entry.cpp
+    coordinator_entry.h
     ${HYPRSHELLD_COORDINATOR_ADAPTOR_SOURCES}
     ${HYPRSHELLD_COMPONENT_RUNTIME_ADAPTOR_SOURCES}
 )
 
 target_include_directories(
-    hyprshelld
+    hyprshelld-coordinator-entry
     PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
 target_link_libraries(
-    hyprshelld
-    PRIVATE
+    hyprshelld-coordinator-entry
+    PUBLIC
         Qt6::Core
         Qt6::DBus
         hyprshelld-coordinator-core
         hyprshelld-application-gate
 )
+
+qt_add_executable(hyprshelld main.cpp)
+target_link_libraries(hyprshelld PRIVATE hyprshelld-coordinator-entry)
 
 install(
     TARGETS hyprshelld

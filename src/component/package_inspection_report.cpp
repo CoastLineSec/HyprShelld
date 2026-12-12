@@ -340,13 +340,13 @@ ValidationResult<PackageInspectionReport> parsePackageInspectionReport(
     const auto declarativeValue = root.value(
         QStringLiteral("declarativeRuntime")
     );
-    if (report.manifest.runtime.kind == RuntimeKind::DeclarativeV1) {
+    if (isDeclarativeRuntime(report.manifest.runtime.kind)) {
         if (!declarativeValue.isObject()) {
             addError(
                 result.errors,
                 QStringLiteral("$.declarativeRuntime"),
                 QStringLiteral("inspection-report.declarative-object-required"),
-                QStringLiteral("A declarative-v1 report must contain its normalized runtime document.")
+                QStringLiteral("A declarative report must contain its normalized runtime document.")
             );
         } else {
             const auto documentBytes = QJsonDocument(
@@ -371,7 +371,7 @@ ValidationResult<PackageInspectionReport> parsePackageInspectionReport(
             result.errors,
             QStringLiteral("$.declarativeRuntime"),
             QStringLiteral("inspection-report.unexpected-declarative-runtime"),
-            QStringLiteral("Only declarative-v1 packages may carry a declarative runtime document.")
+            QStringLiteral("Only declarative packages may carry a declarative runtime document.")
         );
     }
 
@@ -463,8 +463,7 @@ ValidationResult<PackageInspectionReport> parsePackageInspectionReport(
                     && fileSize > 256 * 1024)
                 || (typedPath == QStringLiteral("icon.png")
                     && fileSize > 4 * 1024 * 1024)
-                || (report.manifest.runtime.kind
-                        == RuntimeKind::DeclarativeV1
+                || (isDeclarativeRuntime(report.manifest.runtime.kind)
                     && typedPath == report.manifest.runtime.entrypoint
                     && fileSize
                         > static_cast<quint64>(

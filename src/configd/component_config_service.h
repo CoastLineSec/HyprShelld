@@ -9,6 +9,7 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <functional>
 #include <optional>
 
 namespace HyprShelld {
@@ -23,12 +24,14 @@ class ComponentConfigService final : public QObject, protected QDBusContext {
     Q_PROPERTY(QString LoadState READ loadState)
 
 public:
+    using CoordinatorPeerCheck = std::function<bool(const QDBusConnection &, const QString &)>;
     ComponentConfigService(
         ComponentStore store,
         QDBusConnection connection,
         std::optional<LegacyWorkspaceSettings> legacyWorkspaceSettings =
             std::nullopt,
-        QObject *parent = nullptr
+        QObject *parent = nullptr,
+        CoordinatorPeerCheck coordinatorPeerCheck = {}
     );
 
     [[nodiscard]] bool available() const;
@@ -48,6 +51,12 @@ public slots:
         qulonglong &revision,
         QString &catalogDigest
     ) const;
+    QString GetPluginDecision(const QString &componentId, const QString &digest, const QString &operation) const;
+    QString GetActivePluginDecision(const QString &componentId, const QString &digest, const QString &operation,
+                                    const QString &instanceId, qulonglong expectedConfigurationRevision) const;
+    bool SetPluginDecision(const QString &componentId, const QString &digest, const QString &operation,
+                           const QString &expectedDecision, const QString &decision,
+                           const QString &instanceId, qulonglong expectedConfigurationRevision);
     bool ClearPackageActivation(const QString &componentId,
                                 const QString &matchingDesiredDigest,
                                 const QString &expectedCatalogDigest);
@@ -58,9 +67,13 @@ public slots:
     );
 
 private:
+    bool callerOwnsService(const QString &serviceName) const;
+    bool acceptsPlugin(const QString &componentId, const QString &digest, const QString &operation) const;
+    bool acceptsPluginInstance(const QString &componentId, const QString &digest, const QString &instanceId,
+                               qulonglong expectedConfigurationRevision) const;
     void reportError(const QString &name, const QString &message) const;
     void publishProperties(const QVariantMap &changed) const;
-    [[nodiscard]] bool preservesDormantState(
+    [[nodiscard]] bool preservesProtectedState(
         const Components::ComponentConfiguration &candidate,
         QString &error
     ) const;
@@ -69,6 +82,7 @@ private:
     Components::ComponentConfiguration state_;
     Components::ConfigurationCatalog catalog_;
     QDBusConnection connection_;
+    CoordinatorPeerCheck coordinatorPeerCheck_;
     QString catalogDigest_;
     QString loadState_ = QStringLiteral("unavailable");
     bool available_ = false;

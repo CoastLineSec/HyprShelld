@@ -371,7 +371,7 @@ bool validateInstalledTree(
         parsedSettingsSchema = std::move(*schema.value);
     }
 
-    if (manifest.value->runtime.kind == RuntimeKind::DeclarativeV1) {
+    if (isDeclarativeRuntime(manifest.value->runtime.kind)) {
         QByteArray documentBytes;
         if (!readBoundedFile(
                 QDir(rootPath).filePath(

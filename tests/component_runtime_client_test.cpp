@@ -2,12 +2,14 @@
 #include "component/component_contract.h"
 #include "component/surface_plan.h"
 #include "component_runtime_client.h"
+#include "plugin_permission_client.h"
 
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QtTest>
 
+#include <memory>
 #include <utility>
 
 namespace {
@@ -431,6 +433,22 @@ private:
     qsizetype healthListCount_ = 0;
 };
 
+class DelayedPermission final : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.PluginPermissions1")
+public:
+    QDBusMessage pending;
+    QString closedToken;
+public slots:
+    QVariantMap Begin(const QString &, const QString &)
+    {
+        setDelayedReply(true);
+        pending = message();
+        return {};
+    }
+    void Close(const QString &token) { closedToken = token; }
+};
+
 } // namespace
 
 class ComponentRuntimeClientTest final : public QObject {
@@ -469,6 +487,59 @@ private slots:
         QDBusConnection::disconnectFromBus(
             QStringLiteral("component-runtime-service-test")
         );
+    }
+
+    void dismissedOrDestroyedPermissionPanelClosesLateToken_data()
+    {
+        QTest::addColumn<bool>("destroy");
+        QTest::newRow("dismiss") << false;
+        QTest::newRow("destroy") << true;
+    }
+
+    void dismissedOrDestroyedPermissionPanelClosesLateToken()
+    {
+        QFETCH(bool, destroy);
+        const auto path = QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions");
+        DelayedPermission permission;
+        QVERIFY(serviceBus_.registerObject(path, &permission, QDBusConnection::ExportAllSlots));
+        QVERIFY(service_.start());
+        auto client = std::make_unique<HyprShelld::PluginAreaRequest>();
+        client->setActive(true);
+        client->begin(QStringLiteral("instance"), QStringLiteral("digest"));
+        QTRY_COMPARE(permission.pending.type(), QDBusMessage::MethodCallMessage);
+        if (destroy)
+            client.reset();
+        else
+            client->setActive(false);
+        const QVariantMap reply{{"status", "prompt"}, {"token", "late"}, {"componentId", "org.example.area"}};
+        QVERIFY(serviceBus_.send(permission.pending.createReply(QVariantList{reply})));
+        QTRY_COMPARE(permission.closedToken, QStringLiteral("late"));
+        if (client)
+            QCOMPARE(client->status(), QStringLiteral("idle"));
+        serviceBus_.unregisterObject(path);
+    }
+
+    void expirySignalRetiresOnlyItsOwnPrompt()
+    {
+        const auto path = QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions");
+        DelayedPermission permission;
+        QVERIFY(serviceBus_.registerObject(path, &permission, QDBusConnection::ExportAllSlots));
+        QVERIFY(service_.start());
+        HyprShelld::PluginAreaRequest client;
+        client.setActive(true);
+        client.begin(QStringLiteral("instance"), QStringLiteral("digest"));
+        QTRY_COMPARE(permission.pending.type(), QDBusMessage::MethodCallMessage);
+        const QVariantMap reply{{"status", "prompt"}, {"token", "mine"}, {"componentId", "org.example.area"}};
+        QVERIFY(serviceBus_.send(permission.pending.createReply(QVariantList{reply})));
+        QTRY_COMPARE(client.status(), QStringLiteral("prompt"));
+        auto signal = QDBusMessage::createTargetedSignal(permission.pending.service(), path,
+            QStringLiteral("org.hyprshelld.PluginPermissions1"), QStringLiteral("RequestExpired"));
+        signal.setArguments({QStringLiteral("other")});
+        QVERIFY(serviceBus_.send(signal));
+        signal.setArguments({QStringLiteral("mine")});
+        QVERIFY(serviceBus_.send(signal));
+        QTRY_COMPARE(client.status(), QStringLiteral("expired"));
+        serviceBus_.unregisterObject(path);
     }
 
     void malformedMetadataCancelsOlderPlanFetch()
