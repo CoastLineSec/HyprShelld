@@ -64,6 +64,9 @@ qt_add_qml_module(
         BarWidgetRegion.qml
         BarWidgetFace.qml
         BarWidgetSlot.qml
+        NetworkIcon.qml
+        NetworkButton.qml
+        NetworkPanel.qml
         NotificationButton.qml
         VolumeIndicator.qml
         SpeakerIcon.qml

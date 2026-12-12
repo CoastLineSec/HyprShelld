@@ -10,6 +10,7 @@ BarWidgetRegion {
     required property var instances
     required property string outputName
     required property var workspaceSource
+    property var network: null
     property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
@@ -41,6 +42,7 @@ BarWidgetRegion {
         activation: modelData
         outputName: root.outputName
         workspaceSource: root.workspaceSource
+        network: root.network
         interactive: root.interactive
         keyboardNavigationEnabled:
             root.keyboardNavigationEnabled

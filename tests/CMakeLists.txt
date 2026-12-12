@@ -390,6 +390,9 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SpeakerIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MicrophoneIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarToolTip.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkIcon.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/AudioButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/AudioPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PlaybackMixer.qml"
@@ -2988,7 +2991,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4131,6 +4134,22 @@ add_test(NAME audio-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-audio-dbus-test>")
 set_tests_properties(audio-dbus PROPERTIES TIMEOUT 60)
+
+qt_add_executable(hyprshelld-networkd-links-test networkd_links_test.cpp)
+target_include_directories(hyprshelld-networkd-links-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-networkd-links-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus)
+add_test(NAME networkd-links COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-networkd-links-test>")
+set_tests_properties(networkd-links PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-network-client-test network_client_test.cpp)
+target_include_directories(hyprshelld-network-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-network-client-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus)
+add_test(NAME network-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-network-client-test>")
+set_tests_properties(network-client PROPERTIES TIMEOUT 40)
 
 qt_add_executable(hyprshelld-audio-client-test audio_client_test.cpp)
 target_include_directories(hyprshelld-audio-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")

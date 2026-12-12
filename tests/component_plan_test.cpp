@@ -166,6 +166,9 @@ private slots:
         QTest::newRow("bell") << QString::fromLatin1(notificationsDefaultInstanceId)
                               << QString::fromLatin1(notificationsComponentId)
                               << QString::fromLatin1(notificationsComponentFactory);
+        QTest::newRow("network") << QString::fromLatin1(networkDefaultInstanceId)
+                              << QString::fromLatin1(networkComponentId)
+                              << QString::fromLatin1(networkComponentFactory);
         QTest::newRow("tray") << QString::fromLatin1(systemTrayDefaultInstanceId)
                               << QString::fromLatin1(systemTrayComponentId)
                               << QString::fromLatin1(systemTrayComponentFactory);

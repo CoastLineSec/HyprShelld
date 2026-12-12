@@ -11,6 +11,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
@@ -67,20 +68,17 @@ Item {
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && AudioWidgetSettings.valid(root.settings)
     }
-    readonly property bool trayFactorySupported: root.activation
-        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
-        && root.activation.componentType === "bar-widget"
-        && root.activation.runtimeKind === "builtin-v1"
-        && root.activation.factory === "system-tray"
-        && root.activation.compiledFallback === false
-        && root.authorityValid && root.hasExactKeys(root.settings, [])
-    readonly property bool notificationsFactorySupported: root.activation
-        && root.activation.componentId === "io.github.coastlinesec.hyprshelld.notifications"
-        && root.activation.componentType === "bar-widget"
-        && root.activation.runtimeKind === "builtin-v1"
-        && root.activation.factory === "notifications"
-        && root.activation.compiledFallback === false
-        && root.authorityValid && root.hasExactKeys(root.settings, [])
+    readonly property bool networkFactorySupported: matchesStatusWidget("network")
+    readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
+    readonly property bool notificationsFactorySupported: matchesStatusWidget("notifications")
+
+    function matchesStatusWidget(factory: string): bool {
+        return !!root.activation && root.activation.componentId === "io.github.coastlinesec.hyprshelld." + factory
+            && root.activation.factory === factory && root.activation.componentType === "bar-widget"
+            && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
+            && root.authorityValid && root.hasExactKeys(root.settings, [])
+    }
+
     readonly property bool timeFactorySupported:
         root.activation
         && String(root.activation.componentId || "")
@@ -148,13 +146,14 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
+            || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
                 : root.timeFactorySupported ? timeComponent
                 : root.audioFactorySupported || root.microphoneFactorySupported ? audioComponent
+                : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
     }
 
@@ -170,6 +169,19 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === deviceButton
             onClicked: root.panelRequested(deviceButton, microphone ? BarWidgetPopout.Microphone : BarWidgetPopout.Audio)
+        }
+    }
+
+    Component {
+        id: networkComponent
+        NetworkButton {
+            id: networkButton
+            network: root.network
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === networkButton
+            onClicked: root.panelRequested(networkButton, BarWidgetPopout.Network)
         }
     }
 

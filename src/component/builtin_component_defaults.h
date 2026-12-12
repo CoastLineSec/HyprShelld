@@ -13,6 +13,8 @@ inline constexpr auto notificationsDefaultInstanceId =
     "a4f2826e-57e5-46da-b5f8-76f91a88e7fa";
 inline constexpr auto systemTrayDefaultInstanceId =
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
+inline constexpr auto networkDefaultInstanceId =
+    "08f2ab65-fbde-4f96-82dd-3af1438559bf";
 inline constexpr auto audioDefaultInstanceId =
     "04aace8f-d129-44eb-ad36-5114bc1bed9a";
 inline constexpr auto microphoneDefaultInstanceId =

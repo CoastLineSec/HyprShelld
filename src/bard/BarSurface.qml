@@ -28,7 +28,7 @@ PanelWindow { // qmllint disable uncreatable-type
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
-        || devicePanel || pluginPanel
+        || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Network
     property Item popoutTrigger
     readonly property Components.DeclarativeComponentFactory pluginTrigger: popoutTrigger as Components.DeclarativeComponentFactory
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
@@ -56,17 +56,21 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
+        : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
         : popoutKind === BarWidgetPopout.Tray ? trayContent
         : popoutKind === BarWidgetPopout.ApproximateLocation ? areaContent
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.Network ? 300
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Network ? (network?.kind === "wifi" ? 166
+            : network?.kind === "ethernet" || network?.kind === "other" ? 140 : 96)
         : pluginPanel ? 300
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
         : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
@@ -110,6 +114,11 @@ PanelWindow { // qmllint disable uncreatable-type
             }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
         }
+    }
+
+    Component {
+        id: networkContent
+        NetworkPanel { network: root.network }
     }
 
     Component {
@@ -268,6 +277,7 @@ PanelWindow { // qmllint disable uncreatable-type
     required property string failureNoticeScreenName
     required property string failureNoticeText
     required property var workspaceSource
+    property var network: null
     property int shellInnerSpacing: 8
     property int shellOuterSpacing: 12
     readonly property int configuredInnerSpacing: Math.max(
@@ -296,6 +306,9 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
+    readonly property bool hasNetworkWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.network"
+            && instance.factory === "network"))
     readonly property bool hasTrayWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-tray"
             && instance.factory === "system-tray"))
@@ -399,6 +412,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "left", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
                 height: bar.barHeight
@@ -418,6 +432,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "center", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
                 height: bar.barHeight
@@ -437,6 +452,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "right", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
                 height: bar.barHeight

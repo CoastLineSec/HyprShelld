@@ -28,6 +28,7 @@ ShellRoot {
     property int timeRequestCount: 0
     property Item calendarTrigger
     property Item microphoneTrigger
+    property Item networkTrigger
     property Item audioTrigger
     property int calendarKind: BarWidgetPopout.NoPanel
     readonly property var validSettings: ({
@@ -193,7 +194,7 @@ ShellRoot {
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 184,
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 232,
                     "empty tray did not collapse between launcher and audio"))
                 return;
             const audio = root.findNamed(launcherHost, "audioButton");
@@ -213,6 +214,14 @@ ShellRoot {
             mic.click();
             if (!root.check(root.microphoneTrigger === mic && root.audioTrigger === audio,
                     "microphone click did not use its own anchor"))
+                return;
+            const network = root.findNamed(launcherHost, "networkButton");
+            if (!root.check(network && network.width === 64 && network.height === 40
+                    && network.summary.includes("Fixture connection"), "network status did not reach the upright widget"))
+                return;
+            network.enabled = true;
+            network.click();
+            if (!root.check(root.networkTrigger === network, "network click lost its panel anchor"))
                 return;
             const bell = root.findNamed(launcherHost, "notificationButton");
             if (!root.check(bell && bell.width === 64 && bell.height === 40
@@ -465,6 +474,7 @@ ShellRoot {
         workspaceSource: workspaceSource
         interactive: true
         animationsEnabled: false
+        network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
             componentId: "io.github.coastlinesec.hyprshelld.system-tray",
@@ -493,6 +503,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-network",
+            componentId: "io.github.coastlinesec.hyprshelld.network",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "network",
+            compiledFallback: false,
+            settings: {}
+        }, {
             instanceId: "test-bell",
             componentId: "io.github.coastlinesec.hyprshelld.notifications",
             componentType: "bar-widget",
@@ -508,6 +527,8 @@ ShellRoot {
                 root.audioTrigger = trigger;
             else if (kind === BarWidgetPopout.Microphone)
                 root.microphoneTrigger = trigger;
+            else if (kind === BarWidgetPopout.Network)
+                root.networkTrigger = trigger;
         }
         onLauncherRequested: outputName => {
             ++root.launcherRequestCount;

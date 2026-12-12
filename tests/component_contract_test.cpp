@@ -84,6 +84,8 @@ private slots:
     {
         QTest::addColumn<QString>("id");
         QTest::addColumn<QString>("factory");
+        QTest::newRow("network") << QString::fromLatin1(networkComponentId)
+                              << QString::fromLatin1(networkComponentFactory);
         QTest::newRow("tray") << QString::fromLatin1(systemTrayComponentId)
                               << QString::fromLatin1(systemTrayComponentFactory);
         QTest::newRow("audio") << QString::fromLatin1(audioComponentId)

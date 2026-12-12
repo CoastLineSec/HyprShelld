@@ -15,19 +15,19 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the **Date & Time** widget, the **System Tray**, the **Audio** speaker, the **Microphone** button,
+the **Date & Time** widget, the **System Tray**, **Network**, the **Audio** speaker, the **Microphone** button,
 the **Notifications** bell and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, System Tray, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, System Tray, Network, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The calendar, tray, audio and microphone panels, and notification center close
+gap on a floating bar. The calendar, tray, network, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -104,9 +104,34 @@ To enable a disabled component, open **Settings → Components → Bar Widgets**
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
 
+## Check the active network connection
+
+Select **Network** on the bar or connected frame to see the active connection
+and its interface. The widget follows the network services already running on
+your desktop.
+
+- With **NetworkManager**, the icon follows the primary connection. An active
+  local-only Wi-Fi or Ethernet link can still appear when there is no default
+  route. The Wi-Fi panel shows signal strength when the access point reports it.
+- With **iwd and systemd-networkd**, the widget uses the interface state from
+  networkd and the connected Wi-Fi name when your session can read iwd. If
+  several links are up, it favors a routable interface over one with only
+  local connectivity. It can also show Ethernet with networkd alone or Wi-Fi
+  with iwd alone. The iwd panel
+  omits signal percentage because the station does not publish it passively.
+
+**Disconnected** means the service reports no active link to display.
+**Network status unavailable** means the widget cannot read a supported
+provider. Checking the status leaves the connection and radio settings alone.
+
+On a fresh installation, Network sits between the system tray and speaker.
+An upgrade adds it automatically to the stock layout. On a customized main
+bar, enable it under **Settings → Components → Bar Widgets** and use
+**Settings → Bar → Widget order** to choose its position.
+
 ## Adjust volume and choose an output
 
-The **Audio** speaker appears beside the System Tray on a
+The **Audio** speaker appears beside Network on a
 new or unchanged default bar. If you customized your layout, enable **Audio**
 under **Settings → Components → Bar Widgets**. Move it under
 **Settings → Bar → Widget order**. The preview uses a sample level.

@@ -58,6 +58,7 @@ class ArchPackageContract(unittest.TestCase):
                     "data/components/io.github.coastlinesec.hyprshelld.audio/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.audio/settings.schema.json",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.network/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/settings.schema.json",
                     "interfaces/dbus/org.hyprshelld.Audio1.xml",
                     "interfaces/dbus/org.hyprshelld.Microphone1.xml",
@@ -130,7 +131,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse"):
+        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]
@@ -155,7 +156,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "qml-network-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

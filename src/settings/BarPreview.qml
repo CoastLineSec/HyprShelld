@@ -143,6 +143,14 @@ Control {
         LauncherButton { interactive: false }
     }
     Component {
+        id: previewNetwork
+        NetworkButton {
+            enabled: false
+            network: ({ kind: "wifi", strength: 85 })
+            edge: root.barEdge
+        }
+    }
+    Component {
         id: previewNotifications
         NotificationButton { enabled: false }
     }
@@ -161,7 +169,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray
+        "notifications": previewNotifications, "system-tray": previewTray, "network": previewNetwork
     })
 
     component WidgetRegion: BarWidgetRegion {

@@ -105,14 +105,16 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::BarWidget,
         .origin = Components::ComponentOrigin::System,
     });
-    catalog.entries.insert(QString::fromLatin1(Components::systemTrayComponentId), {
-        .packageDigest = desired.value(QString::fromLatin1(Components::systemTrayComponentId))
-            .toObject().value(QStringLiteral("packageDigest")).toString(),
-        .type = Components::ComponentType::BarWidget,
-        .origin = Components::ComponentOrigin::System,
-        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-        .activationSupported = true,
-    });
+    for (const auto *widget : {Components::systemTrayComponentId, Components::networkComponentId}) {
+        const auto id = QString::fromLatin1(widget);
+        catalog.entries.insert(id, {
+            .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
+            .type = Components::ComponentType::BarWidget,
+            .origin = Components::ComponentOrigin::System,
+            .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+            .activationSupported = true,
+        });
+    }
     for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
