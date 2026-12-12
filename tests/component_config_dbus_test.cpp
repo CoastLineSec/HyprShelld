@@ -375,6 +375,59 @@ class ComponentConfigDbusTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void removalClearsSavedAuthorityAndPreservesTheWidgetLayout()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto paths = Tests::componentPathsFor(directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE));
+        const auto live = catalog();
+        const auto id = QStringLiteral("org.example.weather");
+        const auto oldDigest = QString(64, QLatin1Char('b'));
+        const auto instance = QStringLiteral("d9a61b25-670b-44cb-a824-9e52772e79f1");
+        auto loaded = ComponentStore(paths).load(live);
+        QVERIFY(loaded.available);
+        auto previous = loaded.state;
+        previous.components.insert(id, {
+            .packageDigest = oldDigest, .enabled = true,
+            .grantedCapabilities = {QStringLiteral("old.permission")},
+            .settings = {{QStringLiteral("label"), QStringLiteral("City")}},
+        });
+        previous.instances.insert(instance, {.componentId = id, .enabled = true, .settings = {}});
+        previous.bars[QStringLiteral("main")].end.append(instance);
+        QString error;
+        QVERIFY2(ComponentStore(paths).persist(loaded.state, previous, error), qPrintable(error));
+        auto bus = QDBusConnection::sessionBus();
+        ComponentConfigService service(ComponentStore(paths), bus);
+        const ComponentConfig1Adaptor adaptor(&service);
+        QVERIFY(bus.registerObject(objectPath, &service, QDBusConnection::ExportAdaptors));
+        QVERIFY(bus.registerService(serviceName));
+        service.applyCatalog(live);
+        const auto method = QStringLiteral("ClearPackageActivation");
+        const QVariantList match{id, oldDigest, live.digest};
+        QCOMPARE(callMethod(bus, method, match).type(), QDBusMessage::ErrorMessage);
+        auto manager = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("removal-manager"));
+        QVERIFY(manager.registerService(QStringLiteral("org.hyprshelld.ComponentManager1")));
+        QCOMPARE(callMethod(manager, method, {id, oldDigest, oldDigest}).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(callMethod(manager, method, {id, live.digest, live.digest}).arguments(), QVariantList{true});
+        QCOMPARE(service.revision(), previous.revision);
+        QCOMPARE(callMethod(manager, method, match).arguments(), QVariantList{true});
+        auto cleared = previous;
+        cleared.components[id].enabled = false;
+        cleared.components[id].grantedCapabilities.clear();
+        ++cleared.revision;
+        const auto expected = Components::serializeComponentConfiguration(cleared);
+        QCOMPARE(Tests::readBytes(paths.activeFile), expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), expected);
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, Components::serializeComponentConfiguration(previous)));
+        QCOMPARE(callMethod(manager, method, match).arguments(), QVariantList{true});
+        QCOMPARE(service.revision(), cleared.revision);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), expected);
+        QVERIFY(manager.unregisterService(QStringLiteral("org.hyprshelld.ComponentManager1")));
+        bus.unregisterService(serviceName);
+        bus.unregisterObject(objectPath);
+        QDBusConnection::disconnectFromBus(QStringLiteral("removal-manager"));
+    }
+
     void cleanup()
     {
         auto bus = QDBusConnection::sessionBus();

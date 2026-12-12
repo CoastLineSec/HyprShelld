@@ -1267,6 +1267,15 @@ bool ComponentStore::recognizesMigration(
     return expected && *expected == candidate;
 }
 
+bool ComponentStore::persistRevocation(
+    const Components::ComponentConfiguration &state, QString &error
+) const
+{
+    // Recovery must never restore authority that removal has acknowledged.
+    return write(paths_.recoveryFile, state, error)
+        && write(paths_.activeFile, state, error);
+}
+
 bool ComponentStore::persist(
     const Components::ComponentConfiguration &current,
     const Components::ComponentConfiguration &next,

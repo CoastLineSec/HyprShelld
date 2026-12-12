@@ -1,4 +1,5 @@
 #include "package_inspector.h"
+#include "inspection_streams.h"
 
 #include "component/package_inspection_report.h"
 
@@ -11,111 +12,14 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
-#include <systemd/sd-daemon.h>
-
-#include <algorithm>
-#include <array>
 #include <cerrno>
 #include <cstdlib>
-#include <cstring>
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
 
-constexpr auto packageDescriptorName = "package";
-constexpr auto resultDescriptorName = "result";
-constexpr auto materializedDescriptorName = "materialized";
 constexpr qsizetype maximumErrorReportBytes = 64 * 1024;
-
-struct DescriptorSet final {
-    int package = -1;
-    int result = -1;
-    int materialized = -1;
-};
-
-void freeNames(char **names, const int count)
-{
-    if (names == nullptr) {
-        return;
-    }
-    for (int index = 0; index < count; ++index) {
-        std::free(names[index]);
-    }
-    std::free(names);
-}
-
-bool acquireDescriptors(DescriptorSet &descriptors, QString &error)
-{
-    char **names = nullptr;
-    const auto count = sd_listen_fds_with_names(1, &names);
-    if (count < 0) {
-        error = QStringLiteral("Cannot receive inspector descriptors: %1")
-                    .arg(QString::fromLocal8Bit(std::strerror(-count)));
-        return false;
-    }
-    if (count != 3 || names == nullptr) {
-        freeNames(names, std::max(count, 0));
-        error = QStringLiteral(
-                    "Exactly package, result, and materialized descriptors are required (received %1)."
-                )
-                    .arg(count);
-        return false;
-    }
-
-    for (int index = 0; index < count; ++index) {
-        const auto descriptor = SD_LISTEN_FDS_START + index;
-        const QByteArray name(names[index]);
-        int *slot = nullptr;
-        if (name == packageDescriptorName) {
-            slot = &descriptors.package;
-        } else if (name == resultDescriptorName) {
-            slot = &descriptors.result;
-        } else if (name == materializedDescriptorName) {
-            slot = &descriptors.materialized;
-        } else {
-            freeNames(names, count);
-            error = QStringLiteral("The inspector received an unknown named descriptor.");
-            return false;
-        }
-        if (*slot >= 0) {
-            freeNames(names, count);
-            error = QStringLiteral("The inspector received a duplicate named descriptor.");
-            return false;
-        }
-        *slot = descriptor;
-    }
-    freeNames(names, count);
-    if (descriptors.package < 0 || descriptors.result < 0
-        || descriptors.materialized < 0) {
-        error = QStringLiteral("A required named descriptor is missing.");
-        return false;
-    }
-    return true;
-}
-
-bool descriptorHasMode(const int descriptor, const bool writable)
-{
-    const auto flags = fcntl(descriptor, F_GETFL);
-    if (flags < 0) {
-        return false;
-    }
-    const auto access = flags & O_ACCMODE;
-    return writable ? access != O_RDONLY : access == O_RDONLY;
-}
-
-bool prepareOutputDescriptor(const int descriptor, QString &error)
-{
-    struct stat status {};
-    if (!descriptorHasMode(descriptor, true)
-        || fstat(descriptor, &status) != 0 || !S_ISREG(status.st_mode)
-        || ftruncate(descriptor, 0) != 0 || lseek(descriptor, 0, SEEK_SET) < 0) {
-        error = QStringLiteral("An inspector output descriptor is not a writable regular file.");
-        return false;
-    }
-    return true;
-}
 
 bool writeBytes(const int descriptor, const QByteArrayView bytes)
 {
@@ -166,6 +70,20 @@ QByteArray errorReport(
 
 int main(int argc, char *argv[])
 {
+    if (::getpid() != 1
+        || !HyprShelld::Components::validInspectionStreams(STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO)) {
+        return EXIT_FAILURE;
+    }
+
+    const int materializedFd = ::fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+    const int resultFd = ::fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+    const int nullFd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (materializedFd < 0 || resultFd < 0 || nullFd < 0
+        || ::dup2(nullFd, STDOUT_FILENO) < 0 || ::dup2(nullFd, STDERR_FILENO) < 0) {
+        return EXIT_FAILURE;
+    }
+    ::close(nullFd);
+
     QCoreApplication application(argc, argv);
     QCoreApplication::setApplicationName(
         QStringLiteral("hyprshelld-component-inspector")
@@ -176,7 +94,6 @@ int main(int argc, char *argv[])
     parser.setApplicationDescription(
         QStringLiteral("Internal HyprShelld component package inspector")
     );
-    parser.addHelpOption();
     const QCommandLineOption inspectOption(QStringLiteral("inspect"));
     const QCommandLineOption tokenOption(
         QStringLiteral("expected-token"),
@@ -191,7 +108,9 @@ int main(int argc, char *argv[])
     parser.addOption(inspectOption);
     parser.addOption(tokenOption);
     parser.addOption(digestOption);
-    parser.process(application);
+    if (!parser.parse(application.arguments())) {
+        return EXIT_FAILURE;
+    }
 
     static const QRegularExpression tokenPattern(
         QStringLiteral("^[0-9a-f]{32}$")
@@ -207,69 +126,29 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    DescriptorSet descriptors;
-    QString descriptorError;
-    if (!acquireDescriptors(descriptors, descriptorError)) {
-        QString ignored;
-        constexpr auto expectedResultDescriptor = SD_LISTEN_FDS_START + 1;
-        if (prepareOutputDescriptor(expectedResultDescriptor, ignored)) {
-            const HyprShelld::Components::ValidationErrors errors{{
-                .path = QStringLiteral("$"),
-                .code = QStringLiteral("package.inspector-descriptors"),
-                .message = descriptorError,
-            }};
-            writeBytes(expectedResultDescriptor, errorReport(errors));
-        }
-        return EXIT_FAILURE;
-    }
-    if (!prepareOutputDescriptor(descriptors.result, descriptorError)) {
-        return EXIT_FAILURE;
-    }
     const auto failSetup = [&](const QString &message) {
         const HyprShelld::Components::ValidationErrors errors{{
             .path = QStringLiteral("$"),
             .code = QStringLiteral("package.inspector-setup"),
             .message = message,
         }};
-        writeBytes(descriptors.result, errorReport(errors));
+        writeBytes(resultFd, errorReport(errors));
         return EXIT_FAILURE;
     };
-    if (!descriptorHasMode(descriptors.package, false)) {
-        return failSetup(
-            QStringLiteral("The package descriptor is not read-only.")
-        );
-    }
-    if (!prepareOutputDescriptor(
-            descriptors.materialized,
-            descriptorError
-        )) {
-        return failSetup(descriptorError);
-    }
-
-    const auto materializedCopy = fcntl(
-        descriptors.materialized,
-        F_DUPFD_CLOEXEC,
-        3
-    );
-    if (materializedCopy < 0) {
-        return failSetup(
-            QStringLiteral("The materialized output descriptor cannot be duplicated.")
-        );
-    }
     QFile materialized;
     if (!materialized.open(
-            materializedCopy,
+            materializedFd,
             QIODevice::WriteOnly,
             QFileDevice::AutoCloseHandle
         )) {
-        close(materializedCopy);
+        close(materializedFd);
         return failSetup(
             QStringLiteral("The materialized output descriptor cannot be opened.")
         );
     }
 
     const auto inspected = HyprShelld::Components::inspectComponentPackage(
-        descriptors.package,
+        STDIN_FILENO,
         token,
         digest,
         &materialized
@@ -280,7 +159,7 @@ int main(int argc, char *argv[])
         );
     }
     if (!inspected) {
-        writeBytes(descriptors.result, errorReport(inspected.errors));
+        writeBytes(resultFd, errorReport(inspected.errors));
         return 2;
     }
     if (fsync(materialized.handle()) != 0) {
@@ -293,7 +172,7 @@ int main(int argc, char *argv[])
         *inspected.report
     );
     if (report.size() > 1024 * 1024
-        || !writeBytes(descriptors.result, report)) {
+        || !writeBytes(resultFd, report)) {
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;

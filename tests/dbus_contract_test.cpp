@@ -1060,6 +1060,16 @@ private slots:
                 "arg=method:GetDeclarativeRuntime:expectedCatalogDigest:s:in"),
             QStringLiteral(
                 "arg=method:GetDeclarativeRuntime:definition:ay:out"),
+            QStringLiteral("method=RefreshPluginFolders"),
+            QStringLiteral("arg=method:RefreshPluginFolders:includeHidden:b:in"),
+            QStringLiteral("arg=method:RefreshPluginFolders:result:ay:out"),
+            QStringLiteral("method=BeginPluginFolderInspection"),
+            QStringLiteral("arg=method:BeginPluginFolderInspection:folder:s:in"),
+            QStringLiteral("arg=method:BeginPluginFolderInspection:expectedPackageDigest:s:in"),
+            QStringLiteral("arg=method:BeginPluginFolderInspection:inspectionToken:s:out"),
+            QStringLiteral("method=DismissPluginFolder"),
+            QStringLiteral("arg=method:DismissPluginFolder:folder:s:in"),
+            QStringLiteral("arg=method:DismissPluginFolder:expectedPackageDigest:s:in"),
             QStringLiteral("method=BeginPackageInspection"),
             QStringLiteral(
                 "arg=method:BeginPackageInspection:packageFile:h:in"),
@@ -1123,6 +1133,11 @@ private slots:
             QStringLiteral("arg=method:GetSnapshot:snapshot:ay:out"),
             QStringLiteral("arg=method:GetSnapshot:revision:t:out"),
             QStringLiteral("arg=method:GetSnapshot:catalogDigest:s:out"),
+            QStringLiteral("method=ClearPackageActivation"),
+            QStringLiteral("arg=method:ClearPackageActivation:componentId:s:in"),
+            QStringLiteral("arg=method:ClearPackageActivation:matchingDesiredDigest:s:in"),
+            QStringLiteral("arg=method:ClearPackageActivation:expectedCatalogDigest:s:in"),
+            QStringLiteral("arg=method:ClearPackageActivation:cleared:b:out"),
             QStringLiteral("method=ReplaceSnapshot"),
             QStringLiteral("arg=method:ReplaceSnapshot:expectedRevision:t:in"),
             QStringLiteral(

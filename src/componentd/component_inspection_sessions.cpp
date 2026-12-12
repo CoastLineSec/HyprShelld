@@ -1074,6 +1074,22 @@ ComponentInspectionBeginResult ComponentInspectionSessions::begin(
         return result;
     }
 
+    // The helper receives only a read-only view of the exact staged input.
+    // Both outputs stay pinned to the descriptors exclusively created above.
+    const UniqueFd packageInput(::openat(directoryDescriptor.get(), spoolFileName,
+                                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    struct stat written{}, reopened{};
+    if (!packageInput || ::fstat(spoolDescriptor.get(), &written) != 0
+        || ::fstat(packageInput.get(), &reopened) != 0
+        || !sourceMetadataUnchanged(written, reopened)
+        || !isPrivateRegularFile(reopened, sourceBefore.st_size, sourceBefore.st_size)) {
+        cleanupFixedDirectoryAt(rootDescriptor, token);
+        static_cast<ComponentInspectionOperationResult &>(result) = operationError(
+            managerError(QStringLiteral("InspectionUnavailable")),
+            QStringLiteral("Cannot verify the staged package input descriptor"));
+        return result;
+    }
+
     Private::Session session{
         .owner = sender,
         .token = token,
@@ -1104,6 +1120,9 @@ ComponentInspectionBeginResult ComponentInspectionSessions::begin(
         .spoolPath = session.spoolPath,
         .reportPath = session.reportPath,
         .materializedPath = session.materializedPath,
+        .packageInput = QDBusUnixFileDescriptor(packageInput.get()),
+        .reportOutput = QDBusUnixFileDescriptor(reportDescriptor.get()),
+        .materializedOutput = QDBusUnixFileDescriptor(materializedDescriptor.get()),
     };
     d_->sessions.insert(token, session);
 

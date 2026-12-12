@@ -66,10 +66,15 @@ ShellDialog {
 
     objectName: "componentReviewDialog"
     title: root.operationTitle()
+    parent: Overlay.overlay
+    anchors.centerIn: parent
     modal: true
+    focus: true
     width: Math.min(680, parent ? parent.width - 48 : 680)
     height: Math.min(720, parent ? parent.height - 48 : 720)
-    closePolicy: Popup.NoAutoClose
+    closePolicy: operationBusy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    onRejected: root.cancelRequested()
+    onOpened: cancelButton.forceActiveFocus(Qt.PopupFocusReason)
 
     contentItem: ScrollView {
         clip: true
@@ -270,7 +275,7 @@ ShellDialog {
                     objectName: "componentActivationNoticeText"
                     anchors.fill: parent
                     text: root.activationSupported
-                        ? qsTr("Installation does not change saved enablement or placements. A new or changed version stays disabled; reinstalling the exact version you previously enabled can restore that saved state.")
+                        ? qsTr("New, changed and previously removed components stay disabled until you enable them. Reinstalling an existing component keeps its current settings and placements.")
                         : (root.review && root.review.compatibilityReason
                             ? qsTr("This shell cannot activate the package. Installation does not change saved state: %1").arg(root.review.compatibilityReason)
                             : qsTr("This shell cannot activate the package. Installation does not change saved enablement or placements."))
@@ -295,24 +300,38 @@ ShellDialog {
         }
     }
 
-    footer: DialogButtonBox {
-        ShellButton {
-            objectName: "cancelComponentInstallation"
-            text: qsTr("Cancel")
-            enabled: !root.operationBusy
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            onClicked: root.cancelRequested()
-        }
+    footer: Item {
+        implicitHeight: reviewButtons.implicitHeight + 24
 
-        ShellButton {
-            objectName: "confirmComponentInstallation"
-            text: root.operationBusy ? qsTr("Installing…")
-                : root.actionLabel()
-            enabled: root.inspectionToken.length > 0
-                && !root.operationBusy
-            highlighted: true
-            DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-            onClicked: root.installRequested()
+        RowLayout {
+            id: reviewButtons
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 8
+
+            Item { Layout.fillWidth: true }
+
+            ShellButton {
+                id: cancelButton
+                objectName: "cancelComponentInstallation"
+                text: qsTr("Cancel")
+                Accessible.name: text
+                enabled: !root.operationBusy
+                KeyNavigation.tab: installButton
+                onClicked: root.reject()
+            }
+
+            ShellButton {
+                id: installButton
+                objectName: "confirmComponentInstallation"
+                text: root.operationBusy ? qsTr("Installing…")
+                    : root.actionLabel()
+                Accessible.name: text
+                enabled: root.inspectionToken.length > 0 && !root.operationBusy
+                highlighted: true
+                KeyNavigation.backtab: cancelButton
+                onClicked: root.installRequested()
+            }
         }
     }
 }

@@ -1,6 +1,9 @@
 qt_add_library(
     hyprshelld-componentd-core
     STATIC
+        component_folder_discovery.cpp
+        component_folder_inbox.cpp
+        component_folder_inbox.h
         component_inspection_sessions.cpp
         component_inspection_sessions.h
         component_inspector_launcher.cpp
@@ -26,9 +29,21 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-component-core
+    PRIVATE
+        libzip::zip
 )
 
 if(BUILD_TESTING)
+    qt_add_executable(
+        hyprshelld-component-folder-inbox-test
+        component_folder_inbox_test.cpp
+    )
+    target_link_libraries(
+        hyprshelld-component-folder-inbox-test
+        PRIVATE Qt6::Test hyprshelld-componentd-core hyprshelld-component-inspector-core
+    )
+    add_test(NAME component-folder-inbox COMMAND hyprshelld-component-folder-inbox-test)
+
     qt_add_executable(
         hyprshelld-component-inspection-sessions-test
         component_inspection_sessions_test.cpp

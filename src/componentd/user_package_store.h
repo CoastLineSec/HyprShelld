@@ -65,6 +65,9 @@ public:
         const QString &expectedPackageDigest
     );
 
+    [[nodiscard]] bool folderIsDismissed(const QString &packageDigest, QString &error) const;
+    [[nodiscard]] bool dismissFolder(const QString &packageDigest, QString &error) const;
+
     [[nodiscard]] const QString &dataRoot() const { return dataRoot_; }
     [[nodiscard]] const QString &stateRoot() const { return stateRoot_; }
 

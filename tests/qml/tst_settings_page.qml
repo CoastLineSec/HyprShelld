@@ -117,6 +117,7 @@ TestCase {
             visible: true
 
             property alias page: componentsPage
+            property list<var> nativeCatalog
 
             Settings.ComponentsPage {
                 id: componentsPage
@@ -2946,6 +2947,15 @@ TestCase {
         verify(cancel !== null);
         compare(review.opened, true);
         compare(name.text, "Local Service");
+        compare(confirm.Accessible.name, "Install component");
+        compare(cancel.Accessible.name, "Cancel");
+        verify(Math.abs(2 * review.x + review.width - review.parent.width) <= 1);
+        verify(Math.abs(2 * review.y + review.height - review.parent.height) <= 1);
+        testWindow.requestActivate();
+        tryVerify(() => testWindow.active);
+        cancel.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => confirm.activeFocus);
         verify(capabilities.text.includes("example.read"));
         verify(activation.text.includes("cannot activate"));
         verify(activation.text.includes("does not change saved state"));
@@ -2955,8 +2965,7 @@ TestCase {
         });
         page.inspectionReview = supportedReview;
         wait(0);
-        verify(activation.text.includes("does not change saved enablement"));
-        verify(activation.text.includes("exact version"));
+        verify(activation.text.includes("previously removed components stay disabled"));
 
         let installRequests = 0;
         page.installInspectedPackageRequested.connect(function() {
@@ -2981,8 +2990,79 @@ TestCase {
         page.cancelInspectionRequested.connect(function() {
             ++cancelRequests;
         });
-        cancel.clicked();
+        keyClick(Qt.Key_Escape);
+        tryCompare(review, "opened", false);
         compare(cancelRequests, 1);
+    }
+
+    function test_componentsPageDisplaysNativeCatalogSequence() {
+        const window = createTemporaryObject(componentsPageComponent, this);
+        const page = window.page;
+        configureComponentsPage(page);
+        const widget = workspaceCatalogRecord();
+        const service = thirdPartyServiceRecord();
+        window.nativeCatalog = [widget, service];
+        page.components = Qt.binding(() => window.nativeCatalog);
+        compare(page.components.length, 2);
+        verify(!Array.isArray(page.components));
+        tryVerify(() => findChild(page, "componentEnabled-" + widget.id) !== null);
+        tryVerify(() => findChild(page, "componentRemove-" + service.id) !== null);
+    }
+
+    function test_folderDiscoveryIsExplicitAndOnlyOffersReviewForCandidates() {
+        const testWindow = createTemporaryObject(componentsPageComponent, this);
+        const page = testWindow.page;
+        configureComponentsPage(page);
+        let refreshes = 0;
+        let requestedHidden = false;
+        let review = "";
+        let hidden = "";
+        page.refreshPluginFoldersRequested.connect(includeHidden => {
+            ++refreshes;
+            requestedHidden = includeHidden;
+        });
+        page.inspectPluginFolderRequested.connect((folder, digest) => review = folder + ":" + digest);
+        page.dismissPluginFolderRequested.connect((folder, digest) => hidden = folder + ":" + digest);
+        const refresh = findChild(page, "refreshPluginFolders");
+        verify(refresh.enabled);
+        wait(0);
+        compare(refreshes, 0);
+        refresh.clicked();
+        compare(refreshes, 1);
+        page.pluginFoldersScanned = true;
+        verify(findChild(page, "pluginFolderEmpty").visible);
+        page.pluginFolders = [
+            {folder: "sample", name: "Sample", version: "1.0", packageDigest: "digest", state: "available"},
+            {folder: "copy", name: "Copy", version: "1.0", packageDigest: "other", state: "conflict"}
+        ];
+        wait(0);
+        const button = findChild(page, "reviewPluginFolder-sample");
+        verify(button.visible && button.enabled);
+        verify(!findChild(page, "reviewPluginFolder-copy").visible);
+        button.clicked();
+        compare(review, "sample:digest");
+        findChild(page, "hidePluginFolder-sample").clicked();
+        compare(hidden, "sample:digest");
+        page.hiddenFolderCount = 1;
+        const toggle = findChild(page, "showHiddenPluginFolders");
+        verify(toggle.visible && toggle.enabled);
+        toggle.clicked();
+        verify(requestedHidden);
+        page.showingHiddenFolders = true;
+        page.pluginFolders = page.pluginFolders.concat(
+            [{folder: "old", packageDigest: "oldDigest", state: "hidden"}]);
+        wait(0);
+        const hiddenReview = findChild(page, "reviewPluginFolder-old");
+        verify(hiddenReview.visible);
+        compare(hiddenReview.text, "Review again…");
+        hiddenReview.clicked();
+        compare(review, "old:oldDigest");
+        verify(!findChild(page, "hidePluginFolder-old").visible);
+        refresh.clicked();
+        verify(!requestedHidden);
+        page.folderOperationBusy = true;
+        verify(!hiddenReview.enabled && !refresh.enabled);
+        verify(!findChild(page, "installComponent").enabled);
     }
 
     function test_thirdPartyRowsExposeTrustedActionsOnly() {
@@ -3059,6 +3139,9 @@ TestCase {
         );
         verify(confirmRemoval !== null);
         compare(removalDialog.opened, true);
+        compare(confirmRemoval.Accessible.name, "Remove");
+        verify(Math.abs(2 * removalDialog.x + removalDialog.width - removalDialog.parent.width) <= 1);
+        verify(Math.abs(2 * removalDialog.y + removalDialog.height - removalDialog.parent.height) <= 1);
         compare(removed.length, 0);
         confirmRemoval.clicked();
         compare(removed, [

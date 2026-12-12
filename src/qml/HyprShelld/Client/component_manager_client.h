@@ -11,6 +11,7 @@
 
 #include <memory>
 
+class QDBusMessage;
 class QDBusServiceWatcher;
 class QTimer;
 
@@ -24,6 +25,12 @@ class ComponentManagerClient final : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString catalogDigest READ catalogDigest NOTIFY catalogDigestChanged)
     Q_PROPERTY(QVariantList components READ components NOTIFY componentsChanged)
+    Q_PROPERTY(QString pluginFolderPath READ pluginFolderPath NOTIFY pluginFoldersChanged)
+    Q_PROPERTY(QVariantList pluginFolders READ pluginFolders NOTIFY pluginFoldersChanged)
+    Q_PROPERTY(bool pluginFoldersScanned READ pluginFoldersScanned NOTIFY pluginFoldersChanged)
+    Q_PROPERTY(int hiddenFolderCount READ hiddenFolderCount NOTIFY pluginFoldersChanged)
+    Q_PROPERTY(bool showingHiddenFolders READ showingHiddenFolders NOTIFY pluginFoldersChanged)
+    Q_PROPERTY(bool folderOperationBusy READ folderOperationBusy NOTIFY folderOperationBusyChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(bool inspectionBusy READ inspectionBusy NOTIFY inspectionBusyChanged)
     Q_PROPERTY(bool packageOperationBusy READ packageOperationBusy NOTIFY packageOperationBusyChanged)
@@ -39,6 +46,12 @@ public:
     [[nodiscard]] bool busy() const;
     [[nodiscard]] QString catalogDigest() const;
     [[nodiscard]] QVariantList components() const;
+    [[nodiscard]] QString pluginFolderPath() const;
+    [[nodiscard]] QVariantList pluginFolders() const;
+    [[nodiscard]] bool pluginFoldersScanned() const;
+    [[nodiscard]] int hiddenFolderCount() const;
+    [[nodiscard]] bool showingHiddenFolders() const;
+    [[nodiscard]] bool folderOperationBusy() const;
     [[nodiscard]] QString lastError() const;
     [[nodiscard]] bool inspectionBusy() const;
     [[nodiscard]] bool packageOperationBusy() const;
@@ -46,6 +59,9 @@ public:
     [[nodiscard]] QString inspectionToken() const;
     [[nodiscard]] QString packageError() const;
 
+    Q_INVOKABLE void refreshPluginFolders(bool includeHidden);
+    Q_INVOKABLE void inspectPluginFolder(const QString &folder, const QString &packageDigest);
+    Q_INVOKABLE void dismissPluginFolder(const QString &folder, const QString &packageDigest);
     Q_INVOKABLE void inspectPackage(const QUrl &packageUrl);
     Q_INVOKABLE void cancelInspection();
     Q_INVOKABLE void installInspectedPackage();
@@ -61,6 +77,8 @@ signals:
     void busyChanged();
     void catalogDigestChanged();
     void componentsChanged();
+    void pluginFoldersChanged();
+    void folderOperationBusyChanged();
     void lastErrorChanged();
     void inspectionBusyChanged();
     void packageOperationBusyChanged();
@@ -92,6 +110,9 @@ private:
     struct HydrationState;
 
     void refresh();
+    void beginInspection(const QDBusMessage &message, const QString &expectedPackageDigest = {});
+    void invalidatePluginFolders();
+    bool canSelectPluginFolder(const QString &folder, const QString &digest, bool allowHidden) const;
     void fetchNext(quint64 generation, std::shared_ptr<HydrationState> state);
     void accept(quint64 generation, const HydrationState &state);
     void fail(quint64 generation, const QString &error);
@@ -110,6 +131,13 @@ private:
     QTimer *retryTimer_ = nullptr;
     QVariantList components_;
     QString catalogDigest_;
+    QString pluginFolderPath_;
+    QVariantList pluginFolders_;
+    bool pluginFoldersScanned_ = false;
+    bool folderOperationBusy_ = false;
+    bool showingHiddenFolders_ = false;
+    int hiddenFolderCount_ = 0;
+    quint64 folderGeneration_ = 0;
     QString lastError_;
     quint64 generation_ = 0;
     quint64 packageGeneration_ = 0;
@@ -121,6 +149,7 @@ private:
     QVariantMap inspectionReview_;
     QString inspectionToken_;
     QString inspectionArchiveDigest_;
+    QString inspectionExpectedPackageDigest_;
     QString inspectionCatalogDigest_;
     QString packageError_;
 };

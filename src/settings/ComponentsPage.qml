@@ -19,6 +19,15 @@ Page {
     property var inspectionReview: ({})
     property string inspectionToken: ""
     property string packageError: ""
+    property string pluginFolderPath: ""
+    property var pluginFolders: []
+    property bool pluginFoldersScanned: false
+    property bool folderOperationBusy: false
+    property int hiddenFolderCount: 0
+    property bool showingHiddenFolders: false
+    readonly property bool folderActionsAvailable: managerAvailable && !managerBusy
+        && !inspectionBusy && !packageOperationBusy && !folderOperationBusy
+        && inspectionToken.length === 0
     property bool configAvailable: false
     property bool configCatalogAvailable: false
     property bool configWritable: false
@@ -71,6 +80,9 @@ Page {
         bool enabled
     )
     signal inspectPackageRequested(url packageUrl)
+    signal refreshPluginFoldersRequested(bool includeHidden)
+    signal inspectPluginFolderRequested(string folder, string packageDigest)
+    signal dismissPluginFolderRequested(string folder, string packageDigest)
     signal cancelInspectionRequested()
     signal installInspectedPackageRequested()
     signal packageRemovalRequested(
@@ -98,10 +110,23 @@ Page {
         string packageDigest
     )
 
+    function folderName(folder) {
+        return String(folder || "").replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "�");
+    }
+
+    function folderStateLabel(state) {
+        switch (state) {
+        case "available": return qsTr("Discovered · Disabled");
+        case "update": return qsTr("Different version available");
+        case "installed": return qsTr("Installed");
+        case "hidden": return qsTr("Hidden · Disabled");
+        case "conflict": return qsTr("Conflicting package");
+        default: return qsTr("Cannot use this folder");
+        }
+    }
+
     function componentsForType(type) {
-        if (!Array.isArray(root.components))
-            return [];
-        return root.components.filter(component =>
+        return root.listValue(root.components).filter(component =>
             component && typeof component === "object"
                 && component.type === type
                 && typeof component.id === "string"
@@ -466,7 +491,7 @@ Page {
                     enabled: root.managerAvailable
                         && !root.managerBusy
                         && !root.inspectionBusy
-                        && !root.packageOperationBusy
+                        && !root.packageOperationBusy && !root.folderOperationBusy
                     Accessible.name: qsTr("Install a third-party component from a local file")
                     onClicked: componentFileDialog.open()
                 }
@@ -543,6 +568,119 @@ Page {
                 }
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Plugin folders")
+                        font.pixelSize: 18
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+                    ShellButton {
+                        objectName: "refreshPluginFolders"
+                        text: root.folderOperationBusy ? qsTr("Working…") : qsTr("Refresh")
+                        enabled: root.folderActionsAvailable
+                        Accessible.name: qsTr("Refresh plugin folders")
+                        onClicked: root.refreshPluginFoldersRequested(false)
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Place a plugin folder containing manifest.json in this inbox, then refresh to review it. The first refresh creates the inbox.")
+                    color: root.palette.placeholderText
+                    wrapMode: Text.Wrap
+                }
+                TextEdit {
+                    objectName: "pluginFolderPath"
+                    Layout.fillWidth: true
+                    text: root.pluginFolderPath
+                    color: root.palette.text
+                    font: root.font
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.WrapAnywhere
+                    Accessible.name: qsTr("Plugin inbox path")
+                }
+                ShellButton {
+                    objectName: "showHiddenPluginFolders"
+                    visible: root.pluginFoldersScanned && root.hiddenFolderCount > 0
+                    enabled: root.folderActionsAvailable
+                    text: root.showingHiddenFolders ? qsTr("Hide hidden folders")
+                        : qsTr("Show hidden folders (%1)").arg(root.hiddenFolderCount)
+                    onClicked: root.refreshPluginFoldersRequested(!root.showingHiddenFolders)
+                }
+                Label {
+                    objectName: "pluginFolderEmpty"
+                    visible: root.pluginFoldersScanned && root.pluginFolders.length === 0
+                    Layout.fillWidth: true
+                    text: qsTr("No plugin folders to review.")
+                    color: root.palette.placeholderText
+                    wrapMode: Text.Wrap
+                }
+                Repeater {
+                    model: root.pluginFolders
+                    RowLayout {
+                        id: folderRow
+                        required property var modelData
+                        readonly property string folder: root.folderName(modelData.folder)
+                        readonly property bool reviewable: modelData.state === "available"
+                            || modelData.state === "update"
+                        Layout.fillWidth: true
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: folderRow.modelData.name || folderRow.folder
+                                font.weight: Font.DemiBold
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: [root.folderStateLabel(folderRow.modelData.state),
+                                    folderRow.modelData.version, folderRow.folder]
+                                    .filter(item => item && item.length > 0).join(" · ")
+                                color: root.palette.placeholderText
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: folderRow.modelData.detail || ""
+                                visible: text.length > 0
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        ShellButton {
+                            objectName: "hidePluginFolder-" + folderRow.folder
+                            visible: folderRow.reviewable
+                            enabled: root.folderActionsAvailable
+                            text: qsTr("Hide this version")
+                            Accessible.description: qsTr("Hide this folder version on future refreshes and keep the source files.")
+                            onClicked: root.dismissPluginFolderRequested(folderRow.modelData.folder,
+                                folderRow.modelData.packageDigest)
+                        }
+                        ShellButton {
+                            objectName: "reviewPluginFolder-" + folderRow.folder
+                            visible: folderRow.reviewable || folderRow.modelData.state === "hidden"
+                            enabled: root.folderActionsAvailable
+                            text: folderRow.modelData.state === "hidden" ? qsTr("Review again…") : qsTr("Review…")
+                            Accessible.name: qsTr("Review %1").arg(folderRow.folder)
+                            onClicked: root.inspectPluginFolderRequested(folderRow.modelData.folder,
+                                folderRow.modelData.packageDigest)
+                        }
+                    }
+                }
+            }
+
             Repeater {
                 model: root.categories
 
@@ -587,7 +725,7 @@ Page {
                             toggleEnabled: root.toggleAvailable(modelData)
                             pending: root.pendingComponentId === modelData.id
                             packageOperationBusy:
-                                root.packageOperationBusy
+                                root.packageOperationBusy || root.folderOperationBusy
                             configureEnabled:
                                 root.catalogJoinAvailable
                                 && root.configWritable
@@ -737,8 +875,13 @@ Page {
 
         objectName: "componentRemovalDialog"
         title: qsTr("Remove third-party component?")
+        parent: Overlay.overlay
+        anchors.centerIn: parent
         modal: true
-        width: Math.min(520, root.width - 48)
+        focus: true
+        closePolicy: root.packageOperationBusy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        width: Math.min(520, parent ? parent.width - 48 : 520)
+        onOpened: cancelRemovalButton.forceActiveFocus(Qt.PopupFocusReason)
         standardButtons: Dialog.NoButton
 
         contentItem: ColumnLayout {
@@ -758,7 +901,7 @@ Page {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("The installed package will be removed. Its saved choices and placements are preserved in case you install the same package again. This does not delete the original package file you selected.")
+                text: qsTr("Removing the component clears its enablement and grants. Its preferences and placements are kept. Matching plugin folders stay hidden on refresh. Your original files stay where they are.")
                 color: root.palette.placeholderText
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -770,18 +913,24 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 ShellButton {
+                    id: cancelRemovalButton
                     objectName: "cancelComponentRemoval"
                     text: qsTr("Cancel")
+                    Accessible.name: text
                     enabled: !root.packageOperationBusy
-                    onClicked: componentRemovalDialog.close()
+                    KeyNavigation.tab: confirmRemovalButton
+                    onClicked: componentRemovalDialog.reject()
                 }
 
                 ShellButton {
+                    id: confirmRemovalButton
                     objectName: "confirmComponentRemoval"
+                    Accessible.name: text
+                    KeyNavigation.backtab: cancelRemovalButton
                     text: root.packageOperationBusy
                         ? qsTr("Removing…") : qsTr("Remove")
                     enabled: root.removalComponent !== null
-                        && !root.packageOperationBusy
+                        && !root.packageOperationBusy && !root.folderOperationBusy
                     highlighted: true
                     onClicked: {
                         const component = root.removalComponent;

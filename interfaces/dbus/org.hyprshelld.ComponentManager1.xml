@@ -76,6 +76,22 @@
       <arg name="definition" type="ay" direction="out"/>
     </method>
 
+    <!-- Explicit discovery only. The UTF-8 JSON result contains path and
+         folders. Folder selections are scoped to the last completed scan. -->
+    <method name="RefreshPluginFolders">
+      <arg name="includeHidden" type="b" direction="in"/>
+      <arg name="result" type="ay" direction="out"/>
+    </method>
+    <method name="BeginPluginFolderInspection">
+      <arg name="folder" type="s" direction="in"/>
+      <arg name="expectedPackageDigest" type="s" direction="in"/>
+      <arg name="inspectionToken" type="s" direction="out"/>
+    </method>
+    <method name="DismissPluginFolder">
+      <arg name="folder" type="s" direction="in"/>
+      <arg name="expectedPackageDigest" type="s" direction="in"/>
+    </method>
+
     <!--
       Starts inspection of one already-open local archive. The descriptor is
       copied into manager-owned staging before this call returns; componentd

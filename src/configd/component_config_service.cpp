@@ -350,6 +350,68 @@ QByteArray ComponentConfigService::GetSnapshot(
     return Components::serializeComponentConfiguration(state_);
 }
 
+bool ComponentConfigService::ClearPackageActivation(
+    const QString &componentId, const QString &matchingDesiredDigest,
+    const QString &expectedCatalogDigest
+)
+{
+    const auto manager = connection_.interface()
+        ? connection_.interface()->serviceOwner(QStringLiteral("org.hyprshelld.ComponentManager1"))
+        : QDBusReply<QString>();
+    if (!calledFromDBus() || !manager.isValid() || manager.value().isEmpty()
+        || message().service() != manager.value()) {
+        reportError(errorPrefix + QStringLiteral("AccessDenied"),
+                    QStringLiteral("Only the component manager may clear package activation"));
+        return false;
+    }
+    if (!available_ || !writable_ || !catalogAvailable_
+        || catalog_.digest != expectedCatalogDigest) {
+        reportError(errorPrefix + QStringLiteral("Unavailable"),
+                    QStringLiteral("Component configuration must be writable and match the current catalog"));
+        return false;
+    }
+    const auto installed = catalog_.entries.constFind(componentId);
+    const bool removing = matchingDesiredDigest.isEmpty();
+    if (!Components::isValidComponentId(componentId)
+        || componentId.startsWith(QLatin1StringView(Components::builtinIdPrefix))
+        || (installed != catalog_.entries.cend() && installed->origin != Components::ComponentOrigin::User)
+        || (removing && installed == catalog_.entries.cend())
+        || (!removing && !Components::isFullSha256Digest(matchingDesiredDigest))) {
+        reportError(errorPrefix + QStringLiteral("InvalidPackage"),
+                    QStringLiteral("The requested activation record is not a community package"));
+        return false;
+    }
+    auto next = state_;
+    auto record = next.components.find(componentId);
+    const bool changed = record != next.components.end()
+        && (removing || record->packageDigest == matchingDesiredDigest)
+        && (record->enabled || !record->grantedCapabilities.isEmpty());
+    if (changed) {
+        if (next.revision == std::numeric_limits<quint64>::max()) {
+            reportError(errorPrefix + QStringLiteral("RevisionExhausted"),
+                        QStringLiteral("The component configuration revision is exhausted"));
+            return false;
+        }
+        record->enabled = false;
+        record->grantedCapabilities.clear();
+        ++next.revision;
+    }
+    QString error;
+    // A previous ordinary settings write may have left an older recovery copy,
+    // even when the active record is already disabled or absent.
+    if (!store_.persistRevocation(next, error)) {
+        reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
+        return false;
+    }
+    if (changed) {
+        state_ = std::move(next);
+        publishProperties({
+            {QStringLiteral("Revision"), QVariant::fromValue<qulonglong>(state_.revision)}
+        });
+    }
+    return true;
+}
+
 qulonglong ComponentConfigService::ReplaceSnapshot(
     const qulonglong expectedRevision,
     const QString &expectedCatalogDigest,
