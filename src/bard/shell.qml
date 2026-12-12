@@ -515,9 +515,11 @@ ShellRoot {
 
             onLauncherRequested: outputName =>
                 launcherRequest.toggle(outputName)
-            onNetworkSettingsRequested: {
+            onNetworkSettingsRequested: section => {
                 root.clearPopout();
-                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.network"]);
+                const args = ["hyprshelld-settings", "--route", section ? "settings.network." + section : "settings.network"];
+                if (section) args.push("--anchor", section);
+                Quickshell.execDetached(args);
             }
             onTimeSettingsRequested: {
                 root.clearPopout();

@@ -119,6 +119,8 @@ qt_add_qml_module(
         network_portal_client.h
         network_metrics_client.cpp
         network_metrics_client.h
+        network_sharing_client.cpp
+        network_sharing_client.h
         network_client.cpp
         network_client.h
         firewall_client.cpp
@@ -190,6 +192,7 @@ file(RELATIVE_PATH builtin_wallpaper_relative_directory
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
+        HYPRSHELLD_NETWORK_SHARING="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-network-sharing"
         HYPRSHELLD_IWD_ENROLL="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-iwd-enroll"
         HYPRSHELLD_NM_PROFILE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-nm-profile"
         HYPRSHELLD_NETWORK_PROFILE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-network-profile"

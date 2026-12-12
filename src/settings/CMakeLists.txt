@@ -74,6 +74,7 @@ qt_add_qml_module(
         FirewallPage.qml
         NetworkIpPage.qml
         NetworkPerformancePage.qml
+        NetworkSharingPage.qml
         BarNetworkSample.qml
         BarNetworkWidgetDialog.qml
         NetworkIpFamily.qml

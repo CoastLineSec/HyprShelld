@@ -151,6 +151,16 @@ struct Candidate final {
   switch (anchor) {
   case SettingsRouteAnchor::None:
     return {};
+  case SettingsRouteAnchor::NetworkIp:
+    return u"ip";
+  case SettingsRouteAnchor::NetworkFirewall:
+    return u"firewall";
+  case SettingsRouteAnchor::NetworkTraffic:
+    return u"traffic";
+  case SettingsRouteAnchor::NetworkVpn:
+    return u"vpn";
+  case SettingsRouteAnchor::NetworkHotspot:
+    return u"hotspot";
   case SettingsRouteAnchor::SearchdExperience:
     return u"experience";
   case SettingsRouteAnchor::SearchdOpenFullLauncher:
@@ -279,6 +289,7 @@ struct Candidate final {
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Network:
+    return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
   case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
@@ -361,6 +372,21 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Manage Wi-Fi, Ethernet, IP addresses, DNS and firewall rules.",
       "network-wireless", {"wifi", "wi-fi", "wireless", "ethernet", "internet", "connections", "radio", "hidden network", "saved network", "auto-connect", "forget", "firewall", "firewalld", "IPv4", "IPv6", "DNS", "DHCP", "static address", "gateway", "routes"},
       D::Network);
+  add("settings.network.ip", "ip", "IP and DNS",
+      "Set addresses, DNS servers and routes.", "network-wired",
+      {"DHCP", "gateway"}, D::Network, A::NetworkIp);
+  add("settings.network.firewall", "firewall", "Firewall",
+      "Manage incoming services and application access.", "security-high",
+      {"firewalld", "incoming connections"}, D::Network, A::NetworkFirewall);
+  add("settings.network.traffic", "traffic", "Network performance and usage",
+      "See live traffic and manage usage history.", "network-transmit-receive",
+      {"bandwidth", "statistics"}, D::Network, A::NetworkTraffic);
+  add("settings.network.vpn", "vpn", "VPN connections",
+      "Connect to or configure a virtual private network.", "network-vpn",
+      {"wireguard", "tunnel"}, D::Network, A::NetworkVpn);
+  add("settings.network.hotspot", "hotspot", "Wi-Fi hotspot",
+      "Share a connection over Wi-Fi.", "network-wireless",
+      {"tethering", "access point"}, D::Network, A::NetworkHotspot);
   add("settings.audio", "", "Audio",
       "Manage speakers, microphones, device names and playback levels.",
       "preferences-desktop-sound", {"sound", "volume", "microphone", "speakers", "mono", "hide device", "rename device"},

@@ -394,6 +394,9 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/EnterpriseWifiForm.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkTrafficChart.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkTrafficPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NetworkSharingQuick.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/WifiChooser.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/HiddenWifiForm.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SavedWifiNetworks.qml"
@@ -446,6 +449,10 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrder.js"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrderCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetSettingsDialog.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkSample.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkWidgetDialog.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/NetworkSharingPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/NetworkPerformancePage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarAudioSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarAudioWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarTimeWidgetDialog.qml"
@@ -2998,7 +3005,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4197,13 +4204,14 @@ add_test(NAME audio-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "$<TARGET_FILE:hyprshelld-audio-client-test>")
 set_tests_properties(audio-client PROPERTIES TIMEOUT 40)
 
+qt_add_executable(hyprshelld-network-metrics-test network_metrics_test.cpp)
+target_include_directories(hyprshelld-network-metrics-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-network-metrics-test PRIVATE hyprshelld-network-metrics Qt6::Test)
+add_test(NAME network-metrics COMMAND hyprshelld-network-metrics-test)
+
 qt_add_executable(hyprshelld-network-portal-test network_portal_test.cpp)
 target_include_directories(hyprshelld-network-portal-test PRIVATE "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client")
 target_link_libraries(hyprshelld-network-portal-test PRIVATE hyprshelld-client Qt6::Test Qt6::Network)
 add_test(NAME network-portal COMMAND hyprshelld-network-portal-test)
 add_test(NAME network-enrollment COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_enrollment_test.py")
-
-qt_add_executable(hyprshelld-network-metrics-test network_metrics_test.cpp)
-target_include_directories(hyprshelld-network-metrics-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-network-metrics-test PRIVATE hyprshelld-network-metrics Qt6::Test)
-add_test(NAME network-metrics COMMAND hyprshelld-network-metrics-test)
+add_test(NAME network-sharing COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_sharing_test.py")

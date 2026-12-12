@@ -67,6 +67,7 @@ qt_add_qml_module(
         BarWidgetSlot.qml
         NetworkIcon.qml
         NetworkButton.qml
+        NetworkSharingQuick.qml
         NetworkTrafficChart.qml
         NetworkTrafficPanel.qml
         NetworkTraffic.js

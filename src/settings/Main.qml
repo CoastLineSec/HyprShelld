@@ -78,6 +78,7 @@ ApplicationWindow {
     property string startupRouteDestination: ""
     property string startupRouteAnchor: ""
     property bool startupRouteApplied: false
+    property string networkSection: ""
     property string currentPage: "bar"
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
@@ -371,6 +372,10 @@ ApplicationWindow {
             root.currentPage = "time";
             return true;
         case "network":
+            if (!["", "ip", "firewall", "traffic", "vpn", "hotspot"].includes(anchor)) return false;
+            root.networkSection = anchor;
+            root.currentPage = "network";
+            return true;
         case "audio":
         case "notifications":
         case "dock":
@@ -3547,7 +3552,10 @@ ApplicationWindow {
                     active: root.visible && root.currentPage === "network"
                     sourceComponent: Loader {
                         id: networkPages
-                        sourceComponent: connectionsPage
+                        sourceComponent: ({
+                            ip: ipPage, traffic: trafficPage, firewall: firewallPage,
+                            vpn: sharingPage, hotspot: sharingPage
+                        })[root.networkSection] ?? connectionsPage
                         Component {
                             id: connectionsPage
                             NetworkPanel {
@@ -3555,28 +3563,36 @@ ApplicationWindow {
                                 settingsPage: true
                                 network: NetworkClient { active: true }
                                 wifi: WifiClient { active: true }
-                                onFirewallRequested: networkPages.sourceComponent = firewallPage
-                                onTrafficRequested: networkPages.sourceComponent = trafficPage
-                                onIpRequested: networkPages.sourceComponent = ipPage
+                                onFirewallRequested: root.networkSection = "firewall"
+                                onTrafficRequested: root.networkSection = "traffic"
+                                onSharingRequested: section => root.networkSection = section
+                                onIpRequested: root.networkSection = "ip"
                             }
                         }
                         Component {
                             id: trafficPage
-                            NetworkPerformancePage { onBackRequested: networkPages.sourceComponent = connectionsPage }
+                            NetworkPerformancePage { onBackRequested: root.networkSection = "" }
+                        }
+                        Component {
+                            id: sharingPage
+                            NetworkSharingPage {
+                                section: root.networkSection
+                                onBackRequested: root.networkSection = ""
+                            }
                         }
                         Component {
                             id: ipPage
                             NetworkIpPage {
                                 ipClient: NetworkIpClient {}
                                 wifi: WifiClient { active: true }
-                                onNetworkRequested: networkPages.sourceComponent = connectionsPage
+                                onNetworkRequested: root.networkSection = ""
                             }
                         }
                         Component {
                             id: firewallPage
                             FirewallPage {
                                 firewall: FirewallClient { active: true }
-                                onNetworkRequested: networkPages.sourceComponent = connectionsPage
+                                onNetworkRequested: root.networkSection = ""
                             }
                         }
                     }

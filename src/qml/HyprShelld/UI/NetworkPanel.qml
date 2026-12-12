@@ -14,8 +14,9 @@ FocusScope {
     property bool showSavedNetworks: false
     onSettingsPageChanged: { if (!settingsPage) showSavedNetworks = false; }
     property var displaySettings: ({})
-    signal trafficRequested()
     signal settingsRequested()
+    signal trafficRequested()
+    signal sharingRequested(string section)
     signal firewallRequested()
     signal ipRequested()
     focus: true
@@ -59,8 +60,8 @@ FocusScope {
             Layout.fillHeight: true
             visible: !root.showSavedNetworks
             enabled: visible
-            wifi: root.wifi
             settingsPage: root.settingsPage
+            wifi: root.wifi
             summary: connectionSummary
         }
         Loader {
@@ -99,6 +100,14 @@ FocusScope {
             ShellButton {
                 text: qsTr("Performance and usage")
                 onClicked: root.trafficRequested()
+            }
+            ShellButton {
+                text: qsTr("VPN")
+                onClicked: root.sharingRequested("vpn")
+            }
+            ShellButton {
+                text: qsTr("Wi-Fi hotspot")
+                onClicked: root.sharingRequested("hotspot")
             }
             ShellButton {
                 objectName: "openFirewallSettings"
@@ -152,6 +161,14 @@ FocusScope {
                     interfaceName: root.network?.interfaceName ?? ""
                     displaySettings: root.displaySettings
                     active: root.enabled && visible
+                }
+            }
+            Loader {
+                Layout.fillWidth: true
+                active: !root.settingsPage && root.enabled && !!root.wifi
+                visible: active
+                sourceComponent: NetworkSharingQuick {
+                    onSettingsRequested: section => root.sharingRequested(section)
                 }
             }
             NetworkPortalClient {

@@ -72,6 +72,16 @@ anchorToken(const Searchd::SettingsRouteAnchor anchor) {
   switch (anchor) {
   case Anchor::None:
     return QString{};
+  case Anchor::NetworkIp:
+    return QStringLiteral("ip");
+  case Anchor::NetworkFirewall:
+    return QStringLiteral("firewall");
+  case Anchor::NetworkTraffic:
+    return QStringLiteral("traffic");
+  case Anchor::NetworkVpn:
+    return QStringLiteral("vpn");
+  case Anchor::NetworkHotspot:
+    return QStringLiteral("hotspot");
   case Anchor::SearchdExperience:
     return QStringLiteral("experience");
   case Anchor::SearchdOpenFullLauncher:

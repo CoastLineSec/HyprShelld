@@ -58,6 +58,11 @@ enum class SettingsRouteDestination : std::uint8_t {
 // The UI integration must switch over this enum and reject unknown values.
 enum class SettingsRouteAnchor : std::uint8_t {
   None,
+  NetworkIp,
+  NetworkFirewall,
+  NetworkTraffic,
+  NetworkVpn,
+  NetworkHotspot,
   SearchdExperience,
   SearchdOpenFullLauncher,
   SearchdOpenSearchBar,
