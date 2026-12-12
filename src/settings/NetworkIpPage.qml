@@ -30,7 +30,18 @@ Page {
     property int familyIndex: 0
     property bool reviewing: false
     property var original: null
-    readonly property var proposed: ({ipv4: ipv4.values, ipv6: ipv6.values})
+    property bool showDetails: false
+    property bool showPreferences: false
+    readonly property bool profileSupported: ipClient?.config?.profile !== undefined
+    readonly property bool linkDomainsSupported: ipClient?.config?.linkDomains !== undefined
+    readonly property var proposed: {
+        const value = {ipv4: ipv4.values, ipv6: ipv6.values};
+        if (profileSupported)
+            value.profile = {name: profileName.text, metered: metered.currentIndex, priority: priority.value};
+        if (linkDomainsSupported)
+            value.linkDomains = linkDomains.text.trim().split(/[\s,]+/).filter(Boolean);
+        return value;
+    }
     readonly property var changes: changesSince(original, proposed)
     readonly property string validation: editable && changes.length > 0 ? ipClient.validate(proposed) : ""
 
@@ -53,6 +64,10 @@ Page {
         const current = ipClient.config;
         if (!current?.ipv4 || !current?.ipv6)
             return;
+        profileName.text = current.profile?.name ?? "";
+        metered.currentIndex = current.profile?.metered ?? 0;
+        priority.value = current.profile?.priority ?? 0;
+        linkDomains.text = (current.linkDomains ?? []).join(", ");
         ipv4.load(current.ipv4);
         ipv6.load(current.ipv6);
         original = JSON.parse(JSON.stringify(proposed));
@@ -71,7 +86,7 @@ Page {
         if (!before)
             return [];
         const fields = { method: qsTr("address assignment"), addresses: qsTr("addresses"), gateway: qsTr("gateway"),
-            autoDns: qsTr("network-provided DNS"), dns: qsTr("DNS servers"), routes: qsTr("routes") };
+            autoDns: qsTr("network-provided DNS"), dns: qsTr("DNS servers"), domains: qsTr("DNS domains"), routes: qsTr("routes") };
         const changes = [];
         for (const family of ["ipv4", "ipv6"]) {
             for (const key of Object.keys(fields)) {
@@ -81,6 +96,14 @@ Page {
                     before: show(before[family][key], key), after: show(after[family][key], key)});
             }
         }
+        for (const [key,label] of [["name",qsTr("Profile name")],["priority",qsTr("Auto-connect priority")],["metered",qsTr("Metered connection")]]) {
+            if (before.profile && after.profile && before.profile[key] !== after.profile[key]) {
+                const format = value => key === "metered" ? metered.textAt(value) : String(value);
+                changes.push({name: label, before: format(before.profile[key]), after: format(after.profile[key])});
+            }
+        }
+        if (JSON.stringify(before.linkDomains) !== JSON.stringify(after.linkDomains))
+            changes.push({name: qsTr("DNS domains"), before: show(before.linkDomains, ""), after: show(after.linkDomains, "")});
         return changes;
     }
 
@@ -156,6 +179,25 @@ Page {
                 text: qsTr("DNS currently in use: %1").arg((root.ipClient.effectiveDns ?? []).join(", "))
                 color: ShellTheme.onSurfaceMuted
             }
+            ShellButton {
+                visible: Object.keys(root.ipClient.details ?? {}).length > 0
+                text: root.showDetails ? qsTr("Hide connection details") : qsTr("Show connection details")
+                onClicked: root.showDetails = !root.showDetails
+            }
+            Repeater {
+                model: root.showDetails ? [
+                    ["mac", qsTr("Hardware address")], ["driver", qsTr("Driver")], ["mtu", qsTr("MTU")],
+                    ["speedMbps", qsTr("Link speed (Mbit/s)")], ["addresses", qsTr("Active addresses")],
+                    ["gateways", qsTr("Active gateways")], ["domains", qsTr("Active DNS domains")], ["routes", qsTr("Active routes")]
+                ] : []
+                delegate: Caption {
+                    required property var modelData
+                    readonly property var fact: root.ipClient.details?.[modelData[0]]
+                    readonly property string valueText: Array.isArray(fact) ? fact.join(", ") : fact ? String(fact) : ""
+                    visible: valueText.length > 0
+                    text: qsTr("%1 · %2").arg(modelData[1]).arg(valueText)
+                }
+            }
             Caption {
                 objectName: "ipStatus"
                 visible: text.length > 0
@@ -203,6 +245,56 @@ Page {
                 Layout.fillWidth: true
                 visible: root.editable && !root.reviewing
                 spacing: 10
+                ShellButton {
+                    visible: root.profileSupported
+                    text: root.showPreferences ? qsTr("Hide profile preferences") : qsTr("Edit profile preferences")
+                    onClicked: root.showPreferences = !root.showPreferences
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.profileSupported && root.showPreferences
+                    Caption { text: qsTr("Profile name") }
+                    ShellTextField {
+                        id: profileName
+                        objectName: "profileName"
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Profile name")
+                        selectByMouse: true
+                    }
+                    Caption { text: qsTr("Metered connection") }
+                    ShellComboBox {
+                        id: metered
+                        objectName: "profileMetered"
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Metered connection")
+                        model: [qsTr("Detect automatically"), qsTr("Metered"), qsTr("Unmetered")]
+                    }
+                    Caption { text: qsTr("Auto-connect priority") }
+                    ShellSpinBox {
+                        id: priority
+                        objectName: "profilePriority"
+                        Accessible.name: qsTr("Auto-connect priority")
+                        from: -999
+                        to: 999
+                        editable: true
+                    }
+                    Caption { text: qsTr("Higher priority profiles connect first. Profile preferences are saved when you choose Keep settings."); color: ShellTheme.onSurfaceMuted }
+                }
+                Caption { visible: root.linkDomainsSupported; text: qsTr("DNS search and routing domains for this link") }
+                ShellTextField {
+                    id: linkDomains
+                    objectName: "ipLinkDomains"
+                    Layout.fillWidth: true
+                    visible: root.linkDomainsSupported
+                    Accessible.name: qsTr("DNS search and routing domains for this link")
+                    placeholderText: "example.org, ~internal.example.org"
+                    selectByMouse: true
+                }
+                Caption {
+                    visible: root.linkDomainsSupported
+                    text: qsTr("Use ~ for routing-only domains. systemd-resolved applies these domains to this link.")
+                    color: ShellTheme.onSurfaceMuted
+                }
                 ShellChoice {
                     objectName: "ipFamily"
                     Layout.fillWidth: true

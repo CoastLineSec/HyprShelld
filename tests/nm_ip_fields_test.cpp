@@ -56,6 +56,31 @@ private slots:
         QCOMPARE(text(conn.get(), "zone"), "work");
     }
 
+    void dnsDomainsAndPreferences()
+    {
+        auto stored = profile();
+        const auto before = readConfig(stored.get());
+        auto after = before;
+        auto family = before.value("ipv4").toObject();
+        family["domains"] = QJsonArray{"example.test", "~private.test", "~."};
+        after["ipv4"] = family;
+        auto edited = editConfig(stored.get(), before, after);
+        QCOMPARE(readConfig(edited.get()), after);
+        auto prefs = readPreferences(stored.get());
+        prefs["name"] = "Work Ethernet";
+        prefs["priority"] = 42;
+        prefs["metered"] = 1;
+        auto updated = editPreferences(edited.get(), prefs);
+        QCOMPARE(readPreferences(updated.get()), prefs);
+        QCOMPARE(text(field(updated.get(), "connection").get(), "zone"), "work");
+        QCOMPARE(readConfig(updated.get()), after);
+        prefs["priority"] = 1000;
+        QVERIFY_EXCEPTION_THROWN(editPreferences(edited.get(), prefs), std::runtime_error);
+        family["domains"] = QJsonArray{"bad domain"};
+        after["ipv4"] = family;
+        QVERIFY_EXCEPTION_THROWN(editConfig(stored.get(), before, after), std::runtime_error);
+    }
+
     void rollbackKeepsOverlappingExternalFamily()
     {
         auto baseline = readConfig(profile().get());

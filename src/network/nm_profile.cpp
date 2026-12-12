@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QHostAddress>
 #include <cstring>
+#include <algorithm>
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QProcess>
@@ -106,6 +107,7 @@ struct Snapshot {
     QString uuid, label, scope, savedVersion, liveVersion, revision;
     Variant saved, live;
     QJsonArray dns;
+    QJsonObject details;
 };
 
 QByteArray objectPath(GVariant* dict, const char* key)
@@ -180,12 +182,44 @@ Snapshot inspect(const NmBus& nm, const QByteArray& iface, bool withDns)
     s.revision = hash(nm.owner + '|' + s.device + '|' + s.profile + '|' + s.uuid.toUtf8() + '|'
         + s.savedVersion.toUtf8() + '|' + s.liveVersion.toUtf8());
     if (withDns) {
+        s.details.insert("mac", text(device.get(), "HwAddress"));
+        s.details.insert("driver", text(device.get(), "Driver"));
+        if (auto mtu = field(device.get(), "Mtu"))
+            s.details.insert("mtu", qint64(g_variant_get_uint32(mtu.get())));
+        const bool wired = g_variant_get_uint32(kind.get()) == 1;
+        auto link = nm.properties(s.device, wired ? "org.freedesktop.NetworkManager.Device.Wired"
+                                                  : "org.freedesktop.NetworkManager.Device.Wireless");
+        if (auto speed = field(link.get(), wired ? "Speed" : "Bitrate"))
+            s.details.insert("speedMbps", g_variant_get_uint32(speed.get()) / (wired ? 1.0 : 1000.0));
+        QJsonArray addresses, gateways, routes, domains;
         for (bool v6 : { false, true }) {
             const auto dnsPath = text(device.get(), v6 ? "Ip6Config" : "Ip4Config").toUtf8();
             if (dnsPath.size() <= 1)
                 continue;
             auto props = nm.properties(dnsPath,
                 v6 ? "org.freedesktop.NetworkManager.IP6Config" : "org.freedesktop.NetworkManager.IP4Config");
+            const QString gateway = text(props.get(), "Gateway");
+            if (!gateway.isEmpty()) gateways.append(gateway);
+            for (const bool route : {false, true}) {
+                auto data = field(props.get(), route ? "RouteData" : "AddressData");
+                for (gsize i=0; data && i<std::min<gsize>(g_variant_n_children(data.get()),64); ++i) {
+                    Variant row(g_variant_get_child_value(data.get(), i));
+                    auto prefix = field(row.get(), "prefix");
+                    if (!prefix) continue;
+                    auto value = text(row.get(), route ? "dest" : "address") + '/' + QString::number(g_variant_get_uint32(prefix.get()));
+                    auto via = text(row.get(), "next-hop");
+                    if (!via.isEmpty()) value += " via " + via;
+                    (route ? routes : addresses).append(value);
+                }
+            }
+            for (const char* key : {"Domains", "Searches"}) {
+                auto list = field(props.get(),key);
+                for (gsize i=0; list && i<g_variant_n_children(list.get()); ++i) {
+                    Variant entry(g_variant_get_child_value(list.get(),i));
+                    const QString domain=QString::fromUtf8(g_variant_get_string(entry.get(),nullptr));
+                    if (!domains.contains(domain)) domains.append(domain);
+                }
+            }
             auto items = field(props.get(), "NameserverData");
             if (!items && v6) {
                 auto servers = field(props.get(), "Nameservers");
@@ -211,6 +245,10 @@ Snapshot inspect(const NmBus& nm, const QByteArray& iface, bool withDns)
                     s.dns.append(address);
             }
         }
+        s.details.insert("addresses",addresses);
+        s.details.insert("routes",routes);
+        s.details.insert("gateways",gateways);
+        s.details.insert("domains",domains);
     }
     return s;
 }
@@ -374,8 +412,13 @@ QJsonObject apply(
     const auto s = inspect(nm, iface, false);
     require(s.revision == request.value("revision").toString(),
         "The connection changed. Reload the editor before applying.");
-    const auto before = readConfig(s.saved.get()), proposed = request.value("config").toObject();
-    require(!proposed.isEmpty() && before != proposed, "There are no changes to preview.");
+    const auto before = readConfig(s.saved.get());
+    auto proposed = request.value("config").toObject();
+    const auto profile = proposed.take("profile");
+    if (!profile.isUndefined())
+        editPreferences(s.saved.get(), profile.toObject()); // Validate before previewing IP changes.
+    const bool metadataChange = profile.isObject() && profile.toObject() != readPreferences(s.saved.get());
+    require(!proposed.isEmpty() && (before != proposed || metadataChange), "There are no changes to preview.");
     require(before == readConfig(s.live.get()),
         "The active IP settings differ from the saved profile. Reconcile them in NetworkManager first.");
     const auto ifindex = interfaceIndex(iface);
@@ -387,6 +430,7 @@ QJsonObject apply(
         { "interface", QString::fromUtf8(iface) }, { "ifindex", ifindex }, { "uuid", s.uuid },
         { "revision", s.revision }, { "saved", s.savedVersion }, { "trial", readConfig(staged.get()) },
         { "before", before }, { "deadline", deadline } };
+    if (metadataChange) state.insert("profile", profile);
     // Start the fixed guard before publishing the journal or touching the link.
     // Its first read takes this same interface lock after systemd reports exec.
     armRollback(hash(iface), token);
@@ -394,7 +438,8 @@ QJsonObject apply(
     try {
         require(inspect(nm, iface, false).revision == s.revision,
             "The selected connection changed before the preview started.");
-        reapply(nm, s, staged.get());
+        if (readConfig(staged.get()) != before)
+            reapply(nm, s, staged.get());
         auto now = inspect(nm, iface, false);
         require(now.uuid == s.uuid && now.savedVersion == s.savedVersion,
             "The connection changed while starting the preview.");
@@ -431,6 +476,8 @@ QJsonObject finish(
             throw std::runtime_error("The connection changed elsewhere. Reload its latest settings.");
         }
         auto settings = editConfig(s.saved.get(), readConfig(s.saved.get()), state.value("trial").toObject());
+        if (state.contains("profile"))
+            settings = editPreferences(settings.get(), state.value("profile").toObject());
         GVariantDict options;
         g_variant_dict_init(&options, nullptr);
         g_variant_dict_insert(&options, "version-id", "t", guint64(s.savedVersion.toULongLong()));
@@ -495,8 +542,10 @@ int main(int argc, char** argv)
         NmBus nm;
         if (args[1] == "inspect") {
             const auto s = inspect(nm, iface, true);
-            result = { { "revision", s.revision }, { "config", readConfig(s.saved.get()) }, { "effectiveDns", s.dns },
-                { "description", s.label }, { "scope", s.scope } };
+            auto config = readConfig(s.saved.get());
+            config.insert("profile", readPreferences(s.saved.get()));
+            result = { { "revision", s.revision }, { "config", config }, { "effectiveDns", s.dns },
+                { "details", s.details }, { "description", s.label }, { "scope", s.scope } };
         } else {
             const auto user = caller();
             const auto path = statePath(hash(iface));

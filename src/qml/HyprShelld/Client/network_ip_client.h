@@ -16,6 +16,7 @@ class NetworkIpClient : public QObject {
     Q_PROPERTY(QString description READ description NOTIFY changed)
     Q_PROPERTY(QString scope READ scope NOTIFY changed)
     Q_PROPERTY(QStringList effectiveDns READ effectiveDns NOTIFY changed)
+    Q_PROPERTY(QVariantMap details READ details NOTIFY changed)
     Q_PROPERTY(QVariantMap config READ config NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(int secondsRemaining READ secondsRemaining NOTIFY changed)
@@ -29,6 +30,7 @@ public:
     QString description() const { return description_; }
     QString scope() const { return scope_; }
     QStringList effectiveDns() const { return dns_; }
+    QVariantMap details() const { return details_; }
     QVariantMap config() const { return config_; }
     QString error() const { return error_; }
     int secondsRemaining() const;
@@ -52,7 +54,7 @@ private:
     QString phase_ = QStringLiteral("idle");
     QString interface_, description_, scope_, revision_, token_, error_;
     QStringList dns_;
-    QVariantMap config_, proposed_;
+    QVariantMap config_, proposed_, details_;
     bool native_ = false;
     QTimer countdown_;
     QElapsedTimer trial_;

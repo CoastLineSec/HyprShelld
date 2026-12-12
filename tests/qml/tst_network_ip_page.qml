@@ -30,6 +30,7 @@ TestCase {
                 property string interfaceName: ""
                 property string description: "Home Wi-Fi"
                 property string scope: "Changes apply to the active profile."
+                property var details: ({mtu: 1500, mac: "02:00:00:00:00:01"})
                 property var effectiveDns: ["2001:db8::53"]
                 property string error: ""
                 property int secondsRemaining: 42
@@ -98,6 +99,27 @@ TestCase {
         tryCompare(button, "activeFocus", true);
         keyClick(Qt.Key_Space);
         waitForRendering(w.page);
+    }
+
+    function test_profileEditsAndProviderDomains() {
+        const w = createTemporaryObject(fixture, null);
+        tryCompare(w.client, "phase", "ready");
+        w.client.config = Object.assign({}, w.client.config, {profile: {name: "Home Wi-Fi", metered: 0, priority: 0},
+            ipv4: Object.assign({}, w.client.config.ipv4, {domains: []})});
+        w.page.readProfile();
+        findChild(w.page, "profileName").text = "Office";
+        findChild(w.page, "profilePriority").value = 50;
+        findChild(w.page, "profileMetered").currentIndex = 1;
+        findChild(w.page, "ipv4Domains").text = "corp.test, ~internal.test";
+        compare(w.page.proposed.profile.priority, 50);
+        compare(w.page.proposed.profile.metered, 1);
+        compare(w.page.proposed.ipv4.domains, ["corp.test", "~internal.test"]);
+        compare(w.page.changes.length, 4);
+        verify(!w.page.linkDomainsSupported);
+        w.client.config = {ipv4: w.client.config.ipv4, ipv6: w.client.config.ipv6, linkDomains: ["~."]};
+        w.page.readProfile();
+        compare(w.page.proposed.linkDomains, ["~."]);
+        verify(!w.page.profileSupported);
     }
 
     function test_reviewThenKeep() {

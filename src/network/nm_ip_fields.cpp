@@ -1,9 +1,11 @@
 #include "nm_ip_fields.h"
+#include "dns_domain.h"
 
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QMap>
 #include <vector>
+#include <algorithm>
 #include <stdexcept>
 
 namespace HyprShelld::NmIp {
@@ -99,6 +101,20 @@ namespace {
             auto old = field(dict, "dns");
             require(!old || !g_variant_n_children(old.get()),
                 "This NetworkManager DNS representation needs its native editor.");
+        }
+        return result;
+    }
+
+    QJsonArray stringArray(GVariant* dict, const char* key)
+    {
+        QJsonArray result;
+        auto list = field(dict, key);
+        if (list) {
+            GVariantIter iterator;
+            g_variant_iter_init(&iterator, list.get());
+            const char* value;
+            while (g_variant_iter_next(&iterator, "&s", &value))
+                result.append(QString::fromUtf8(value));
         }
         return result;
     }
@@ -216,6 +232,17 @@ namespace {
                 g_variant_builder_add(builder, "s", ip(server, v6).toUtf8().constData());
             g_variant_dict_insert_value(dict, "dns-data", g_variant_builder_end(builder));
         }
+        // Older clients omitted domains. Preserve them unless explicitly edited.
+        if (next.contains("domains") && before.value("domains") != next.value("domains")) {
+            const auto domains = checkedStrings(next.value("domains"));
+            require(method != "disabled" || domains.isEmpty(), "Disabled families cannot configure DNS domains.");
+            g_autoptr(GVariantBuilder) builder = g_variant_builder_new(G_VARIANT_TYPE_STRING_ARRAY);
+            for (const auto& domain : domains) {
+                require(validDnsDomain(domain), "Invalid DNS search or routing domain.");
+                g_variant_builder_add(builder, "s", domain.toUtf8().constData());
+            }
+            g_variant_dict_insert_value(dict, "dns-search", g_variant_builder_end(builder));
+        }
         return Variant(g_variant_ref_sink(g_variant_dict_end(dict)));
     }
 }
@@ -245,10 +272,48 @@ QJsonObject readConfig(GVariant* settings)
         auto ignore = field(dict, "ignore-auto-dns");
         result.insert(family,
             QJsonObject { { "method", method }, { "addresses", rows(dict, false) }, { "routes", rows(dict, true) },
-                { "gateway", text(dict, "gateway") }, { "dns", dns(dict) },
+                { "gateway", text(dict, "gateway") }, { "dns", dns(dict) }, { "domains", stringArray(dict, "dns-search") },
                 { "autoDns", !ignore || !g_variant_get_boolean(ignore.get()) } });
     }
     return result;
+}
+
+QJsonObject readPreferences(GVariant* settings)
+{
+    auto connection = field(settings, "connection");
+    require(bool(connection), "Missing NetworkManager connection settings.");
+    auto metered = field(connection.get(), "metered");
+    auto priority = field(connection.get(), "autoconnect-priority");
+    return {{"name", text(connection.get(), "id")}, {"metered", metered ? int(g_variant_get_int32(metered.get())) : 0},
+            {"priority", priority ? int(g_variant_get_int32(priority.get())) : 0}};
+}
+
+Variant editPreferences(GVariant* settings, const QJsonObject& next)
+{
+    const auto id = next.value("name").toString();
+    const auto metered = next.value("metered").toInt(-1);
+    const auto priority = next.value("priority").toInt(-1000);
+    require(next.size() == 3 && !id.trimmed().isEmpty() && id.toUtf8().size() <= 255
+            && std::none_of(id.cbegin(), id.cend(), [](QChar c){ return c.category() == QChar::Other_Control; })
+            && metered >= 0 && metered <= 2 && priority >= -999 && priority <= 999,
+            "Invalid NetworkManager profile name, metering or connection priority.");
+    g_autoptr(GVariantBuilder) result = g_variant_builder_new(G_VARIANT_TYPE("a{sa{sv}}"));
+    GVariantIter iter;
+    g_variant_iter_init(&iter, settings);
+    const char* name;
+    GVariant* props;
+    while (g_variant_iter_next(&iter, "{&s@a{sv}}", &name, &props)) {
+        Variant row(props);
+        if (!strcmp(name, "connection")) {
+            g_autoptr(GVariantDict) dict = g_variant_dict_new(row.get());
+            g_variant_dict_insert(dict, "id", "s", id.toUtf8().constData());
+            g_variant_dict_insert(dict, "metered", "i", gint32(metered));
+            g_variant_dict_insert(dict, "autoconnect-priority", "i", gint32(priority));
+            row.reset(g_variant_ref_sink(g_variant_dict_end(dict)));
+        }
+        g_variant_builder_add(result, "{s@a{sv}}", name, row.release());
+    }
+    return Variant(g_variant_ref_sink(g_variant_builder_end(result)));
 }
 
 QJsonObject restoredConfig(
