@@ -1,0 +1,653 @@
+#!/usr/bin/python3 -I
+"""Inspect and transactionally edit the networkd profile of one physical link."""
+import contextlib
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+DIRECTORIES = tuple(Path(p) / 'systemd/network' for p in ('/etc', '/run', '/usr/local/lib', '/usr/lib'))
+PERSISTENT, RUNTIME = DIRECTORIES[:2]
+STATE = Path('/run/hyprshelld-network-profile')
+BUS = '/usr/bin/busctl'
+CTL = '/usr/bin/networkctl'
+TIMEOUT = 75
+LIMIT = 128 * 1024
+HEADER = '# Managed by HyprShelld Network Settings\n'
+FAMILIES = ('ipv4', 'ipv6')
+
+
+class ProfileError(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ProfileError(message)
+
+
+def command(*args, timeout=10):
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=timeout, check=False,
+                              env={'PATH': '/usr/bin', 'LC_ALL': 'C', 'SYSTEMD_COLORS': '0',
+                                   'SYSTEMD_PAGER': 'cat'})
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProfileError(f'{Path(args[0]).name} could not complete the request.') from error
+    require(proc.returncode == 0, f'{Path(args[0]).name} could not complete the request.')
+    return proc.stdout
+
+
+def bus(*args):
+    return json.loads(command(BUS, '--system', '--auto-start=no', '--no-pager', '--json=short', *args))['data']
+
+
+def owned(name):
+    return bus('call', 'org.freedesktop.DBus', '/org/freedesktop/DBus',
+               'org.freedesktop.DBus', 'NameHasOwner', 's', name)[0]
+
+
+def properties(service, path, interface, name):
+    return bus('get-property', service, path, interface, name)
+
+
+def inspect_ownership(name, wireless):
+    nm = 'org.freedesktop.NetworkManager'
+    if owned(nm):
+        for device in properties(nm, '/org/freedesktop/NetworkManager', nm, 'Devices'):
+            if properties(nm, device, nm + '.Device', 'Interface') == name:
+                require(not properties(nm, device, nm + '.Device', 'Managed'),
+                        'NetworkManager now controls this interface.')
+    if wireless and owned('net.connman.iwd'):
+        # Driver-level association can coexist with networkd, iwd IP management cannot.
+        config = Path('/etc/iwd/main.conf')
+        if config.exists():
+            for section, lines in sections(config.read_text()):
+                if section == 'General':
+                    for line in lines:
+                        k, v = setting(line)
+                        if k == 'EnableNetworkConfiguration':
+                            require(not boolean(v), 'iwd manages addresses on this interface.')
+
+
+def safe_name(value):
+    require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}', value),
+            'Select a supported interface name.')
+    return value
+
+
+def ssid_pattern(ssid):
+    # networkd uses fnmatch after unquoting the match. Reject wildcard or
+    # negation syntax rather than broadening the profile to a different SSID.
+    require(isinstance(ssid, str) and 0 < len(ssid.encode()) <= 32 and ssid.isprintable() and
+            not ssid.startswith('!') and not any(c in ssid for c in "*?[]\\") and
+            not ('"' in ssid and "'" in ssid),
+            'This Wi-Fi name cannot be matched literally by the profile editor.')
+    quote = "'" if '"' in ssid else '"'
+    return quote + ssid + quote
+
+
+def require_networkctl():
+    version = re.match(rb'systemd (\d+)', command(CTL, '--version'))
+    message = 'Editing native IP settings requires systemd-networkd and networkctl 262 or later.'
+    require(version and int(version[1]) >= 262, message)
+    # The executable may have been upgraded while an older daemon is still running.
+    try:
+        interface = json.loads(command('/usr/bin/varlinkctl', '--json=short', 'call',
+                               '/run/systemd/netif/io.systemd.Network',
+                               'org.varlink.service.GetInterfaceDescription',
+                               '{"interface":"io.systemd.Network"}'))['description']
+    except (ProfileError, ValueError, KeyError, TypeError) as error:
+        raise ProfileError(message) from error
+    interface = re.sub(r'#[^\n]*', '', interface)
+    require(re.search(r'\bmethod\s+Reload\s*\([^)]*\breconfigureLinks\s*:', interface), message)
+
+
+def link(name, check_owner=True):
+    safe_name(name)
+    net = Path('/sys/class/net') / name
+    require((net/'device').is_dir(), 'Select a physical Wi-Fi or Ethernet interface.')
+    data = json.loads(command(CTL, '--json=short', '--no-pager', 'status', name))
+    require(isinstance(data, dict) and data.get('Name') == name and
+            data.get('AdministrativeState') in ('configured', 'configuring') and data.get('NetworkFile'),
+            'This interface has no active systemd-networkd profile.')
+    wireless = bool(data.get('WirelessLanInterfaceType') or (net/'wireless').is_dir() or (net/'phy80211').exists())
+    require(wireless or data.get('Type') == 'ether', 'Only Ethernet and Wi-Fi profiles can be edited.')
+    ssid = data.get('SSID', '') if wireless else ''
+    if wireless:
+        ssid_pattern(ssid)
+    if check_owner:
+        inspect_ownership(name, wireless)
+    # A sysfs device path is stable across address changes. A networkd Path match
+    # additionally prevents the saved config from following the name to unrelated hardware.
+    hw = data.get('PermanentHardwareAddress', [])
+    mac = bytes(hw).hex(':') if isinstance(hw, list) and len(hw) == 6 and any(hw) else ''
+    ident = {'name': name, 'mac': mac, 'device': str((net/'device').resolve(strict=True)),
+             'path': data.get('Path', ''), 'ssid': ssid}
+    require(not ident['path'] or re.fullmatch(r'[A-Za-z0-9_.:+/-]+', ident['path']),
+            'The device path cannot be matched safely.')
+    require(ident['path'] or ident['mac'], 'The device has no stable hardware identity for a persistent profile.')
+    return ident, data
+
+
+def sections(text):
+    require(len(text) <= LIMIT and '\x00' not in text, 'Network profile is too large or invalid.')
+    result = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(('#',';')):
+            continue
+        require(not line.endswith('\\'), 'This profile uses continued lines. Edit it with networkctl.')
+        if line.startswith('[') and line.endswith(']'):
+            result.append((line[1:-1], []))
+        else:
+            require(result and '=' in line, 'This profile has unsupported syntax.')
+            result[-1][1].append(raw)
+    return result
+
+
+def setting(line):
+    key, value = line.strip().split('=', 1)
+    return key.strip(), value.strip()
+
+
+def boolean(value):
+    value = value.lower()
+    require(value in ('yes', 'on', 'true', '1', 'no', 'off', 'false', '0'),
+            'This profile uses an unsupported boolean setting.')
+    return value in ('yes', 'on', 'true', '1')
+
+
+def version_for(key):
+    return 4 if key == 'ipv4' else 6
+
+
+def literal(value, version, kind):
+    require(isinstance(value, str) and 0 < len(value) <= 96 and
+            not any(c.isspace() for c in value) and '%' not in value, 'Enter a valid IP address.')
+    if kind == 'address':
+        require('/' in value, 'Include an address prefix length.')
+        addr = ipaddress.ip_interface(value)
+    elif kind == 'destination':
+        require('/' in value, 'Include a route prefix length.')
+        addr = ipaddress.ip_network(value)
+    else:
+        addr = ipaddress.ip_address(value)
+    require(addr.version == version, f'Enter an IPv{version} address in this section.')
+    return str(addr)
+
+
+def route_parts(line, version):
+    require(isinstance(line, str) and len(line) <= 230, 'Enter a valid network route.')
+    m = re.fullmatch(r'(\S+)(?: via (\S+))?(?: metric (\d{1,10}))?', line.strip())
+    require(m, 'Use a destination/prefix with an optional via address and metric.')
+    dst, via, metric = m.groups()
+    dst = literal(dst, version, 'destination')
+    via = literal(via, version, 'gateway') if via else ''
+    require(not metric or int(metric) <= 4294967295, 'The route metric is out of range.')
+    return dst, via, str(int(metric)) if metric else ''
+
+
+def profile_values(config):
+    require(isinstance(config, dict) and set(config) == set(FAMILIES), 'Invalid network configuration.')
+    result = {}
+    for family in FAMILIES:
+        version = version_for(family)
+        form = config[family]
+        require(isinstance(form, dict) and set(form) == {'method','addresses','dns','gateway','routes','autoDns'},
+                'Invalid IP settings.')
+        method = form['method']
+        require(method in ('auto', 'manual', 'disabled') and type(form['autoDns']) is bool,
+                'Choose a supported addressing method and DNS policy.')
+        for key in ('addresses', 'dns', 'routes'):
+            require(isinstance(form[key], list) and len(form[key]) <= 64, 'Too many network entries.')
+        addresses = [literal(a, version, 'address') for a in form['addresses']]
+        dns = [literal(a, version, 'dns') for a in form['dns']]
+        require(isinstance(form['gateway'], str), 'Enter a valid gateway.')
+        gateway = literal(form['gateway'], version, 'gateway') if form['gateway'] else ''
+        routes = []
+        for raw in form['routes']:
+            dst, via, metric = route_parts(raw, version)
+            routes.append(dst + (' via ' + via if via else '') + (' metric ' + metric if metric else ''))
+        require(method != 'manual' or addresses, 'Enter at least one address for manual configuration.')
+        require(method != 'disabled' or not (addresses or dns or gateway or routes),
+                'Remove addresses, routes and DNS for a disabled family.')
+        result[family] = dict(method=method, addresses=addresses, dns=dns, gateway=gateway, routes=routes,
+                              autoDns=form['autoDns'])
+    return result
+
+
+def shape():
+    return {family:dict(method='disabled',addresses=[],dns=[],routes=[],gateway='',autoDns=True) for family in FAMILIES}
+
+
+def decode(text):
+    config = shape()
+    extra = []
+    dhcp, ra, ll = set(), True, {6}
+    dns_policy = {}
+    for section, lines in sections(text):
+        preserved = []
+        if section == 'Match':
+            # Preserve constraints such as Driver= or KernelCommandLine=.
+            # Name, path, permanent MAC and SSID are narrowed to the active link.
+            guards = [line for line in lines if setting(line)[0] not in ('Name','Path','PermanentMACAddress','SSID')]
+            if guards:
+                extra.append('[Match]\n' + '\n'.join(guards))
+            continue
+        if section in ('Address','Route'):
+            values = dict(map(setting, lines))
+            accepted = {'Address'} if section == 'Address' else {'Destination','Gateway','Metric'}
+            require(values and set(values) <= accepted and len(values) == len(lines),
+                    'This profile uses advanced address or route settings. Edit it with networkctl.')
+            if section == 'Address':
+                val = values['Address']
+                config['ipv'+str(ipaddress.ip_interface(val).version)]['addresses'].append(val)
+            else:
+                dst, via, metric = (values.get(k, '') for k in ('Destination','Gateway','Metric'))
+                require(dst or via, 'A route has no destination or gateway.')
+                ver = ipaddress.ip_network(dst).version if dst else ipaddress.ip_address(via).version
+                dst = dst or ('0.0.0.0/0' if ver == 4 else '::/0')
+                config['ipv'+str(ver)]['routes'].append(dst + (' via '+via if via else '') + (' metric '+metric if metric else ''))
+            continue
+        for line in lines:
+            k, v = setting(line)
+            if section == 'Network' and k in ('DHCP','LinkLocalAddressing'):
+                values = {'ipv4':{4}, 'ipv6':{6}, 'yes':{4,6}, 'both':{4,6}, 'no':set()}
+                require(v.lower() in values, 'This profile uses an advanced addressing mode.')
+                if k == 'DHCP':
+                    dhcp = values[v.lower()]
+                else:
+                    ll = values[v.lower()]
+            elif section == 'Network' and k == 'IPv6AcceptRA':
+                ra = boolean(v)
+            elif section == 'Network' and k in ('Address','Gateway','DNS'):
+                field = {'Address':'addresses', 'Gateway':'gateway', 'DNS':'dns'}[k]
+                if not v:
+                    for family in FAMILIES:
+                        config[family][field] = '' if k == 'Gateway' else []
+                    continue
+                for item in v.split():
+                    ver = ipaddress.ip_interface(item).version
+                    form = config['ipv'+str(ver)]
+                    if k == 'Gateway':
+                        require(not form['gateway'], 'Multiple default gateways require the advanced route editor.')
+                        form[field] = item
+                    else:
+                        form[field].append(item)
+            elif section in ('DHCP','DHCPv4','DHCPv6','IPv6AcceptRA') and k == 'UseDNS':
+                dns_policy[section] = boolean(v)
+            else:
+                # Do not detach a router, tunnel or container profile from its topology.
+                require(section not in ('DHCPServer','IPv6SendRA','Bridge','CAN') and
+                        not (section == 'Network' and k in ('Bridge','Bond','VRF','VLAN','DHCPServer','IPv6SendRA')),
+                        'This profile controls network topology or sharing. Edit it with networkctl.')
+                preserved.append(line)
+        if preserved:
+            extra.append('[' + section + ']\n' + '\n'.join(preserved))
+    for family in FAMILIES:
+        ver = version_for(family)
+        automatic = ver in dhcp or (ver == 6 and ra and 6 in ll)
+        form = config[family]
+        form['method'] = 'auto' if automatic else 'manual' if form['addresses'] else 'disabled'
+        form['autoDns'] = dns_policy.get('DHCPv'+str(ver), dns_policy.get('DHCP', True))
+        if ver == 6 and ra:
+            rdnss = dns_policy.get('IPv6AcceptRA',True)
+            require(6 not in dhcp or rdnss == form['autoDns'],
+                    'This profile has separate DHCPv6 and router DNS policies. Edit it with networkctl.')
+            form['autoDns'] = rdnss
+    return profile_values(config), extra, (dhcp,ra,ll)
+
+
+def render(identity, base, proposed):
+    proposed = profile_values(proposed)
+    current, extra, (dhcp, ra, ll) = decode(base)
+    match = ['[Match]', 'Name=' + identity['name']]
+    if identity['path']:
+        match.append('Path=' + identity['path'])
+    if identity['mac']:
+        match.append('PermanentMACAddress=' + identity['mac'])
+    if identity['ssid']:
+        match.append('SSID=' + ssid_pattern(identity['ssid']))
+    net = ['[Network]']
+    more = []
+    for family in FAMILIES:
+        ver = version_for(family)
+        new = proposed[family]
+        auto = new['method'] == 'auto'
+        if new['method'] != current[family]['method']:
+            if auto:
+                dhcp.add(ver)
+            else:
+                dhcp.discard(ver)
+            if ver == 6:
+                ra = auto
+                if new['method'] != 'disabled':
+                    ll.add(6)
+            if new['method'] == 'disabled':
+                ll.discard(ver)
+        net.extend('Address='+a for a in new['addresses'])
+        net.extend('DNS='+a for a in new['dns'])
+        if new['gateway']:
+            net.append('Gateway='+new['gateway'])
+        for route in new['routes']:
+            dst, via, metric = route_parts(route,ver)
+            more.append('[Route]\nDestination='+dst+('\nGateway='+via if via else '')+('\nMetric='+metric if metric else ''))
+        yes_no = 'yes' if new['autoDns'] else 'no'
+        more.append(f'[DHCPv{ver}]\nUseDNS='+yes_no)
+        if ver == 6:
+            more.append('[IPv6AcceptRA]\nUseDNS='+yes_no)
+    def mode(fams):
+        return 'yes' if fams == {4,6} else 'ipv4' if fams == {4} else 'ipv6' if fams == {6} else 'no'
+    net.extend(('DHCP='+mode(dhcp), 'LinkLocalAddressing='+mode(ll), 'IPv6AcceptRA='+('yes' if ra else 'no')))
+    return HEADER + '\n\n'.join(['\n'.join(match), *extra, '\n'.join(net), *more]) + '\n'
+
+
+def check_directory(path):
+    if path == path.parent:
+        return
+    check_directory(path.parent)
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+            'The system network directory is not trusted.')
+
+
+def checked_source(path):
+    path = Path(path)
+    main = path.parent in DIRECTORIES and path.suffix == '.network'
+    dropin = (path.parent.parent in DIRECTORIES and path.parent.name.endswith('.d') and path.suffix == '.conf')
+    require(main or dropin, 'The network profile is outside the system network directories.')
+    check_directory(path.parent)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as file:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022 and
+                info.st_mode & 0o004, 'This administrator profile cannot be copied safely by Settings.')
+        raw = file.read(LIMIT + 1)
+    require(len(raw) <= LIMIT, 'Network profile is too large.')
+    return raw.decode('utf-8')
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def revision(paths, identity):
+    content = [checked_source(p) for p in paths]
+    trial, permanent = filenames(identity)
+    observed = possible_conflicts(trial, permanent, paths)
+    return digest(json.dumps([identity, list(map(str,paths)), content, observed],sort_keys=True)), '\n'.join(content)
+
+
+def filenames(identity):
+    key = digest(json.dumps(identity,sort_keys=True))[:24]
+    return RUNTIME / f'00-00-hyprshelld-trial-{key}.network', PERSISTENT / f'00-10-hyprshelld-{key}.network'
+
+
+def effective_dns(data):
+    name = 'org.freedesktop.resolve1'
+    try:
+        if owned(name):
+            path = bus('call', name, '/org/freedesktop/resolve1', name+'.Manager', 'GetLink',
+                       'i', str(data['Index']))[0]
+            return [str(ipaddress.ip_address(bytes(octets))) for _,octets in properties(name,path,name+'.Link','DNS')]
+    except (OSError, ValueError, ProfileError):
+        pass
+    return []
+
+
+def source_description(name):
+    require_networkctl()
+    identity, data = link(name)
+    paths = [Path(data['NetworkFile']), *map(Path,data.get('NetworkFileDropins',[]))]
+    trial, permanent = filenames(identity)
+    require(not os.path.lexists(trial), 'A change on this connection is awaiting confirmation.')
+    require(paths[0] == permanent or permanent.name < paths[0].name,
+            'An earlier administrator profile has priority. Edit it with networkctl.')
+    if os.path.lexists(permanent):
+        require(paths[0] == permanent and checked_source(permanent).startswith(HEADER),
+                'A different system profile occupies this connection’s managed filename.')
+    rev, base = revision(paths, identity)
+    config, _, _ = decode(base)
+    return identity, data, paths, rev, base, config
+
+
+def inspect(name):
+    identity,data,paths,rev,_,config = source_description(name)
+    _, permanent = filenames(identity)
+    scope = name + (' · ' + identity['ssid'] if identity['ssid'] else '')
+    owner = 'Uses the saved HyprShelld profile.' if paths[0] == permanent else (
+        'Keeping a change creates a profile just for this connection and preserves the original ' + paths[0].name + '.')
+    return dict(revision=rev,config=config,description=owner,scope=scope,effectiveDns=effective_dns(data))
+
+
+def atomic(path, content, mode):
+    check_directory(path.parent)
+    fd, name = tempfile.mkstemp(prefix='.hyprshelld-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(content)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+        os.replace(name,path)
+        dirfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def user():
+    return int(os.environ.get('PKEXEC_UID', os.getuid()))
+
+
+@contextlib.contextmanager
+def locked():
+    require(os.geteuid() == 0, 'Authorization is required to change a network profile.')
+    STATE.mkdir(mode=0o700,exist_ok=True)
+    check_directory(STATE)
+    fd = os.open(STATE/'lock', os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def checked_token(token):
+    require(isinstance(token,str) and re.fullmatch(r'[0-9a-f]{32}', token), 'Invalid network change.')
+    return token
+
+
+def load(token):
+    path = STATE / checked_token(token)
+    require(path.is_file(), 'This network change has already ended.')
+    return json.loads(path.read_text())
+
+
+def possible_conflicts(trial, permanent, sources):
+    # A newly introduced administrator file or drop-in can shadow the final
+    # connection after its higher-priority trial is removed. Never approve blind.
+    watched_names = {Path(s).name for s in sources if Path(s).suffix == '.network'}
+    results = []
+    for root in DIRECTORIES:
+        if not root.exists():
+            continue
+        for p in sorted(root.iterdir()):
+            if p == trial:
+                continue
+            if p.name.endswith('.d'):
+                # An active source may gain a drop-in while the preview wins.
+                # Include inherited prefix/type drop-ins as well as exact names.
+                for conf in sorted(p.glob('*.conf')):
+                    st = conf.lstat()
+                    results.append([str(conf), st.st_ino, st.st_mtime_ns, st.st_size])
+            if p.suffix == '.network' and (p.name <= permanent.name or p.name in watched_names):
+                st = p.lstat()
+                results.append([str(p), st.st_ino, st.st_mtime_ns, st.st_size])
+            if p.name in (trial.name+'.d', permanent.name+'.d'):
+                raise ProfileError('An administrator drop-in applies to the proposed profile.')
+    return results
+
+
+def foreign_trial(identity):
+    trial, permanent = filenames(identity)
+    for root in DIRECTORIES:
+        for p in (root/trial.name, root/permanent.name):
+            require(p in (trial,permanent) or not os.path.lexists(p),
+                    'A different system file occupies this connection’s managed filename.')
+
+
+def reload_link(identity, index):
+    # Loading the new file inventory must not reconfigure unrelated interfaces.
+    command(CTL,'--no-ask-password','--no-reconfigure','reload')
+    try:
+        current, data = link(identity['name'])
+    except (OSError, ProfileError):
+        return
+    if current == identity and data['Index'] == index:
+        command(CTL,'--no-ask-password','reconfigure',str(index))
+
+
+def discard(token, state):
+    identity = state['identity']
+    trial, _ = filenames(identity)
+    if os.path.lexists(trial):
+        text = checked_source(trial)
+        if not text.startswith(trial_header(token)):
+            # A distinct later transaction can exist if the earlier process
+            # exited after arming the timer but before publishing its preview.
+            (STATE/token).unlink(missing_ok=True)
+            return
+        require(digest(text) == state['trialDigest'], 'The trial was changed elsewhere. Review it with networkctl.')
+        trial.unlink()
+    # Keep the journal until reload succeeds, so a failed reload can be retried.
+    reload_link(identity,state['index'])
+    (STATE/token).unlink(missing_ok=True)
+
+
+def trial_header(token):
+    return HEADER + '# Trial ' + digest(token) + '\n'
+
+
+def timer(token):
+    # The system manager owns this timer after the authorized process exits.
+    # A reboot also discards the trial file under /run.
+    command('/usr/bin/systemd-run','--system','--quiet','--collect',
+            '--unit=hyprshelld-network-revert-'+token, '--on-active='+str(TIMEOUT)+'s',
+            '--timer-property=AccuracySec=1s', '--property=Restart=on-failure',
+            '--property=RestartSec=3s','--property=StartLimitIntervalSec=0',
+            str(Path(__file__).resolve()), '_expire', token)
+
+
+def apply(req):
+    name = req.get('interface')
+    identity,data,paths,rev,base,_ = source_description(name)
+    require(req.get('revision') == rev, 'The profile changed. Reopen it and review the current settings.')
+    profile = render(identity, base, req.get('config'))
+    trial, permanent = filenames(identity)
+    foreign_trial(identity)
+    RUNTIME.mkdir(mode=0o755,parents=True,exist_ok=True)
+    check_directory(RUNTIME)
+    require(not os.path.lexists(trial), 'A trial is already in progress.')
+    token = secrets.token_hex(16)
+    text = trial_header(token) + profile.removeprefix(HEADER)
+    # Match a non-waking systemd OnActiveSec timer: suspend pauses the remaining time.
+    state = dict(uid=user(),identity=identity,index=data['Index'],revision=rev,sources=list(map(str,paths)),
+                 trialDigest=digest(text),
+                 expires=time.monotonic()+TIMEOUT)
+    atomic(STATE/token, json.dumps(state), 0o600)
+    try:
+        timer(token)
+    except Exception:
+        (STATE/token).unlink()
+        raise
+    try:
+        require(revision(paths,identity)[0] == rev, 'The system profile changed during authorization.')
+        require(time.monotonic() < state['expires'], 'The confirmation period expired.')
+        atomic(trial,text,0o644)
+        reload_link(identity,state['index'])
+        for _ in range(25):
+            current, live = link(name)
+            require(current == identity and live['Index'] == data['Index'], 'The active connection changed.')
+            if live.get('NetworkFile') == str(trial):
+                break
+            time.sleep(0.15)
+        else:
+            raise ProfileError('networkd did not select the trial on this connection.')
+    except Exception:
+        discard(token,state)
+        raise
+    return dict(token=token,timeout=max(0,int(state['expires']-time.monotonic())))
+
+
+def finish(req, keep):
+    token = checked_token(req.get('token'))
+    state = load(token)
+    identity = state['identity']
+    require(req.get('interface') == identity['name'] and user() == state['uid'],
+            'This trial belongs to another connection or user.')
+    if not keep:
+        discard(token,state)
+        return {}
+    trial, permanent = filenames(identity)
+    try:
+        require(time.monotonic() < state['expires'], 'The confirmation period expired.')
+        current,data = link(identity['name'])
+        require(current == identity and data['Index'] == state['index'] and data['NetworkFile'] == str(trial)
+                and not data.get('NetworkFileDropins'), 'The active connection or its owner changed.')
+        require(revision(state['sources'],identity)[0] == state['revision'], 'The system profile changed during the trial.')
+        foreign_trial(identity)
+        text = checked_source(trial)
+        require(digest(text) == state['trialDigest'], 'The trial was modified by another administrator.')
+        PERSISTENT.mkdir(mode=0o755,parents=True,exist_ok=True)
+        atomic(permanent,HEADER + text.removeprefix(trial_header(token)),0o644)
+    except Exception:
+        discard(token,state)
+        raise
+    # Atomic publication above is the commit point. If interrupted here, the
+    # independently armed timer removes the preview and reloads the saved file.
+    discard(token,state)
+    return {}
+
+
+def main(args):
+    require(args, 'Specify a network profile operation.')
+    if args[0] == '_expire':
+        require(len(args) == 2 and 'PKEXEC_UID' not in os.environ, 'Invalid recovery request.')
+        token = checked_token(args[1])
+        with locked():
+            if (STATE/token).exists():
+                discard(token,load(token))
+        return {}
+    require(len(args) == 1 and args[0] in ('inspect','apply','keep','revert'), 'Unknown network profile operation.')
+    raw = sys.stdin.buffer.readline(LIMIT+1)
+    require(len(raw) <= LIMIT, 'Request is too large.')
+    req = json.loads(raw)
+    require(isinstance(req,dict), 'Invalid network profile request.')
+    if args[0] == 'inspect':
+        return inspect(req.get('interface'))
+    with locked():
+        return apply(req) if args[0] == 'apply' else finish(req,args[0] == 'keep')
+
+
+if __name__ == '__main__':
+    try:
+        result = main(sys.argv[1:])
+        print(json.dumps(dict(ok=True,**result)),flush=True)
+    except (ProfileError, OSError, ValueError, KeyError, TypeError, UnicodeError) as exc:
+        message = str(exc) if isinstance(exc,ProfileError) else 'Cannot read or apply this network configuration. Review it with networkctl.'
+        print(json.dumps(dict(ok=False,error=message)),flush=True)
+        sys.exit(1)

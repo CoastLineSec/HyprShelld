@@ -358,8 +358,8 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Choose whether to keep expired notifications for this session.",
       "preferences-desktop-notification", {"session history", "notification history", "expired notifications"}, D::Notifications);
   add("settings.network", "", "Network",
-      "Manage Wi-Fi, Ethernet, saved networks and firewall rules.",
-      "network-wireless", {"wifi", "wi-fi", "wireless", "ethernet", "internet", "connections", "radio", "hidden network", "saved network", "auto-connect", "forget", "firewall", "firewalld"},
+      "Manage Wi-Fi, Ethernet, IP addresses, DNS and firewall rules.",
+      "network-wireless", {"wifi", "wi-fi", "wireless", "ethernet", "internet", "connections", "radio", "hidden network", "saved network", "auto-connect", "forget", "firewall", "firewalld", "IPv4", "IPv6", "DNS", "DHCP", "static address", "gateway", "routes"},
       D::Network);
   add("settings.audio", "", "Audio",
       "Manage speakers, microphones, device names and playback levels.",

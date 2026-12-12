@@ -50,6 +50,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
+| IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Firewall profile and incoming service exceptions | **[Network → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
@@ -88,6 +89,15 @@ you may need to enter its password the next time you join.
 iwd shares its saved profiles across its Wi-Fi adapters. If NetworkManager
 controls one of those adapters, Settings leaves the shared iwd store alone
 and offers the profiles exposed by NetworkManager.
+
+## Change IP addresses, DNS and routes
+
+1. Open **Settings → Network → IP and DNS settings**. Choose the connected Wi-Fi or Ethernet interface. The page shows which connection the change affects.
+2. Choose **IPv4** or **IPv6**. Leave addressing automatic to use the network’s configuration, or choose manual and enter an address with a prefix such as `192.0.2.20/24`. You can also change DNS servers, the gateway, or individual routes. A route can include a gateway and metric, for example `198.51.100.0/24 via 192.0.2.1 metric 50`.
+3. Select **Review changes** to compare the saved and proposed values. Choose **Try these settings** and authorize the change. Check a resource that matters to you, such as a local server or a website by name.
+4. Select **Keep settings** while the countdown is running to save the change. You can revert immediately or let the timer restore the previous configuration. Closing Settings also lets the timer expire.
+
+With NetworkManager, changes apply to the selected active profile. The native editor requires Python 3 and systemd-networkd 262 or later. It creates a profile for the Ethernet interface or for the Wi-Fi interface and connected network name, preserving the original administrator profile. The editor explains when a configuration needs its original tool.
 
 ## Manage the firewall
 

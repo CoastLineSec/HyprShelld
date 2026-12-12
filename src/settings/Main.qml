@@ -3547,8 +3547,7 @@ ApplicationWindow {
                     active: root.visible && root.currentPage === "network"
                     sourceComponent: Loader {
                         id: networkPages
-                        property bool showFirewall: false
-                        sourceComponent: showFirewall ? firewallPage : connectionsPage
+                        sourceComponent: connectionsPage
                         Component {
                             id: connectionsPage
                             NetworkPanel {
@@ -3556,14 +3555,23 @@ ApplicationWindow {
                                 settingsPage: true
                                 network: NetworkClient { active: true }
                                 wifi: WifiClient { active: true }
-                                onFirewallRequested: networkPages.showFirewall = true
+                                onFirewallRequested: networkPages.sourceComponent = firewallPage
+                                onIpRequested: networkPages.sourceComponent = ipPage
+                            }
+                        }
+                        Component {
+                            id: ipPage
+                            NetworkIpPage {
+                                ipClient: NetworkIpClient {}
+                                wifi: WifiClient { active: true }
+                                onNetworkRequested: networkPages.sourceComponent = connectionsPage
                             }
                         }
                         Component {
                             id: firewallPage
                             FirewallPage {
                                 firewall: FirewallClient { active: true }
-                                onNetworkRequested: networkPages.showFirewall = false
+                                onNetworkRequested: networkPages.sourceComponent = connectionsPage
                             }
                         }
                     }

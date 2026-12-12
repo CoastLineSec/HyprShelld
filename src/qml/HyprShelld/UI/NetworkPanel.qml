@@ -14,6 +14,7 @@ FocusScope {
     onSettingsPageChanged: { if (!settingsPage) showSavedNetworks = false; }
     signal settingsRequested()
     signal firewallRequested()
+    signal ipRequested()
     focus: true
 
     component PanelLabel: Label {
@@ -84,6 +85,12 @@ FocusScope {
                 text: qsTr("Saved Wi-Fi networks")
                 enabled: !!root.wifi && !root.wifi.busy
                 onClicked: root.showSavedNetworks = true
+            }
+            ShellButton {
+                objectName: "openNetworkIp"
+                enabled: !root.wifi?.busy
+                text: qsTr("IP and DNS settings")
+                onClicked: root.ipRequested()
             }
             ShellButton {
                 objectName: "openFirewallSettings"

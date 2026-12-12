@@ -113,6 +113,8 @@ qt_add_qml_module(
         iwd_stations.h
         networkd_links.cpp
         networkd_links.h
+        network_ip_client.cpp
+        network_ip_client.h
         network_client.cpp
         network_client.h
         firewall_client.cpp
@@ -184,6 +186,8 @@ file(RELATIVE_PATH builtin_wallpaper_relative_directory
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
+        HYPRSHELLD_NM_PROFILE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-nm-profile"
+        HYPRSHELLD_NETWORK_PROFILE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-network-profile"
         HYPRSHELLD_AGENDA_READER="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-read"
         HYPRSHELLD_AGENDA_EDITOR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-edit"
         HYPRCTL_EXECUTABLE="${HYPRCTL_EXECUTABLE}"
@@ -213,6 +217,7 @@ target_link_libraries(
         hyprshelld-calendar-app-preference
         hyprshelld-time-zones
         Qt6::Concurrent
+        Qt6::Network
         PkgConfig::CalendarAppGio
         Qt6::WaylandClient
         ${CMAKE_DL_LIBS}

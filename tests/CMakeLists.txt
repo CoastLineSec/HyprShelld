@@ -510,6 +510,8 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsToggleRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/FirewallPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/NetworkIpPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/NetworkIpFamily.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsDevices.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ShellHealthWarning.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeAutomationCard.qml"
@@ -2995,7 +2997,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3017,6 +3019,8 @@ endforeach()
 
 # The calendar view geometry suite covers both daylight-saving transitions.
 set_tests_properties("qml-calendar-views-basic" PROPERTIES ENVIRONMENT "TZ=America/New_York")
+# The Settings page suite exercises over 250 interactive cases in one process.
+set_tests_properties("qml-settings-page-basic" PROPERTIES TIMEOUT 180)
 
 # Pin the generic platform theme as well as the scale: the host's desktop
 # theme can hide minimum-window layout failures with smaller font metrics.
@@ -4147,6 +4151,16 @@ add_test(NAME networkd-links COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "$<TARGET_FILE:hyprshelld-networkd-links-test>")
 set_tests_properties(networkd-links PROPERTIES TIMEOUT 40)
 
+add_test(NAME networkd-profile COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/networkd_profile_test.py")
+qt_add_executable(hyprshelld-nm-ip-fields-test nm_ip_fields_test.cpp ../src/network/nm_ip_fields.cpp)
+target_include_directories(hyprshelld-nm-ip-fields-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-nm-ip-fields-test PRIVATE Qt6::Test Qt6::Network PkgConfig::NetworkGio)
+add_test(NAME nm-ip-fields COMMAND hyprshelld-nm-ip-fields-test)
+qt_add_executable(hyprshelld-network-ip-client-test network_ip_client_test.cpp)
+target_include_directories(hyprshelld-network-ip-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-network-ip-client-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME network-ip-client COMMAND hyprshelld-network-ip-client-test)
+set_tests_properties(network-ip-client PROPERTIES TIMEOUT 30)
 qt_add_executable(hyprshelld-firewall-client-test firewall_client_test.cpp)
 target_include_directories(hyprshelld-firewall-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-firewall-client-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus)
