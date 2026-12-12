@@ -518,6 +518,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/SettingsToggleRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/FirewallPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/IncomingFirewallCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkIpPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkIpFamily.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/AudioSettingsDevices.qml"
@@ -3005,7 +3006,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3286,6 +3287,7 @@ add_test(
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"
         "-DSEARCHD_EXECUTABLE=$<TARGET_FILE:hyprshelld-searchd>"
+        "-DUSAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-network-usage>"
         "-DTRAYD_EXECUTABLE=$<TARGET_FILE:hyprshelld-trayd>"
         "-DAUDIOD_EXECUTABLE=$<TARGET_FILE:hyprshelld-audiod>"
         "-DCOLORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-colord>"
@@ -4215,3 +4217,4 @@ target_link_libraries(hyprshelld-network-portal-test PRIVATE hyprshelld-client Q
 add_test(NAME network-portal COMMAND hyprshelld-network-portal-test)
 add_test(NAME network-enrollment COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_enrollment_test.py")
 add_test(NAME network-sharing COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_sharing_test.py")
+add_test(NAME incoming-firewall COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/incoming_firewall_test.py")

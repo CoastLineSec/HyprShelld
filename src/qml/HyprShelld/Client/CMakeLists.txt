@@ -117,6 +117,8 @@ qt_add_qml_module(
         network_ip_client.h
         network_portal_client.cpp
         network_portal_client.h
+        incoming_firewall_client.cpp
+        incoming_firewall_client.h
         network_metrics_client.cpp
         network_metrics_client.h
         network_sharing_client.cpp

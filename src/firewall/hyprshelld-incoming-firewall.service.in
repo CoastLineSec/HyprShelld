@@ -1,0 +1,26 @@
+[Unit]
+Description=HyprShelld incoming application permissions
+After=dbus.service firewalld.service
+[Service]
+Type=dbus
+BusName=org.hyprshelld.IncomingFirewall1
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-incoming-firewall
+ExecStopPost=-@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-incoming-firewall --retire
+Restart=on-failure
+RestartSec=2s
+StateDirectory=hyprshelld-incoming-firewall
+StateDirectoryMode=0755
+RuntimeDirectory=hyprshelld-incoming-firewall
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes

@@ -71,6 +71,7 @@ qt_add_qml_module(
         DisplaySettingsCard.qml
         DisplayTopologyPreview.qml
         EnvironmentVariablesPage.qml
+        IncomingFirewallCard.qml
         FirewallPage.qml
         NetworkIpPage.qml
         NetworkPerformancePage.qml

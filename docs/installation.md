@@ -48,7 +48,7 @@ For firewall controls, install the optional `firewalld` package and run its
 system service. The HyprShelld package supplies a desktop zone. Choose it in
 [Network → Firewall](settings.md#manage-the-firewall) when you want it to apply.
 If an already-running firewalld has yet to list the new zone, it becomes
-available after the next firewall reload or restart.
+available after the next firewall reload or restart. Optional application prompts use the nftables backend, cgroup v2, iproute2, Python D-Bus and PyGObject. Enable them under **Network → Firewall**.
 
 The [network time switch](time.md#keep-the-clock-synchronized) uses the
 computer's existing systemd-recognized clock service. The

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ipset type="hash:ip,mark">
+  <short>HyprShelld @zone@ listeners</short>
+  <description>Temporary destination and packet tags for approved application listeners in this zone.</description>
+  <option name="family" value="@family@"/>
+</ipset>
