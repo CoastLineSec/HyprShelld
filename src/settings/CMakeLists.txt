@@ -73,6 +73,9 @@ qt_add_qml_module(
         EnvironmentVariablesPage.qml
         FirewallPage.qml
         NetworkIpPage.qml
+        NetworkPerformancePage.qml
+        BarNetworkSample.qml
+        BarNetworkWidgetDialog.qml
         NetworkIpFamily.qml
         GenericComponentSettings.qml
         GestureEditor.qml

@@ -13,6 +13,8 @@ FocusScope {
     property bool settingsPage: false
     property bool showSavedNetworks: false
     onSettingsPageChanged: { if (!settingsPage) showSavedNetworks = false; }
+    property var displaySettings: ({})
+    signal trafficRequested()
     signal settingsRequested()
     signal firewallRequested()
     signal ipRequested()
@@ -95,6 +97,10 @@ FocusScope {
                 onClicked: root.ipRequested()
             }
             ShellButton {
+                text: qsTr("Performance and usage")
+                onClicked: root.trafficRequested()
+            }
+            ShellButton {
                 objectName: "openFirewallSettings"
                 enabled: !root.wifi?.busy
                 text: qsTr("Firewall")
@@ -135,6 +141,17 @@ FocusScope {
                         text: glyph.statusText
                         color: ShellTheme.onSurfaceMuted
                     }
+                }
+            }
+            Loader {
+                Layout.fillWidth: true
+                active: !root.settingsPage && root.enabled
+                    && (root.displaySettings.showTraffic === true || root.displaySettings.showUsage === true)
+                visible: active
+                sourceComponent: NetworkTrafficPanel {
+                    interfaceName: root.network?.interfaceName ?? ""
+                    displaySettings: root.displaySettings
+                    active: root.enabled && visible
                 }
             }
             NetworkPortalClient {

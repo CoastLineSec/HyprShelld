@@ -1,0 +1,13 @@
+[Unit]
+Description=Expire old HyprShelld network usage
+PartOf=hyprshelld.target graphical-session.target
+ConditionPathExists=%S/hyprshelld/network-usage/usage.sqlite3
+
+[Service]
+Type=oneshot
+ExecStart="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-network-usage" --prune
+Slice=session-hyprshelld.slice
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+UMask=0077

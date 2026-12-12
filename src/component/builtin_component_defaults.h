@@ -24,6 +24,10 @@ inline constexpr auto timeDefaultInstanceId =
 inline constexpr auto defaultBarLayoutId = "main";
 
 [[nodiscard]] QJsonObject workspaceSwitcherDefaultSettings();
+[[nodiscard]] QJsonObject networkWidgetDefaults();
+[[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject statusWidgetDefaults(QStringView componentId);
+[[nodiscard]] bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings);
 [[nodiscard]] QJsonObject audioWidgetDefaults();
 [[nodiscard]] bool isValidAudioWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject timeDefaultSettings();

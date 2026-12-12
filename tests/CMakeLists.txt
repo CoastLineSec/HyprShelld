@@ -2998,7 +2998,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_ip_page firewall_settings system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4202,3 +4202,8 @@ target_include_directories(hyprshelld-network-portal-test PRIVATE "${PROJECT_SOU
 target_link_libraries(hyprshelld-network-portal-test PRIVATE hyprshelld-client Qt6::Test Qt6::Network)
 add_test(NAME network-portal COMMAND hyprshelld-network-portal-test)
 add_test(NAME network-enrollment COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_enrollment_test.py")
+
+qt_add_executable(hyprshelld-network-metrics-test network_metrics_test.cpp)
+target_include_directories(hyprshelld-network-metrics-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-network-metrics-test PRIVATE hyprshelld-network-metrics Qt6::Test)
+add_test(NAME network-metrics COMMAND hyprshelld-network-metrics-test)

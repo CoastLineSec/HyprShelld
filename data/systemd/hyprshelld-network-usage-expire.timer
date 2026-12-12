@@ -1,0 +1,8 @@
+[Unit]
+Description=Check retention for HyprShelld network usage
+PartOf=hyprshelld.target graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnCalendar=daily
+AccuracySec=1min

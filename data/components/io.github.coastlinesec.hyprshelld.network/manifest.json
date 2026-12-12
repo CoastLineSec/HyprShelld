@@ -1,10 +1,10 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.network",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "bar-widget",
   "name": "Network",
-  "description": "Shows your active connection and lets you manage Wi-Fi radios, join nearby or hidden networks, and connect or disconnect Ethernet.",
+  "description": "Manage connections and optionally show transfer rates, live traffic and measured usage.",
   "authors": [
     {
       "name": "CoastLineSec",
@@ -20,5 +20,6 @@
     "kind": "builtin-v1",
     "factory": "network"
   },
+  "settingsSchema": "settings.schema.json",
   "requestedCapabilities": []
 }

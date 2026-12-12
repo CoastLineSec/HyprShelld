@@ -125,6 +125,10 @@ inline bool createValidCatalog(
                    + QStringLiteral("/manifest.json")),
                networkDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::networkComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               networkDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemTrayComponentId)
                    + QStringLiteral("/manifest.json")),
                trayDestination + QStringLiteral("/manifest.json"), error)

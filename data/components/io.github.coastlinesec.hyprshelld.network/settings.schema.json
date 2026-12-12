@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "face",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Bar display",
+      "description": "Choose what appears on the bar.",
+      "group": "appearance",
+      "order": 10,
+      "default": "icon",
+      "options": [
+        {
+          "value": "icon",
+          "label": "Connection icon"
+        },
+        {
+          "value": "name",
+          "label": "Connection name"
+        },
+        {
+          "value": "rates",
+          "label": "Transfer rates"
+        },
+        {
+          "value": "graph",
+          "label": "Live graph"
+        }
+      ]
+    },
+    {
+      "key": "unit",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Rate units",
+      "description": "Choose the units used for transfer rates.",
+      "group": "appearance",
+      "order": 20,
+      "default": "bytes",
+      "options": [
+        {
+          "value": "bytes",
+          "label": "Bytes per second"
+        },
+        {
+          "value": "bits",
+          "label": "Bits per second"
+        }
+      ]
+    },
+    {
+      "key": "layout",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Readout layout",
+      "description": "Arrange the icon and readout. Side bars stack the readout.",
+      "group": "appearance",
+      "order": 30,
+      "default": "inline",
+      "options": [
+        {
+          "value": "inline",
+          "label": "Side by side"
+        },
+        {
+          "value": "stacked",
+          "label": "Stacked"
+        }
+      ]
+    },
+    {
+      "key": "stackAlignment",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Stack alignment",
+      "description": "Align the rows within the widget.",
+      "group": "appearance",
+      "order": 40,
+      "default": "center",
+      "options": [
+        {
+          "value": "center",
+          "label": "Center"
+        },
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "right",
+          "label": "Right"
+        }
+      ]
+    },
+    {
+      "key": "showTraffic",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Live traffic in popout",
+      "description": "Show a five-minute graph while the popout is open.",
+      "group": "appearance",
+      "order": 50,
+      "default": false
+    },
+    {
+      "key": "showUsage",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Usage in popout",
+      "description": "Show traffic recorded on this interface. Enable recording in Network Settings.",
+      "group": "appearance",
+      "order": 60,
+      "default": false
+    }
+  ]
+}

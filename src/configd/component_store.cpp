@@ -37,6 +37,8 @@ constexpr auto networkChooserPackageDigest =
     "071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067";
 constexpr auto networkManagementPackageDigest =
     "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e";
+constexpr auto networkMetricsPackageDigest =
+    "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
 constexpr auto audioDisplayPackageDigest =
@@ -518,9 +520,10 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     const auto networkCatalog = catalog.entries.constFind(networkId);
     if (network != next.components.end()
         && (network->packageDigest == QLatin1StringView(networkInitialPackageDigest)
-            || network->packageDigest == QLatin1StringView(networkChooserPackageDigest))
+            || network->packageDigest == QLatin1StringView(networkChooserPackageDigest)
+            || network->packageDigest == QLatin1StringView(networkManagementPackageDigest))
         && network->grantedCapabilities.isEmpty() && network->settings.isEmpty()
-        && networkCatalog != catalog.entries.cend() && networkCatalog->packageDigest == QLatin1StringView(networkManagementPackageDigest)
+        && networkCatalog != catalog.entries.cend() && networkCatalog->packageDigest == QLatin1StringView(networkMetricsPackageDigest)
         && networkCatalog->origin == Components::ComponentOrigin::System && networkCatalog->type == Components::ComponentType::BarWidget
         && networkCatalog->runtimeKind == Components::RuntimeKind::BuiltinV1 && networkCatalog->activationSupported
         && networkCatalog->requestedCapabilities.isEmpty()
@@ -529,6 +532,10 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             return instance.componentId == networkId && !instance.settings.isEmpty();
         })) {
         network->packageDigest = networkCatalog->packageDigest;
+        for (auto &instance : next.instances) {
+            if (instance.componentId == networkId)
+                instance.settings = Components::networkWidgetDefaults();
+        }
         next.revision = current.revision + 1;
     }
 
@@ -610,7 +617,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                 return;
             next.components.insert(id, {.packageDigest = entry->packageDigest, .enabled = stock});
             next.instances.insert(widgetId, {.componentId = id, .enabled = true,
-                .settings = Components::isAudioWidget(id) ? Components::audioWidgetDefaults() : QJsonObject{}});
+                .settings = Components::statusWidgetDefaults(id)});
             if (stock)
                 main->end.insert(main->end.indexOf(before), widgetId);
             else
@@ -641,7 +648,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                             && main->end == QStringList{trayInstanceId, audioInstanceId, bellId});
         introduceWidget(networkId,
                         QString::fromLatin1(Components::networkDefaultInstanceId),
-                        QLatin1StringView(networkManagementPackageDigest), audioInstanceId,
+                        QLatin1StringView(networkMetricsPackageDigest), audioInstanceId,
                         stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, microphoneInstanceId, bellId});
@@ -892,7 +899,7 @@ bool protectedDefaultMatchesCatalog(
             }
             && state.instances.value(QString::fromLatin1(instanceId)) == Components::ComponentInstance{
                 .componentId = id, .enabled = true,
-                .settings = Components::isAudioWidget(id) ? Components::audioWidgetDefaults() : QJsonObject{},
+                .settings = Components::statusWidgetDefaults(id),
             };
     };
     if (!validStatusWidget(Components::notificationsComponentId, Components::notificationsDefaultInstanceId)

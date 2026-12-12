@@ -105,7 +105,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::BarWidget,
         .origin = Components::ComponentOrigin::System,
     });
-    for (const auto *widget : {Components::systemTrayComponentId, Components::networkComponentId}) {
+    for (const auto *widget : {Components::systemTrayComponentId}) {
         const auto id = QString::fromLatin1(widget);
         catalog.entries.insert(id, {
             .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
@@ -115,7 +115,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
             .activationSupported = true,
         });
     }
-    for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId}) {
+    for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId, Components::networkComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));

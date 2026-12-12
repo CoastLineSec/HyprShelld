@@ -117,6 +117,8 @@ qt_add_qml_module(
         network_ip_client.h
         network_portal_client.cpp
         network_portal_client.h
+        network_metrics_client.cpp
+        network_metrics_client.h
         network_client.cpp
         network_client.h
         firewall_client.cpp
@@ -216,6 +218,7 @@ target_link_libraries(
         hyprshelld-hyprland-core
         hyprshelld-wallpaper-media
     PRIVATE
+        hyprshelld-network-metrics
         hyprshelld-lock-notify-protocol
         hyprshelld-calendar-app-preference
         hyprshelld-time-zones

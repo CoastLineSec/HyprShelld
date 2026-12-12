@@ -25,7 +25,7 @@
       "settings": {}
     },
     "io.github.coastlinesec.hyprshelld.network": {
-      "packageDigest": "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e",
+      "packageDigest": "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -76,7 +76,14 @@
     "08f2ab65-fbde-4f96-82dd-3af1438559bf": {
       "componentId": "io.github.coastlinesec.hyprshelld.network",
       "enabled": true,
-      "settings": {}
+      "settings": {
+        "face": "icon",
+        "unit": "bytes",
+        "layout": "inline",
+        "stackAlignment": "center",
+        "showTraffic": false,
+        "showUsage": false
+      }
     },
     "04aace8f-d129-44eb-ad36-5114bc1bed9a": {
       "componentId": "io.github.coastlinesec.hyprshelld.audio",

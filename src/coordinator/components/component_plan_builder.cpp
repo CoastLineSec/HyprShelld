@@ -378,8 +378,7 @@ ValidationResult<SurfacePlan> buildSurfacePlan(
                     !statusWidgetFactory(desiredInstance->componentId).isEmpty()
                     && desiredComponent->grantedCapabilities.isEmpty()
                     && desiredComponent->settings.isEmpty()
-                    && (isAudioWidget(desiredInstance->componentId) ? isValidAudioWidgetSettings(desiredInstance->settings)
-                                                                    : desiredInstance->settings.isEmpty());
+                    && isValidStatusWidgetSettings(desiredInstance->componentId, desiredInstance->settings);
                 const auto builtinValid = statusBuiltinValid || workspaceBuiltinValid
                     || launcherBuiltinValid || timeBuiltinValid;
                 const auto declarativeText = resolveDeclarativeText(
