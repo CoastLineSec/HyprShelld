@@ -3,6 +3,7 @@ set_target_properties(hyprshelld-wall-clock PROPERTIES POSITION_INDEPENDENT_CODE
 target_include_directories(hyprshelld-wall-clock PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-wall-clock PUBLIC Qt6::Core)
 
+add_subdirectory(firewall)
 add_subdirectory(network)
 add_subdirectory(component)
 add_subdirectory(application)

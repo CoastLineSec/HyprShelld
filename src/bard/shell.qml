@@ -50,6 +50,8 @@ ShellRoot {
         }
     }
 
+    IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
+
     NetworkClient {
         id: networkStatus
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsNetwork)

@@ -59,7 +59,16 @@ class ArchPackageContract(unittest.TestCase):
                     "data/components/io.github.coastlinesec.hyprshelld.audio/settings.schema.json",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.network/manifest.json",
+                    "data/components/io.github.coastlinesec.hyprshelld.network/settings.schema.json",
                     "data/firewalld/hyprshelld.xml",
+                    "data/firewalld/hs-hotspot-fwd.xml",
+                    "data/firewalld/hs-hotspot.xml",
+                    "data/systemd/hyprshelld-network-usage.service.in",
+                    "src/firewall/hyprshelld-incoming-firewall",
+                    "src/network/hyprshelld-network-sharing",
+                    "src/network/hyprshelld-iwd-enroll",
+                    "src/settings/NetworkSharingPage.qml",
+                    "src/settings/IncomingFirewallCard.qml",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/settings.schema.json",
                     "interfaces/dbus/org.hyprshelld.Audio1.xml",
                     "interfaces/dbus/org.hyprshelld.Microphone1.xml",
@@ -132,7 +141,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "firewalld"):
+        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "firewalld", "iw", "dnsmasq", "dbus-python", "python-gobject", "nftables"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]

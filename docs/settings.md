@@ -53,7 +53,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
 | Sharing an uplink or connecting a VPN | **Network → Wi-Fi hotspot** or **Network → VPN** |
-| Firewall profile and incoming service exceptions | **[Network → Firewall](#manage-the-firewall)** |
+| Firewall zones, incoming services and application permissions | **[Network → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around selected displays | **Frame** |
@@ -137,6 +137,12 @@ Applications can go online without prompting you.
   the scope and select **Apply default**. This reloads firewalld and can
   discard temporary rules. Check access you rely on, such as SSH, before
   switching. You can restore the previous default the same way.
+
+### Incoming application connections
+
+Enable **Manage incoming app connections** to receive one request when an eligible application, launched from HyprShelld, opens a new network-facing TCP listener. **Allow** remembers the application for this firewalld zone. **Deny** keeps the existing block and remembers the choice. **Review requests here without pop-ups** collects requests in Settings. Review or remove saved decisions here when the app's access should change.
+
+Several networks can use the same firewalld zone. Give your home network its own zone if its permissions should differ from public Wi-Fi. The broker supports the HyprShelld, home, work and public zones with compatible firewall policies. The app exception follows the running application. Another program that later occupies the same port needs its own decision. Loopback listeners and ordinary outgoing connections stay quiet. Desktop entries with a custom activation mechanism, applications started outside the shell, and UDP services use the zone's existing service rules.
 
 ## Try a bar widget popout
 

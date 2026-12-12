@@ -113,6 +113,7 @@ Page {
                 text: root.firewall.errorMessage
                 color: ShellTheme.error
             }
+            IncomingFirewallCard { Layout.fillWidth: true }
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.hasZoneDetails

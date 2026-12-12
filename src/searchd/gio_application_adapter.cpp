@@ -13,10 +13,12 @@
 #endif
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QHash>
 #include <QSet>
 
 #include <glib/ggettext.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -180,6 +182,63 @@ validAction(const HyprShelld::Searchd::ApplicationAction &action) {
                           g_variant_new_string(utf8.constData()));
   }
   return g_variant_builder_end(&platformData);
+}
+
+// Only a normal launch of the exact system desktop entry can opt into the
+// managed cgroup. GIO remains responsible for user overrides, actions,
+// terminals and service activation. An ambiguous reply must not launch a second
+// instance.
+[[nodiscard]] std::optional<bool> managedIncomingLaunch(GDesktopAppInfo *info,
+                                                        const QString &token) {
+  const auto id = fromUtf8(g_app_info_get_id(G_APP_INFO(info)));
+  if (getuid() == 0 || id.isEmpty() || id.contains(u'/') ||
+      fromUtf8(g_desktop_app_info_get_filename(info)) !=
+          QStringLiteral("/usr/share/applications/") + id ||
+      !QFileInfo::exists(
+          QStringLiteral("/var/lib/hyprshelld-incoming-firewall/enabled-%1")
+              .arg(getuid())))
+    return std::nullopt;
+
+  std::unique_ptr<GDBusConnection, decltype(&g_object_unref)> bus(
+      g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr), &g_object_unref);
+  if (!bus)
+    return std::nullopt;
+  GVariantBuilder env;
+  g_variant_builder_init(&env, G_VARIANT_TYPE("a{ss}"));
+  for (const auto field : {"WAYLAND_DISPLAY", "DISPLAY",
+                           "HYPRLAND_INSTANCE_SIGNATURE", "XDG_SESSION_ID", "XAUTHORITY", "LANG", "LANGUAGE", "LC_ALL",
+        "LC_MESSAGES", "LC_TIME", "LC_NUMERIC", "LC_CTYPE", "XCURSOR_THEME",
+        "XCURSOR_SIZE", "QT_SCALE_FACTOR", "GDK_SCALE"}) {
+    const auto value = qgetenv(field);
+    if (!value.isEmpty() && value.size() <= 1024 &&
+        g_utf8_validate(value.constData(), -1, nullptr))
+      g_variant_builder_add(&env, "{ss}", field, value.constData());
+  }
+  if (!token.isEmpty())
+    g_variant_builder_add(&env, "{ss}", "XDG_ACTIVATION_TOKEN",
+                          token.toUtf8().constData());
+  GError *error = nullptr;
+  std::unique_ptr<GVariant, decltype(&g_variant_unref)> result(
+      g_dbus_connection_call_sync(bus.get(), "org.hyprshelld.IncomingFirewall1",
+                                  "/org/hyprshelld/IncomingFirewall1",
+                                  "org.hyprshelld.IncomingFirewall1", "Launch",
+                                  g_variant_new("(s@a{ss})",
+                                                id.toUtf8().constData(),
+                                                g_variant_builder_end(&env)),
+                                  G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE,
+                                  12000, nullptr, &error),
+      &g_variant_unref);
+  if (!result) {
+    const bool missing =
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+        g_error_matches(error, G_DBUS_ERROR,
+                        G_DBUS_ERROR_SPAWN_SERVICE_NOT_FOUND);
+    g_clear_error(&error);
+    return missing ? std::nullopt : std::optional(false);
+  }
+  gboolean handled = false;
+  g_variant_get(result.get(), "(b)", &handled);
+  return handled ? std::optional(true) : std::nullopt;
 }
 
 [[nodiscard]] bool isMissingTerminalError(const GError *error) {
@@ -635,6 +694,15 @@ ApplicationActivationResult GioSystemApplicationLaunchExecutor::launch(
     // GIO's action API has no synchronous failure result. Accepted means
     // dispatch was attempted, not that the application remained alive.
     return ApplicationActivationResult(ApplicationActivationStatus::Accepted);
+  }
+
+  if (!entry.record().terminal()) {
+    const auto handled = managedIncomingLaunch(entry.nativeHandle_->application,
+                                               request.activationToken());
+    if (handled.has_value())
+      return ApplicationActivationResult(
+          *handled ? ApplicationActivationStatus::Accepted
+                   : ApplicationActivationStatus::LaunchRejected);
   }
 
   GError *launchError = nullptr;

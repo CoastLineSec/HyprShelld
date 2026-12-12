@@ -1,0 +1,664 @@
+#!/usr/bin/python3 -I
+"""Machine-side firewall broker for opt-in, independently attributed desktop apps."""
+
+import configparser
+import json
+import os
+import pwd
+import re
+import secrets
+import sys
+import time
+from pathlib import Path
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from incoming_rules import (
+    FAMILIES,
+    ID,
+    TABLE,
+    UNIT,
+    ZONES,
+    command,
+    desktop,
+    inventory,
+    listeners,
+    name_for,
+    nft_rules,
+    rich,
+)
+
+BUS = "org.hyprshelld.IncomingFirewall1"
+PATH = "/org/hyprshelld/IncomingFirewall1"
+FW = "org.fedoraproject.FirewallD1"
+FP = "/org/fedoraproject/FirewallD1"
+STATE = Path("/var/lib/hyprshelld-incoming-firewall")
+RUN = Path("/run/hyprshelld-incoming-firewall")
+
+
+def atomic(path, value):
+    new = path.with_name(path.name + ".tmp")
+    with new.open("w", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(value, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    new.replace(path)
+
+
+def read(path, fallback):
+    if not path.exists():
+        return fallback
+    return json.loads(path.read_text())
+
+
+class Firewall:
+    def __init__(self, bus):
+        if not bus.name_has_owner(FW):
+            raise RuntimeError("Start firewalld to manage incoming application connections.")
+        owner = bus.get_name_owner(FW)
+        obj = bus.get_object(owner, FP, introspect=False)
+        self.zone = dbus.Interface(obj, FW + ".zone")
+        self.sets = dbus.Interface(obj, FW + ".ipset")
+        self.core = dbus.Interface(obj, FW)
+        self.policy = dbus.Interface(obj, FW + ".policy")
+        self.known_sets = set(map(str, self.sets.getIPSets()))
+        for z in ZONES:
+            for v in FAMILIES:
+                if name_for(z, v) not in self.known_sets:
+                    raise RuntimeError(
+                        "Reload firewalld to load the installed HyprShelld application sets."
+                    )
+        self.known_zones = set(map(str, self.zone.getZones()))
+        self.policies = self.policy.getActivePolicies()
+        self.services = {}
+
+    def supported(self, zone):
+        cfg = self.zone.getZoneSettings2(zone)
+        if str(cfg.get("target", "default")) not in ("default", "{chain}_{zone}", ""):
+            return None
+        owned = {rich(zone, v) for v in FAMILIES}
+        if (
+            any(str(rule) not in owned for rule in cfg.get("rules_str", []))
+            or cfg.get("forward_ports")
+            or cfg.get("source_ports")
+        ):
+            return None
+        for name, bindings in self.policies.items():
+            if str(name) == "allow-host-ipv6":
+                continue
+            if "HOST" in bindings.get("egress_zones", []) and set(
+                bindings.get("ingress_zones", [])
+            ) & {"ANY", zone}:
+                return None
+        if "tcp" in cfg.get("protocols", []):
+            return None
+        allowed = list(cfg.get("ports", []))
+        todo = list(cfg.get("services", []))
+        visited = set()
+        while todo:
+            name = todo.pop()
+            if name in visited:
+                continue
+            visited.add(name)
+            if name not in self.services:
+                self.services[name] = self.core.getServiceSettings2(name)
+            service = self.services[name]
+            if "tcp" in service.get("protocols", []) or any(
+                proto == "tcp" for _port, proto in service.get("source_ports", [])
+            ):
+                return None
+            todo.extend(service.get("includes", []))
+            allowed.extend(service.get("ports", []))
+        return [
+            (int(str(p).split("-")[0]), int(str(p).split("-")[-1]))
+            for p, proto in allowed
+            if proto == "tcp"
+        ]
+
+    def apply_sets(self, desired, touched=None):
+        for zone in sorted(set(ZONES) & self.known_zones):
+            for version in FAMILIES:
+                if touched is not None and (zone, version) not in touched:
+                    continue
+                name = name_for(zone, version)
+                wanted = desired.get((zone, version), set())
+                old = set(map(str, self.sets.getEntries(name)))
+                if old != wanted:
+                    self.sets.setEntries(name, dbus.Array(sorted(wanted), signature="s"))
+                rule = rich(zone, version)
+                present = bool(self.zone.queryRichRule(zone, rule))
+                if wanted and not present:
+                    self.zone.addRichRule(zone, rule, dbus.Int32(0))
+                elif not wanted and present:
+                    self.zone.removeRichRule(zone, rule)
+
+
+class Broker(dbus.service.Object):
+    def __init__(self, bus):
+        self.bus = bus
+        self.policy = read(STATE / "policy.json", {})
+        self.apps = read(RUN / "launches.json", {})
+        self.marks = {z: int(n) for z, n in read(RUN / "tags.json", {}).items()}
+        if set(self.marks) != set(ZONES):
+            self.marks = {
+                z: n
+                for z, n in zip(
+                    ZONES, secrets.SystemRandom().sample(range(0x10000000, 0x7FFFFFFF), len(ZONES))
+                )
+            }
+            atomic(RUN / "tags.json", self.marks)
+        self.pending = {}
+        self.authorizing = set()
+        self.inspections = {}
+        self.status = ""
+        self.guard_live = False
+        self.classified = set()
+        self.touched = set()
+        self.previous = None
+        self.polling = False
+        # A replacement process can inherit running application cgroups. Discard
+        # the old classifier before looking at any stored decision or firewall rule.
+        try:
+            command(["/usr/bin/nft", "destroy", "table", "inet", TABLE])
+        except (OSError, RuntimeError):
+            pass
+        super().__init__(bus, PATH)
+        self.reconcile()
+        self.schedule_poll()
+
+    def schedule_poll(self):
+        if not self.polling and self.apps and any(p.get("enabled") for p in self.policy.values()):
+            self.polling = True
+            GLib.timeout_add_seconds(3, self.poll)
+
+    def poll(self):
+        self.reconcile()
+        self.polling = (
+            self.guard_live
+            or bool(self.apps)
+            and any(p.get("enabled") for p in self.policy.values())
+        )
+        return self.polling
+
+    def uid(self, sender):
+        return int(self.bus.get_unix_user(sender))
+
+    def authorize(self, sender, uid, operation, done, failed):
+        # Authentication can stay open for a minute. Keep renewing existing
+        # leases and servicing other users while the polkit dialog is visible.
+        if uid in self.authorizing or len(self.authorizing) >= 16:
+            failed(dbus.exceptions.DBusException("Another permission change is pending."))
+            return
+        self.authorizing.add(uid)
+
+        def rejected(_error):
+            self.authorizing.discard(uid)
+            failed(dbus.exceptions.DBusException("Firewall authorization is unavailable."))
+
+        def checked(allowed, _challenge, _details):
+            self.authorizing.discard(uid)
+            if not allowed:
+                failed(dbus.exceptions.DBusException("Firewall authorization was declined."))
+                return
+            try:
+                # The caller must still own its unique bus name.
+                if self.uid(sender) != uid:
+                    raise ValueError("The requesting session has ended.")
+                operation()
+            except (ValueError, RuntimeError, OSError, dbus.DBusException) as err:
+                failed(dbus.exceptions.DBusException(str(err)))
+                return
+            done()
+
+        subject = (
+            "system-bus-name",
+            dbus.Dictionary({"name": dbus.String(sender)}, signature="sv"),
+        )
+        try:
+            proxy = self.bus.get_object(
+                "org.freedesktop.PolicyKit1",
+                "/org/freedesktop/PolicyKit1/Authority",
+                introspect=False,
+            )
+            authority = dbus.Interface(proxy, "org.freedesktop.PolicyKit1.Authority")
+            authority.CheckAuthorization(
+                subject,
+                "org.hyprshelld.firewall.incoming",
+                dbus.Dictionary({}, signature="ss"),
+                dbus.UInt32(1),
+                "",
+                signature="(sa{sv})sa{ss}us",
+                reply_handler=lambda result: checked(*result),
+                error_handler=rejected,
+                timeout=100,
+            )
+        except dbus.DBusException as err:
+            rejected(err)
+
+    def account(self, uid):
+        return self.policy.get(str(uid), {})
+
+    def save(self, uid, settings):
+        updated = self.policy.copy()
+        updated[str(uid)] = settings
+        atomic(STATE / "policy.json", updated)
+        self.policy = updated
+        marker = STATE / f"enabled-{uid}"
+        if settings.get("enabled"):
+            marker.touch(mode=0o644, exist_ok=True)
+            marker.chmod(0o644)
+        else:
+            marker.unlink(missing_ok=True)
+
+    @dbus.service.method(BUS, in_signature="", out_signature="s", sender_keyword="sender")
+    def Snapshot(self, sender=None):
+        uid = self.uid(sender)
+        config = self.account(uid)
+        rules = config.get("rules", {})
+        return json.dumps(
+            {
+                "enabled": bool(config.get("enabled")),
+                "quiet": bool(config.get("quiet")),
+                "error": self.status,
+                "pending": list(self.pending.get(uid, {}).values()),
+                "decisions": list(rules.values()),
+            }
+        )
+
+    @dbus.service.method(
+        BUS,
+        in_signature="ss",
+        out_signature="",
+        sender_keyword="sender",
+        async_callbacks=("done", "failed"),
+    )
+    def Set(self, setting, value, done, failed, sender=None):
+        if setting not in ("enabled", "quiet") or value not in ("yes", "no"):
+            raise ValueError("Invalid firewall preference.")
+        uid = self.uid(sender)
+        if setting == "enabled":
+            self.authorize(sender, uid, lambda: self.preference(uid, setting, value), done, failed)
+        else:
+            self.preference(uid, setting, value)
+            done()
+
+    def preference(self, uid, setting, value):
+        if setting == "enabled" and value == "yes":
+            Firewall(self.bus)
+            # Verify the expected filter ordering before opting in.
+            rules = json.loads(
+                command(
+                    ["/usr/bin/nft", "-j", "list", "chain", "inet", "firewalld", "filter_INPUT"]
+                )
+            )
+            if not any(c.get("chain", {}).get("prio") == 10 for c in rules.get("nftables", [])):
+                raise ValueError("The firewalld nftables input chain is unavailable.")
+        config = dict(self.account(uid))
+        config[str(setting)] = value == "yes"
+        self.save(uid, config)
+        self.reconcile()
+        self.schedule_poll()
+        self.Changed()
+
+    @dbus.service.method(
+        BUS,
+        in_signature="ss",
+        out_signature="",
+        sender_keyword="sender",
+        async_callbacks=("done", "failed"),
+    )
+    def Decide(self, key, action, done, failed, sender=None):
+        uid = self.uid(sender)
+        if action not in ("allow", "deny", "forget") or not re.fullmatch(
+            r"[0-9a-f]{64}:(?:home|work|public|hyprshelld)", key
+        ):
+            raise ValueError("Invalid incoming firewall decision.")
+        self.authorize(sender, uid, lambda: self.decision(uid, str(key), str(action)), done, failed)
+
+    def decision(self, uid, key, action):
+        self.reconcile()
+        config = dict(self.account(uid))
+        rules = dict(config.get("rules", {}))
+        if action == "forget":
+            rules.pop(str(key), None)
+        else:
+            row = self.pending.get(uid, {}).get(str(key))
+            if not row or not config.get("enabled"):
+                raise ValueError("This application is no longer waiting on this network.")
+            rules[str(key)] = {k: row[k] for k in ("key", "app", "name", "zone")}
+            rules[str(key)]["decision"] = str(action)
+        config["rules"] = rules
+        self.save(uid, config)
+        self.reconcile()
+        if self.status and action == "allow":
+            error = self.status
+            rules.pop(str(key), None)
+            config["rules"] = rules
+            self.save(uid, config)
+            self.reconcile()
+            raise ValueError(error)
+        self.Changed()
+
+    @dbus.service.method(BUS, in_signature="", out_signature="s", sender_keyword="sender")
+    def Inspect(self, sender=None):
+        uid = self.uid(sender)
+        if not self.account(uid).get("enabled"):
+            return "[]"
+        now = time.monotonic()
+        previous = self.inspections.get(uid)
+        if previous and now - previous[0] < 5:
+            return previous[1]
+        fw = Firewall(self.bus)
+        interfaces = inventory()
+        zones = {
+            name: str(fw.zone.getZoneOfInterface(name) or fw.core.getDefaultZone())
+            for name in interfaces
+        }
+        managed = {z for z in set(zones.values()) & set(ZONES) if fw.supported(z) is not None}
+        rows = set()
+        for group, family, address, device, port in listeners():
+            for iface, assigned in interfaces.items():
+                if (
+                    zones[iface] in managed
+                    and group in self.apps
+                    and self.apps[group]["uid"] == uid
+                ):
+                    continue
+                if device and device != iface:
+                    continue
+                if any(
+                    ip.version == family and (address.is_unspecified or address == ip)
+                    for ip in assigned
+                ):
+                    rows.add((zones[iface], port, family))
+        result = json.dumps([{"zone": z, "port": p, "family": f} for z, p, f in sorted(rows)[:128]])
+        self.inspections[uid] = (now, result)
+        return result
+
+    def graphical_session(self, uid, requested):
+        # A root-owned app unit must end when its originating desktop session
+        # ends, including when the user manager is configured to linger.
+        service = "org.freedesktop.login1"
+        if not self.bus.name_has_owner(service):
+            return None
+        owner = self.bus.get_name_owner(service)
+        manager = dbus.Interface(
+            self.bus.get_object(owner, "/org/freedesktop/login1", introspect=False),
+            service + ".Manager",
+        )
+        sessions = []
+        for session_id, session_uid, _name, _seat, path in manager.ListSessions():
+            if int(session_uid) != uid or requested and str(session_id) != requested:
+                continue
+            props = dbus.Interface(
+                self.bus.get_object(owner, path, introspect=False),
+                "org.freedesktop.DBus.Properties",
+            ).GetAll(service + ".Session")
+            scope = str(props.get("Scope", ""))
+            if (
+                props.get("Type") in ("wayland", "x11")
+                and props.get("Active")
+                and not props.get("Remote")
+                and re.fullmatch(r"session-[A-Za-z0-9]+\.scope", scope)
+            ):
+                sessions.append(scope)
+        return sessions[0] if len(sessions) == 1 else None
+
+    @dbus.service.method(BUS, in_signature="sa{ss}", out_signature="b", sender_keyword="sender")
+    def Launch(self, entry, environment, sender=None):
+        uid = self.uid(sender)
+        if uid == 0 or not self.account(uid).get("enabled") or not ID.fullmatch(str(entry)):
+            return False
+        if len(environment) > 20:
+            return False
+        try:
+            app = desktop(str(entry))
+        except (ValueError, OSError, KeyError, UnicodeError, configparser.Error):
+            return False
+        try:
+            session = self.graphical_session(uid, str(environment.get("XDG_SESSION_ID", "")))
+        except dbus.DBusException:
+            return False
+        if not session:
+            return False
+        user = pwd.getpwuid(uid)
+        runtime = f"/run/user/{uid}"
+        if not os.path.isdir(runtime) or os.stat(runtime).st_uid != uid:
+            return False
+        env = {
+            "HOME": user.pw_dir,
+            "USER": user.pw_name,
+            "XDG_RUNTIME_DIR": runtime,
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + runtime + "/bus",
+            "XDG_CURRENT_DESKTOP": "Hyprland",
+            "PATH": "/usr/local/bin:/usr/bin",
+        }
+        if re.fullmatch(r"[a-zA-Z0-9._-]{1,90}", str(environment.get("WAYLAND_DISPLAY", ""))):
+            env["WAYLAND_DISPLAY"] = str(environment["WAYLAND_DISPLAY"])
+        if re.fullmatch(r":[0-9]{1,4}(?:\.[0-9]+)?", str(environment.get("DISPLAY", ""))):
+            env["DISPLAY"] = str(environment["DISPLAY"])
+        for field in ("XDG_ACTIVATION_TOKEN", "HYPRLAND_INSTANCE_SIGNATURE"):
+            val = str(environment.get(field, ""))
+            if val and len(val) <= 1024 and all(32 <= ord(c) < 127 for c in val):
+                env[field] = val
+        if "WAYLAND_DISPLAY" not in env and "DISPLAY" not in env:
+            return False
+        env["XDG_SESSION_TYPE"] = "wayland" if "WAYLAND_DISPLAY" in env else "x11"
+        env["XDG_SESSION_ID"] = session.removeprefix("session-").removesuffix(".scope")
+        for field in (
+            "LANG",
+            "LANGUAGE",
+            "LC_ALL",
+            "LC_MESSAGES",
+            "LC_TIME",
+            "LC_NUMERIC",
+            "LC_CTYPE",
+            "XCURSOR_THEME",
+            "XCURSOR_SIZE",
+            "QT_SCALE_FACTOR",
+            "GDK_SCALE",
+        ):
+            value = str(environment.get(field, ""))
+            if re.fullmatch(r"[a-zA-Z0-9._:@+-]{1,96}", value):
+                env[field] = value
+        auth = str(environment.get("XAUTHORITY", ""))
+        if auth:
+            try:
+                authority = Path(auth).resolve(strict=True)
+                if (
+                    authority.is_file()
+                    and authority.stat().st_uid == uid
+                    and any(authority.is_relative_to(base) for base in (runtime, user.pw_dir))
+                ):
+                    env["XAUTHORITY"] = str(authority)
+            except (OSError, ValueError):
+                pass
+        name = "hyprshelld-app-" + str(uid) + "-" + secrets.token_hex(12) + ".service"
+        group = "/system.slice/" + name
+        if len(self.apps) >= 256:
+            return False
+        # Write the attribution before launch; a lost D-Bus reply must not start a second copy.
+        row = {
+            "app": app["app"],
+            "key": app["key"],
+            "name": app["name"],
+            "uid": uid,
+            "starting_until": time.monotonic() + 30,
+        }
+        self.apps[group] = row
+        atomic(RUN / "launches.json", self.apps)
+        try:
+            command(
+                [
+                    "/usr/bin/systemd-run",
+                    "--system",
+                    "--quiet",
+                    "--no-block",
+                    "--collect",
+                    "--service-type=exec",
+                    "--unit=" + name,
+                    "--uid=" + str(uid),
+                    "--gid=" + str(user.pw_gid),
+                    "--slice=system.slice",
+                    "--property=BindsTo=" + session,
+                    "--property=After=" + session,
+                    "--property=ExitType=cgroup",
+                    "--property=NoNewPrivileges=yes",
+                    "--property=Delegate=no",
+                    "--working-directory=" + user.pw_dir,
+                    *["--setenv=" + k + "=" + v for k, v in env.items()],
+                    "--",
+                    *app["argv"],
+                ]
+            )
+        except (OSError, RuntimeError):
+            self.apps.pop(group, None)
+            atomic(RUN / "launches.json", self.apps)
+            raise
+        self.schedule_poll()
+        return True
+
+    @dbus.service.signal(BUS, signature="")
+    def Changed(self):
+        pass
+
+    def retire_classifier(self):
+        # The table has an exclusively owned name. A destroyed table cannot
+        # classify new connections even if firewalld is currently unavailable.
+        command(["/usr/bin/nft", "destroy", "table", "inet", TABLE])
+        self.guard_live = False
+        self.classified.clear()
+
+    def reconcile(self):
+        try:
+            self.update()
+        except Exception as error:  # noqa: BLE001 -- every reconciliation failure withdraws access
+            if self.guard_live:
+                try:
+                    self.retire_classifier()
+                except (OSError, RuntimeError):
+                    pass  # Kernel-side leases expire even if nft cannot be reached.
+            self.pending = {}
+            self.status = "Incoming permissions are unavailable. " + str(error)[:240]
+        current = (self.pending, self.status)
+        if self.previous != current:
+            self.previous = current
+            self.Changed()
+        return True
+
+    def live_scopes(self, active):
+        scopes = {}
+        expired = []
+        for group, row in self.apps.items():
+            unit = Path(group).name
+            if not UNIT.fullmatch(unit) or group != "/system.slice/" + unit:
+                expired.append(group)
+                continue
+            path = Path("/sys/fs/cgroup" + group)
+            if not path.is_dir():
+                if time.monotonic() >= row.get("starting_until", 0):
+                    expired.append(group)
+                continue
+            if row["uid"] not in active:
+                continue
+            nodes = (path, path / "cgroup.procs", path.parent)
+            if any(node.stat().st_uid or node.stat().st_mode & 0o022 for node in nodes):
+                continue
+            scopes[group] = row
+        if expired:
+            for group in expired:
+                self.apps.pop(group)
+            atomic(RUN / "launches.json", self.apps)
+        return scopes
+
+    def update(self):
+        active = {int(uid) for uid, config in self.policy.items() if config.get("enabled")}
+        self.status = ""
+        scopes = self.live_scopes(active)
+        if not scopes and not self.guard_live:
+            self.pending = {}
+            return
+        fw = Firewall(self.bus)
+        interfaces = inventory()
+        zones = {
+            iface: str(fw.zone.getZoneOfInterface(iface) or fw.core.getDefaultZone())
+            for iface in interfaces
+        }
+        allowed_ports = {z: fw.supported(z) for z in set(zones.values()) & set(ZONES)}
+        grants = []
+        members = {}
+        pending = {}
+        for group, family, bind, device, port in listeners(scopes) if scopes else []:
+            app = scopes[group]
+            uid = app["uid"]
+            for iface, addresses in interfaces.items():
+                zone = zones[iface]
+                if device and device != iface or allowed_ports.get(zone) is None:
+                    continue
+                if any(low <= port <= high for low, high in allowed_ports[zone]):
+                    continue
+                key = app["key"] + ":" + zone
+                decision = self.account(uid).get("rules", {}).get(key, {}).get("decision")
+                for address in addresses:
+                    if family != address.version or not bind.is_unspecified and address != bind:
+                        continue
+                    if decision == "allow":
+                        grants.append((group, iface, str(address), port, zone))
+                        members.setdefault((zone, family), set()).add(
+                            f"{address},{self.marks[zone]}"
+                        )
+                    elif not decision:
+                        row = pending.setdefault(uid, {}).setdefault(
+                            key,
+                            {
+                                "app": app["app"],
+                                "name": app["name"],
+                                "key": key,
+                                "zone": zone,
+                                "ports": [],
+                            },
+                        )
+                        if port not in row["ports"]:
+                            row["ports"].append(port)
+        if grants:
+            rules = set(grants)
+            self.guard_live = True
+            if rules != self.classified:
+                script = nft_rules(grants, self.marks)
+            else:
+                # Renew only the port leases while all exact socket rules match.
+                ports = ", ".join(str(p) for p in sorted({grant[3] for grant in grants}))
+                script = (
+                    f"flush set inet {TABLE} leases\n"
+                    f"add element inet {TABLE} leases {{ {ports} }}\n"
+                )
+            command(["/usr/bin/nft", "-f", "-"], data=script)
+            self.classified = rules
+            self.touched.update(members)
+            fw.apply_sets(members, self.touched)
+            self.touched = set(members)
+        elif self.guard_live:
+            self.retire_classifier()
+            fw.apply_sets({}, self.touched)
+            self.touched.clear()
+        self.pending = pending
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0:
+        sys.exit(1)
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    if sys.argv[1:] == ["--retire"]:
+        command(["/usr/bin/nft", "destroy", "table", "inet", TABLE])
+        if bus.name_has_owner(FW):
+            Firewall(bus).apply_sets({})
+        sys.exit(0)
+    service = dbus.service.BusName(BUS, bus=bus, do_not_queue=True)
+    broker = Broker(bus)
+    GLib.MainLoop().run()

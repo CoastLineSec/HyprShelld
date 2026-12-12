@@ -7,6 +7,8 @@ install(
         BarRevealLease.qml
         BarStartupReveal.qml
         BarPopoutFocus.qml
+        IncomingFirewallPrompt.qml
+        IncomingFirewallRequests.qml
         BarPopoutSurface.qml
         ConnectedFrame.qml
         FrameDockOutputs.qml
