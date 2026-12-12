@@ -1,4 +1,5 @@
 #include "component-inspector/package_inspector.h"
+#include "component-inspector/inspection_streams.h"
 
 #include "component/component_package_bundle.h"
 #include "component/declarative_document.h"
@@ -338,6 +339,41 @@ class ComponentPackageInspectorTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void inspectionStreamsMustBeDistinctAndFresh()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile package(root.filePath(QStringLiteral("package")));
+        QFile materialized(root.filePath(QStringLiteral("bundle")));
+        QFile result(root.filePath(QStringLiteral("result")));
+        QVERIFY(package.open(QIODevice::WriteOnly));
+        QCOMPARE(package.write("source"), 6);
+        package.close();
+        QVERIFY(package.open(QIODevice::ReadOnly));
+        QVERIFY(materialized.open(QIODevice::WriteOnly));
+        QVERIFY(result.open(QIODevice::ReadWrite));
+        QVERIFY(validInspectionStreams(package.handle(), materialized.handle(), result.handle()));
+        QFile alias(materialized.fileName());
+        QVERIFY(alias.open(QIODevice::ReadWrite));
+        QVERIFY(!validInspectionStreams(package.handle(), materialized.handle(), alias.handle()));
+        QVERIFY(!validInspectionStreams(result.handle(), materialized.handle(), package.handle()));
+        QFile readOnlyResult(result.fileName());
+        QVERIFY(readOnlyResult.open(QIODevice::ReadOnly));
+        QVERIFY(!validInspectionStreams(package.handle(), materialized.handle(), readOnlyResult.handle()));
+        QFile device(QStringLiteral("/dev/null"));
+        QVERIFY(device.open(QIODevice::WriteOnly));
+        QVERIFY(!validInspectionStreams(package.handle(), materialized.handle(), device.handle()));
+        QVERIFY(result.seek(10));
+        QVERIFY(!validInspectionStreams(package.handle(), materialized.handle(), result.handle()));
+        QVERIFY(result.seek(0));
+        QCOMPARE(result.write("sentinel"), 8);
+        QVERIFY(result.flush());
+        QVERIFY(!validInspectionStreams(package.handle(), materialized.handle(), result.handle()));
+        QVERIFY(result.seek(0));
+        QCOMPARE(result.readAll(), QByteArrayLiteral("sentinel"));
+    }
+
+
     void acceptsValidDeclarativePackage()
     {
         QTemporaryDir archiveDirectory;

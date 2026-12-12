@@ -36,14 +36,6 @@ struct ExecCommand final {
 
 using ExecCommands = QList<ExecCommand>;
 
-struct OpenFile final {
-    QString path;
-    QString descriptorName;
-    quint64 flags = 0;
-};
-
-using OpenFiles = QList<OpenFile>;
-
 struct BindPath final {
     QString source;
     QString destination;
@@ -138,25 +130,6 @@ const QDBusArgument &operator>>(
     return argument;
 }
 
-QDBusArgument &operator<<(QDBusArgument &argument, const OpenFile &file)
-{
-    argument.beginStructure();
-    argument << file.path << file.descriptorName << file.flags;
-    argument.endStructure();
-    return argument;
-}
-
-const QDBusArgument &operator>>(
-    const QDBusArgument &argument,
-    OpenFile &file
-)
-{
-    argument.beginStructure();
-    argument >> file.path >> file.descriptorName >> file.flags;
-    argument.endStructure();
-    return argument;
-}
-
 QDBusArgument &operator<<(
     QDBusArgument &argument,
     const StringListFilter &filter
@@ -187,8 +160,6 @@ Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::AuxiliaryUnit)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::AuxiliaryUnits)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::ExecCommand)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::ExecCommands)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::OpenFile)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::OpenFiles)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::BindPath)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::BindPaths)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::StringListFilter)
@@ -237,8 +208,6 @@ void registerSystemdTypes()
         qDBusRegisterMetaType<AuxiliaryUnits>();
         qDBusRegisterMetaType<ExecCommand>();
         qDBusRegisterMetaType<ExecCommands>();
-        qDBusRegisterMetaType<OpenFile>();
-        qDBusRegisterMetaType<OpenFiles>();
         qDBusRegisterMetaType<BindPath>();
         qDBusRegisterMetaType<BindPaths>();
         qDBusRegisterMetaType<StringListFilter>();
@@ -258,12 +227,6 @@ Properties hardenedProperties(
     const QString &sliceName
 )
 {
-    // These flag values are systemd's OpenFile= D-Bus contract: read-only and
-    // truncate. systemd opens all three paths before entering the sandbox and
-    // passes them as sd-listen descriptors named below.
-    constexpr quint64 openReadOnly = 1ULL << 0;
-    constexpr quint64 openTruncate = 1ULL << 2;
-
     const ExecCommands commands{{
         .path = executable,
         .arguments = {
@@ -275,24 +238,6 @@ Properties hardenedProperties(
         },
         .ignoreFailure = false,
     }};
-    const OpenFiles openFiles{
-        {
-            .path = request.spoolPath,
-            .descriptorName = QStringLiteral("package"),
-            .flags = openReadOnly,
-        },
-        {
-            .path = request.reportPath,
-            .descriptorName = QStringLiteral("result"),
-            .flags = openTruncate,
-        },
-        {
-            .path = request.materializedPath,
-            .descriptorName = QStringLiteral("materialized"),
-            .flags = openTruncate,
-        },
-    };
-
     return {
         property(
             QStringLiteral("Description"),
@@ -301,7 +246,6 @@ Properties hardenedProperties(
         property(QStringLiteral("Slice"), sliceName),
         property(QStringLiteral("Type"), QStringLiteral("oneshot")),
         property(QStringLiteral("ExecStart"), QVariant::fromValue(commands)),
-        property(QStringLiteral("OpenFile"), QVariant::fromValue(openFiles)),
         property(
             QStringLiteral("CollectMode"),
             QStringLiteral("inactive-or-failed")
@@ -373,9 +317,9 @@ Properties hardenedProperties(
             QStringLiteral("InaccessiblePaths"),
             QStringList{QStringLiteral("/run/user")}
         ),
-        property(QStringLiteral("StandardInput"), QStringLiteral("null")),
-        property(QStringLiteral("StandardOutput"), QStringLiteral("null")),
-        property(QStringLiteral("StandardError"), QStringLiteral("null")),
+        property(QStringLiteral("StandardInputFileDescriptor"), QVariant::fromValue(request.packageInput)),
+        property(QStringLiteral("StandardOutputFileDescriptor"), QVariant::fromValue(request.materializedOutput)),
+        property(QStringLiteral("StandardErrorFileDescriptor"), QVariant::fromValue(request.reportOutput)),
         property(QStringLiteral("WorkingDirectory"), QStringLiteral("/")),
         property(
             QStringLiteral("Environment"),
@@ -554,20 +498,6 @@ SystemdComponentInspectorLauncher::sandboxContractForTesting(
             if (!commands.isEmpty()) {
                 contract.arguments = commands.first().arguments;
             }
-        } else if (entry.name == QStringLiteral("OpenFile")) {
-            const auto files = entry.value.value<
-                SystemdInspectorTypes::OpenFiles
-            >();
-            for (const auto &file : files) {
-                contract.openFilePaths.insert(
-                    file.descriptorName,
-                    file.path
-                );
-                contract.openFileFlags.insert(
-                    file.descriptorName,
-                    file.flags
-                );
-            }
         } else if (entry.name == QStringLiteral("BindReadOnlyPaths")) {
             const auto paths = entry.value.value<
                 SystemdInspectorTypes::BindPaths
@@ -598,12 +528,9 @@ bool SystemdComponentInspectorLauncher::start(
         || !slicePattern().match(d_->sliceName).hasMatch()
         || !tokenPattern().match(request.token).hasMatch()
         || !digestPattern().match(request.archiveDigest).hasMatch()
-        || !isAbsolutePath(request.spoolPath)
-        || !isAbsolutePath(request.reportPath)
-        || !isAbsolutePath(request.materializedPath)
-        || request.spoolPath == request.reportPath
-        || request.spoolPath == request.materializedPath
-        || request.reportPath == request.materializedPath
+        || !request.packageInput.isValid() || !request.reportOutput.isValid()
+        || !request.materializedOutput.isValid()
+        || !(d_->connection.connectionCapabilities() & QDBusConnection::UnixFileDescriptorPassing)
         || !completion || d_->pendingByToken.contains(request.token)) {
         error = QStringLiteral("The inspector launch request is invalid");
         return false;

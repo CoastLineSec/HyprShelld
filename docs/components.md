@@ -52,7 +52,66 @@ access to a connected mailbox. Grant each account separately in **Settings →
 Online Accounts**. Disabling Emaild first checkpoints its local stores and
 retains profiles, drafts, queued work and preferences. See [Emaild](emaild.md).
 
-## Inspect and install a local package
+## Add a plugin folder
+
+1. Open **Settings → Components → Plugin folders** and select **Refresh**.
+   The first refresh creates your inbox and displays its path. By default it
+   is `~/.local/share/hyprshelld/plugins/`. If you set `XDG_DATA_HOME`,
+   the inbox is `hyprshelld/plugins/` under that directory.
+2. Place the plugin's folder directly inside the inbox. Its `manifest.json`
+   belongs at the root of that folder. Select **Refresh** again. Discovery
+   checks the files and lists the candidate with its status. It runs no code
+   from the folder.
+3. Select **Review…** on the folder. Check its identity, requested capabilities
+   and content digest, then select **Install component**. Installation copies
+   the inspected files into managed storage. Edits in the inbox take effect
+   only after you review and install an update.
+4. For a supported text widget, select **Add to Bar** on its installed card.
+   The widget appears in the main bar. Use **Bar → Widget order** to move it.
+
+An ordinary folder and a local archive use the same package checks. A folder
+may omit `integrity.json`. HyprShelld then computes the file digests in its
+private snapshot and leaves the source folder untouched. If the folder includes
+`integrity.json`, the file digests must match it. Linked files and directories
+are refused. Folders declaring the same component ID must be resolved before
+review. A change to an installed package's contents needs a new version.
+
+### Try a text widget
+
+Create a folder named `local-label` in the inbox. Save this as its
+`manifest.json`.
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "org.example.local-label",
+  "version": "1.0.0",
+  "type": "bar-widget",
+  "name": "Local label",
+  "description": "Shows a short label on the bar.",
+  "authors": [{ "name": "Example" }],
+  "license": "MIT",
+  "componentApiVersion": "1.0",
+  "runtime": { "kind": "declarative-v1", "entrypoint": "payload/widget.json" },
+  "requestedCapabilities": []
+}
+```
+
+Create a `payload` directory inside `local-label` and save
+`payload/widget.json` with this content.
+
+```json
+{
+  "documentVersion": 1,
+  "type": "text-pill",
+  "text": { "literal": "Local" }
+}
+```
+
+Refresh the inbox, review and install **Local label**, then choose **Add to
+Bar**. The bar shows **Local**.
+
+## Inspect and install a local archive
 
 1. Choose **Install from file…** and select a local
    `*.hyprshelld-component` archive.
@@ -99,9 +158,10 @@ to that version's defaults, clears grants, and leaves it disabled. Existing
 instances and placements are retained. Enabling it or choosing **Add to Bar**
 is a separate second action.
 
-An exact reinstall of previously reviewed bytes can make a retained enabled
-state and placement effective again. Review the existing configuration before
-reinstalling if you do not want that behavior.
+Reinstalling a package that is still installed keeps its current enablement.
+Reinstalling a package you explicitly removed requires enabling it again.
+This also applies when you restore a missing package or return to a previously
+used version. Its saved placement is available after you enable it.
 
 ## Configure or remove a package
 
@@ -126,10 +186,12 @@ additional editing action.
 Component preferences, including local file and directory choices, are stored
 in owner-only configuration files.
 
-**Remove** uninstalls a third-party package but retains dormant preferences and
-placements for possible reinstallation. It does not delete the original
-archive you selected. Read the confirmation and choose **Remove** to proceed
-or **Cancel** to keep it installed.
+**Remove** uninstalls a third-party package, turns it off and clears its
+grants. Its preferences and placements are kept for possible reinstallation.
+Your original archive or inbox folder stays on disk. Refresh keeps the
+removed version hidden. **Hide this version** on an uninstalled candidate keeps that
+version out of the default list. Choose **Show hidden folders** to review
+it again. A different version with changed contents appears on the next refresh.
 
 ## If a component cannot run
 

@@ -1,8 +1,7 @@
 #include "component_manager1_adaptor.h"
-#include "component/component_package_bundle.h"
-#include "component/declarative_document.h"
+#include "component-inspector/package_inspector.h"
+#include "component_folder_inbox.h"
 #include "component/package_inspection_report.h"
-#include "component/strict_json.h"
 #include "component_inspection_sessions.h"
 #include "component_inspector_launcher.h"
 #include "component_manager_service.h"
@@ -10,7 +9,6 @@
 #include "system_catalog.h"
 #include "user_package_store.h"
 
-#include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -63,21 +61,19 @@ bool writeInspectionFile(const QString &path, const QByteArray &bytes)
         && file.write(bytes) == bytes.size() && file.flush();
 }
 
-bool writeInspectionOutputs(
-    const HyprShelld::ComponentInspectorLaunchRequest &request,
-    QString &error
-)
+bool writeFolderFixture(const QString &directory, const QString &label = QStringLiteral("Catalog watch"),
+                        const QString &version = QStringLiteral("1.0.0"),
+                        const QString &id = userComponentId)
 {
-    using namespace HyprShelld::Components;
-
-    const auto payload = QByteArrayLiteral(
-        "{\"documentVersion\":1,\"type\":\"text-pill\","
-        "\"text\":{\"literal\":\"Catalog watch\"}}\n"
-    );
+    const auto payload = QJsonDocument(QJsonObject{
+        {QStringLiteral("documentVersion"), 1},
+        {QStringLiteral("type"), QStringLiteral("text-pill")},
+        {QStringLiteral("text"), QJsonObject{{QStringLiteral("literal"), label}}},
+    }).toJson(QJsonDocument::Compact);
     const auto manifestBytes = QJsonDocument(QJsonObject{
         {QStringLiteral("manifestVersion"), 1},
-        {QStringLiteral("id"), userComponentId},
-        {QStringLiteral("version"), QStringLiteral("1.0.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("version"), version},
         {QStringLiteral("type"), QStringLiteral("bar-widget")},
         {QStringLiteral("name"), QStringLiteral("Catalog watcher fixture")},
         {QStringLiteral("description"),
@@ -103,69 +99,10 @@ bool writeInspectionOutputs(
          }},
     }).toJson(QJsonDocument::Compact);
 
-    QVector<ComponentPackageBundleFile> files{
-        {QStringLiteral("manifest.json"), manifestBytes},
-        {QStringLiteral("integrity.json"), integrityBytes},
-        {QStringLiteral("payload/widget.json"), payload},
-    };
-    std::ranges::sort(files, {}, &ComponentPackageBundleFile::path);
-
-    const auto parsedManifest = parseComponentManifest(
-        QByteArrayView(manifestBytes),
-        ComponentOrigin::User
-    );
-    const auto parsedObject = parseStrictJsonObject(
-        QByteArrayView(manifestBytes),
-        {.maximumBytes = 128 * 1024, .maximumDepth = 32}
-    );
-    const QFileInfo spool(request.spoolPath);
-    if (!parsedManifest || !parsedObject || !spool.isFile()
-        || spool.size() <= 0) {
-        error = QStringLiteral("Cannot build the inspected package fixture");
-        return false;
-    }
-    const auto parsedDocument = parseDeclarativeDocument(payload);
-    if (!parsedDocument) {
-        error = QStringLiteral("Cannot validate the declarative fixture");
-        return false;
-    }
-
-    PackageInspectionReport report{
-        .inspectionToken = request.token,
-        .archiveSha256 = request.archiveDigest,
-        .packageDigest = deriveComponentPackageDigest(files),
-        .archiveSize = static_cast<quint64>(spool.size()),
-        .manifest = *parsedManifest.value,
-        .normalizedManifest = *parsedObject.value,
-        .declarativeRuntime = serializeDeclarativeDocument(
-            *parsedDocument.value
-        ),
-    };
-    for (const auto &file : files) {
-        report.expandedSize += static_cast<quint64>(file.contents.size());
-        report.files.append({
-            .path = file.path,
-            .size = static_cast<quint64>(file.contents.size()),
-            .sha256 = sha256(file.contents),
-        });
-    }
-
-    QByteArray bundleBytes;
-    QBuffer bundle(&bundleBytes);
-    if (!bundle.open(QIODevice::WriteOnly)
-        || !writeComponentPackageBundle(bundle, files, error)) {
-        return false;
-    }
-    bundle.close();
-    if (!writeInspectionFile(
-            request.reportPath,
-            serializePackageInspectionReport(report)
-        )
-        || !writeInspectionFile(request.materializedPath, bundleBytes)) {
-        error = QStringLiteral("Cannot write the inspected package fixture");
-        return false;
-    }
-    return true;
+    return QDir().mkpath(directory + QStringLiteral("/payload"))
+        && writeInspectionFile(directory + QStringLiteral("/manifest.json"), manifestBytes)
+        && writeInspectionFile(directory + QStringLiteral("/integrity.json"), integrityBytes)
+        && writeInspectionFile(directory + QStringLiteral("/payload/widget.json"), payload);
 }
 
 class FakeInspectorLauncher final
@@ -179,16 +116,27 @@ public:
         QString &error
     ) override
     {
-        if (!writeInspectionOutputs(request, error)) {
+        QFile archive(request.spoolPath);
+        QFile bundle(request.materializedPath);
+        if (!archive.open(QIODevice::ReadOnly) || !bundle.open(QIODevice::WriteOnly)) {
+            error = QStringLiteral("Could not open the test inspection descriptors");
             return false;
         }
-        QTimer::singleShot(
-            0,
-            this,
-            [completion = std::move(completion)]() mutable {
-                completion({.success = true});
-            }
-        );
+        const auto inspected = HyprShelld::Components::inspectComponentPackage(
+            archive.handle(), request.token, request.archiveDigest, &bundle);
+        const bool ok = inspected && writeInspectionFile(request.reportPath,
+            HyprShelld::Components::serializePackageInspectionReport(*inspected.report));
+        if (!inspected && !inspected.errors.isEmpty()) {
+            const auto &reason = inspected.errors.first();
+            writeInspectionFile(request.reportPath, QJsonDocument(QJsonObject{
+                {QStringLiteral("errorVersion"), 1},
+                {QStringLiteral("errors"), QJsonArray{QJsonObject{
+                    {QStringLiteral("code"), reason.code}, {QStringLiteral("message"), reason.message}}}}
+            }).toJson(QJsonDocument::Compact));
+        }
+        QTimer::singleShot(0, this, [completion = std::move(completion), ok]() mutable {
+            completion({.success = ok, .errorMessage = ok ? QString() : QStringLiteral("Invalid test package")});
+        });
         return true;
     }
 
@@ -265,10 +213,32 @@ int serveCatalog(const QString &root)
     return executeService(service);
 }
 
+class TestActivationSettings final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.ComponentConfig1")
+public:
+    explicit TestActivationSettings(QString blockedFile) : blockedFile_(std::move(blockedFile)) {}
+public slots:
+    int ClearCount() const { return clearCount_; }
+    bool ClearPackageActivation(const QString &id, const QString &, const QString &catalogDigest)
+    {
+        ++clearCount_;
+        return !id.isEmpty() && catalogDigest.size() == 64 && !QFileInfo::exists(blockedFile_);
+    }
+private:
+    QString blockedFile_;
+    int clearCount_ = 0;
+};
+
 int serveUserCatalog(const QString &root, const QString &storageRoot)
 {
+    qputenv("XDG_DATA_HOME", QFile::encodeName(storageRoot + QStringLiteral("/xdg-data")));
     auto connection = QDBusConnection::sessionBus();
-    if (!connection.isConnected()) {
+    TestActivationSettings settings(storageRoot + QStringLiteral("/block-reset"));
+    if (!connection.isConnected()
+        || !connection.registerObject(QStringLiteral("/org/hyprshelld/Config1/Components"),
+                                      &settings, QDBusConnection::ExportAllSlots)
+        || !connection.registerService(QStringLiteral("org.hyprshelld.Config1"))) {
         return EXIT_FAILURE;
     }
 
@@ -651,7 +621,12 @@ private slots:
         const auto initialDigest = listReply.arguments().at(1).toString();
 
         const auto archivePath = root.filePath(QStringLiteral("fixture.pkg"));
-        const auto archiveBytes = QByteArrayLiteral("local package fixture\n");
+        const auto folderName = QStringLiteral("source");
+        QVERIFY(writeFolderFixture(root.filePath(folderName)));
+        QString archiveDigest;
+        const auto snapshot = HyprShelld::snapshotComponentFolder(root.path(), folderName, archiveDigest, error);
+        QVERIFY2(snapshot != nullptr, qPrintable(error));
+        const auto archiveBytes = snapshot->readAll();
         {
             QFile archive(archivePath);
             QVERIFY(archive.open(QIODevice::WriteOnly | QIODevice::NewOnly));
@@ -786,6 +761,10 @@ private slots:
             packageDigest,
             installedCatalogDigest,
         });
+        const auto blocked = storageRoot + QStringLiteral("/block-reset");
+        QVERIFY(writeInspectionFile(blocked, {}));
+        QCOMPARE(client.call(removeCall).type(), QDBusMessage::ErrorMessage);
+        QVERIFY(QFile::remove(blocked));
         const auto removeReply = client.call(removeCall);
         QCOMPARE(removeReply.type(), QDBusMessage::ReplyMessage);
         QCOMPARE(removeReply.arguments().size(), 1);
@@ -805,6 +784,155 @@ private slots:
         );
 
         QDBusConnection::disconnectFromBus(watcherConnectionName);
+    }
+
+    void folderDiscoveryReviewAndRemoval()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto catalog = root.filePath(QStringLiteral("catalog"));
+        const auto store = root.filePath(QStringLiteral("store"));
+        QString error;
+        QVERIFY2(HyprShelld::Tests::createValidCatalog(catalog, sourceComponentDirectory, error),
+                 qPrintable(error));
+        QVERIFY2(startUserService(catalog, store, error), qPrintable(error));
+        auto client = QDBusConnection::sessionBus();
+        const auto call = [&client](const QString &method, const QVariantList &arguments = {}) {
+            auto request = QDBusMessage::createMethodCall(QString::fromLatin1(busName),
+                QString::fromLatin1(objectPath), QString::fromLatin1(interfaceName), method);
+            request.setArguments(arguments);
+            return client.call(request);
+        };
+        const auto clearCount = [&client] {
+            const auto request = QDBusMessage::createMethodCall(QStringLiteral("org.hyprshelld.Config1"),
+                QStringLiteral("/org/hyprshelld/Config1/Components"),
+                QStringLiteral("org.hyprshelld.ComponentConfig1"), QStringLiteral("ClearCount"));
+            return client.call(request).arguments().value(0).toInt();
+        };
+        auto refresh = [&](bool hidden = false) {
+            const auto reply = call(QStringLiteral("RefreshPluginFolders"), {hidden});
+            if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) {
+                QTest::qFail(qPrintable(reply.errorMessage()), __FILE__, __LINE__);
+                return QJsonObject{};
+            }
+            return QJsonDocument::fromJson(reply.arguments().first().toByteArray()).object();
+        };
+        const auto initial = refresh();
+        const auto inbox = initial.value(QStringLiteral("path")).toString();
+        QCOMPARE(inbox, store + QStringLiteral("/xdg-data/hyprshelld/plugins"));
+        QVERIFY(QFileInfo(inbox).isDir());
+        const auto folder = QStringLiteral("sample");
+        const auto source = QDir(inbox).filePath(folder);
+        const auto duplicate = QDir(inbox).filePath(QStringLiteral("copy"));
+        QVERIFY(writeFolderFixture(source));
+        QVERIFY(writeFolderFixture(duplicate));
+        const auto rows = [&] { return refresh().value(QStringLiteral("folders")).toArray(); };
+        auto results = rows();
+        QCOMPARE(results.size(), 2);
+        for (const auto &item : results) {
+            QCOMPARE(item.toObject().value(QStringLiteral("state")).toString(), QStringLiteral("conflict"));
+        }
+        const auto protectedId = QString::fromLatin1(HyprShelld::Components::workspaceSwitcherId);
+        QVERIFY(writeFolderFixture(duplicate, QStringLiteral("Reserved"), QStringLiteral("1.0.0"), protectedId));
+        results = rows();
+        QCOMPARE(results.size(), 2);
+        QCOMPARE(results.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("conflict"));
+        QVERIFY(results.first().toObject().value(QStringLiteral("detail")).toString().contains(QStringLiteral("reserved")));
+        QCOMPARE(results.last().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("available"));
+        QVERIFY(QDir(duplicate).removeRecursively());
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        const auto first = results.first().toObject();
+        QCOMPARE(first.value(QStringLiteral("state")).toString(), QStringLiteral("available"));
+        QCOMPARE(first.value(QStringLiteral("componentId")).toString(), userComponentId);
+        const auto packageDigest = first.value(QStringLiteral("packageDigest")).toString();
+        const auto catalogBefore = call(QStringLiteral("ListComponents")).arguments();
+        QVERIFY(!catalogBefore.first().toStringList().contains(userComponentId));
+        QCOMPARE(clearCount(), 0);
+        QVERIFY(writeFolderFixture(source, QStringLiteral("Changed after discovery")));
+        QCOMPARE(call(QStringLiteral("BeginPluginFolderInspection"), {folder, packageDigest}).errorName(),
+                 QStringLiteral("org.hyprshelld.ComponentManager1.Error.StaleFolder"));
+
+        QVERIFY(writeFolderFixture(source));
+        DbusSignalWatcher watcher;
+        QVERIFY(client.connect(QString::fromLatin1(busName), QString::fromLatin1(objectPath),
+            QString::fromLatin1(interfaceName), QStringLiteral("PackageInspectionFinished"),
+            &watcher, SLOT(packageInspectionFinished(QString,QByteArray,QString,QString))));
+        QSignalSpy inspected(&watcher, &DbusSignalWatcher::inspectionObserved);
+        const auto begin = call(QStringLiteral("BeginPluginFolderInspection"), {folder, packageDigest});
+        QCOMPARE(begin.type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(inspected.size(), 1, 3000);
+        const auto review = HyprShelld::Components::parsePackageInspectionReport(
+            QByteArrayView(inspected.first().at(1).toByteArray()));
+        QVERIFY(review);
+        QCOMPARE(review.value->packageDigest, packageDigest);
+        QVERIFY(writeFolderFixture(source, QStringLiteral("Changed after review")));
+        const auto installed = call(QStringLiteral("InstallInspectedPackage"),
+            {begin.arguments().first(), review.value->archiveSha256, catalogBefore.at(1)});
+        QCOMPARE(installed.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(clearCount(), 1);
+        QCOMPARE(installed.arguments().at(1).toString(), packageDigest);
+        const auto installedCatalog = installed.arguments().at(2);
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("conflict"));
+        QVERIFY(writeFolderFixture(source, QStringLiteral("Changed after review"), QStringLiteral("1.1.0")));
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        const auto visibleWhileShowingHidden = refresh(true).value(QStringLiteral("folders")).toArray();
+        const auto update = visibleWhileShowingHidden.first().toObject();
+        QCOMPARE(update.value(QStringLiteral("state")).toString(), QStringLiteral("update"));
+        QCOMPARE(call(QStringLiteral("DismissPluginFolder"),
+            {folder, update.value(QStringLiteral("packageDigest")).toString()}).type(), QDBusMessage::ReplyMessage);
+        const auto reviewAgain = call(QStringLiteral("BeginPluginFolderInspection"),
+            {folder, update.value(QStringLiteral("packageDigest")).toString()});
+        QCOMPARE(reviewAgain.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call(QStringLiteral("CancelPackageInspection"), {reviewAgain.arguments().first()}).type(),
+                 QDBusMessage::ReplyMessage);
+        QVERIFY(rows().isEmpty());
+        QCOMPARE(call(QStringLiteral("ListComponents")).arguments().at(1), installedCatalog);
+
+        QVERIFY(writeFolderFixture(source));
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
+        QCOMPARE(call(QStringLiteral("RemovePackage"), {userComponentId, packageDigest, installedCatalog}).type(),
+                 QDBusMessage::ReplyMessage);
+        QVERIFY(rows().isEmpty());
+        stopService();
+        QVERIFY2(startUserService(catalog, store, error), qPrintable(error));
+        QVERIFY(rows().isEmpty());
+        QVERIFY(QFileInfo(source + QStringLiteral("/manifest.json")).isFile());
+        QCOMPARE(call(QStringLiteral("BeginPluginFolderInspection"), {folder, packageDigest}).type(),
+                 QDBusMessage::ErrorMessage);
+        const auto hidden = refresh(true);
+        QCOMPARE(hidden.value(QStringLiteral("hiddenCount")).toInt(), 1);
+        const auto hiddenRows = hidden.value(QStringLiteral("folders")).toArray();
+        QCOMPARE(hiddenRows.size(), 1);
+        QCOMPARE(hiddenRows.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("hidden"));
+        const auto restore = call(QStringLiteral("BeginPluginFolderInspection"), {folder, packageDigest});
+        QCOMPARE(restore.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call(QStringLiteral("CancelPackageInspection"), {restore.arguments().first()}).type(),
+                 QDBusMessage::ReplyMessage);
+        QVERIFY(rows().isEmpty());
+        QVERIFY(writeFolderFixture(source, QStringLiteral("New version")));
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("available"));
+
+        QVERIFY(writeFolderFixture(source));
+        QCOMPARE(refresh(true).value(QStringLiteral("hiddenCount")).toInt(), 1);
+        inspected.clear();
+        const auto restoreAgain = call(QStringLiteral("BeginPluginFolderInspection"), {folder, packageDigest});
+        QCOMPARE(restoreAgain.type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY_WITH_TIMEOUT(!inspected.isEmpty() && inspected.last().first() == restoreAgain.arguments().first(), 3000);
+        const auto restored = call(QStringLiteral("InstallInspectedPackage"),
+            {restoreAgain.arguments().first(), review.value->archiveSha256, catalogBefore.at(1)});
+        QCOMPARE(restored.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(clearCount(), 1);
+        results = rows();
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toObject().value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
     }
 
     void invalidCatalogExitsWithoutClaimingBus()

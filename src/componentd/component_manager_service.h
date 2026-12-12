@@ -6,10 +6,13 @@
 #include <QByteArray>
 #include <QDBusConnection>
 #include <QDBusContext>
+#include <QDBusMessage>
+#include <QMap>
 #include <QDBusUnixFileDescriptor>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <memory>
 
@@ -82,6 +85,10 @@ public slots:
         const QString &expectedCatalogDigest
     ) const;
 
+    QByteArray RefreshPluginFolders(bool includeHidden);
+    QString BeginPluginFolderInspection(const QString &folder, const QString &expectedPackageDigest);
+    void DismissPluginFolder(const QString &folder, const QString &expectedPackageDigest);
+
     QString BeginPackageInspection(
         const QDBusUnixFileDescriptor &packageFile
     );
@@ -119,6 +126,36 @@ private slots:
     );
 
 private:
+    bool clearPackageActivation(const QString &componentId, const QString &matchingDesiredDigest) const;
+    struct FolderEntry {
+        QString archiveDigest;
+        QString installedDigest;
+        QString id;
+        QString name;
+        QString version;
+        QString digest;
+        QString state = QStringLiteral("invalid");
+        QString detail;
+    };
+    struct FolderScan {
+        QDBusMessage call;
+        QString path;
+        bool includeHidden = false;
+        QStringList pending;
+        QString current;
+        QString token;
+        qint64 remainingReadBytes = 64 * 1024 * 1024;
+        QMap<QString, FolderEntry> entries;
+    };
+    void inspectNextFolder();
+    void folderInspectionFinished(const QString &token, const QByteArray &report,
+                                  const QString &error);
+    void finishFolderScan();
+    void stopFolderScan(const QString &error);
+    [[nodiscard]] const FolderEntry *reviewableFolder(
+        const QString &folder, const QString &expectedPackageDigest, bool allowHidden
+    ) const;
+
     void reportError(const QString &name, const QString &message) const;
     void publishCatalogDigestChanged() const;
     [[nodiscard]] bool reloadUserCatalog(
@@ -138,6 +175,10 @@ private:
     std::unique_ptr<Components::UserPackageStore> userPackageStore_;
     std::unique_ptr<ComponentInspectionSessions> inspectionSessions_;
     QDBusConnection connection_;
+    std::optional<FolderScan> scan_;
+    QMap<QString, FolderEntry> folderEntries_;
+    QTimer scanTimeout_;
+    QString hiddenReviewOwner_;
 };
 
 } // namespace HyprShelld

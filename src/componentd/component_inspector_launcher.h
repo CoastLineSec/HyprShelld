@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QDBusConnection>
 #include <QDBusObjectPath>
+#include <QDBusUnixFileDescriptor>
 #include <QMap>
 #include <QObject>
 #include <QString>
@@ -20,6 +21,9 @@ struct ComponentInspectorLaunchRequest final {
     QString spoolPath;
     QString reportPath;
     QString materializedPath;
+    QDBusUnixFileDescriptor packageInput;
+    QDBusUnixFileDescriptor reportOutput;
+    QDBusUnixFileDescriptor materializedOutput;
 };
 
 struct ComponentInspectorLaunchResult final {
@@ -33,8 +37,6 @@ struct ComponentInspectorSystemdContract final {
     QByteArray startTransientArgumentSignature;
     QMap<QString, QByteArray> propertySignatures;
     QMap<QString, QVariant> propertyValues;
-    QMap<QString, QString> openFilePaths;
-    QMap<QString, quint64> openFileFlags;
     QMap<QString, QString> readOnlyBindPaths;
 };
 
@@ -80,7 +82,7 @@ public:
     [[nodiscard]] static QString unitNameForToken(const QString &token);
     // A no-I/O contract probe backed by the same property builder used for
     // StartTransientUnit. Tests use it to pin systemd's non-obvious wire
-    // signatures and OpenFile flag values without starting a live user unit.
+    // signatures and descriptor handoff without starting a live user unit.
     [[nodiscard]] static ComponentInspectorSystemdContract
     sandboxContractForTesting(
         const ComponentInspectorLaunchRequest &request,

@@ -11,12 +11,14 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QDBusUnixFileDescriptor>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaType>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QtEndian>
 
@@ -711,6 +713,24 @@ std::optional<DecodedComponent> decodeComponent(
     };
 }
 
+bool validFolderRow(const QJsonValue &value)
+{
+    const auto row = value.toObject();
+    const auto folder = row.value(QStringLiteral("folder")).toString();
+    if (folder.isEmpty() || folder.size() > 255
+        || folder.contains(QLatin1Char('/')) || folder == QStringLiteral(".")
+        || folder == QStringLiteral("..")) {
+        return false;
+    }
+    const auto state = row.value(QStringLiteral("state")).toString();
+    if (state == QStringLiteral("invalid") || state == QStringLiteral("conflict"))
+        return true;
+    return (state == QStringLiteral("available") || state == QStringLiteral("update")
+            || state == QStringLiteral("installed") || state == QStringLiteral("hidden"))
+        && Components::isValidComponentId(row.value(QStringLiteral("componentId")).toString())
+        && Components::isFullSha256Digest(row.value(QStringLiteral("packageDigest")).toString());
+}
+
 QString replyError(const QDBusMessage &reply, const QString &operation)
 {
     if (reply.errorName().isEmpty()) {
@@ -804,27 +824,168 @@ QString ComponentManagerClient::inspectionToken() const
 }
 QString ComponentManagerClient::packageError() const { return packageError_; }
 
-void ComponentManagerClient::inspectPackage(const QUrl &packageUrl)
+QString ComponentManagerClient::pluginFolderPath() const
 {
-    if (inspectionBusy_ || packageOperationBusy_) {
+    if (!pluginFolderPath_.isEmpty())
+        return pluginFolderPath_;
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+        .filePath(QStringLiteral("hyprshelld/plugins"));
+}
+
+QVariantList ComponentManagerClient::pluginFolders() const { return pluginFolders_; }
+bool ComponentManagerClient::pluginFoldersScanned() const { return pluginFoldersScanned_; }
+int ComponentManagerClient::hiddenFolderCount() const { return hiddenFolderCount_; }
+bool ComponentManagerClient::showingHiddenFolders() const { return showingHiddenFolders_; }
+bool ComponentManagerClient::folderOperationBusy() const { return folderOperationBusy_; }
+
+void ComponentManagerClient::invalidatePluginFolders()
+{
+    ++folderGeneration_;
+    if (folderOperationBusy_) {
+        folderOperationBusy_ = false;
+        emit folderOperationBusyChanged();
+    }
+    if (pluginFoldersScanned_) {
+        pluginFoldersScanned_ = false;
+        showingHiddenFolders_ = false;
+        hiddenFolderCount_ = 0;
+        pluginFolders_.clear();
+        emit pluginFoldersChanged();
+    }
+}
+
+void ComponentManagerClient::refreshPluginFolders(const bool includeHidden)
+{
+    if (!available_ || folderOperationBusy_ || inspectionBusy_ || packageOperationBusy_
+        || !inspectionToken_.isEmpty()) {
         return;
     }
-    if (!inspectionToken_.isEmpty()) {
-        auto cancel = QDBusMessage::createMethodCall(
-            serviceName,
-            objectPath,
-            interfaceName,
-            QStringLiteral("CancelPackageInspection")
-        );
-        cancel.setArguments({inspectionToken_});
-        connection_.asyncCall(cancel, callTimeoutMs);
-    }
-    setPackageError(QString());
-    setInspectionReview({});
-    setInspectionToken({});
-    inspectionArchiveDigest_.clear();
-    inspectionCatalogDigest_.clear();
+    const auto generation = ++folderGeneration_;
+    setPackageError({});
+    folderOperationBusy_ = true;
+    emit folderOperationBusyChanged();
+    auto message = QDBusMessage::createMethodCall(
+        serviceName, objectPath, interfaceName, QStringLiteral("RefreshPluginFolders"));
+    message.setArguments({includeHidden});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message, 65000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation, includeHidden] {
+        const auto reply = watcher->reply();
+        watcher->deleteLater();
+        if (generation != folderGeneration_)
+            return;
+        folderOperationBusy_ = false;
+        emit folderOperationBusyChanged();
+        const auto args = reply.arguments();
+        if (reply.type() == QDBusMessage::ErrorMessage
+            || !hasExactMetaTypes(args, {QMetaType::QByteArray})) {
+            invalidatePluginFolders();
+            setPackageError(replyError(reply, tr("Folder discovery")));
+            return;
+        }
+        const auto bytes = args.constFirst().toByteArray();
+        const auto result = bytes.size() <= 1024 * 1024
+            ? QJsonDocument::fromJson(bytes).object() : QJsonObject{};
+        const auto path = result.value(QStringLiteral("path")).toString();
+        const auto folders = result.value(QStringLiteral("folders"));
+        const auto entries = folders.toArray();
+        const auto hiddenCount = result.value(QStringLiteral("hiddenCount")).toInt(-1);
+        const auto hiddenRows = std::ranges::count_if(entries, [](const QJsonValue &entry) {
+            return entry.toObject().value(QStringLiteral("state")) == QStringLiteral("hidden");
+        });
+        if (path.isEmpty() || !QDir::isAbsolutePath(path) || !folders.isArray()
+            || entries.size() > 64 || !std::ranges::all_of(entries, validFolderRow)
+            || hiddenCount < 0 || hiddenCount > 64
+            || hiddenRows > (includeHidden ? hiddenCount : 0)
+            || (includeHidden && hiddenCount > entries.size())) {
+            invalidatePluginFolders();
+            setPackageError(tr("The component manager returned an invalid plugin folder list."));
+            return;
+        }
+        showingHiddenFolders_ = includeHidden;
+        hiddenFolderCount_ = hiddenCount;
+        pluginFolderPath_ = path;
+        pluginFolders_ = entries.toVariantList();
+        pluginFoldersScanned_ = true;
+        emit pluginFoldersChanged();
+    });
+}
 
+bool ComponentManagerClient::canSelectPluginFolder(const QString &folder, const QString &digest,
+                                                 const bool allowHidden) const
+{
+    if (!available_ || folderOperationBusy_ || inspectionBusy_ || packageOperationBusy_
+        || !inspectionToken_.isEmpty() || !Components::isFullSha256Digest(digest)) {
+        return false;
+    }
+    return std::ranges::any_of(pluginFolders_, [&](const QVariant &entry) {
+        const auto row = entry.toMap();
+        const auto state = row.value(QStringLiteral("state")).toString();
+        return (state == QStringLiteral("available") || state == QStringLiteral("update")
+                || (allowHidden && showingHiddenFolders_ && state == QStringLiteral("hidden")))
+            && row.value(QStringLiteral("folder")).toString() == folder
+            && row.value(QStringLiteral("packageDigest")).toString() == digest;
+    });
+}
+
+void ComponentManagerClient::inspectPluginFolder(const QString &folder, const QString &packageDigest)
+{
+    if (!canSelectPluginFolder(folder, packageDigest, true))
+        return;
+    auto message = QDBusMessage::createMethodCall(
+        serviceName, objectPath, interfaceName, QStringLiteral("BeginPluginFolderInspection"));
+    message.setArguments({folder, packageDigest});
+    setPackageError({});
+    beginInspection(message, packageDigest);
+}
+
+void ComponentManagerClient::dismissPluginFolder(const QString &folder, const QString &packageDigest)
+{
+    if (!canSelectPluginFolder(folder, packageDigest, false))
+        return;
+    const auto generation = ++folderGeneration_;
+    setPackageError({});
+    folderOperationBusy_ = true;
+    emit folderOperationBusyChanged();
+    auto message = QDBusMessage::createMethodCall(
+        serviceName, objectPath, interfaceName, QStringLiteral("DismissPluginFolder"));
+    message.setArguments({folder, packageDigest});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(message, 65000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation, folder] {
+        const auto reply = watcher->reply();
+        watcher->deleteLater();
+        if (generation != folderGeneration_)
+            return;
+        folderOperationBusy_ = false;
+        emit folderOperationBusyChanged();
+        if (reply.type() != QDBusMessage::ReplyMessage) {
+            setPackageError(replyError(reply, tr("Hiding plugin folder")));
+            return;
+        }
+        for (auto it = pluginFolders_.begin(); it != pluginFolders_.end(); ++it) {
+            auto row = it->toMap();
+            if (row.value(QStringLiteral("folder")).toString() != folder)
+                continue;
+            if (showingHiddenFolders_) {
+                row.insert(QStringLiteral("state"), QStringLiteral("hidden"));
+                row.insert(QStringLiteral("detail"), QString());
+                *it = row;
+            } else {
+                pluginFolders_.erase(it);
+            }
+            ++hiddenFolderCount_;
+            break;
+        }
+        emit pluginFoldersChanged();
+    });
+}
+
+void ComponentManagerClient::inspectPackage(const QUrl &packageUrl)
+{
+    if (inspectionBusy_ || packageOperationBusy_ || folderOperationBusy_) {
+        return;
+    }
+    cancelInspection();
+    setPackageError({});
     if (!packageUrl.isValid() || !packageUrl.isLocalFile()) {
         setPackageError(QStringLiteral("Choose a local HyprShelld component file."));
         return;
@@ -861,8 +1022,6 @@ void ComponentManagerClient::inspectPackage(const QUrl &packageUrl)
         return;
     }
 
-    const auto operation = ++packageGeneration_;
-    setInspectionBusy(true);
     auto message = QDBusMessage::createMethodCall(
         serviceName,
         objectPath,
@@ -870,6 +1029,14 @@ void ComponentManagerClient::inspectPackage(const QUrl &packageUrl)
         QStringLiteral("BeginPackageInspection")
     );
     message.setArguments({QVariant::fromValue(dbusDescriptor)});
+    beginInspection(message);
+}
+
+void ComponentManagerClient::beginInspection(const QDBusMessage &message, const QString &expectedPackageDigest)
+{
+    inspectionExpectedPackageDigest_ = expectedPackageDigest;
+    const auto operation = ++packageGeneration_;
+    setInspectionBusy(true);
     auto *watcher = new QDBusPendingCallWatcher(
         connection_.asyncCall(message, packageBeginTimeoutMs),
         this
@@ -1036,7 +1203,7 @@ void ComponentManagerClient::removeComponent(
     const QString &expectedCatalogDigest
 )
 {
-    if (packageOperationBusy_ || inspectionBusy_
+    if (folderOperationBusy_ || packageOperationBusy_ || inspectionBusy_
         || !Components::isValidComponentId(componentId)
         || !Components::isFullSha256Digest(packageDigest)
         || !Components::isFullSha256Digest(expectedCatalogDigest)) {
@@ -1114,6 +1281,7 @@ void ComponentManagerClient::serviceOwnerChanged(
     Q_UNUSED(oldOwner)
     ++generation_;
     ++packageGeneration_;
+    invalidatePluginFolders();
     retryTimer_->stop();
     retryDelayMs_ = 250;
     setBusy(false);
@@ -1158,14 +1326,13 @@ void ComponentManagerClient::packageInspectionFinished(
     auto parsed = Components::parsePackageInspectionReport(
         QByteArrayView(review)
     );
-    if (!parsed || parsed.value->inspectionToken != token) {
+    if (!parsed || parsed.value->inspectionToken != token
+        || (!inspectionExpectedPackageDigest_.isEmpty()
+            && parsed.value->packageDigest != inspectionExpectedPackageDigest_)) {
+        cancelInspection();
         setPackageError(
-            QStringLiteral("The component manager returned an invalid inspection report.")
+            QStringLiteral("The inspection report does not match the requested package. Refresh and review it again.")
         );
-        setInspectionReview({});
-        setInspectionToken({});
-        inspectionArchiveDigest_.clear();
-        inspectionCatalogDigest_.clear();
         return;
     }
     inspectionArchiveDigest_ = parsed.value->archiveSha256;
@@ -1412,6 +1579,7 @@ void ComponentManagerClient::accept(
     }
 
     if (catalogDigest_ != state.catalogDigest) {
+        invalidatePluginFolders();
         catalogDigest_ = state.catalogDigest;
         emit catalogDigestChanged();
     }

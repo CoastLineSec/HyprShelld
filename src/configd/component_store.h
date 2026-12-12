@@ -81,6 +81,9 @@ public:
         const Components::ComponentConfiguration &next,
         QString &error
     ) const;
+    [[nodiscard]] bool persistRevocation(
+        const Components::ComponentConfiguration &state, QString &error
+    ) const;
 
 private:
     [[nodiscard]] bool write(

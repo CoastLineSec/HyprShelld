@@ -1,6 +1,8 @@
 qt_add_library(
     hyprshelld-component-inspector-core
     STATIC
+        inspection_streams.cpp
+        inspection_streams.h
         package_inspector.cpp
         package_inspector.h
 )
@@ -30,7 +32,6 @@ target_link_libraries(
     hyprshelld-component-inspector
     PRIVATE
         Qt6::Core
-        PkgConfig::Systemd
         hyprshelld-component-inspector-core
 )
 

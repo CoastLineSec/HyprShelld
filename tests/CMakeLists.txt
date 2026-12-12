@@ -2640,6 +2640,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         Qt6::Test
+        hyprshelld-component-inspector-core
         hyprshelld-componentd-core
 )
 

@@ -69,6 +69,50 @@ bool ensurePrivateDirectory(const QString &path, QString &error)
     return true;
 }
 
+bool decisionExists(const QString &root, const QString &key, QString &error)
+{
+    struct stat status {};
+    const auto directory = QFile::encodeName(root);
+    if (::lstat(directory.constData(), &status) != 0) {
+        if (errno != ENOENT) {
+            error = QStringLiteral("Cannot check the component decision directory");
+        }
+        return false;
+    }
+    if (!S_ISDIR(status.st_mode) || status.st_uid != ::geteuid()) {
+        error = QStringLiteral("The component decision directory is unsafe");
+        return false;
+    }
+    const auto path = QFile::encodeName(QDir(root).filePath(key));
+    if (::lstat(path.constData(), &status) != 0) {
+        if (errno != ENOENT) {
+            error = QStringLiteral("Cannot check the saved component decision");
+        }
+        return false;
+    }
+    if (!S_ISREG(status.st_mode) || status.st_uid != ::geteuid()
+        || status.st_nlink != 1 || status.st_size != 0) {
+        error = QStringLiteral("The saved component decision is unsafe");
+        return false;
+    }
+    return true;
+}
+
+bool saveDecision(const QString &root, const QString &key, QString &error)
+{
+    if (!ensurePrivateDirectory(root, error)) {
+        return false;
+    }
+    QFile marker(QDir(root).filePath(key));
+    if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly,
+                     QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        error = QStringLiteral("Cannot save the component decision: %1")
+                    .arg(marker.errorString());
+        return false;
+    }
+    return true;
+}
+
 QString describeValidation(const ValidationErrors &errors)
 {
     QStringList details;
@@ -752,6 +796,27 @@ QString UserPackageStore::receiptPath(const QString &componentId) const
         .filePath(componentId + QStringLiteral(".json"));
 }
 
+bool UserPackageStore::folderIsDismissed(const QString &packageDigest, QString &error) const
+{
+    error.clear();
+    if (leaseFd_ < 0 || !isFullSha256Digest(packageDigest)) {
+        error = QStringLiteral("Cannot check the folder decision without a valid package and component store");
+        return false;
+    }
+    return decisionExists(QDir(stateRoot_).filePath(QStringLiteral("hidden-folders")),
+                          packageDigest, error);
+}
+
+bool UserPackageStore::dismissFolder(const QString &packageDigest, QString &error) const
+{
+    if (folderIsDismissed(packageDigest, error)) {
+        return true;
+    }
+    return error.isEmpty()
+        && saveDecision(QDir(stateRoot_).filePath(QStringLiteral("hidden-folders")),
+                        packageDigest, error);
+}
+
 UserPackageLoadResult UserPackageStore::load() const
 {
     UserPackageLoadResult result;
@@ -1395,7 +1460,17 @@ UserPackageStoreResult UserPackageStore::remove(
     const auto trashedReceipt = QDir(stateTrashRoot).filePath(
         nonce + QStringLiteral(".receipt")
     );
+    const bool alreadyHidden = folderIsDismissed(expectedPackageDigest, error);
+    if (!error.isEmpty() || (!alreadyHidden && !dismissFolder(expectedPackageDigest, error))) {
+        return failure(QStringLiteral("PackageTransactionFailed"), error, componentId);
+    }
+    const auto rollBackMarker = [&] {
+        if (!alreadyHidden) {
+            QFile::remove(QDir(stateRoot_).filePath(QStringLiteral("hidden-folders/") + expectedPackageDigest));
+        }
+    };
     if (!QFile::rename(receipt, trashedReceipt)) {
+        rollBackMarker();
         return failure(
             QStringLiteral("PackageTransactionFailed"),
             QStringLiteral("Cannot atomically retire the package receipt"),
@@ -1406,6 +1481,7 @@ UserPackageStoreResult UserPackageStore::remove(
     const auto trashedData = QDir(dataTrashRoot).filePath(nonce);
     if (!renamePathEntry(componentPaths.componentRoot, trashedData)) {
         QFile::rename(trashedReceipt, receipt);
+        rollBackMarker();
         return failure(
             QStringLiteral("PackageTransactionFailed"),
             QStringLiteral("Cannot retire the package content"),

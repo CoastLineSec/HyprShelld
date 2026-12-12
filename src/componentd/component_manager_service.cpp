@@ -3,6 +3,7 @@
 #include "component_inspection_sessions.h"
 
 #include <QDBusMessage>
+#include <QDBusReply>
 #include <QDebug>
 #include <QRegularExpression>
 #include <QVariantMap>
@@ -91,6 +92,12 @@ void ComponentManagerService::initializePackageManagement(
         ).arg(error);
     }
     if (inspectionSessions_) {
+        scanTimeout_.setSingleShot(true);
+        connect(&scanTimeout_, &QTimer::timeout, this, [this] {
+            if (scan_) {
+                stopFolderScan(QStringLiteral("The plugin folder refresh timed out"));
+            }
+        });
         connect(
             inspectionSessions_.get(),
             &ComponentInspectionSessions::inspectionFinished,
@@ -374,6 +381,14 @@ QString ComponentManagerService::InstallInspectedPackage(
         );
         return {};
     }
+    const auto *previous = catalog_.find(artifact.report.manifest.id);
+    if (!previous || previous->packageDigest != artifact.report.packageDigest) {
+        // Older installations could retain enabled records for absent packages.
+        // Clear any matching dormant authority before publishing these bytes.
+        if (!clearPackageActivation(artifact.report.manifest.id, artifact.report.packageDigest)) {
+            return {};
+        }
+    }
     const auto installed = userPackageStore_->install(
         artifact.report,
         artifact.materializedPath
@@ -466,6 +481,9 @@ QString ComponentManagerService::RemovePackage(
         return {};
     }
 
+    if (!clearPackageActivation(componentId, {})) {
+        return {};
+    }
     const auto removed = userPackageStore_->remove(
         componentId,
         expectedPackageDigest
@@ -505,6 +523,13 @@ void ComponentManagerService::inspectionFinished(
 {
     Q_UNUSED(spoolPath)
     Q_UNUSED(materializedPath)
+    if (sender == connection_.baseService()) {
+        // A launcher may complete while begin() is still returning its token.
+        QTimer::singleShot(0, this, [this, token, reportBytes, errorMessage] {
+            folderInspectionFinished(token, reportBytes, errorMessage);
+        });
+        return;
+    }
     auto signal = QDBusMessage::createTargetedSignal(
         sender,
         QStringLiteral("/org/hyprshelld/ComponentManager1"),
@@ -528,6 +553,9 @@ void ComponentManagerService::nameOwnerChanged(
     if (inspectionSessions_ && name.startsWith(QLatin1Char(':'))
         && newOwner.isEmpty()) {
         inspectionSessions_->cancelAllForSender(name);
+        if (scan_ && scan_->call.service() == name) {
+            stopFolderScan(QStringLiteral("The folder scan caller disconnected"));
+        }
     }
 }
 
@@ -596,6 +624,26 @@ bool ComponentManagerService::acceptUserCatalog(
         if (publishDigestChange) {
             publishCatalogDigestChanged();
         }
+    }
+    return true;
+}
+
+bool ComponentManagerService::clearPackageActivation(
+    const QString &componentId, const QString &matchingDesiredDigest
+) const
+{
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.hyprshelld.Config1"), QStringLiteral("/org/hyprshelld/Config1/Components"),
+        QStringLiteral("org.hyprshelld.ComponentConfig1"), QStringLiteral("ClearPackageActivation")
+    );
+    call.setAutoStartService(false);
+    call << componentId << matchingDesiredDigest << catalog_.catalogDigest();
+    const QDBusReply<bool> reply = connection_.call(call, QDBus::Block, 5000);
+    if (!reply.isValid() || !reply.value()) {
+        reportError(managerErrorName(QStringLiteral("PackageTransactionFailed")),
+                    QStringLiteral("Could not clear package activation in Settings. Refresh and try again. %1")
+                        .arg(reply.error().message()));
+        return false;
     }
     return true;
 }

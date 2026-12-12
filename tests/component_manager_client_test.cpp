@@ -264,6 +264,24 @@ public:
         if (message.interface() != interfaceName) {
             return false;
         }
+        if (message.member() == QStringLiteral("RefreshPluginFolders")) {
+            ++folderScans;
+            lastIncludeHidden = message.arguments().value(0).toBool();
+            connection_.send(message.createReply(QVariantList{folderResult}));
+            return true;
+        }
+        if (message.member() == QStringLiteral("DismissPluginFolder")) {
+            ++folderDismissals;
+            lastFolderArguments = message.arguments();
+            connection_.send(message.createReply());
+            return true;
+        }
+        if (message.member() == QStringLiteral("BeginPluginFolderInspection")) {
+            ++folderInspections;
+            lastFolderArguments = message.arguments();
+            connection_.send(message.createReply(QVariantList{inspectionToken}));
+            return true;
+        }
         if (message.member() == QStringLiteral("BeginPackageInspection")) {
             ++beginCalls;
             connection_.send(message.createReply(
@@ -487,6 +505,12 @@ public:
     int staleReplies = 0;
     int beginCalls = 0;
     int cancelCalls = 0;
+    QByteArray folderResult;
+    int folderScans = 0;
+    bool lastIncludeHidden = false;
+    int folderInspections = 0;
+    int folderDismissals = 0;
+    QVariantList lastFolderArguments;
     int installCalls = 0;
     int removeCalls = 0;
     int runtimeCalls = 0;
@@ -743,6 +767,71 @@ private slots:
         serviceBus.unregisterObject(objectPath);
         QDBusConnection::disconnectFromBus(clientConnectionName);
         QDBusConnection::disconnectFromBus(serviceConnectionName);
+    }
+
+    void folderDiscoveryRequiresExplicitScanAndReviewedDigest()
+    {
+        auto serviceBus = QDBusConnection::sessionBus();
+        auto clientBus = QDBusConnection::connectToBus(
+            QDBusConnection::SessionBus, QStringLiteral("folder-client-test"));
+        FakeManager manager(serviceBus);
+        QVERIFY(serviceBus.registerVirtualObject(objectPath, &manager));
+        QVERIFY(serviceBus.registerService(serviceName));
+        ComponentManagerClient client(clientBus, nullptr);
+        QTRY_VERIFY(client.available());
+        QCOMPARE(manager.folderScans, 0);
+        QVERIFY(!client.pluginFoldersScanned());
+        const QString folder = QStringLiteral("sample");
+        const QString digest(64, QLatin1Char('c'));
+        const QJsonObject candidate{
+            {QStringLiteral("folder"), folder}, {QStringLiteral("packageDigest"), digest},
+            {QStringLiteral("componentId"), widgetId}, {QStringLiteral("name"), QStringLiteral("Sample")},
+            {QStringLiteral("version"), QStringLiteral("1.0.0")}, {QStringLiteral("state"), QStringLiteral("available")},
+            {QStringLiteral("detail"), QString{}}
+        };
+        const QString path = QStringLiteral("/tmp/plugin-inbox");
+        manager.folderResult = QJsonDocument(QJsonObject{
+            {QStringLiteral("path"), path}, {QStringLiteral("hiddenCount"), 0},
+            {QStringLiteral("folders"), QJsonArray{candidate}}
+        }).toJson();
+        client.refreshPluginFolders(false);
+        QTRY_VERIFY(client.pluginFoldersScanned());
+        QCOMPARE(client.pluginFolderPath(), path);
+        QCOMPARE(client.pluginFolders().size(), 1);
+        client.inspectPluginFolder(folder, QString(64, QLatin1Char('d')));
+        QCOMPARE(manager.folderInspections, 0);
+        client.inspectPluginFolder(folder, digest);
+        QTRY_COMPARE(client.inspectionToken(), manager.inspectionToken);
+        QCOMPARE(manager.lastFolderArguments, (QVariantList{folder, digest}));
+        manager.finishInspection(packageReport(manager.inspectionToken, QStringLiteral("1.0.0"), digest));
+        QTRY_VERIFY(!client.inspectionReview().isEmpty());
+        QCOMPARE(manager.installCalls, 0);
+        client.cancelInspection();
+        client.dismissPluginFolder(folder, digest);
+        QTRY_COMPARE(manager.folderDismissals, 1);
+        QTRY_VERIFY(client.pluginFolders().isEmpty());
+        QCOMPARE(client.hiddenFolderCount(), 1);
+        auto hidden = candidate;
+        hidden.insert(QStringLiteral("state"), QStringLiteral("hidden"));
+        manager.folderResult = QJsonDocument(QJsonObject{
+            {QStringLiteral("path"), path}, {QStringLiteral("hiddenCount"), 1},
+            {QStringLiteral("folders"), QJsonArray{hidden}}
+        }).toJson();
+        client.refreshPluginFolders(true);
+        QTRY_VERIFY(client.showingHiddenFolders());
+        QVERIFY(manager.lastIncludeHidden);
+        client.inspectPluginFolder(folder, digest);
+        QTRY_COMPARE(manager.folderInspections, 2);
+        QTRY_COMPARE(client.inspectionToken(), manager.inspectionToken);
+        QCOMPARE(manager.installCalls, 0);
+        client.cancelInspection();
+        manager.folderResult = QByteArrayLiteral("broken");
+        client.refreshPluginFolders(false);
+        QTRY_VERIFY(!client.packageError().isEmpty());
+        QVERIFY(!client.pluginFoldersScanned());
+        QVERIFY(serviceBus.unregisterService(serviceName));
+        serviceBus.unregisterObject(objectPath);
+        QDBusConnection::disconnectFromBus(QStringLiteral("folder-client-test"));
     }
 
     void reviewsDowngradeAndReconcilesPackageLifecycleFailures()

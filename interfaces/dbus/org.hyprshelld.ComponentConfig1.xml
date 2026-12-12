@@ -25,6 +25,15 @@
       <arg name="revision" type="t" direction="out"/>
       <arg name="catalogDigest" type="s" direction="out"/>
     </method>
+    <!-- ComponentManager1 clears all authority for an ID before removal.
+         For a new install or version change it clears any saved authority
+         for the incoming digest before those bytes become available. -->
+    <method name="ClearPackageActivation">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="matchingDesiredDigest" type="s" direction="in"/>
+      <arg name="expectedCatalogDigest" type="s" direction="in"/>
+      <arg name="cleared" type="b" direction="out"/>
+    </method>
 
     <method name="ReplaceSnapshot">
       <arg name="expectedRevision" type="t" direction="in"/>

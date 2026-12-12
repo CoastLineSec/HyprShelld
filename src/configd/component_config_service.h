@@ -48,6 +48,9 @@ public slots:
         qulonglong &revision,
         QString &catalogDigest
     ) const;
+    bool ClearPackageActivation(const QString &componentId,
+                                const QString &matchingDesiredDigest,
+                                const QString &expectedCatalogDigest);
     qulonglong ReplaceSnapshot(
         qulonglong expectedRevision,
         const QString &expectedCatalogDigest,

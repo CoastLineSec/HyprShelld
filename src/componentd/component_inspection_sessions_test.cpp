@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDBusConnectionInterface>
 #include <QFile>
+#include <QProcess>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -256,6 +257,28 @@ class ComponentInspectionSessionsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void inspectorRejectsOrdinaryProcessBeforeUsingStandardStreams()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto source = root.filePath(QStringLiteral("package"));
+        const auto bundle = root.filePath(QStringLiteral("bundle"));
+        const auto report = root.filePath(QStringLiteral("report"));
+        QVERIFY(writeFile(source, QByteArrayLiteral("invalid archive")));
+        QProcess helper;
+        helper.setStandardInputFile(source);
+        helper.setStandardOutputFile(bundle);
+        helper.setStandardErrorFile(report);
+        helper.start(QStringLiteral(HYPRSHELLD_TEST_COMPONENT_INSPECTOR_EXECUTABLE),
+                     {QStringLiteral("--inspect"), QStringLiteral("--expected-token=") + QString(32, 'a'),
+                      QStringLiteral("--expected-archive-digest=") + QString(64, 'b')});
+        QVERIFY(helper.waitForFinished(3000));
+        QCOMPARE(helper.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(helper.exitCode(), EXIT_FAILURE);
+        QCOMPARE(QFileInfo(bundle).size(), 0);
+        QCOMPARE(QFileInfo(report).size(), 0);
+    }
+
     void liveSystemdSandboxQualification()
     {
         if (qEnvironmentVariable("HYPRSHELLD_RUN_LIVE_INSPECTOR_TEST")
@@ -786,12 +809,21 @@ private slots:
             QStringLiteral("../../evil")
         ).isEmpty());
 
+        TestInput source;
+        QVERIFY(source.create(QByteArrayLiteral("fixture")));
+        QFile materialized(source.directory.filePath(QStringLiteral("materialized")));
+        QFile report(source.directory.filePath(QStringLiteral("result")));
+        QVERIFY(materialized.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        QVERIFY(report.open(QIODevice::WriteOnly | QIODevice::NewOnly));
         const ComponentInspectorLaunchRequest request{
             .token = token,
             .archiveDigest = QString(64, QLatin1Char('a')),
             .spoolPath = QStringLiteral("/private/package"),
             .reportPath = QStringLiteral("/private/result"),
             .materializedPath = QStringLiteral("/private/materialized"),
+            .packageInput = QDBusUnixFileDescriptor(source.descriptor),
+            .reportOutput = QDBusUnixFileDescriptor(report.handle()),
+            .materializedOutput = QDBusUnixFileDescriptor(materialized.handle()),
         };
         const auto contract =
             SystemdComponentInspectorLauncher::sandboxContractForTesting(
@@ -820,10 +852,7 @@ private slots:
             contract.propertySignatures.value(QStringLiteral("ExecStart")),
             QByteArrayLiteral("a(sasb)")
         );
-        QCOMPARE(
-            contract.propertySignatures.value(QStringLiteral("OpenFile")),
-            QByteArrayLiteral("a(sst)")
-        );
+        QVERIFY(!contract.propertySignatures.contains(QStringLiteral("OpenFile")));
         QCOMPARE(
             contract.propertySignatures.value(QStringLiteral("PrivatePIDs")),
             QByteArrayLiteral("s")
@@ -837,6 +866,21 @@ private slots:
             contract.propertyValues.value(QStringLiteral("Type")).toString(),
             QStringLiteral("oneshot")
         );
+        const QMap<QString, int> streams{
+            {QStringLiteral("StandardInputFileDescriptor"), source.descriptor},
+            {QStringLiteral("StandardOutputFileDescriptor"), materialized.handle()},
+            {QStringLiteral("StandardErrorFileDescriptor"), report.handle()},
+        };
+        for (auto it = streams.cbegin(); it != streams.cend(); ++it) {
+            QCOMPARE(contract.propertySignatures.value(it.key()), QByteArrayLiteral("h"));
+            const auto fd = contract.propertyValues.value(it.key()).value<QDBusUnixFileDescriptor>();
+            QVERIFY(fd.isValid());
+            struct stat expected{}, actual{};
+            QCOMPARE(::fstat(it.value(), &expected), 0);
+            QCOMPARE(::fstat(fd.fileDescriptor(), &actual), 0);
+            QCOMPARE(actual.st_dev, expected.st_dev);
+            QCOMPARE(actual.st_ino, expected.st_ino);
+        }
         const auto unsetEnvironment = contract.propertyValues
                                           .value(QStringLiteral("UnsetEnvironment"))
                                           .toStringList();
@@ -899,30 +943,6 @@ private slots:
         QCOMPARE(
             contract.propertySignatures.value(QStringLiteral("TasksMax")),
             QByteArrayLiteral("t")
-        );
-        QCOMPARE(
-            contract.openFilePaths.value(QStringLiteral("package")),
-            request.spoolPath
-        );
-        QCOMPARE(
-            contract.openFilePaths.value(QStringLiteral("result")),
-            request.reportPath
-        );
-        QCOMPARE(
-            contract.openFilePaths.value(QStringLiteral("materialized")),
-            request.materializedPath
-        );
-        QCOMPARE(
-            contract.openFileFlags.value(QStringLiteral("package")),
-            quint64(1U << 0)
-        );
-        QCOMPARE(
-            contract.openFileFlags.value(QStringLiteral("result")),
-            quint64(1U << 2)
-        );
-        QCOMPARE(
-            contract.openFileFlags.value(QStringLiteral("materialized")),
-            quint64(1U << 2)
         );
     }
 };

@@ -3048,6 +3048,12 @@ ApplicationWindow {
                     inspectionReview: ComponentManagerClient.inspectionReview
                     inspectionToken: ComponentManagerClient.inspectionToken
                     packageError: ComponentManagerClient.packageError
+                    pluginFolderPath: ComponentManagerClient.pluginFolderPath
+                    pluginFolders: ComponentManagerClient.pluginFolders
+                    pluginFoldersScanned: ComponentManagerClient.pluginFoldersScanned
+                    folderOperationBusy: ComponentManagerClient.folderOperationBusy
+                    showingHiddenFolders: ComponentManagerClient.showingHiddenFolders
+                    hiddenFolderCount: ComponentManagerClient.hiddenFolderCount
                     configAvailable: ComponentConfigClient.available
                     configCatalogAvailable: ComponentConfigClient.catalogAvailable
                     configWritable: ["normal", "recovered", "defaulted"].includes(ComponentConfigClient.loadState)
@@ -3064,6 +3070,9 @@ ApplicationWindow {
                     contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
 
                     onComponentEnabledRequested: (componentId, packageDigest, enabled) => ComponentConfigClient.setComponentEnabled(componentId, packageDigest, enabled)
+                    onRefreshPluginFoldersRequested: includeHidden => ComponentManagerClient.refreshPluginFolders(includeHidden)
+                    onInspectPluginFolderRequested: (folder, digest) => ComponentManagerClient.inspectPluginFolder(folder, digest)
+                    onDismissPluginFolderRequested: (folder, digest) => ComponentManagerClient.dismissPluginFolder(folder, digest)
                     onInspectPackageRequested: packageUrl => ComponentManagerClient.inspectPackage(packageUrl)
                     onCancelInspectionRequested: ComponentManagerClient.cancelInspection()
                     onInstallInspectedPackageRequested: ComponentManagerClient.installInspectedPackage()
