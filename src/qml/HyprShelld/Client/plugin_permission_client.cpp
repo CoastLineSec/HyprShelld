@@ -115,7 +115,8 @@ void PluginAreaRequest::send(const QString &method, const QVariantList &argument
     emit changed();
     // A dismissed or destroyed panel can still receive a newly minted token.
     // Keep its reply watcher alive long enough to release it.
-    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(call(method, arguments), 6000));
+    const int timeout = method == QStringLiteral("Complete") ? 65000 : 6000;
+    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(call(method, arguments), timeout));
     connect(watcher, &QDBusPendingCallWatcher::finished, watcher,
             [client = QPointer(this), generation = generation_, bus = bus_, watcher, method] {
         const QDBusPendingReply<QVariantMap> reply = *watcher;
@@ -163,6 +164,73 @@ void PluginAreaRequest::accept(const QVariantMap &result, const QString &method)
         }
     }
     emit changed();
+}
+
+PluginManualArea::PluginManualArea(QObject *parent) : QObject(parent)
+{
+    auto *watcher = new QDBusServiceWatcher(service, bus_, QDBusServiceWatcher::WatchForOwnerChange, this);
+    watcher->addWatchedService(QStringLiteral("org.hyprshelld.Config1"));
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &PluginManualArea::refresh);
+}
+
+void PluginManualArea::open(const QString &instanceId, const QString &planDigest)
+{
+    if (instanceId_ == instanceId && planDigest_ == planDigest && !failed_)
+        return;
+    instanceId_ = instanceId;
+    planDigest_ = planDigest;
+    refresh();
+}
+
+void PluginManualArea::close()
+{
+    instanceId_.clear();
+    planDigest_.clear();
+    refresh();
+}
+
+void PluginManualArea::refresh()
+{
+    const auto generation = ++generation_;
+    city_.clear();
+    failed_ = false;
+    busy_ = !instanceId_.isEmpty() && !planDigest_.isEmpty();
+    emit changed();
+    if (!busy_)
+        return;
+    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(
+        call(QStringLiteral("GetManualArea"), {instanceId_, planDigest_}), 3000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
+        const QDBusPendingReply<QString> result = *watcher;
+        watcher->deleteLater();
+        if (generation != generation_) return;
+        busy_ = false;
+        failed_ = result.isError();
+        if (!failed_) city_ = result.value();
+        emit changed();
+    });
+}
+
+void PluginManualArea::save(const QString &label)
+{
+    if (busy_ || instanceId_.isEmpty() || planDigest_.isEmpty()) return;
+    const auto generation = ++generation_;
+    const auto city = label.trimmed().normalized(QString::NormalizationForm_C);
+    busy_ = true;
+    failed_ = false;
+    emit changed();
+    auto *watcher = new QDBusPendingCallWatcher(bus_.asyncCall(
+        call(QStringLiteral("SetManualArea"), {instanceId_, planDigest_, city}), 3000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation, city] {
+        const QDBusPendingReply<bool> result = *watcher;
+        watcher->deleteLater();
+        if (generation != generation_) return;
+        busy_ = false;
+        failed_ = result.isError() || !result.value();
+        if (!failed_) city_ = city;
+        emit changed();
+        if (!failed_) emit saved();
+    });
 }
 
 PluginPermissionPreference::PluginPermissionPreference(QObject *parent) : QObject(parent)

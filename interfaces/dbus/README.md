@@ -13,6 +13,7 @@ different types, field counts, or ordering.
 | Microphone | `org.hyprshelld.Audio1` | `/org/hyprshelld/Microphone1` | `org.hyprshelld.Microphone1` |
 | System Tray | `org.hyprshelld.Tray1` | `/org/hyprshelld/Tray1` | `org.hyprshelld.Tray1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
+| Widget permissions | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/PluginPermissions` | `org.hyprshelld.PluginPermissions1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
 | Online accounts | `org.hyprshelld.Accounts1` | `/org/hyprshelld/Accounts1` | `org.hyprshelld.Accounts1` |
@@ -1496,13 +1497,23 @@ active area widget by its instance ID and authoritative plan digest on
 `Begin`. The coordinator resolves package identity and version from the
 catalog. Its token belongs to the requesting bar connection and expires
 after 60 seconds. `Respond` handles the trusted prompt and `Complete`
-delivers at most one area result. Closing the panel, locking the session,
+uses a delayed reply to deliver at most one area result within that deadline.
+The coordinator requests city accuracy through the XDG Location portal, converts
+the fix to a label against the local city catalog, and closes the portal session.
+Closing the panel, locking the session,
 or invalidating the active plan cancels pending delivery.
 
 Settings reads or resets a decision for an installed package digest.
 Configd owns durable allow-while-using and deny records. The coordinator
 alone can submit a confirmed decision. Ordinary configuration snapshots
 carry no authority for this operation.
+
+Bard can also call `GetManualArea` and `SetManualArea` with an active instance
+ID and current plan digest. The coordinator resolves the component ID and
+installed digest. Configd verifies the instance and configuration revision
+before reading or saving its city label. An empty label clears the record.
+Manual entry skips the portal and is stored separately from the access
+decision. Resetting permission preserves the user-entered city.
 
 ## Component manager
 

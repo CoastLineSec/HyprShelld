@@ -100,7 +100,8 @@ int serve(QCoreApplication &app)
     if (!bus.registerObject(QStringLiteral("/org/example/AreaFixture"), &area, QDBusConnection::ExportAllSlots)) return 3;
     PluginPermissionService::AreaProvider provider;
     if (!app.arguments().contains(QStringLiteral("--no-provider"))) {
-        provider = [&area](PluginPermissionService::AreaResult result) { area.read(std::move(result)); };
+        provider.available = [] { return true; };
+        provider.locate = [&area](PluginPermissionService::AreaResult result) { area.read(std::move(result)); };
     }
     PluginPermissionService svc(&plan, bus, std::move(provider), [&bus](const QString &sender, PluginPermissionService::Role role) {
             const auto name = role == PluginPermissionService::Role::Bar ? barName : settingsName;

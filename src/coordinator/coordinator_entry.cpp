@@ -4,6 +4,7 @@
 #include "coordinator_service.h"
 #include "component_runtime1_adaptor.h"
 #include "components/component_plan_controller.h"
+#include "components/portal_area_provider.h"
 #include "components/component_plan_hydrator.h"
 #include "components/component_runtime_service.h"
 #include "systemd_user_manager.h"
@@ -75,6 +76,14 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
     HyprShelld::ComponentPlanController componentPlanController(
         HyprShelld::ComponentRuntimeHealthPaths::standard()
     );
+    PortalAreaProvider portal(connection);
+    if (!areaProvider.locate) {
+        areaProvider = {
+            [&portal] { return portal.available(); },
+            [&portal](PluginPermissionService::AreaResult result) { portal.locate(std::move(result)); },
+            [&portal] { portal.cancel(); },
+        };
+    }
     PluginPermissionService permissions(&componentPlanController, connection, std::move(areaProvider));
     HyprShelld::ComponentRuntimeService componentRuntimeService(
         &componentPlanController,

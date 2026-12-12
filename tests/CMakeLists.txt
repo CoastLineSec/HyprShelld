@@ -758,6 +758,16 @@ add_test(
     COMMAND hyprshelld-component-plan-test
 )
 
+qt_add_executable(hyprshelld-area-catalog-test area_catalog_test.cpp)
+target_link_libraries(hyprshelld-area-catalog-test PRIVATE Qt6::Test hyprshelld-coordinator-core)
+add_test(NAME area-catalog COMMAND hyprshelld-area-catalog-test)
+
+qt_add_executable(hyprshelld-portal-area-provider-test portal_area_provider_test.cpp)
+target_link_libraries(hyprshelld-portal-area-provider-test PRIVATE Qt6::Test hyprshelld-coordinator-core)
+add_test(NAME portal-area-provider COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    --config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf --
+    $<TARGET_FILE:hyprshelld-portal-area-provider-test>)
+
 qt_add_executable(hyprshelld-plugin-permissions-test plugin_permissions_test.cpp)
 target_link_libraries(hyprshelld-plugin-permissions-test PRIVATE Qt6::Test hyprshelld-coordinator-core)
 add_test(NAME plugin-permissions COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"

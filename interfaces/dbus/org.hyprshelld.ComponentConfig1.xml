@@ -50,6 +50,21 @@
       <arg name="expectedConfigurationRevision" type="t" direction="in"/>
       <arg name="saved" type="b" direction="out"/>
     </method>
+    <method name="GetManualArea">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="digest" type="s" direction="in"/>
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="expectedConfigurationRevision" type="t" direction="in"/>
+      <arg name="city" type="s" direction="out"/>
+    </method>
+    <method name="SetManualArea">
+      <arg name="componentId" type="s" direction="in"/>
+      <arg name="digest" type="s" direction="in"/>
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="expectedConfigurationRevision" type="t" direction="in"/>
+      <arg name="label" type="s" direction="in"/>
+      <arg name="saved" type="b" direction="out"/>
+    </method>
     <!-- ComponentManager1 clears all authority for an ID before removal.
          Installation clears saved plugin decisions and incoming activation.
          Replacing an area widget also invalidates the outgoing active instance. -->

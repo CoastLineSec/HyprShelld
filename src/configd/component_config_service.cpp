@@ -464,6 +464,33 @@ bool ComponentConfigService::SetPluginDecision(const QString &id, const QString 
     return true;
 }
 
+QString ComponentConfigService::GetManualArea(const QString &id, const QString &digest, const QString &instanceId,
+                                              qulonglong revision) const
+{
+    if (!acceptsPlugin(id, digest, QString::fromLatin1(Components::approximateLocationCapability))
+        || !acceptsPluginInstance(id, digest, instanceId, revision))
+        return {};
+    QString error;
+    const auto label = store_.manualArea(id, digest, error);
+    if (!error.isEmpty())
+        reportError(errorPrefix + QStringLiteral("Unavailable"), error);
+    return label;
+}
+
+bool ComponentConfigService::SetManualArea(const QString &id, const QString &digest, const QString &instanceId,
+                                          qulonglong revision, const QString &label)
+{
+    if (!acceptsPlugin(id, digest, QString::fromLatin1(Components::approximateLocationCapability))
+        || !acceptsPluginInstance(id, digest, instanceId, revision))
+        return false;
+    QString error;
+    if (!store_.saveManualArea(id, digest, label, error)) {
+        reportError(errorPrefix + QStringLiteral("SaveFailed"), error);
+        return false;
+    }
+    return true;
+}
+
 bool ComponentConfigService::ClearPackageActivation(
     const QString &componentId, const QString &matchingDesiredDigest,
     const QString &expectedCatalogDigest
@@ -515,7 +542,7 @@ bool ComponentConfigService::ClearPackageActivation(
     QString error;
     // A previous ordinary settings write may have left an older recovery copy,
     // even when the active record is already disabled or absent.
-    if (!store_.forgetPluginDecisions(componentId, error) || !store_.persistRevocation(next, error)) {
+    if (!store_.forgetPluginState(componentId, error) || !store_.persistRevocation(next, error)) {
         reportError(errorPrefix + QStringLiteral("PersistenceFailed"), error);
         return false;
     }

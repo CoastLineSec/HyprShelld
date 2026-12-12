@@ -1,6 +1,7 @@
 #include "plugin_permission_service.h"
 #include "component_plan_controller.h"
 #include "component/component_contract.h"
+#include "component/declarative_document.h"
 #include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
@@ -141,7 +142,7 @@ QVariantMap PluginPermissionService::Begin(const QString &instanceId, const QStr
 {
     const auto owner = sender(Role::Bar);
     const auto *artifact = plan_->artifact();
-    if (owner.isEmpty() || owner != visibleOwner_ || !provider_ || !artifact || artifact->digest != surfacePlanDigest)
+    if (owner.isEmpty() || owner != visibleOwner_ || !artifact || artifact->digest != surfacePlanDigest)
         return status(QStringLiteral("unavailable"));
     if (request_ && !current(*request_)) invalidate();
     if (request_) return status(QStringLiteral("busy"));
@@ -154,7 +155,8 @@ QVariantMap PluginPermissionService::Begin(const QString &instanceId, const QStr
                     artifact->digest, artifact->plan.configurationRevision,
                     QUuid::createUuid().toString(QUuid::WithoutBraces), {}, false, QDeadlineTimer(requestLifetimeMs), {}};
     pending.decision = readDecision(pending.configOwner, pending.component, pending.digest, &pending);
-    if (pending.decision.isEmpty()) return status(QStringLiteral("unavailable"));
+    if (pending.decision.isEmpty())
+        return status(QStringLiteral("unavailable"));
     pending.ready = pending.decision == allow;
     QVariantMap result;
     result.insert(QStringLiteral("componentId"), pending.component);
@@ -165,6 +167,7 @@ QVariantMap PluginPermissionService::Begin(const QString &instanceId, const QStr
         result.insert(QStringLiteral("status"), QStringLiteral("denied"));
         return result;
     }
+    if (!provider_.available || !provider_.available()) return status(QStringLiteral("unavailable"));
     result.insert(QStringLiteral("status"), pending.ready ? QStringLiteral("ready") : QStringLiteral("prompt"));
     result.insert(QStringLiteral("token"), pending.token);
     request_ = std::move(pending);
@@ -178,6 +181,7 @@ QVariantMap PluginPermissionService::Respond(const QString &token, const QString
     auto &req = *request_;
     const bool once = choice == u"once";
     if ((!once && choice != deny && choice != allow)
+        || (choice != deny && !provider_.available())
         || readDecision(req.configOwner, req.component, req.digest, &req) != ask
         || req.deadline.hasExpired()
         || (!once && !writeDecision(req.configOwner, req.component, req.digest, ask, choice, &req))) {
@@ -207,14 +211,14 @@ QVariantMap PluginPermissionService::Complete(const QString &token)
     if (!ownsRequest(sender(Role::Bar), token) || !request_->ready || request_->delivery)
         return status(QStringLiteral("expired"));
     const auto &req = *request_;
-    if (!provider_ || readDecision(req.configOwner, req.component, req.digest, &req) != req.decision
+    if (!provider_.locate || !provider_.available() || readDecision(req.configOwner, req.component, req.digest, &req) != req.decision
         || req.deadline.hasExpired()) {
         finish();
         return status(QStringLiteral("unavailable"));
     }
     setDelayedReply(true);
     request_->delivery = message();
-    provider_([guard = QPointer(this), token](QString area) {
+    provider_.locate([guard = QPointer(this), token](QString area) {
         if (guard) guard->deliver(token, area);
     });
     return {};
@@ -245,8 +249,10 @@ void PluginPermissionService::finish(const QVariantMap &result)
         const auto reply = result.isEmpty() ? status(QStringLiteral("expired")) : result;
         bus_.send(request_->delivery->createReply(QVariant::fromValue(reply)));
     }
+    const bool locating = request_->delivery.has_value();
     expiry_.stop();
     request_.reset();
+    if (locating && provider_.cancel) provider_.cancel();
 }
 
 void PluginPermissionService::invalidate()
@@ -263,6 +269,45 @@ void PluginPermissionService::invalidate()
 void PluginPermissionService::Close(const QString &token)
 {
     if (ownsRequest(sender(Role::Bar), token)) finish();
+}
+
+QDBusMessage PluginPermissionService::manualAreaCall(const QString &instanceId, const QString &planDigest,
+                                                       const std::optional<QString> &label)
+{
+    const auto inactive = QDBusMessage::createError(QDBusError::AccessDenied, QStringLiteral("The widget is no longer active."));
+    const auto *artifact = plan_->artifact();
+    if (message().service() != visibleOwner_ || !artifact || artifact->digest != planDigest)
+        return inactive;
+    const auto instance = artifact->plan.instances.constFind(instanceId);
+    if (instance == artifact->plan.instances.cend() || instance->runtimeKind != u"declarative-area-v1"
+        || !plan_->installedAreaPlugin(instance->componentId, instance->packageDigest))
+        return inactive;
+    const QString owner = configOwner();
+    if (owner.isEmpty())
+        return inactive;
+    QVariantList args{instance->componentId, instance->packageDigest, instanceId,
+                      QVariant::fromValue(artifact->plan.configurationRevision)};
+    if (label)
+        args << *label;
+    const auto method = label ? QStringLiteral("SetManualArea") : QStringLiteral("GetManualArea");
+    const auto result = bus_.call(configCall(owner, method, args), QDBus::Block, 1000);
+    return owner == configOwner() ? result : inactive;
+}
+
+QString PluginPermissionService::GetManualArea(const QString &instanceId, const QString &planDigest)
+{
+    if (sender(Role::Bar).isEmpty()) return {};
+    const QDBusReply<QString> result = manualAreaCall(instanceId, planDigest, std::nullopt);
+    if (!result.isValid()) sendErrorReply(QDBusError::Failed, QStringLiteral("The saved city is unavailable."));
+    return result.value();
+}
+
+bool PluginPermissionService::SetManualArea(const QString &instanceId, const QString &planDigest, const QString &label)
+{
+    if (sender(Role::Bar).isEmpty()) return false;
+    if (!label.isEmpty() && !Components::isValidDeclarativeResolvedText(label)) return false;
+    const QDBusReply<bool> result = manualAreaCall(instanceId, planDigest, label);
+    return result.isValid() && result.value();
 }
 
 QString PluginPermissionService::GetDecision(const QString &componentId, const QString &packageDigest)

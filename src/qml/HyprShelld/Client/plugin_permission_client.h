@@ -55,6 +55,37 @@ private:
     bool active_ = false;
 };
 
+class PluginManualArea : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString city READ city NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool failed READ failed NOTIFY changed)
+
+public:
+    explicit PluginManualArea(QObject *parent = nullptr);
+    QString city() const { return city_; }
+    bool busy() const { return busy_; }
+    bool failed() const { return failed_; }
+    Q_INVOKABLE void open(const QString &instanceId, const QString &planDigest);
+    Q_INVOKABLE void close();
+    Q_INVOKABLE void save(const QString &label);
+
+signals:
+    void changed();
+    void saved();
+
+private:
+    void refresh();
+    QDBusConnection bus_ = QDBusConnection::sessionBus();
+    QString instanceId_;
+    QString planDigest_;
+    QString city_;
+    quint64 generation_ = 0;
+    bool busy_ = false;
+    bool failed_ = false;
+};
+
 class PluginPermissionPreference : public QObject {
     Q_OBJECT
     QML_ELEMENT

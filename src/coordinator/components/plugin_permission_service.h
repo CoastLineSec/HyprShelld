@@ -20,7 +20,11 @@ class PluginPermissionService final : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.PluginPermissions1")
 public:
     using AreaResult = std::function<void(QString)>;
-    using AreaProvider = std::function<void(AreaResult)>;
+    struct AreaProvider {
+        std::function<bool()> available;
+        std::function<void(AreaResult)> locate;
+        std::function<void()> cancel;
+    };
     enum class Role { Bar, Settings };
     using PeerCheck = std::function<bool(const QString &, Role)>;
 
@@ -33,6 +37,8 @@ public slots:
     Q_SCRIPTABLE QVariantMap Respond(const QString &token, const QString &choice);
     Q_SCRIPTABLE QVariantMap Complete(const QString &token);
     Q_SCRIPTABLE void Close(const QString &token);
+    Q_SCRIPTABLE QString GetManualArea(const QString &instanceId, const QString &surfacePlanDigest);
+    Q_SCRIPTABLE bool SetManualArea(const QString &instanceId, const QString &surfacePlanDigest, const QString &label);
     Q_SCRIPTABLE QString GetDecision(const QString &componentId, const QString &packageDigest);
     Q_SCRIPTABLE bool ResetDecision(const QString &componentId, const QString &packageDigest);
 signals:
@@ -55,6 +61,8 @@ private:
         std::optional<QDBusMessage> delivery;
     };
 
+    QDBusMessage manualAreaCall(const QString &instanceId, const QString &planDigest,
+                                const std::optional<QString> &label);
     QString sender(Role role);
     bool isTrustedPeer(const QString &owner, Role role) const;
     QString configOwner() const;

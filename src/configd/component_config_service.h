@@ -57,6 +57,8 @@ public slots:
     bool SetPluginDecision(const QString &componentId, const QString &digest, const QString &operation,
                            const QString &expectedDecision, const QString &decision,
                            const QString &instanceId, qulonglong expectedConfigurationRevision);
+    QString GetManualArea(const QString &id, const QString &digest, const QString &instanceId, qulonglong revision) const;
+    bool SetManualArea(const QString &id, const QString &digest, const QString &instanceId, qulonglong revision, const QString &label);
     bool ClearPackageActivation(const QString &componentId,
                                 const QString &matchingDesiredDigest,
                                 const QString &expectedCatalogDigest);
