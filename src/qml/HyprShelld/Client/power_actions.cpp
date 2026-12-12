@@ -1,18 +1,24 @@
 #include "power_actions.h"
+#include "sleep_transition.h"
+#include "lock_login/idle_process.h"
 
 #include <QCoreApplication>
+#include <QDBusArgument>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
+#include <QDBusObjectPath>
 #include <QDBusReply>
 #include <QDBusVariant>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QUuid>
 #include <QtConcurrentRun>
 
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace HyprShelld {
@@ -20,7 +26,7 @@ namespace {
 const QString login = QStringLiteral("org.freedesktop.login1");
 const QString loginPath = QStringLiteral("/org/freedesktop/login1");
 const QString manager = QStringLiteral("org.freedesktop.login1.Manager");
-const QStringList actions{"lock", "suspend", "logout", "reboot", "poweroff"};
+const QStringList actions{"lock", "suspend", "hibernate", "logout", "reboot", "poweroff"};
 
 bool executable(const QString &path)
 {
@@ -54,17 +60,176 @@ QDBusMessage query(const QDBusConnection &bus, const QString &name, const QStrin
     return bus.call(message, QDBus::Block, 1000);
 }
 
-QVariantMap inspectActions(const QDBusConnection &system, const QDBusConnection &session,
+struct Inspection {
+    QVariantMap reasons;
+    std::optional<bool> hibernateSupported;
+    bool lockBeforeSleep = false;
+    QString permission;
+    bool multipleSessions = false;
+};
+
+enum class LoginScope { Ordinary, Multiple, Unknown };
+
+LoginScope sleepLoginScope(const QDBusConnection &system)
+{
+    const auto reply = query(system, login, loginPath, manager, "ListSessionsEx");
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != "a(sussussbto)")
+        return LoginScope::Unknown;
+    const auto rows = reply.arguments().first().value<QDBusArgument>();
+    bool ownSession = false;
+    bool multiple = false;
+    bool ambiguous = false;
+    const QStringList nonLogin{"user-incomplete", "greeter", "lock-screen", "background",
+        "background-light", "manager", "manager-early", "none"};
+    rows.beginArray();
+    while (!rows.atEnd()) {
+        QString id, name, seat, sessionClass, tty;
+        uint uid, leader;
+        bool idle;
+        quint64 since;
+        QDBusObjectPath path;
+        rows.beginStructure();
+        rows >> id >> uid >> name >> seat >> leader >> sessionClass >> tty >> idle >> since >> path;
+        rows.endStructure();
+        if (uid == geteuid())
+            ownSession = true;
+        else if (sessionClass == "user" || sessionClass == "user-early")
+            multiple = true;
+        else if (!nonLogin.contains(sessionClass))
+            // logind 257 and 262 differ on light login classes. A future
+            // unrecognized class must not select a broader permission either.
+            ambiguous = true;
+    }
+    rows.endArray();
+    if (!ownSession) return LoginScope::Unknown;
+    if (multiple) return LoginScope::Multiple;
+    return ambiguous ? LoginScope::Unknown : LoginScope::Ordinary;
+}
+
+QDBusMessage policyRequest(const QString &method)
+{
+    return QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.PolicyKit1"),
+        QStringLiteral("/org/freedesktop/PolicyKit1/Authority"),
+        QStringLiteral("org.freedesktop.PolicyKit1.Authority"), method);
+}
+
+QDBusMessage checkAuthorization(const QDBusConnection &system, const QString &permission, const QString &token = {})
+{
+    qDBusRegisterMetaType<QMap<QString, QString>>();
+    QDBusArgument subject;
+    subject.beginStructure();
+    subject << QStringLiteral("system-bus-name") << QVariantMap{{"name", system.baseService()}};
+    subject.endStructure();
+    auto message = policyRequest(QStringLiteral("CheckAuthorization"));
+    const bool interactive = !token.isEmpty();
+    message.setInteractiveAuthorizationAllowed(interactive);
+    message << QVariant::fromValue(subject) << permission << QVariant::fromValue(QMap<QString, QString>{})
+            << uint(interactive) << token;
+    return message;
+}
+
+enum class PermissionState { Granted, Challenge, Unavailable };
+
+PermissionState permissionState(const QDBusMessage &reply)
+{
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != "(bba{ss})")
+        return PermissionState::Unavailable;
+    bool allowed, challenge;
+    QMap<QString, QString> details;
+    const auto result = reply.arguments().first().value<QDBusArgument>();
+    result.beginStructure();
+    result >> allowed >> challenge >> details;
+    result.endStructure();
+    if (allowed == challenge) return PermissionState::Unavailable;
+    return allowed ? PermissionState::Granted : PermissionState::Challenge;
+}
+
+QString selectSleepPermission(Inspection &inspection, const QDBusConnection &system,
+    const QString &action, const QString &capabilityMethod)
+{
+    const auto scope = sleepLoginScope(system);
+    if (scope == LoginScope::Unknown)
+        return PowerActions::tr("Cannot verify which logins require sleep authentication. Check the active login sessions and try again.");
+    const QString ordinary = QStringLiteral("org.freedesktop.login1.") + action;
+    if (scope == LoginScope::Ordinary) {
+        inspection.permission = ordinary;
+        return {};
+    }
+    inspection.multipleSessions = true;
+    const QString multiple = ordinary + QStringLiteral("-multiple-sessions");
+    const auto probe = [&](const QString &permission) {
+        return permissionState(system.call(checkAuthorization(system, permission), QDBus::Block, 1000));
+    };
+    const auto multiGrant = probe(multiple);
+    if (multiGrant == PermissionState::Challenge) {
+        inspection.permission = multiple;
+        return {};
+    }
+    if (multiGrant == PermissionState::Granted) {
+        // Older logind needs only the multi-user grant. Ask for the ordinary
+        // one only if the running provider still challenges after that grant.
+        const QDBusReply<QString> stillNeeded = query(system, login, loginPath, manager, capabilityMethod);
+        if (stillNeeded.isValid() && stillNeeded.value() == "yes")
+            return {};
+        if (stillNeeded.isValid() && stillNeeded.value() == "challenge"
+            && probe(ordinary) == PermissionState::Challenge) {
+            inspection.permission = ordinary;
+            return {};
+        }
+    }
+    return PowerActions::tr("Could not confirm the required multi-user sleep permission. Your session is still open.");
+}
+
+QString checkSleepPolicy(const QDBusConnection &session, bool &lockBeforeSleep)
+{
+    const QString configService = QStringLiteral("org.hyprshelld.Config1");
+    const QDBusReply<QDBusVariant> saved = query(session, configService, "/org/hyprshelld/Config1",
+        "org.freedesktop.DBus.Properties", "Get", {configService, "IdleLockSettingsJson"});
+    QString parseError;
+    const auto config = saved.isValid() && saved.value().variant().metaType().id() == QMetaType::QString
+        ? idleLockConfigFromJson(saved.value().variant().toString(), parseError) : std::nullopt;
+    if (!config)
+        return PowerActions::tr("Cannot read the saved sleep lock policy. Check Lock & Login.");
+    lockBeforeSleep = config->enabled && config->lockBeforeSleep;
+    if (lockBeforeSleep)
+        return {};
+
+    // A previous managed worker can keep requesting a lock until the coordinator
+    // finishes applying the saved change. Inspect our own unit only.
+    const QString systemd = QStringLiteral("org.freedesktop.systemd1");
+    const QDBusReply<QDBusObjectPath> unit = query(session, systemd, "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager", "GetUnit", {"hyprshelld-hypridle.service"});
+    if (unit.error().name() == QStringLiteral("org.freedesktop.systemd1.NoSuchUnit"))
+        return {};
+    if (unit.isValid()) {
+        const QDBusReply<QDBusVariant> pid = query(session, systemd, unit.value().path(),
+            "org.freedesktop.DBus.Properties", "Get", {"org.freedesktop.systemd1.Service", "MainPID"});
+        if (pid.isValid() && pid.value().variant().metaType().id() == QMetaType::UInt) {
+            const uint mainPid = pid.value().variant().toUInt();
+            if (mainPid == 0)
+                return {};
+            auto withoutSleepLock = *config;
+            withoutSleepLock.enabled = true;
+            withoutSleepLock.lockBeforeSleep = false;
+            if (idleReceiptMatches(qEnvironmentVariable("XDG_RUNTIME_DIR"), mainPid, withoutSleepLock))
+                return {};
+        }
+    }
+    return PowerActions::tr("The saved sleep lock policy is not yet confirmed. Check Lock & Login.");
+}
+
+Inspection inspectActions(const QDBusConnection &system, const QDBusConnection &session,
     const QString &shutdown, const QString &runner, const QString &selected)
 {
-    QVariantMap result;
+    Inspection result;
+    auto &reasons = result.reasons;
     const auto wanted = [&](const QString &action) { return selected.isEmpty() || selected == action; };
     if (wanted("lock")) {
         const QDBusReply<QString> state = query(session, "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
             "org.freedesktop.systemd1.Manager", "GetUnitFileState", {"hyprshelld-lock.service"});
         const bool available = state.isValid() && QStringList{"enabled", "enabled-runtime", "static",
             "disabled", "linked", "linked-runtime", "indirect", "generated"}.contains(state.value());
-        result["lock"] = available ? QString{} : PowerActions::tr("The HyprShelld lock service is unavailable.");
+        reasons["lock"] = available ? QString{} : PowerActions::tr("The HyprShelld lock service is unavailable.");
     }
     QString transitionError;
     if (!executable(shutdown))
@@ -74,7 +239,7 @@ QVariantMap inspectActions(const QDBusConnection &system, const QDBusConnection 
     else if (!executable(runner) || !session.isConnected())
         transitionError = PowerActions::tr("The systemd user service manager is unavailable.");
     if (wanted("logout"))
-        result["logout"] = transitionError;
+        reasons["logout"] = transitionError;
     if (selected == "lock" || selected == "logout")
         return result;
 
@@ -91,35 +256,91 @@ QVariantMap inspectActions(const QDBusConnection &system, const QDBusConnection 
         }
         blocked.append(reply.value().variant().toString().split(':', Qt::SkipEmptyParts));
     }
+    const QString sleepPolicy = wanted("suspend") || wanted("hibernate")
+        ? checkSleepPolicy(session, result.lockBeforeSleep) : QString{};
     const auto inspect = [&](const QString &id, const QString &method, bool sleep) {
         if (!wanted(id))
             return;
-        QString reason = sleep ? QString() : transitionError;
+        const QDBusReply<QString> can = query(system, login, loginPath, manager, method);
+        const QString value = can.value();
+        const bool inhibited = value == "inhibited" || value == "inhibitor-blocked"
+            || value == "challenge-inhibitor-blocked";
+        if (id == "hibernate")
+            result.hibernateSupported = can.isValid()
+                && (value == "yes" || value == "no" || value == "challenge" || inhibited);
+        QString reason = sleep ? sleepPolicy : transitionError;
         if (reason.isEmpty()) {
-            if (!inhibitorsKnown) {
+            if (!can.isValid())
+                reason = PowerActions::tr("The system power service is unavailable.");
+            else if (!inhibitorsKnown)
                 reason = PowerActions::tr("Could not check system power inhibitors.");
-            } else if (blocked.contains(sleep ? "sleep" : "shutdown")) {
+            else if (inhibited || blocked.contains(sleep ? "sleep" : "shutdown"))
                 reason = PowerActions::tr("Another application is blocking this action.");
-            } else {
-                const QDBusReply<QString> can = query(system, login, loginPath, manager, method);
-                const QString value = can.value();
-                if (!can.isValid())
-                    reason = PowerActions::tr("The system power service is unavailable.");
-                else if (value.contains("inhibit"))
-                    reason = PowerActions::tr("Another application is blocking this action.");
-                else if (value == "challenge" && !sleep)
-                    reason = PowerActions::tr("Authorization is required. Use the login screen for this action.");
-                else if (value != "yes" && !(sleep && value == "challenge"))
-                    reason = PowerActions::tr("This action is unavailable under the current system policy.");
-            }
+            else if (value == "challenge" && sleep && result.lockBeforeSleep && !selected.isEmpty())
+                reason = selectSleepPermission(result, system, id, method);
+            else if (value == "challenge" && !sleep)
+                reason = PowerActions::tr("Authorization is required. Use the login screen for this action.");
+            else if (value != "yes" && !(sleep && value == "challenge"))
+                reason = PowerActions::tr("This action is unavailable under the current system policy.");
         }
-        result[id] = reason;
+        reasons[id] = reason;
     };
     inspect("suspend", "CanSuspend", true);
+    inspect("hibernate", "CanHibernate", true);
     inspect("reboot", "CanReboot", false);
     inspect("poweroff", "CanPowerOff", false);
     return result;
 }
+
+void authorizeSleep(SleepTransition *transition, const QDBusConnection &system,
+    const QDBusConnection &session, const QString &action, const QString &permission)
+{
+    if (!transition->reserve())
+        return;
+    const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto cancellation = QObject::connect(transition, &QObject::destroyed, [system, token] {
+        auto message = policyRequest(QStringLiteral("CancelCheckAuthorization"));
+        message.setAutoStartService(false);
+        message << token;
+        system.send(message);
+    });
+    auto *prompt = new QDBusPendingCallWatcher(system.asyncCall(checkAuthorization(system, permission, token), 120000), transition);
+    QObject::connect(prompt, &QDBusPendingCallWatcher::finished, transition, [=] {
+        const auto reply = prompt->reply();
+        prompt->deleteLater();
+        if (reply.type() != QDBusMessage::ErrorMessage)
+            QObject::disconnect(cancellation);
+        if (permissionState(reply) != PermissionState::Granted) {
+            transition->finish(PowerActions::tr("Sleep authentication was cancelled or denied. Your session is still open."));
+            return;
+        }
+        // PolicyKit may grant one-time authorization that logind cannot reuse.
+        // Also re-read inhibitors and the saved policy after the user returns.
+        auto *recheck = new QFutureWatcher<Inspection>(transition);
+        QObject::connect(recheck, &QFutureWatcherBase::finished, transition, [=] {
+            const auto checked = recheck->result();
+            recheck->deleteLater();
+            QString error = checked.reasons.value(action).toString();
+            if (error.isEmpty() && !checked.lockBeforeSleep)
+                error = PowerActions::tr("The sleep lock policy changed during authentication. Try again.");
+            if (error.isEmpty() && !checked.permission.isEmpty()) {
+                const QString ordinary = QStringLiteral("org.freedesktop.login1.") + action;
+                if (checked.multipleSessions && permission == ordinary + QStringLiteral("-multiple-sessions")
+                    && checked.permission == ordinary) {
+                    authorizeSleep(transition, system, session, action, ordinary);
+                    return;
+                }
+                error = PowerActions::tr("System policy did not retain sleep authorization or the active logins changed. Your session is still open.");
+            }
+            if (error.isEmpty())
+                transition->start(action == "hibernate", true);
+            else
+                transition->finish(error);
+        });
+        recheck->setFuture(QtConcurrent::run(inspectActions, system, session, QString{}, QString{}, action));
+    });
+}
+
 }
 
 PowerActions::PowerActions(QObject *parent)
@@ -155,6 +376,7 @@ void PowerActions::setActive(bool value)
             pendingAction_.clear();
         inspecting_ = false;
         reasons_.clear();
+        hibernateSupported_ = false;
         error_.clear();
     }
     emit changed();
@@ -180,44 +402,42 @@ void PowerActions::inspect(const QString &action)
 {
     inspecting_ = true;
     const auto token = ++generation_;
-    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    auto *watcher = new QFutureWatcher<Inspection>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, token, action] {
         watcher->deleteLater();
         if (token != generation_)
             return;
         inspecting_ = false;
         const auto values = watcher->result();
-        reasons_.insert(values);
+        reasons_.insert(values.reasons);
+        if (values.hibernateSupported.has_value())
+            hibernateSupported_ = *values.hibernateSupported;
         emit changed();
         if (action.isEmpty() || token != generation_ || !active_)
             return;
-        const QString reason = values.value(action).toString();
+        const QString reason = values.reasons.value(action).toString();
         if (!reason.isEmpty())
             complete(reason);
         else
-            dispatch(action);
+            dispatch(action, values.lockBeforeSleep, values.permission);
     });
     watcher->setFuture(QtConcurrent::run(inspectActions, system_, session_, hyprshutdown_, systemdRun_, action));
 }
 
-void PowerActions::dispatch(const QString &action)
+void PowerActions::dispatch(const QString &action, bool lockBeforeSleep, const QString &permission)
 {
     dispatched_ = true;
     if (action == "lock") {
         lock_.requestLock();
         return;
     }
-    if (action == "suspend") {
-        auto call = QDBusMessage::createMethodCall(login, loginPath, manager, "SuspendWithFlags");
-        // Honor blocking inhibitors, including those held by the calling user.
-        call.setArguments({QVariant::fromValue(qulonglong{1})});
-        call.setInteractiveAuthorizationAllowed(true);
-        auto *watcher = new QDBusPendingCallWatcher(system_.asyncCall(call, 120000), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
-            const QDBusPendingReply<> reply = *watcher;
-            watcher->deleteLater();
-            complete(reply.isError() ? tr("The sleep request was declined or could not be confirmed.") : QString{});
-        });
+    if (action == "suspend" || action == "hibernate") {
+        auto *transition = new SleepTransition(system_, session_, QCoreApplication::instance());
+        connect(transition, &SleepTransition::finished, this, &PowerActions::complete);
+        if (!permission.isEmpty())
+            authorizeSleep(transition, system_, session_, action, permission);
+        else
+            transition->start(action == "hibernate", lockBeforeSleep);
         return;
     }
 

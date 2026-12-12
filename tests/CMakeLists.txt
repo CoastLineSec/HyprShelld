@@ -81,12 +81,14 @@ add_custom_command(
 )
 qt_add_executable(hyprshelld-session-lock-state-test
     session_lock_state_test.cpp "${lock_server_header}"
-    "${lock_client_dir}/session_lock_state.cpp" "${lock_client_dir}/session_lock_state.h")
+    "${lock_client_dir}/session_lock_state.cpp" "${lock_client_dir}/session_lock_state.h"
+    "${lock_client_dir}/sleep_transition.cpp" "${lock_client_dir}/sleep_transition.h")
 target_include_directories(hyprshelld-session-lock-state-test PRIVATE
     "${lock_client_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-session-lock-state-test PRIVATE
-    hyprshelld-lock-notify-protocol Qt6::Gui Qt6::Qml Qt6::Test Qt6::WaylandClient PkgConfig::WaylandServer)
-add_test(NAME session-lock-state COMMAND hyprshelld-session-lock-state-test)
+    hyprshelld-lock-notify-protocol hyprshelld-lock-runtime Qt6::Gui Qt6::Qml Qt6::Test Qt6::WaylandClient PkgConfig::WaylandServer)
+add_test(NAME session-lock-state COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" -- "$<TARGET_FILE:hyprshelld-session-lock-state-test>")
 set_tests_properties(session-lock-state PROPERTIES TIMEOUT 15)
 
 qt_add_executable(hyprshelld-calendar-app-handoff-test calendar_app_handoff_test.cpp)
@@ -4225,4 +4227,4 @@ target_link_libraries(hyprshelld-power-actions-test PRIVATE hyprshelld-client Qt
 add_test(NAME power-actions COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-power-actions-test>")
-set_tests_properties(power-actions PROPERTIES TIMEOUT 40)
+set_tests_properties(power-actions PROPERTIES TIMEOUT 60)

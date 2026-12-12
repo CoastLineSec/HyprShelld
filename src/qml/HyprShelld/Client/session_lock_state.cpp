@@ -72,14 +72,11 @@ void SessionLockState::subscribe(wl_display *display, wl_registry *registry, uin
     static const hyprland_lock_notification_v1_listener events{
         .locked = [](void *data, hyprland_lock_notification_v1 *) {
             auto *state = static_cast<SessionLockState *>(data);
-            state->locked_ = true;
-            state->setDesktopVisible(false);
+            state->setState(State::Locked);
         },
         .unlocked = [](void *data, hyprland_lock_notification_v1 *) {
             auto *state = static_cast<SessionLockState *>(data);
-            state->locked_ = false;
-            if (!state->initialSync_)
-                state->setDesktopVisible(true);
+            state->setState(state->initialSync_ ? State::Unknown : State::Unlocked);
         },
     };
     hyprland_lock_notification_v1_add_listener(notification_, &events, this);
@@ -96,7 +93,8 @@ void SessionLockState::subscribe(wl_display *display, wl_registry *registry, uin
             auto *state = static_cast<SessionLockState *>(data);
             wl_callback_destroy(callback);
             state->initialSync_ = nullptr;
-            state->setDesktopVisible(!state->locked_);
+            if (state->state_ != State::Locked)
+                state->setState(State::Unlocked);
         },
     };
     wl_callback_add_listener(initialSync_, &synced, this);
@@ -108,16 +106,18 @@ void SessionLockState::resetSubscription()
         wl_callback_destroy(std::exchange(initialSync_, nullptr));
     if (notification_)
         hyprland_lock_notification_v1_destroy(std::exchange(notification_, nullptr));
-    locked_ = false;
-    setDesktopVisible(false);
+    setState(State::Unknown);
 }
 
-void SessionLockState::setDesktopVisible(bool visible)
+void SessionLockState::setState(State state)
 {
-    if (desktopVisible_ != visible) {
-        desktopVisible_ = visible;
+    if (state_ == state)
+        return;
+    const bool wasVisible = desktopVisible();
+    state_ = state;
+    if (wasVisible != desktopVisible())
         emit desktopVisibleChanged();
-    }
+    emit stateChanged();
 }
 
 } // namespace HyprShelld

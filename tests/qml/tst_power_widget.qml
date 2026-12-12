@@ -24,8 +24,9 @@ TestCase {
             QtObject {
                 id: actions
                 property bool busy: false
+                property bool hibernateSupported: false
                 property string errorText: ""
-                property var unavailableReasons: ({ lock: "", suspend: "", logout: "", reboot: "", poweroff: "" })
+                property var unavailableReasons: ({ lock: "", suspend: "", hibernate: "", logout: "", reboot: "", poweroff: "" })
                 property string requested: ""
                 signal finished(string action, bool accepted)
                 function request(id) { requested = id; }
@@ -81,6 +82,15 @@ TestCase {
         w.controls.errorText = "Access denied."
         w.controls.finished("reboot", false)
         compare(w.dismissals, 0)
+        const message = findChild(w.panel, "powerActionMessage")
+        tryCompare(message, "text", "Access denied.")
+        w.controls.hibernateSupported = true
+        w.controls.unavailableReasons = { hibernate: "" }
+        w.panel.choose("hibernate")
+        tryCompare(message, "visible", false)
+        w.controls.unavailableReasons = { hibernate: "Sleep is blocked." }
+        tryCompare(message, "text", "Sleep is blocked.")
+        findChild(w.panel, "powerCancel").click()
         verify(!w.panel.confirming)
         verify(findChild(w.panel, "powerAction-reboot").visible)
     }
@@ -100,6 +110,33 @@ TestCase {
         compare(w.dismissals, 1)
         w.panel.settingsRequested()
         compare(w.settingsRequests, 1)
+    }
+
+    function test_hibernateTracksSupportAndRequiresFreshConfirmation() {
+        const w = createTemporaryObject(fixture, testCase)
+        const panel = w.panel
+        function hibernate() { return findChild(panel, "powerAction-hibernate") }
+        verify(!hibernate().visible)
+        panel.choose("hibernate")
+        compare(w.controls.requested, "")
+        w.controls.hibernateSupported = true
+        tryVerify(() => hibernate().visible && hibernate().enabled)
+        hibernate().click()
+        verify(panel.confirming)
+        w.controls.hibernateSupported = false
+        tryVerify(() => !panel.confirming)
+        compare(panel.pending, "")
+        w.controls.hibernateSupported = true
+        w.controls.unavailableReasons = {hibernate: "Sleep is inhibited."}
+        tryVerify(() => hibernate().visible && !hibernate().enabled)
+        w.controls.unavailableReasons = {hibernate: ""}
+        panel.choose("hibernate")
+        compare(w.controls.requested, "")
+        findChild(panel, "powerConfirm").click()
+        compare(w.controls.requested, "hibernate")
+        w.controls.finished("hibernate", true)
+        panel.displaySettings = Object.assign({}, PowerWidgetSettings.defaults, {showHibernate: false})
+        tryVerify(() => !hibernate().visible)
     }
 
     function test_dismissalAndLockDiscardConfirmation() {

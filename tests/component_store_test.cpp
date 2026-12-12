@@ -758,6 +758,42 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
+    void powerUpgradePreservesPlacementsAndPreferences()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 12;
+        previous.components[powerId].packageDigest = QStringLiteral("1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78");
+        previous.components[powerId].enabled = false;
+        auto &first = previous.instances[powerInstanceId];
+        first.settings.remove(QStringLiteral("showHibernate"));
+        first.settings.insert(QStringLiteral("showSuspend"), false);
+        first.enabled = false;
+        const QString secondId = QStringLiteral("e738950f-0a98-4c63-b47d-95a745d9749c");
+        auto second = first;
+        second.enabled = true;
+        second.settings.insert(QStringLiteral("confirmActions"), false);
+        previous.instances.insert(secondId, second);
+        previous.bars[mainLayoutId].start.prepend(secondId);
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        expected.components[powerId].packageDigest = live.entries.value(powerId).packageDigest;
+        expected.instances[powerInstanceId].settings.insert(QStringLiteral("showHibernate"), true);
+        expected.instances[secondId].settings.insert(QStringLiteral("showHibernate"), true);
+        ++expected.revision;
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(store.recognizesMigration(previous, expected, live));
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
     void networkChooserUpgradeRequiresExactReviewedInputs_data()
     {
         QTest::addColumn<QString>("scenario");

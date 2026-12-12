@@ -3,7 +3,7 @@
   "revision": "0",
   "components": {
     "io.github.coastlinesec.hyprshelld.power": {
-      "packageDigest": "1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78",
+      "packageDigest": "23098a47b47d1cede7767631b4a7a8d825365b777ea6a09dbb8f7ca7ced1331c",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -80,6 +80,7 @@
       "settings": {
         "showLock": true,
         "showSuspend": true,
+        "showHibernate": true,
         "showLogout": true,
         "showReboot": true,
         "showPowerOff": true,

@@ -12,6 +12,7 @@ ScrollView {
     required property var order
     required property var snapshot
     required property var catalog
+    required property bool hibernateSupported
     required property bool writable
     required property bool busy
     required property string errorText
@@ -27,7 +28,8 @@ ScrollView {
     readonly property int selectedIndex: instanceId ? rows.findIndex(item => item.id === instanceId) : (rows.length ? 0 : -1)
     readonly property var row: rows[selectedIndex] || null
     readonly property var definitions: Array.from(entry?.settingsDefinitions || [])
-        .filter(item => item.scope === "instance" && item.type === "boolean")
+        .filter(item => item.scope === "instance" && item.type === "boolean"
+            && (item.key !== "showHibernate" || root.hibernateSupported))
     readonly property bool canEdit: writable && !busy && !!order && !order.protectedLayout && matched
 
     signal instanceRequested(string id)
@@ -171,6 +173,13 @@ ScrollView {
         Heading {
             text: qsTr("Menu actions")
             visible: !!root.row
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: !!root.row
+            color: ShellTheme.onSurfaceMuted
+            wrapMode: Text.Wrap
+            text: qsTr("To change locking before sleep, open Lock & Login → Automatic locking.")
         }
         Repeater {
             model: root.row ? root.definitions : []

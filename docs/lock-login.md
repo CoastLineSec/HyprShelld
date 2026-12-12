@@ -129,12 +129,22 @@ but retains the timeout and sleep choice for next time. Stopping the shell
 stops its idle companion. Neither action unlocks an existing lock screen, and
 manual locking remains available independently.
 
-Applications can inhibit inactivity locking. **Lock before sleep** requests a
-lock and uses Hypridle's finite system sleep delay; it cannot promise a locked
-screen before every externally requested sleep if locking fails or the delay
-expires. A “running” status is not confirmation of lock acquisition or an active
-sleep inhibitor. These settings do not turn off displays, schedule sleep, or
-configure crash recovery.
+When you select **Suspend** or **Hibernate** in the Power menu with both
+locking options enabled, HyprShelld waits for Hyprland to confirm the session
+is locked. If the lock fails or takes too long, the shell cancels the sleep
+request. If the system refuses sleep after locking, the screen stays locked.
+With either option turned off, the Power menu lets the system handle sleep
+without requesting a lock of its own.
+
+Some systems require authentication to sleep. When locking is enabled, the
+Power menu asks while your desktop is still visible. If other users are signed
+in, system policy can require additional authorization. If the shell cannot
+determine which permission is needed, or the system cannot retain the grant
+through locking, the menu explains why the session stays open.
+
+Other sleep requests, such as closing a laptop lid, still use Hypridle’s
+limited delay to acquire the lock. The system can go to sleep when that delay
+expires. Applications can also inhibit inactivity locking.
 
 The card shows runtime status separately from saved preferences. If another
 idle/screensaver manager is running, HyprShelld reports the conflict and does

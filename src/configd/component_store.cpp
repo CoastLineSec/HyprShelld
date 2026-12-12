@@ -39,6 +39,10 @@ constexpr auto networkManagementPackageDigest =
     "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e";
 constexpr auto networkMetricsPackageDigest =
     "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af";
+constexpr auto powerInitialPackageDigest =
+    "1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78";
+constexpr auto powerHibernatePackageDigest =
+    "23098a47b47d1cede7767631b4a7a8d825365b777ea6a09dbb8f7ca7ced1331c";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
 constexpr auto audioDisplayPackageDigest =
@@ -480,25 +484,26 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         }
     }
     // Validate every instance before upgrading the component, including disabled ones.
-    const auto upgradeAudioWidget = [&](const char *id, const char *iconDigest, const char *displayDigest,
-                                        const char *newDigest) {
+    const auto upgradeWidgetSettings = [&](const char *id, const char *oldDigest, const char *newDigest,
+                                           const char *newSetting, QLatin1StringView emptySettingsDigest = {}) {
         auto desired = next.components.find(QString::fromLatin1(id));
         const auto entry = catalog.entries.constFind(QString::fromLatin1(id));
         if (current.revision == std::numeric_limits<quint64>::max()
             || desired == next.components.end()
-            || (desired->packageDigest != QLatin1StringView(iconDigest)
-                && desired->packageDigest != QLatin1StringView(displayDigest))
+            || (desired->packageDigest != QLatin1StringView(oldDigest)
+                && (emptySettingsDigest.isEmpty() || desired->packageDigest != emptySettingsDigest))
             || !desired->settings.isEmpty() || !desired->grantedCapabilities.isEmpty()
             || entry == catalog.entries.cend() || entry->packageDigest != QLatin1StringView(newDigest)
             || entry->origin != Components::ComponentOrigin::System || entry->type != Components::ComponentType::BarWidget
-            || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported)
+            || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported
+            || !entry->requestedCapabilities.isEmpty())
             return;
-        const bool iconOnly = desired->packageDigest == QLatin1StringView(iconDigest);
+        const bool expectsEmptySettings = desired->packageDigest == emptySettingsDigest;
         auto migrated = next.instances;
         for (auto &instance : migrated) {
             if (instance.componentId != QLatin1StringView(id))
                 continue;
-            if ((iconOnly && !instance.settings.isEmpty()) || instance.settings.contains(QStringLiteral("stackAlignment")))
+            if ((expectsEmptySettings && !instance.settings.isEmpty()) || instance.settings.contains(QLatin1StringView(newSetting)))
                 return;
             const auto settings = Components::normalizeSettings(
                 entry->settingsSchema, Components::SettingScope::Instance, instance.settings);
@@ -510,10 +515,12 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         desired->packageDigest = entry->packageDigest;
         next.revision = current.revision + 1;
     };
-    upgradeAudioWidget(Components::audioComponentId, audioInitialPackageDigest,
-                       audioDisplayPackageDigest, audioAlignmentPackageDigest);
-    upgradeAudioWidget(Components::microphoneComponentId, microphoneInitialPackageDigest,
-                       microphoneDisplayPackageDigest, microphoneAlignmentPackageDigest);
+    upgradeWidgetSettings(Components::audioComponentId, audioDisplayPackageDigest, audioAlignmentPackageDigest,
+                          "stackAlignment", QLatin1StringView(audioInitialPackageDigest));
+    upgradeWidgetSettings(Components::microphoneComponentId, microphoneDisplayPackageDigest, microphoneAlignmentPackageDigest,
+                          "stackAlignment", QLatin1StringView(microphoneInitialPackageDigest));
+    upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
+                          "showHibernate");
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);
     const auto network = next.components.find(networkId);
@@ -655,7 +662,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         const auto networkInstanceId = QString::fromLatin1(Components::networkDefaultInstanceId);
         introduceWidget(QString::fromLatin1(Components::powerComponentId),
                         QString::fromLatin1(Components::powerDefaultInstanceId),
-                        QLatin1StringView("1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78"), {},
+                        QLatin1StringView(powerHibernatePackageDigest), {},
                         stockTray && stockWidget(networkId, networkInstanceId, Components::networkWidgetDefaults())
                             && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())

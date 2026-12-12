@@ -106,8 +106,9 @@ component is restored or reviewed.
 
 ## Open the Power menu
 
-Select the power icon on the bar or connected frame to lock, suspend, log out,
-restart or shut down. An unavailable action shows its reason. Choose **Power
+Select the power icon on the bar or connected frame to lock, suspend, hibernate,
+log out, restart or shut down. **Hibernate** appears on systems that support it.
+A temporarily blocked action shows its reason. Choose **Power
 settings** to change which actions appear or whether they require confirmation.
 [Power preferences](settings.md#choose-what-appears-in-the-power-menu)
 
