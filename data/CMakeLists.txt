@@ -257,6 +257,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manife
 install(FILES "components/io.github.coastlinesec.hyprshelld.network/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network")
 
+install(FILES "firewalld/hyprshelld.xml"
+    DESTINATION "lib/firewalld/zones")
+
 install(FILES "components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-tray")
 

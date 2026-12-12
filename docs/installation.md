@@ -44,6 +44,12 @@ HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
 The optional hardware-monitoring dependency is `hyprhwmon`. Connecting to a
 network works independently of the monitoring package.
 
+For firewall controls, install the optional `firewalld` package and run its
+system service. The HyprShelld package supplies a desktop zone. Choose it in
+[Network → Firewall](settings.md#manage-the-firewall) when you want it to apply.
+If an already-running firewalld has yet to list the new zone, it becomes
+available after the next firewall reload or restart.
+
 The [network time switch](time.md#keep-the-clock-synchronized) uses the
 computer's existing systemd-recognized clock service. The
 [time zone picker](time.md#choose-a-time-zone) uses the installed `tzdata`

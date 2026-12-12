@@ -3545,11 +3545,27 @@ ApplicationWindow {
 
                 Loader {
                     active: root.visible && root.currentPage === "network"
-                    sourceComponent: NetworkPanel {
-                        objectName: "networkSettingsPage"
-                        settingsPage: true
-                        network: NetworkClient { active: true }
-                        wifi: WifiClient { active: true }
+                    sourceComponent: Loader {
+                        id: networkPages
+                        property bool showFirewall: false
+                        sourceComponent: showFirewall ? firewallPage : connectionsPage
+                        Component {
+                            id: connectionsPage
+                            NetworkPanel {
+                                objectName: "networkSettingsPage"
+                                settingsPage: true
+                                network: NetworkClient { active: true }
+                                wifi: WifiClient { active: true }
+                                onFirewallRequested: networkPages.showFirewall = true
+                            }
+                        }
+                        Component {
+                            id: firewallPage
+                            FirewallPage {
+                                firewall: FirewallClient { active: true }
+                                onNetworkRequested: networkPages.showFirewall = false
+                            }
+                        }
                     }
                 }
             }

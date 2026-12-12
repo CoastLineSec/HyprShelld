@@ -49,6 +49,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Nearby Wi-Fi, connection status and switching networks | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
+| Firewall profile and incoming service exceptions | **[Network → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around selected displays | **Frame** |
@@ -73,6 +74,31 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Manage the firewall
+
+Open **Network → Firewall** to see the zones on this computer. A zone groups
+the rules for connections assigned to it. The default zone covers connections
+without a specific assignment. Choose a zone to view its interfaces, sources
+and incoming services. If firewalld requires administrator access, select
+**Unlock firewall settings**.
+
+**HyprShelld Desktop** is an optional starting point for a personal computer.
+It permits normal outgoing connections and replies. Its only initial named
+incoming service is the DHCPv6 client, which helps configure IPv6 networking.
+Applications can go online without prompting you.
+
+- To allow a service such as KDE Connect, choose the zone, filter the list by
+  name, select `kdeconnect` and click **Allow service**. Select **Remove** to revoke that
+  zone's exception. Both actions update the live and saved rules. The row
+  shows whether the exception is allowed now and whether it is saved. Choose
+  **Save rule** to keep a temporary exception in the saved policy. Custom
+  ports and other firewall policies can also
+  affect whether a connection is allowed.
+- To use a different default, choose a zone, select **Use as default**, review
+  the scope and select **Apply default**. This reloads firewalld and can
+  discard temporary rules. Check access you rely on, such as SSH, before
+  switching. You can restore the previous default the same way.
 
 ## Try a bar widget popout
 

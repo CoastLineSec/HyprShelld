@@ -118,6 +118,7 @@ if(worker_fixtures)
 endif()
 
 set(required_files
+    "${STAGE_DIRECTORY}${INSTALL_PREFIX}/lib/firewalld/zones/hyprshelld.xml"
     "${STAGE_DIRECTORY}${INSTALL_EDS_CREDENTIAL_MODULE_DIR}/libhyprshelld-credentials.so"
     "${data_root}/doc/hyprshelld/README.md"
     "${data_root}/doc/hyprshelld/docs/index.md"
