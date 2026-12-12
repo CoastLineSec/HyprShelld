@@ -16,9 +16,12 @@ FocusScope {
     readonly property string adapterId: adapter?.id ?? ""
     readonly property var nearby: (wifi?.networks ?? []).filter(row => row.adapter === adapterId)
         .sort((a, b) => Number(b.connected) - Number(a.connected))
+    property bool showHidden: false
+    readonly property bool canScan: !!adapter && adapter.powered !== false && adapter.canScan !== false
     property string passwordNetworkId: ""
     readonly property var passwordNetwork: passwordNetworkId
         ? nearby.find(row => row.id === passwordNetworkId && row.security === "personal" && !row.saved && !row.connected) ?? null : null
+    readonly property bool editing: !!passwordNetwork || showHidden
     readonly property bool busy: wifi?.busy ?? false
     property bool operationStartedHere: false
 
@@ -27,13 +30,21 @@ FocusScope {
     }
 
     function scan() {
-        if (enabled && wifi?.active && adapterId && !wifi.busy)
+        if (enabled && wifi?.active && canScan && !wifi.busy)
             wifi.scan(adapterId);
     }
 
     // Backend discovery can deliver its first adapter before the view is ready.
     Timer { id: initialScan; interval: 0; onTriggered: root.scan() }
+    onCanScanChanged: {
+        if (canScan) initialScan.restart();
+        else {
+            passwordNetworkId = "";
+            showHidden = false;
+        }
+    }
     onAdapterIdChanged: {
+        showHidden = false;
         passwordNetworkId = "";
         initialScan.restart();
     }
@@ -44,6 +55,7 @@ FocusScope {
     }
     onEnabledChanged: {
         if (!enabled) {
+            showHidden = false;
             passwordNetworkId = "";
             if (operationStartedHere && wifi?.busy)
                 wifi.cancel();
@@ -86,7 +98,7 @@ FocusScope {
         clip: true
         spacing: 3
         boundsBehavior: Flickable.StopAtBounds
-        model: root.passwordNetwork ? [] : root.nearby
+        model: root.editing || !root.canScan ? [] : root.nearby
         ScrollBar.vertical: ScrollBar {}
 
         header: ColumnLayout {
@@ -107,10 +119,11 @@ FocusScope {
             Loader {
                 Layout.fillWidth: true
                 sourceComponent: root.summary
+                visible: !root.editing
             }
             RowLayout {
                 Layout.fillWidth: true
-                visible: !!root.wifi && !root.passwordNetwork
+                visible: !!root.wifi && !root.editing
                 Caption {
                     text: qsTr("Wi-Fi networks")
                     font.weight: Font.DemiBold
@@ -119,14 +132,37 @@ FocusScope {
                 ShellButton {
                     objectName: "wifiScan"
                     text: qsTr("Scan")
-                    enabled: !!root.adapter && !root.wifi?.busy
+                    enabled: root.canScan && !root.wifi?.busy
                     onClicked: root.scan()
+                }
+            }
+            Repeater {
+                model: root.editing ? [] : root.wifi?.radios ?? []
+                delegate: RowLayout {
+                    id: radio
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Caption {
+                        Layout.minimumWidth: 0
+                        text: [radio.modelData.name, radio.modelData.state].filter(value => !!value).join(" · ")
+                    }
+                    ShellSwitch {
+                        objectName: "wifiRadio-" + radio.modelData.id
+                        Accessible.name: qsTr("%1 power").arg(radio.modelData.name)
+                        checked: radio.modelData.enabled
+                        enabled: !!radio.modelData.canToggle && !root.busy
+                        onClicked: {
+                            const next = checked;
+                            checked = Qt.binding(() => radio.modelData.enabled);
+                            root.wifi.setRadioEnabled(radio.modelData.id, next);
+                        }
+                    }
                 }
             }
             ShellComboBox {
                 objectName: "wifiAdapter"
                 Layout.fillWidth: true
-                visible: root.adapters.length > 1 && !root.passwordNetwork
+                visible: root.adapters.length > 1 && !root.editing
                 enabled: !root.wifi?.busy
                 Accessible.name: qsTr("Wi-Fi adapter")
                 model: root.adapters
@@ -135,7 +171,7 @@ FocusScope {
                 onActivated: index => root.preferredAdapter = root.adapters[index].id
             }
             Caption {
-                visible: !!root.adapter?.state && !root.passwordNetwork
+                visible: !!root.adapter?.state && !root.editing
                 color: ShellTheme.onSurfaceMuted
                 text: root.adapter ? qsTr("%1 · %2").arg(root.adapter.name).arg(root.adapter.state) : ""
             }
@@ -157,12 +193,29 @@ FocusScope {
                 onClicked: root.wifi.cancel()
             }
             Caption {
-                visible: !!root.wifi && !root.passwordNetwork && !root.nearby.length
+                visible: !!root.wifi && !root.editing && !root.nearby.length
                     && !root.wifi.busy && !root.wifi.error && !root.wifi.status
-                text: root.adapter ? qsTr("No nearby networks found.") : qsTr("No Wi-Fi adapter available.")
+                text: (root.wifi?.radios ?? []).length && (root.wifi?.radios ?? []).every(radio => !radio.enabled)
+                    ? qsTr("Wi-Fi is off.") : root.adapter ? qsTr("No nearby networks found.") : qsTr("No Wi-Fi adapter available.")
                 color: ShellTheme.onSurfaceMuted
             }
 
+            Loader {
+                Layout.fillWidth: true
+                active: root.showHidden
+                visible: active
+                sourceComponent: HiddenWifiForm {
+                    adapterName: root.adapter?.name ?? ""
+                    detectSecurity: root.adapter?.hiddenSecurityMode === "auto"
+                    onCancelled: root.showHidden = false
+                    onSubmitted: (ssid, security, password) => {
+                        if (!root.enabled || !root.canScan || root.busy) return;
+                        root.wifi.joinHidden(root.adapterId, ssid, security, password);
+                        root.operationStartedHere = root.busy;
+                        root.showHidden = false;
+                    }
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: !!root.passwordNetwork
@@ -201,6 +254,49 @@ FocusScope {
                         objectName: "wifiCancelPassword"
                         text: qsTr("Cancel")
                         onClicked: root.passwordNetworkId = ""
+                    }
+                }
+            }
+        }
+
+        footer: ColumnLayout {
+            width: list.width
+            spacing: 6
+            ShellButton {
+                objectName: "openHiddenNetwork"
+                visible: root.canScan && !root.editing
+                enabled: !root.busy
+                text: qsTr("Join hidden network…")
+                onClicked: {
+                    root.showHidden = true;
+                    list.positionViewAtBeginning();
+                }
+            }
+            Caption {
+                visible: !root.editing && (root.wifi?.wired ?? []).length > 0
+                text: qsTr("Wired connections")
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+            Repeater {
+                model: root.editing ? [] : root.wifi?.wired ?? []
+                delegate: RowLayout {
+                    id: wired
+                    required property var modelData
+                    readonly property bool disconnecting: modelData.connected || modelData.canDisconnect === true
+                    Layout.fillWidth: true
+                    Caption {
+                        Layout.minimumWidth: 0
+                        text: [wired.modelData.name, wired.modelData.state].filter(value => !!value).join(" · ")
+                    }
+                    ShellButton {
+                        objectName: "wiredConnection-" + wired.modelData.id
+                        text: wired.disconnecting ? qsTr("Disconnect") : qsTr("Connect")
+                        enabled: !root.busy && (wired.disconnecting
+                            ? wired.modelData.canDisconnect !== false : !!wired.modelData.canConnect)
+                        Accessible.name: wired.disconnecting ? qsTr("Disconnect %1").arg(wired.modelData.name)
+                            : qsTr("Connect %1").arg(wired.modelData.name)
+                        onClicked: root.wifi.setWiredConnected(wired.modelData.id, !wired.disconnecting)
                     }
                 }
             }

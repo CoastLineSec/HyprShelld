@@ -149,6 +149,23 @@ An association can succeed while the adapter is still obtaining an IP address.
 If access is denied, check that the desktop session can control the adapter
 through NetworkManager or standalone iwd.
 
+The Wi-Fi power switch is available here and in **Settings → Network**.
+NetworkManager has one switch for all its Wi-Fi radios. Standalone iwd shows
+each radio separately. If a hardware switch blocks Wi-Fi, turn it back on at
+the device. Under **Ethernet**, choose the interface you want to connect or
+disconnect. Its state helps distinguish a missing cable from a usable link.
+
+For a network that does not broadcast its name, choose **Join hidden network…**
+and enter its exact name, including spaces. With NetworkManager, select
+**Personal** or **Open**. For a previously saved personal profile, you can
+leave the password blank to reuse its stored credential. For a first-time
+hidden connection, standalone iwd detects the security type. It can join an
+open network with that name. A supplied password is used only for a protected
+match on the chosen adapter.
+
+To change auto-connect or remove a profile, open
+[Saved Wi-Fi networks in Settings](settings.md#manage-saved-wi-fi-networks).
+
 ## Adjust volume and choose an output
 
 The **Audio** speaker appears beside Network on a

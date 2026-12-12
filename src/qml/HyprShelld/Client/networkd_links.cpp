@@ -8,6 +8,7 @@
 #include <QDBusServiceWatcher>
 #include <QFileInfo>
 #include <QFile>
+#include <algorithm>
 #include <limits>
 #include <linux/rtnetlink.h>
 #include <sys/socket.h>
@@ -43,6 +44,7 @@ int linkRank(const QString &operationalState)
 struct LinkScan {
     int pending = 0;
     bool incomplete = false;
+    QVariantList wired;
     int bestRank = 0;
     int bestIndex = std::numeric_limits<int>::max();
     QString kind;
@@ -56,8 +58,8 @@ QByteArray attribute(const QString &path)
 }
 }
 
-NetworkdLinks::NetworkdLinks(const QDBusConnection &bus, QObject *parent, QString sysfs)
-    : QObject(parent), bus_(bus), sysfs_(std::move(sysfs))
+NetworkdLinks::NetworkdLinks(const QDBusConnection &bus, QObject *parent, QString sysfs, bool collectWired)
+    : QObject(parent), bus_(bus), sysfs_(std::move(sysfs)), collectWired_(collectWired)
 {
     timer_.setSingleShot(true);
     timer_.setInterval(25);
@@ -120,7 +122,7 @@ void NetworkdLinks::watchLinkEvents()
 void NetworkdLinks::propertiesChanged(const QString &, const QVariantMap &values,
                                       const QStringList &invalidated, const QDBusMessage &message)
 {
-    if (message.service() == owner_ && (values.contains(state) || invalidated.contains(state)))
+    if (message.service() == owner_ && (collectWired_ || values.contains(state) || invalidated.contains(state)))
         schedule();
 }
 
@@ -140,6 +142,11 @@ QString NetworkdLinks::deviceKind(int index, const QString &name) const
         || attribute(base + u"ifindex") != QByteArray::number(index)) return {};
     return QFileInfo(base + u"phy80211").exists() || QFileInfo(base + u"wireless").isDir()
         ? QStringLiteral("wifi") : QStringLiteral("ethernet");
+}
+
+bool NetworkdLinks::matchesWiredDevice(int index, const QString &name) const
+{
+    return deviceKind(index, name) == u"ethernet";
 }
 
 void NetworkdLinks::refresh()
@@ -167,16 +174,32 @@ void NetworkdLinks::refresh()
             links.endStructure();
             const QString kind = deviceKind(index, name);
             if (kind.isEmpty()) continue;
-            auto get = query(owner_, path.path(), properties, QStringLiteral("Get"));
-            get << link << state;
+            const bool wiredDetails = collectWired_ && kind == u"ethernet";
+            auto get = query(owner_, path.path(), properties, wiredDetails ? QStringLiteral("GetAll") : QStringLiteral("Get"));
+            get << link;
+            if (!wiredDetails) get << state;
             ++scan->pending;
             auto *read = new QDBusPendingCallWatcher(bus_.asyncCall(get, 3000), this);
-            connect(read, &QDBusPendingCallWatcher::finished, this, [this, revision, scan, read, index, kind, name] {
-                const QDBusPendingReply<QDBusVariant> result = *read;
+            connect(read, &QDBusPendingCallWatcher::finished, this, [this, revision, scan, read, index, kind, name, wiredDetails] {
+                const auto reply = read->reply();
                 read->deleteLater();
                 if (revision != generation_) return;
-                const auto value = result.isError() ? QVariant{} : result.value().variant();
-                const int rank = linkRank(value.toString());
+                QString operational;
+                if (wiredDetails && reply.signature() == u"a{sv}") {
+                    const auto props = qdbus_cast<QVariantMap>(reply.arguments().front());
+                    operational = props.value("OperationalState").toString();
+                    const auto admin = props.value("AdministrativeState").toString();
+                    const auto flags = attribute(sysfs_ + u'/' + name + "/flags");
+                    bool ok = false;
+                    const bool up = (flags.toUInt(&ok, 0) & 1U) != 0;
+                    if ((admin == u"configured" || admin == u"configuring" || admin == u"failed") && ok) {
+                        scan->wired << QVariantMap{{"id", QString::number(index)}, {"name", name},
+                            {"connected", up}, {"canConnect", true}, {"state", operational}};
+                    }
+                } else if (!wiredDetails && reply.signature() == u"v") {
+                    operational = reply.arguments().front().value<QDBusVariant>().variant().toString();
+                }
+                const int rank = linkRank(operational);
                 if (rank < 0) scan->incomplete = true;
                 if (rank > 0 && (rank > scan->bestRank || (rank == scan->bestRank && index < scan->bestIndex))) {
                     scan->bestRank = rank;
@@ -186,7 +209,7 @@ void NetworkdLinks::refresh()
                 }
                 if (--scan->pending == 0)
                     publish(scan->bestRank ? scan->kind : scan->incomplete ? QStringLiteral("unavailable")
-                                                                          : QStringLiteral("disconnected"), scan->name);
+                                                                          : QStringLiteral("disconnected"), scan->name, scan->wired);
             });
         }
         links.endArray();
@@ -194,9 +217,14 @@ void NetworkdLinks::refresh()
     });
 }
 
-void NetworkdLinks::publish(const QString &kind, const QString &name)
+void NetworkdLinks::publish(const QString &kind, const QString &name, const QVariantList &wired)
 {
-    if (kind == kind_ && name == name_) return;
+    auto list = wired;
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("name").toString() < b.toMap().value("name").toString();
+    });
+    if (kind == kind_ && name == name_ && wired_ == list) return;
+    wired_ = std::move(list);
     kind_ = kind;
     name_ = name;
     emit changed();

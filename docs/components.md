@@ -30,8 +30,9 @@ restore hidden apps. See
 [Use the system tray](bar.md#use-the-system-tray).
 
 Enable **Network** in **Bar Widgets** to see the active connection and Wi-Fi
-signal. From the bar or connected frame you can join, switch or disconnect
-from Wi-Fi. **Settings → Network** also works with the widget disabled.
+signal. From the bar or connected frame you can control Wi-Fi power, join a
+nearby or hidden network, or connect and disconnect Ethernet. **Settings →
+Network** also works with the widget disabled.
 [Join or switch Wi-Fi networks](bar.md#join-or-switch-wi-fi-networks).
 
 Enable **Audio** in **Bar Widgets** to show the speaker, volume slider and

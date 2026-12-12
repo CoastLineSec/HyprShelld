@@ -48,7 +48,8 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
-| Nearby Wi-Fi, connection status and switching networks | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
+| Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
+| Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | Firewall profile and incoming service exceptions | **[Network → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
@@ -74,6 +75,19 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Manage saved Wi-Fi networks
+
+Open **Network → Saved Wi-Fi networks** to see profiles your network service
+manages, including networks out of range. Turn **Auto-connect** off to keep
+the saved profile and connect manually. To remove the profile, choose **Forget…**
+and confirm **Forget network**. Check the network name before confirming,
+especially when it is the connection you are using. For a protected network,
+you may need to enter its password the next time you join.
+
+iwd shares its saved profiles across its Wi-Fi adapters. If NetworkManager
+controls one of those adapters, Settings leaves the shared iwd store alone
+and offers the profiles exposed by NetworkManager.
 
 ## Manage the firewall
 

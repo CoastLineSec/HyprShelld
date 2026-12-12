@@ -7,7 +7,9 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QPointer>
+#include <QProcess>
 #include <QUuid>
+#include <algorithm>
 
 namespace HyprShelld {
 namespace {
@@ -15,6 +17,7 @@ const QString iwd = QStringLiteral("net.connman.iwd");
 const QString station = iwd + QStringLiteral(".Station");
 const QString device = iwd + QStringLiteral(".Device");
 const QString networkInterface = iwd + QStringLiteral(".Network");
+const QString knownNetwork = iwd + QStringLiteral(".KnownNetwork");
 const QString agentInterface = iwd + QStringLiteral(".Agent");
 const QString agentManager = iwd + QStringLiteral(".AgentManager");
 const QString managerPath = QStringLiteral("/net/connman/iwd");
@@ -48,7 +51,7 @@ QVariantMap stationRow(const QString &path, const QVariantMap &deviceProperties,
     else if (state == u"connecting") label = IwdWifiBackend::tr("Connecting");
     else if (state == u"disconnecting") label = IwdWifiBackend::tr("Disconnecting");
     return {{"id", path}, {"name", deviceProperties.value("Name")}, {"connected", connected}, {"state", label},
-            {"powered", powered}, {"scanning", stationProperties.value("Scanning").toBool()},
+            {"hiddenSecurityMode", QStringLiteral("auto")}, {"powered", powered}, {"scanning", stationProperties.value("Scanning").toBool()},
             {"network", pathValue(stationProperties.value("ConnectedNetwork"))}};
 }
 
@@ -61,7 +64,7 @@ QVariantMap networkRow(const QString &path, const QVariantMap &props, const QVar
     else if (type == u"8021x") security = QStringLiteral("enterprise");
     const QString name = networkDisplayName(props.value("Name").toString());
     return {{"id", path}, {"adapter", pathValue(props.value("Device"))}, {"name", name},
-            {"security", security}, {"saved", props.contains("KnownNetwork")}, {"strength", strength}};
+            {"security", security}, {"known", pathValue(props.value("KnownNetwork"))}, {"saved", props.contains("KnownNetwork")}, {"strength", strength}};
 }
 
 QString problem(const QDBusMessage &reply)
@@ -69,6 +72,10 @@ QString problem(const QDBusMessage &reply)
     const QString name = reply.errorName().section(u'.', -1);
     if (name == u"AccessDenied" || name == u"NotAuthorized")
         return IwdWifiBackend::tr("Permission to manage Wi-Fi was denied.");
+    if (name == u"AlreadyProvisioned") return IwdWifiBackend::tr("This hidden network is already saved. Scan and select its saved entry to reconnect.");
+    if (name == u"ServiceSetOverlap") return IwdWifiBackend::tr("More than one security type was found for this hidden network.");
+    if (name == u"NotHidden") return IwdWifiBackend::tr("Select this network in the nearby network list.");
+    if (name == u"NotFound") return IwdWifiBackend::tr("The hidden network could not be found.");
     if (name == u"Busy" || name == u"InProgress") return IwdWifiBackend::tr("The adapter is busy. Try again.");
     if (name == u"Aborted" || name == u"Canceled") return IwdWifiBackend::tr("The Wi-Fi request was cancelled.");
     if (name == u"NotConfigured" || name == u"NoAgent") return IwdWifiBackend::tr("Wi-Fi credentials are required.");
@@ -109,8 +116,12 @@ public:
     }
 };
 
-IwdWifiBackend::IwdWifiBackend(const QDBusConnection &bus, QObject *parent) : WifiBackend(parent), bus_(bus)
+IwdWifiBackend::IwdWifiBackend(const QDBusConnection &bus, QObject *parent) : WifiBackend(parent), bus_(bus), links_(bus, this, QStringLiteral("/sys/class/net"), true)
 {
+    connect(&links_, &NetworkdLinks::changed, this, [this] {
+        checkWiredTarget();
+        updateRows();
+    });
     refreshTimer_.setSingleShot(true);
     refreshTimer_.setInterval(20);
     connect(&refreshTimer_, &QTimer::timeout, this, &IwdWifiBackend::refresh);
@@ -123,6 +134,7 @@ IwdWifiBackend::IwdWifiBackend(const QDBusConnection &bus, QObject *parent) : Wi
         } else {
             if (!previous.isEmpty()) bus_.disconnect(previous, {}, properties, "PropertiesChanged", this, SLOT(propertiesChanged(QString)));
             networkdOwner_ = owner;
+            checkWiredTarget();
             if (!owner.isEmpty()) bus_.connect(owner, {}, properties, "PropertiesChanged", this, SLOT(propertiesChanged(QString)));
             invalidate();
         }
@@ -144,10 +156,11 @@ void IwdWifiBackend::watchOwner(const QString &owner)
         bus_.disconnect(owner_, "/", objectManager, "InterfacesRemoved", this, SLOT(invalidate()));
         bus_.disconnect(owner_, {}, properties, "PropertiesChanged", this, SLOT(propertiesChanged(QString)));
     }
-    if (busy) finish(tr("The wireless service changed during the request."));
+    if (busy && !targetStation_.isEmpty()) finish(tr("The wireless service changed during the request."));
     owner_ = owner;
     stations_.clear();
     found_.clear();
+    known_.clear();
     updateRows();
     if (!owner_.isEmpty()) {
         bus_.connect(owner_, "/", objectManager, "InterfacesAdded", this, SLOT(invalidate()));
@@ -159,7 +172,7 @@ void IwdWifiBackend::watchOwner(const QString &owner)
 
 void IwdWifiBackend::propertiesChanged(const QString &interface)
 {
-    if (interface == station || interface == device || interface == networkInterface || interface == networkdLink) invalidate();
+    if (interface == station || interface == device || interface == networkInterface || interface == knownNetwork || interface == networkdLink) invalidate();
 }
 
 void IwdWifiBackend::invalidate()
@@ -184,7 +197,7 @@ void IwdWifiBackend::refresh()
     if (owner_.isEmpty()) return;
     request(owner_, "/", objectManager, "GetManagedObjects", {}, [this, revision = revision_](const QDBusMessage &reply) {
         if (revision != revision_) return;
-        QMap<QString, QVariantMap> stations, networks;
+        QMap<QString, QVariantMap> stations, networks, profiles;
         const QString previousError = error;
         if (reply.signature() == u"a{oa{sa{sv}}}") {
             const QDBusArgument objects = reply.arguments().first().value<QDBusArgument>();
@@ -197,13 +210,22 @@ void IwdWifiBackend::refresh()
                 QMap<QString, QVariantMap> interfaces;
                 objects >> interfaces;
                 objects.endMapEntry();
-                if (interfaces.contains(station) && !interfaces.value(device).value("Name").toString().isEmpty()) {
+                const auto dev = interfaces.value(device);
+                if ((interfaces.contains(station) || dev.value("Mode") == QStringLiteral("station"))
+                    && !dev.value("Name").toString().isEmpty()) {
                     auto row = stationRow(id, interfaces.value(device), interfaces.value(station));
+                    row["hasStation"] = interfaces.contains(station);
                     const auto previous = stations_.value(id);
                     if (!networkdOwner_.isEmpty() && row.value("connected").toBool() && previous.value("connected").toBool()
                         && row.value("network") == previous.value("network") && row.value("name") == previous.value("name"))
                         row["state"] = previous.value("state");
                     stations.insert(id, std::move(row));
+                }
+                if (interfaces.contains(knownNetwork)) {
+                    const auto info = interfaces.value(knownNetwork);
+                    if (info.contains("AutoConnect") && !info.value("Name").toString().isEmpty())
+                        profiles[id] = {{"id", id}, {"name", networkDisplayName(info.value("Name").toString())},
+                            {"security", info.value("Type")}, {"autoConnect", info.value("AutoConnect").toBool()}};
                 }
                 if (interfaces.contains(networkInterface))
                     networks[id] = networkRow(id, interfaces.value(networkInterface), found_.value(id).value("strength", -1));
@@ -217,14 +239,15 @@ void IwdWifiBackend::refresh()
         }
         stations_ = std::move(stations);
         found_ = std::move(networks);
-        if (busy && !allowed(targetStation_)) finish(tr("The selected wireless adapter is unavailable."));
+        known_ = std::move(profiles);
+        if (busy && !management_ && !allowed(targetStation_)) finish(tr("The selected wireless adapter is unavailable."));
         updateRows();
         if (error != previousError) emit changed();
         for (const auto &[id, row] : stations_.asKeyValueRange()) {
             if (!allowed(id)) continue;
             if (row.value("connected").toBool() && !networkdOwner_.isEmpty())
                 readAddressState(id, row.value("name").toString(), revision);
-            if (row.value("powered").toBool()) readSignalStrength(id, revision);
+            if (row.value("powered").toBool() && row.value("hasStation").toBool()) readSignalStrength(id, revision);
         }
     });
 }
@@ -289,15 +312,23 @@ void IwdWifiBackend::setExcludedInterfaces(const QStringList &names)
 {
     if (excluded_ == names) return;
     excluded_ = names;
-    if (busy && !allowed(targetStation_)) finish(tr("Another provider now manages the wireless adapter."));
+    checkWiredTarget();
+    if (busy && !management_ && !allowed(targetStation_)) finish(tr("Another provider now manages the wireless adapter."));
     updateRows();
 }
 
 void IwdWifiBackend::updateRows()
 {
-    QVariantList devices, networksNow;
+    QVariantList devices, networksNow, radioRows, saved, wiredRows;
+    for (const auto &v : links_.wiredLinks()) {
+        if (!excluded_.contains(QStringLiteral("*")) && !excluded_.contains(v.toMap().value("name").toString()))
+            wiredRows.append(v);
+    }
     for (const auto &[id, row] : stations_.asKeyValueRange()) {
-        if (allowed(id)) devices << row;
+        if (!allowed(id)) continue;
+        devices << row;
+        radioRows << QVariantMap{{"id", id}, {"name", row.value("name")}, {"interfaceName", row.value("name")},
+            {"enabled", row.value("powered")}, {"canToggle", true}};
     }
     for (const auto &network : std::as_const(found_)) {
         const auto id = network.value("adapter").toString();
@@ -307,7 +338,25 @@ void IwdWifiBackend::updateRows()
         row["connected"] = stationRow.value("connected").toBool() && stationRow.value("network") == row.value("id");
         networksNow << row;
     }
-    if (adapters != devices || networks != networksNow) {
+    if (canManageSaved()) {
+        for (auto row : known_) {
+            bool connected = false;
+            for (const auto &entry : networksNow) {
+                const auto network = entry.toMap();
+                if (network.value("known") == row.value("id") && network.value("connected").toBool()) {
+                    connected = true;
+                    break;
+                }
+            }
+            row["connected"] = connected;
+            saved.append(row);
+        }
+    }
+    if (adapters != devices || networks != networksNow || radios != radioRows
+        || savedNetworks != saved || wired != wiredRows) {
+        radios = std::move(radioRows);
+        savedNetworks = std::move(saved);
+        wired = std::move(wiredRows);
         adapters = std::move(devices);
         networks = std::move(networksNow);
         emit changed();
@@ -349,6 +398,13 @@ void IwdWifiBackend::finish(const QString &failure)
     clearAgent();
     targetStation_.clear();
     targetNetwork_.clear();
+    hiddenSsid_.clear();
+    hiddenCancellation_ = false;
+    management_ = false;
+    wiredRequest_.clear();
+    wiredOwner_.clear();
+    wiredName_.clear();
+    wiredIndex_ = 0;
     connectSent_ = false;
     busy = false;
     status.clear();
@@ -380,8 +436,15 @@ void IwdWifiBackend::connectNetwork()
         return;
     }
     connectSent_ = true;
-    request(owner_, targetNetwork_, networkInterface, "Connect", {}, [this, serial = operation_](const QDBusMessage &reply) {
-        if (serial == operation_) finish(reply.type() == QDBusMessage::ErrorMessage ? problem(reply) : QString());
+    const bool hidden = !hiddenSsid_.isEmpty();
+    request(owner_, hidden ? targetStation_ : targetNetwork_, hidden ? station : networkInterface,
+            hidden ? QStringLiteral("ConnectHiddenNetwork") : QStringLiteral("Connect"),
+            hidden ? QVariantList{hiddenSsid_} : QVariantList{}, [this, serial = operation_](const QDBusMessage &reply) {
+        if (serial != operation_) return;
+        if (hiddenCancellation_ && reply.type() == QDBusMessage::ReplyMessage)
+            cancelJoinedNetwork();
+        else if (hiddenCancellation_) finish();
+        else completeAction(reply);
     }, 120000);
 }
 
@@ -405,11 +468,16 @@ void IwdWifiBackend::join(const QString &adapter, const QString &network, const 
         finish(tr("Enter the Wi-Fi password to connect."));
         return;
     }
+    registerAgent(security == u"personal" ? password : QString());
+}
+
+void IwdWifiBackend::registerAgent(const QString &password)
+{
     agentPath_ = "/org/hyprshelld/WifiAgent/a" + QUuid::createUuid().toString(QUuid::Id128);
     agent_ = std::make_unique<IwdWifiAgent>();
     agent_->owner = owner_;
-    agent_->network = network;
-    if (security == u"personal") agent_->password = password;
+    agent_->network = targetNetwork_;
+    agent_->password = password;
     agent_->authorized = [this, serial = operation_] {
         return operation_ == serial && connectSent_ && allowed(targetStation_);
     };
@@ -441,13 +509,162 @@ void IwdWifiBackend::join(const QString &adapter, const QString &network, const 
     });
 }
 
+void IwdWifiBackend::joinHidden(const QString &adapter, const QString &ssid, const QString &security,
+                                const QString &password)
+{
+    if (!begin(adapter, tr("Looking for the hidden network"))) return;
+    if (ssid.isEmpty() || ssid.contains(QChar::Null) || ssid.toUtf8().size() > 32 || security != u"auto") {
+        finish(tr("iwd needs a network name of up to 32 bytes and detects hidden network security automatically."));
+        return;
+    }
+    hiddenSsid_ = ssid;
+    // iwd identifies a discovered BSS network by station, raw SSID hex and
+    // security type. A credential request can arrive before inventory refresh.
+    targetNetwork_ = adapter + u'/' + QString::fromLatin1(ssid.toUtf8().toHex()) + QStringLiteral("_psk");
+    registerAgent(password);
+}
+
+void IwdWifiBackend::startManagement(const QString &label)
+{
+    ++operation_;
+    management_ = true;
+    busy = true;
+    error.clear();
+    status = label;
+    emit changed();
+}
+
+void IwdWifiBackend::completeAction(const QDBusMessage &reply)
+{
+    finish(reply.type() == QDBusMessage::ErrorMessage ? problem(reply) : QString());
+}
+
+void IwdWifiBackend::setRadioEnabled(const QString &id, bool enabled)
+{
+    if (busy) return;
+    if (!allowed(id)) {
+        finish(tr("The selected Wi-Fi radio is no longer available."));
+        return;
+    }
+    targetStation_ = id;
+    startManagement(tr("Changing Wi-Fi radio power"));
+    request(owner_, id, properties, "Set", {device, QStringLiteral("Powered"), QVariant::fromValue(QDBusVariant(enabled))},
+            [this, serial = operation_](const auto &reply) { if (operation_ == serial) completeAction(reply); });
+}
+
+bool IwdWifiBackend::canManageSaved() const
+{
+    // KnownNetwork objects belong to the daemon, not to a station. If even one
+    // iwd station is claimed by NM, its saved credentials can share this store.
+    return !stations_.isEmpty() && std::all_of(stations_.keyBegin(), stations_.keyEnd(),
+        [this](const QString &id) { return allowed(id); });
+}
+
+void IwdWifiBackend::savedAction(const QString &id, const QString &member, const QVariantList &args)
+{
+    if (busy) return;
+    if (!known_.contains(id) || !canManageSaved()) {
+        finish(tr("This saved network is unavailable or shared with another network manager."));
+        return;
+    }
+    startManagement(tr("Updating saved network"));
+    request(owner_, id, args.isEmpty() ? knownNetwork : properties, member, args,
+            [this, serial = operation_](const auto &reply) { if (operation_ == serial) completeAction(reply); });
+}
+
+void IwdWifiBackend::setAutoConnect(const QString &id, bool enabled)
+{
+    savedAction(id, QStringLiteral("Set"),
+                {knownNetwork, QStringLiteral("AutoConnect"), QVariant::fromValue(QDBusVariant(enabled))});
+}
+
+void IwdWifiBackend::forgetNetwork(const QString &id)
+{
+    savedAction(id, QStringLiteral("Forget"), {});
+}
+
+void IwdWifiBackend::checkWiredTarget()
+{
+    if (!wiredRequest_) return;
+    const bool managed = std::any_of(links_.wiredLinks().cbegin(), links_.wiredLinks().cend(), [this](const QVariant &item) {
+        const auto row = item.toMap();
+        return row.value("id").toInt() == wiredIndex_ && row.value("name") == wiredName_;
+    });
+    if (managed && networkdOwner_ == wiredOwner_ && !excluded_.contains(QStringLiteral("*"))
+        && !excluded_.contains(wiredName_) && links_.matchesWiredDevice(wiredIndex_, wiredName_)) return;
+    auto process = wiredRequest_;
+    finish(tr("The Ethernet link or its network manager changed during the request."));
+    process->kill();
+}
+
+void IwdWifiBackend::setWiredConnected(const QString &id, bool connected)
+{
+    if (busy) return;
+    const auto row = std::find_if(wired.cbegin(), wired.cend(), [&](const QVariant &item) {
+        return item.toMap().value("id") == id;
+    });
+    if (row == wired.cend() || networkdOwner_.isEmpty()
+        || !links_.matchesWiredDevice(id.toInt(), row->toMap().value("name").toString())) {
+        finish(tr("The selected Ethernet link is no longer managed by networkd."));
+        return;
+    }
+    const QString name = row->toMap().value("name").toString();
+    startManagement(connected ? tr("Bringing the Ethernet link up") : tr("Bringing the Ethernet link down"));
+    // networkctl uses networkd's authorized Varlink Up/Down methods. A
+    // validated numeric index is a single exact link (networkctl accepts globs).
+    auto *process = new QProcess(this);
+    wiredRequest_ = process;
+    wiredOwner_ = networkdOwner_;
+    wiredIndex_ = id.toInt();
+    wiredName_ = name;
+    process->setStandardInputFile(QProcess::nullDevice());
+    QTimer::singleShot(120000, process, [process] {
+        if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, serial = operation_](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart) return;
+        process->deleteLater();
+        if (serial == operation_) finish(tr("Could not run networkctl to change the Ethernet link."));
+    });
+    connect(process, &QProcess::finished, this,
+        [this, process, serial = operation_](int code, QProcess::ExitStatus state) {
+            process->deleteLater();
+            checkWiredTarget();
+            if (serial != operation_) return;
+            if (state != QProcess::NormalExit || code != 0) {
+                finish(tr("networkd could not change the Ethernet link. Check its policy and authorization."));
+                return;
+            }
+            links_.requestRefresh();
+            finish();
+        });
+    process->start(QStringLiteral("/usr/bin/networkctl"), {QStringLiteral("--no-pager"),
+        connected ? QStringLiteral("up") : QStringLiteral("down"), id});
+}
+
 void IwdWifiBackend::cancel()
 {
     if (!busy) return;
+    // A submitted one-shot preference or link change stays reserved until its reply.
+    if (management_ || hiddenCancellation_) return;
     if (!connectSent_ || !allowed(targetStation_)) {
         finish();
         return;
     }
+    if (!hiddenSsid_.isEmpty()) {
+        hiddenCancellation_ = true;
+        clearAgent();
+        status = tr("Cancelling");
+        emit changed();
+        // During its directed scan iwd can still be on an unrelated network.
+        // Wait for our request and disconnect only its confirmed result.
+        return;
+    }
+    cancelJoinedNetwork();
+}
+
+void IwdWifiBackend::cancelJoinedNetwork()
+{
     // Disconnect belongs to a station. Check its current network before interrupting a join.
     const QString adapter = targetStation_;
     const QString network = targetNetwork_;
@@ -458,8 +675,11 @@ void IwdWifiBackend::cancel()
     request(owner_, adapter, properties, "Get", {station, QStringLiteral("ConnectedNetwork")},
             [this, adapter, network, serial](const QDBusMessage &reply) {
         if (operation_ != serial) return;
-        if (allowed(adapter) && reply.signature() == u"v"
-            && pathValue(reply.arguments().first().value<QDBusVariant>().variant()) == network) {
+        const auto current = reply.signature() == u"v"
+            ? pathValue(reply.arguments().first().value<QDBusVariant>().variant()) : QString();
+        const bool hiddenOpen = !hiddenSsid_.isEmpty() && current == adapter + u'/'
+            + QString::fromLatin1(hiddenSsid_.toUtf8().toHex()) + QStringLiteral("_open");
+        if (allowed(adapter) && (current == network || hiddenOpen)) {
             request(owner_, adapter, station, "Disconnect", {}, [this, serial](const QDBusMessage &r) {
                 if (serial == operation_) finish(r.type() == QDBusMessage::ErrorMessage ? problem(r) : QString());
             });

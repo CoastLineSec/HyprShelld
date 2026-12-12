@@ -157,7 +157,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

@@ -15,6 +15,7 @@ const QString iwd = QStringLiteral("net.connman.iwd");
 const QString station = QStringLiteral("/net/connman/iwd/0/6");
 const QString personal = station + QStringLiteral("/test_psk");
 const QString open = station + QStringLiteral("/test_open");
+const QString saved = QStringLiteral("/net/connman/iwd/known_test");
 const QString manager = QStringLiteral("/net/connman/iwd");
 using Interfaces = QMap<QString, QVariantMap>;
 using Objects = QMap<QDBusObjectPath, Interfaces>;
@@ -42,6 +43,8 @@ public:
     QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("iwd-test-provider"));
     Objects objects;
     int scans = 0, disconnects = 0, unregisters = 0;
+    int savedWrites = 0, radioWrites = 0;
+    QString hidden;
     bool registrationConflict = false;
     QString administrativeState = QStringLiteral("configuring");
     QString addressState = QStringLiteral("off");
@@ -55,7 +58,8 @@ public:
         qDBusRegisterMetaType<Measurement>();
         qDBusRegisterMetaType<QList<Measurement>>();
         objects[QDBusObjectPath(station)] = {{iwd + ".Station", {{"State","disconnected"}}},
-                                            {iwd + ".Device", {{"Name","wlan-test"},{"Powered",true}}}};
+                                            {iwd + ".Device", {{"Name","wlan-test"},{"Mode","station"},{"Powered",true}}}};
+        objects[QDBusObjectPath(saved)] = {{iwd + ".KnownNetwork", {{"Name","Away"}, {"Type","psk"}, {"AutoConnect",true}}}};
         for (const auto &id : {personal, open})
             objects[QDBusObjectPath(id)] = {{iwd + ".Network", {{"Device",path(station)}, {"Name","Test"},
                                                             {"Type",id == personal ? "psk" : "open"}}}};
@@ -99,7 +103,32 @@ public:
             QList<Measurement> values{{QDBusObjectPath(personal), -5525}, {QDBusObjectPath(open), -7040}};
             return sender.send(msg.createReply(QVariant::fromValue(values)));
         }
-        if (msg.member() == u"Scan") {
+        if (msg.member() == u"Set") {
+            const auto args = msg.arguments();
+            const QString iface = args[0].toString();
+            const QString prop = args[1].toString();
+            if (msg.path() == station && iface == iwd + ".Device" && prop == u"Powered") {
+                ++radioWrites;
+                bool powered = args[2].value<QDBusVariant>().variant().toBool();
+                auto &ifs = objects[QDBusObjectPath(station)];
+                if (powered) ifs[iwd + ".Station"]["State"] = "disconnected";
+                else ifs.remove(iwd + ".Station");
+            } else if (msg.path() == saved && iface == iwd + ".KnownNetwork" && prop == u"AutoConnect") {
+                ++savedWrites;
+            } else return sender.send(msg.createErrorReply(QDBusError::UnknownProperty, "Unknown property"));
+            const auto value = args[2].value<QDBusVariant>().variant();
+            objects[QDBusObjectPath(msg.path())][iface][prop] = value;
+            auto signal = QDBusMessage::createSignal(msg.path(), "org.freedesktop.DBus.Properties", "PropertiesChanged");
+            signal << iface << QVariantMap{{prop, value}} << QStringList{};
+            sender.send(signal);
+        } else if (msg.member() == u"Forget" && msg.path() == saved) {
+            ++savedWrites;
+            objects.remove(QDBusObjectPath(saved));
+        } else if (msg.member() == u"ConnectHiddenNetwork") {
+            hidden = msg.arguments().front().toString();
+            pending = msg;
+            return true;
+        } else if (msg.member() == u"Scan") {
             ++scans;
         } else if (msg.member() == u"RegisterAgent") {
             if (registrationConflict) return sender.send(msg.createErrorReply(iwd + ".Error.AlreadyExists", "Agent in use"));
@@ -145,8 +174,10 @@ private slots:
         qputenv("DBUS_SYSTEM_BUS_ADDRESS", address);
     }
     void joinsAndScopesAgent();
+    void radioHiddenAndKnownNetworks();
     void progressAndRegistrationConflict();
     void closesMidJoinAndReleasesAdapter();
+    void mixedProviderHandover();
 };
 
 void IwdWifiTest::joinsAndScopesAgent()
@@ -264,6 +295,58 @@ void IwdWifiTest::progressAndRegistrationConflict()
     QCOMPARE(provider.unregisters, unregisters);
 }
 
+void IwdWifiTest::radioHiddenAndKnownNetworks()
+{
+    IwdFixture provider;
+    QVERIFY(provider.start());
+    HyprShelld::IwdWifiBackend backend(QDBusConnection::sessionBus());
+    QTRY_COMPARE(backend.radios.size(), 1);
+    QTRY_COMPARE(backend.savedNetworks.size(), 1);
+    backend.setRadioEnabled(station, false);
+    QTRY_VERIFY(!backend.busy && !backend.radios.first().toMap().value("enabled").toBool());
+    backend.setAutoConnect(saved, false);
+    QTRY_VERIFY(!backend.busy && !backend.savedNetworks.first().toMap().value("autoConnect").toBool());
+    backend.setRadioEnabled(station, true);
+    QTRY_VERIFY(!backend.busy && backend.radios.first().toMap().value("enabled").toBool());
+
+    // A second iwd device claimed by NM makes the shared known profile store ambiguous.
+    provider.objects[QDBusObjectPath(station + "0")] = {{iwd + ".Device", {{"Name", "external"}, {"Mode","station"}}}};
+    backend.setExcludedInterfaces({"external"});
+    provider.setConnection({});
+    QTRY_VERIFY(backend.savedNetworks.isEmpty());
+    backend.forgetNetwork(saved);
+    QCOMPARE(provider.savedWrites, 1);
+    provider.objects.remove(QDBusObjectPath(station + "0"));
+    provider.setConnection({});
+    QTRY_COMPARE(backend.savedNetworks.size(), 1);
+    backend.forgetNetwork(saved);
+    QTRY_VERIFY(!backend.busy && backend.savedNetworks.isEmpty());
+
+    backend.joinHidden(station, "Guest", "personal", "test-fixture-only");
+    QVERIFY(!backend.busy && !backend.error.isEmpty());
+    QVERIFY(provider.hidden.isEmpty());
+    backend.joinHidden(station, "Guest", "auto", "test-fixture-only");
+    QTRY_COMPARE(provider.hidden, "Guest");
+    auto ask = [&](const QString &network) {
+        auto req = QDBusMessage::createMethodCall(provider.agentOwner, provider.agentPath, iwd + ".Agent", "RequestPassphrase");
+        req << QDBusObjectPath(network);
+        return provider.bus.asyncCall(req, 3000);
+    };
+    const auto hidden = station + QStringLiteral("/4775657374_psk");
+    auto redirected = ask(station + "/4775657374_open");
+    QTRY_VERIFY(redirected.isFinished());
+    QVERIFY(redirected.isError());
+    auto match = ask(hidden);
+    QTRY_VERIFY(match.isFinished());
+    QCOMPARE(match.reply().arguments().value(0).toString(), "test-fixture-only");
+    backend.cancel();
+    QVERIFY(backend.busy);
+    provider.setConnection(open);  // unrelated connection appeared while the scan was running
+    QVERIFY(provider.bus.send(provider.pending.createReply()));
+    QTRY_VERIFY(!backend.busy);
+    QCOMPARE(provider.disconnects, 0);
+}
+
 void IwdWifiTest::closesMidJoinAndReleasesAdapter()
 {
     QTemporaryDir runtime;
@@ -283,6 +366,14 @@ void IwdWifiTest::closesMidJoinAndReleasesAdapter()
     first.join(adapter, QStringLiteral("iwd:") + personal, QStringLiteral("fixture-passphrase"));
     QTRY_COMPARE(provider.connected, personal);
     QVERIFY(first.busy());
+    QTRY_COMPARE(second.radios().size(), 1);
+    second.setRadioEnabled(adapter, false);
+    QVERIFY(!second.error().isEmpty());
+    QCOMPARE(provider.radioWrites, 0);
+    QTRY_COMPARE(second.savedNetworks().size(), 1);
+    second.setAutoConnect("iwd:" + saved, false);
+    QVERIFY(!second.error().isEmpty());
+    QCOMPARE(provider.savedWrites, 0);
     first.setActive(false);
     QTRY_COMPARE(provider.cancelQuery.type(), QDBusMessage::MethodCallMessage);
     second.join(adapter, QStringLiteral("iwd:") + open, {});
@@ -298,6 +389,74 @@ void IwdWifiTest::closesMidJoinAndReleasesAdapter()
     QVERIFY(second.error().isEmpty());
     QTRY_COMPARE(provider.connected, open);
     QTRY_VERIFY(!second.busy());
+}
+
+void IwdWifiTest::mixedProviderHandover()
+{
+    // Hold NetworkManager's inventory while it takes over an existing iwd
+    // device. Neither a cached adapter id nor a cached profile may authorize a write.
+    class ManagerInventory final : public QDBusVirtualObject {
+    public:
+        QDBusMessage request;
+        QString introspect(const QString &) const override { return {}; }
+        bool handleMessage(const QDBusMessage &msg, const QDBusConnection &sender) override
+        {
+            if (msg.member() != u"GetManagedObjects")
+                return sender.send(msg.createErrorReply(QDBusError::UnknownMethod, "unexpected method"));
+            request = msg;
+            return true;
+        }
+    };
+    QTemporaryDir runtime;
+    QVERIFY(runtime.isValid());
+    qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+    IwdFixture provider;
+    QVERIFY(provider.start());
+    ManagerInventory inventory;
+    const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
+    const QString root = QStringLiteral("/org/freedesktop/NetworkManager");
+    const QDBusObjectPath dev(root + QStringLiteral("/Devices/1"));
+    auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("handover-nm"));
+    QVERIFY(bus.registerVirtualObject("/org/freedesktop", &inventory, QDBusConnection::SubPath));
+
+    HyprShelld::WifiClient client;
+    client.setActive(true);
+    QTRY_COMPARE(client.savedNetworks().size(), 1);
+    const QString profile = client.savedNetworks().first().toMap().value("id").toString();
+    const QString radio = client.radios().first().toMap().value("id").toString();
+    QVERIFY(bus.registerService(nm));
+    QTRY_COMPARE(inventory.request.type(), QDBusMessage::MethodCallMessage);
+    QTRY_VERIFY(client.radios().isEmpty() && client.savedNetworks().isEmpty());
+    client.setAutoConnect(profile, false);
+    QCOMPARE(provider.savedWrites, 0);
+
+    const QString devIface = nm + QStringLiteral(".Device");
+    const QVariant devices = QVariant::fromValue(QList<QDBusObjectPath>{dev});
+    const Objects claimed{
+        {QDBusObjectPath(root), {{nm, {{"Devices", devices}, {"WirelessEnabled", true}}}}},
+        {dev, {{devIface, {{"DeviceType", uint(2)}, {"Interface", "wlan-test"},
+                           {"Managed", true}, {"State", uint(30)}}}}}
+    };
+    QVERIFY(bus.send(inventory.request.createReply(QVariant::fromValue(claimed))));
+    QTRY_COMPARE(client.radios().size(), 1);
+    QVERIFY(client.radios().first().toMap().value("id").toString().startsWith(u"nm:"));
+    QVERIFY(client.savedNetworks().isEmpty());
+    client.setRadioEnabled(radio, false);
+    client.forgetNetwork(profile);
+    QCOMPARE(provider.radioWrites, 0);
+    QCOMPARE(provider.savedWrites, 0);
+
+    auto release = QDBusMessage::createSignal(dev.path(), "org.freedesktop.DBus.Properties", "PropertiesChanged");
+    release << devIface << QVariantMap{{"Managed", false}} << QStringList{};
+    QVERIFY(bus.send(release));
+    QTRY_COMPARE(client.savedNetworks().size(), 1);
+    QCOMPARE(client.savedNetworks().first().toMap().value("id").toString(), profile);
+    client.setAutoConnect(profile, false);
+    QTRY_COMPARE(provider.savedWrites, 1);
+    QTRY_VERIFY(!client.busy());
+    QVERIFY(bus.unregisterService(nm));
+    bus.unregisterObject("/org/freedesktop", QDBusConnection::UnregisterTree);
+    QDBusConnection::disconnectFromBus(bus.name());
 }
 
 QTEST_GUILESS_MAIN(IwdWifiTest)

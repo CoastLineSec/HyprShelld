@@ -10,6 +10,8 @@ FocusScope {
     required property var network
     property var wifi: null
     property bool settingsPage: false
+    property bool showSavedNetworks: false
+    onSettingsPageChanged: { if (!settingsPage) showSavedNetworks = false; }
     signal settingsRequested()
     signal firewallRequested()
     focus: true
@@ -51,8 +53,20 @@ FocusScope {
         WifiChooser {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !root.showSavedNetworks
+            enabled: visible
             wifi: root.wifi
             summary: connectionSummary
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: root.settingsPage && root.showSavedNetworks
+            visible: active
+            sourceComponent: SavedWifiNetworks {
+                wifi: root.wifi
+                onBackRequested: root.showSavedNetworks = false
+            }
         }
         ShellButton {
             objectName: "openNetworkSettings"
@@ -60,12 +74,23 @@ FocusScope {
             text: qsTr("Network Settings")
             onClicked: root.settingsRequested()
         }
-        ShellButton {
-            objectName: "openFirewallSettings"
-            visible: root.settingsPage
-            enabled: !root.wifi?.busy
-            text: qsTr("Firewall")
-            onClicked: root.firewallRequested()
+        Flow {
+            Layout.fillWidth: true
+            Layout.preferredHeight: childrenRect.height
+            visible: root.settingsPage && !root.showSavedNetworks
+            spacing: 8
+            ShellButton {
+                objectName: "openSavedNetworks"
+                text: qsTr("Saved Wi-Fi networks")
+                enabled: !!root.wifi && !root.wifi.busy
+                onClicked: root.showSavedNetworks = true
+            }
+            ShellButton {
+                objectName: "openFirewallSettings"
+                enabled: !root.wifi?.busy
+                text: qsTr("Firewall")
+                onClicked: root.firewallRequested()
+            }
         }
     }
 

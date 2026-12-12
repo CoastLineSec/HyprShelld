@@ -60,6 +60,15 @@ TestCase {
                     {id: "two", adapter: "wlan0", name: "Museum", security: "open", strength: 31, saved: false, connected: false},
                     {id: "three", adapter: "wlan0", name: "Office", security: "enterprise", strength: 90, saved: false, connected: false}
                 ]
+                property var radios: []
+                property var wired: []
+                property var savedNetworks: []
+                property var action: []
+                function setRadioEnabled(id, on) { action = ["radio", id, on]; }
+                function setWiredConnected(id, on) { action = ["wired", id, on]; }
+                function joinHidden(adapter, ssid, security, password) { action = ["hidden", adapter, ssid, security, password.length]; }
+                function setAutoConnect(id, value) { action = ["auto", id, value]; }
+                function forgetNetwork(id) { action = ["forget", id]; }
                 property int scans: 0
                 property int cancels: 0
                 property var joined: []
@@ -169,6 +178,106 @@ TestCase {
         tryVerify(() => firewall.visible && firewall.width > 0);
         mouseClick(firewall);
         compare(firewallOpens, 1);
+    }
+
+    function test_radiosWiredAndExternalChanges() {
+        const w = createTemporaryObject(chooserFixture, null, {height: 800});
+        w.wifi.adapters = [];
+        w.wifi.radios = [{id: "radio1", name: "Wi-Fi", enabled: false, canToggle: true}];
+        w.wifi.wired = [{id: "cable", name: "enp2s0", state: "Carrier", connected: false, canConnect: true}];
+        const toggle = findChild(w.panel, "wifiRadio-radio1");
+        tryVerify(() => toggle.width > 0);
+        verify(visibleText(w.panel, "Wi-Fi is off."));
+        waitForRendering(w.contentItem);
+        mouseClick(toggle);
+        compare(w.wifi.action, ["radio", "radio1", true]);
+        verify(!toggle.checked);
+        w.wifi.radios = [{id: "radio1", name: "Wi-Fi", enabled: true, canToggle: false}];
+        tryVerify(() => findChild(w.panel, "wifiRadio-radio1").checked);
+        verify(!findChild(w.panel, "wifiRadio-radio1").enabled);
+        const cable = findChild(w.panel, "wiredConnection-cable");
+        mouseClick(cable);
+        compare(w.wifi.action, ["wired", "cable", true]);
+        w.wifi.wired = [{id: "cable", name: "enp2s0", connected: true, canConnect: false}];
+        const connected = findChild(w.panel, "wiredConnection-cable");
+        compare(connected.Accessible.name, "Disconnect enp2s0");
+        mouseClick(connected);
+        compare(w.wifi.action, ["wired", "cable", false]);
+    }
+
+    function test_hiddenNetworkSubmissionAndSecrets() {
+        const w = createTemporaryObject(chooserFixture, null, {height: 800});
+        w.wifi.networks = [];
+        w.wifi.adapters = [{id:"a", name:"wlan0"}, {id:"b", name:"wlan1", hiddenSecurityMode:"auto"}];
+        tryVerify(() => findChild(w.panel, "openHiddenNetwork").width > 0);
+        waitForRendering(w.contentItem);
+        mouseClick(findChild(w.panel, "openHiddenNetwork"));
+        const name = findChild(w.panel, "hiddenNetworkName");
+        const secret = findChild(w.panel, "hiddenNetworkPassword");
+        const join = findChild(w.panel, "joinHiddenNetwork");
+        tryCompare(name, "activeFocus", true);
+        verify(!join.enabled);
+        name.text = "界".repeat(11);
+        verify(!join.enabled);
+        name.text = "  Hidden  ";
+        secret.text = "fixture-only";
+        findChild(w.panel, "hiddenNetworkSecurity").activated(1);
+        compare(secret.text, "");
+        name.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(w.wifi.action, ["hidden", "a", "  Hidden  ", "open", 0]);
+
+        findChild(w.panel, "wifiAdapter").activated(1);
+        waitForRendering(w.contentItem);
+        mouseClick(findChild(w.panel, "openHiddenNetwork"));
+        tryVerify(() => !findChild(w.panel, "hiddenNetworkSecurity").visible);
+        findChild(w.panel, "hiddenNetworkName").text = "Native";
+        findChild(w.panel, "hiddenNetworkPassword").text = "fixture-only";
+        mouseClick(findChild(w.panel, "joinHiddenNetwork"));
+        compare(w.wifi.action, ["hidden", "b", "Native", "auto", 12]);
+
+        waitForRendering(w.contentItem);
+        mouseClick(findChild(w.panel, "openHiddenNetwork"));
+        findChild(w.panel, "hiddenNetworkPassword").text = "unsent";
+        w.wifi.adapters = [{id: "a", name: "wlan0"}];
+        tryVerify(() => !findChild(w.panel, "hiddenNetworkPassword"));
+        waitForRendering(w.contentItem);
+        mouseClick(findChild(w.panel, "openHiddenNetwork"));
+        compare(findChild(w.panel, "hiddenNetworkPassword").text, "");
+        tryCompare(findChild(w.panel, "hiddenNetworkName"), "activeFocus", true);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !findChild(w.panel, "hiddenNetworkName"));
+    }
+
+    function test_savedProfilesAndForgetConfirmation() {
+        const w = createTemporaryObject(chooserFixture, null, {width: 348, height: 670});
+        verify(!findChild(w.panel, "openSavedNetworks").visible);
+        w.panel.settingsPage = true;
+        w.wifi.savedNetworks = [
+            {id: "office", name: "Office", autoConnect: true, connected: true},
+            {id: "away", name: "<i>Cabin</i>", autoConnect: false}
+        ];
+        mouseClick(findChild(w.panel, "openSavedNetworks"));
+        tryVerify(() => findChild(w.panel, "autoConnect-away")?.width > 0);
+        const toggle = findChild(w.panel, "autoConnect-away");
+        mouseClick(toggle);
+        compare(w.wifi.action, ["auto", "away", true]);
+        verify(!toggle.checked);
+        mouseClick(findChild(w.panel, "forget-office"));
+        verify(visibleText(w.panel, "Forget Office? This removes its saved settings and can disconnect this computer."));
+        mouseClick(findChild(w.panel, "cancelForget-office"));
+        compare(w.wifi.action, ["auto", "away", true]);
+        mouseClick(findChild(w.panel, "forget-away"));
+        w.wifi.savedNetworks = w.wifi.savedNetworks.slice(0, 1);
+        verify(!findChild(w.panel, "confirmForget-away"));
+        w.wifi.savedNetworks = w.wifi.savedNetworks.concat([{id:"other", name:"Office", autoConnect:false}]);
+        tryVerify(() => findChild(w.panel, "forget-office").Accessible.name.includes("(office)"));
+        verify(visibleText(w.panel, "Profile ID other"));
+        mouseClick(findChild(w.panel, "forget-office"));
+        mouseClick(findChild(w.panel, "confirmForget-office"));
+        compare(w.wifi.action, ["forget", "office"]);
+        mouseClick(findChild(w.panel, "backFromSavedNetworks"));
+        tryVerify(() => findChild(w.panel, "openFirewallSettings").visible);
     }
 
     function visibleText(item, text) {

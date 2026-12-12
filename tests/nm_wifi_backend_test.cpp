@@ -41,6 +41,9 @@ public:
     Interfaces newSettings;
     QVariantMap options;
     QDBusMessage heldActivation;
+    quint64 version = 7;
+    bool refuseVersion = false;
+    bool expectHidden = false;
     bool hold = false;
     bool deny = false;
     bool valid = true;
@@ -76,10 +79,27 @@ public:
         if (m == u"GetManagedObjects") return sender.send(msg.createReply(QVariant::fromValue(objects)));
         if (m == u"GetSettings") return sender.send(msg.createReply(QVariant::fromValue(savedProfile)));
         if (deny) return sender.send(msg.createErrorReply(QDBusError::AccessDenied, "denied"));
+        if (m == u"Set") {
+            valid &= msg.path() == root && args[0].toString() == nm && args[1].toString() == "WirelessEnabled";
+            update(root, nm, {{"WirelessEnabled", args[2].value<QDBusVariant>().variant().toBool()}});
+            return sender.send(msg.createReply());
+        }
+        if (m == u"Get") {
+            valid &= msg.path() == profile && args[1].toString() == "VersionId";
+            return sender.send(msg.createReply(QVariant::fromValue(QDBusVariant(version))));
+        }
+        if (m == u"Delete") {
+            valid &= msg.path() == profile;
+            objects.remove(QDBusObjectPath(profile));
+            auto removed = QDBusMessage::createSignal(base, objectManager, "InterfacesRemoved");
+            removed << QDBusObjectPath(profile) << QStringList{profileIface};
+            bus.send(removed);
+            return sender.send(msg.createReply());
+        }
         if (m == u"RequestScan" || m == u"Disconnect") return sender.send(msg.createReply());
         if (m == u"AddAndActivateConnection2") {
             valid &= msg.signature() == u"a{sa{sv}}ooa{sv}" && args.at(1).value<QDBusObjectPath>().path() == device
-                && args.at(2).value<QDBusObjectPath>().path() == ap;
+                && args.at(2).value<QDBusObjectPath>().path() == (expectHidden ? QStringLiteral("/") : ap);
             newSettings = qdbus_cast<Interfaces>(args.at(0));
             options = qdbus_cast<QVariantMap>(args.at(3));
             if (hold) { heldActivation = msg; return true; }
@@ -94,7 +114,15 @@ public:
             return sender.send(msg.createReply());
         }
         if (m == u"Update2") {
-            valid &= msg.path() == profile && args.at(1).toUInt() == 1 && qdbus_cast<Interfaces>(args.at(0)).isEmpty();
+            valid &= msg.path() == profile && args.at(1).toUInt() == 1;
+            const auto replacement = qdbus_cast<Interfaces>(args[0]);
+            if (!replacement.isEmpty()) {
+                if (refuseVersion || qdbus_cast<QVariantMap>(args[2]).value("version-id").toULongLong() != version)
+                    return sender.send(msg.createErrorReply(nm + ".Settings.VersionIdMismatch", "stale"));
+                savedProfile = replacement;
+                ++version;
+                bus.send(QDBusMessage::createSignal(profile, profileIface, "Updated"));
+            }
             return sender.send(msg.createReply(QVariantMap{}));
         }
         valid = false;
@@ -229,6 +257,74 @@ private slots:
         backend.scan(device);
         QTRY_VERIFY(!backend.busy);
         QVERIFY(backend.error.contains("denied"));
+    }
+    void multipleOwnersAndRadioToggle() {
+        Provider provider;
+        const auto wired = root + "/Devices/2", other = root + "/Devices/3";
+        provider.objects[QDBusObjectPath(wired)] = {{deviceIface, {{"DeviceType",uint(1)}, {"Managed",true},
+            {"Interface","eth0"}, {"State",uint(30)}}}, {deviceIface + ".Wired", {{"Carrier",true}}}};
+        provider.objects[QDBusObjectPath(other)] = {{deviceIface, {{"DeviceType",uint(2)}, {"Managed",false}, {"Interface","wlan9"}}}};
+        provider.objects[QDBusObjectPath(root)][nm]["Devices"] = list({device,wired,other});
+        QVERIFY(provider.start());
+        HyprShelld::NmWifiBackend backend(QDBusConnection::sessionBus());
+        QTRY_COMPARE(backend.radios.size(),1);
+        QVERIFY(!backend.radios.first().toMap().value("canToggle").toBool());
+        backend.setRadioEnabled(root,false);
+        QVERIFY(!provider.methods.contains("Set"));
+        QVERIFY(backend.claimedInterfaces.contains("eth0"));
+        QCOMPARE(backend.wired.size(),1);
+        provider.update(root,nm,{{"Devices",list({device,wired})}});
+        QTRY_VERIFY(backend.radios.first().toMap().value("canToggle").toBool());
+        backend.setRadioEnabled(root,false);
+        QTRY_VERIFY(!backend.busy && !backend.radios.first().toMap().value("enabled").toBool());
+        backend.setRadioEnabled(root,true);
+        QTRY_VERIFY(!backend.busy && backend.radios.first().toMap().value("enabled").toBool());
+        provider.update(root,nm,{{"WirelessHardwareEnabled",false}});
+        QTRY_VERIFY(!backend.radios.first().toMap().value("canToggle").toBool());
+        QVERIFY(provider.valid);
+    }
+    void offlineProfileEdits() {
+        Provider provider;
+        provider.objects[QDBusObjectPath(profile)] = {{profileIface, {{"VersionId",quint64(7)}}}};
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        provider.savedProfile = {{"connection", {{"uuid",id},{"type",wlan},{"id","Offline SSID"},{"zone","work"}}},
+            {wlan, {{"ssid",QByteArray("Offline SSID")}}},{wlan+"-security",{{"key-mgmt","wpa-psk"}}}};
+        QVERIFY(provider.start());
+        HyprShelld::NmWifiBackend backend(QDBusConnection::sessionBus());
+        QTRY_COMPARE(backend.savedNetworks.size(),1);
+        QCOMPARE(backend.savedNetworks.first().toMap().value("id"),id);
+        backend.setAutoConnect(id,false);
+        QTRY_VERIFY(!backend.busy && backend.savedNetworks.size()==1 && !backend.savedNetworks.first().toMap().value("autoConnect").toBool());
+        QCOMPARE(provider.savedProfile["connection"].value("zone"),"work");
+        QVERIFY(!provider.methods.contains("GetSecrets"));
+        provider.refuseVersion = true;
+        backend.setAutoConnect(id,true);
+        QTRY_VERIFY(!backend.busy && !backend.error.isEmpty());
+        QCOMPARE(provider.savedProfile["connection"].value("autoconnect"),false);
+        backend.forgetNetwork("other");
+        QVERIFY(!provider.methods.contains("Delete"));
+        backend.forgetNetwork(id);
+        QTRY_VERIFY(!backend.busy && backend.savedNetworks.isEmpty());
+        QVERIFY(provider.valid);
+    }
+    void hiddenProfileWaitsForSuccessfulConnection() {
+        Provider provider;
+        provider.expectHidden = true;
+        QVERIFY(provider.start());
+        HyprShelld::NmWifiBackend backend(QDBusConnection::sessionBus());
+        QTRY_COMPARE(backend.adapters.size(),1);
+        backend.joinHidden(device,"Private","personal",{});
+        QVERIFY(!backend.error.isEmpty());
+        QVERIFY(!provider.methods.contains("AddAndActivateConnection2"));
+        backend.joinHidden(device,"Private","personal","fixture-pass");
+        QTRY_VERIFY(provider.methods.contains("AddAndActivateConnection2"));
+        QVERIFY(provider.newSettings[wlan].value("hidden").toBool());
+        QCOMPARE(provider.newSettings[wlan].value("ssid"),QByteArray("Private"));
+        QCOMPARE(provider.options.value("persist"),"volatile");
+        provider.update(activation,activeIface,{{"State",uint(4)}});
+        QTRY_VERIFY(!backend.busy);
+        QVERIFY(!provider.methods.contains("Update2"));
+        QVERIFY(provider.valid);
     }
     void deniedInventoryCannotAuthorizeIwd() {
         Provider provider;
