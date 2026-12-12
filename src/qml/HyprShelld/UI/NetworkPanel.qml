@@ -4,10 +4,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Item {
+FocusScope {
     id: root
 
     required property var network
+    property var wifi: null
+    property bool settingsPage: false
+    signal settingsRequested()
+    focus: true
 
     component PanelLabel: Label {
         Layout.fillWidth: true
@@ -35,49 +39,71 @@ Item {
     }
 
     ColumnLayout {
+        anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: 16
+        anchors.bottom: parent.bottom
+        anchors.topMargin: root.settingsPage ? 28 : 14
+        anchors.bottomMargin: root.settingsPage ? 24 : 14
+        width: Math.max(0, Math.min(root.width, root.settingsPage ? 1028 : root.width)
+            - (root.settingsPage ? 48 : 28))
         spacing: 8
-
-        PanelLabel {
-            text: qsTr("Network")
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Heading
-        }
-        RowLayout {
+        WifiChooser {
             Layout.fillWidth: true
-            spacing: 10
-            NetworkIcon {
-                id: glyph
-                kind: root.network?.kind ?? "unavailable"
-                strength: root.network?.strength ?? -1
+            Layout.fillHeight: true
+            wifi: root.wifi
+            summary: connectionSummary
+        }
+        ShellButton {
+            objectName: "openNetworkSettings"
+            visible: !!root.wifi && !root.settingsPage
+            text: qsTr("Network Settings")
+            onClicked: root.settingsRequested()
+        }
+    }
+
+    Component {
+        id: connectionSummary
+        ColumnLayout {
+            spacing: 7
+
+            PanelLabel {
+                text: qsTr("Network")
+                font.pixelSize: root.settingsPage ? 28 : 18
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
             }
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                spacing: 2
-                PanelLabel {
-                    objectName: "networkConnectionName"
-                    text: glyph.connected ? root.network?.connectionName ?? "" : ""
-                    visible: text.length > 0
-                    font.weight: Font.DemiBold
+                spacing: 10
+                NetworkIcon {
+                    id: glyph
+                    kind: root.network?.kind ?? "unavailable"
+                    strength: root.network?.strength ?? -1
                 }
-                PanelLabel {
-                    text: glyph.statusText
-                    color: ShellTheme.onSurfaceMuted
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    PanelLabel {
+                        objectName: "networkConnectionName"
+                        text: glyph.connected ? root.network?.connectionName ?? "" : ""
+                        visible: text.length > 0
+                        font.weight: Font.DemiBold
+                    }
+                    PanelLabel {
+                        text: glyph.statusText
+                        color: ShellTheme.onSurfaceMuted
+                    }
                 }
             }
-        }
-        DetailRow {
-            caption: qsTr("Interface")
-            value: glyph.connected ? root.network?.interfaceName ?? "" : ""
-        }
-        DetailRow {
-            caption: qsTr("Signal strength")
-            value: glyph.kind === "wifi" && glyph.strength >= 0
-                ? qsTr("%1%").arg(Number(glyph.strength).toLocaleString(Qt.locale(), "f", 0)) : ""
+            DetailRow {
+                caption: qsTr("Interface")
+                value: glyph.connected ? root.network?.interfaceName ?? "" : ""
+            }
+            DetailRow {
+                caption: qsTr("Signal strength")
+                value: glyph.kind === "wifi" && glyph.strength >= 0
+                    ? qsTr("%1%").arg(Number(glyph.strength).toLocaleString(Qt.locale(), "f", 0)) : ""
+            }
         }
     }
 }

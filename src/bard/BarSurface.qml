@@ -14,6 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal networkSettingsRequested()
     signal popoutRequested(Item trigger, string placement, int kind)
     signal popoutDismissRequested()
     signal popoutClosedCompletely()
@@ -63,14 +64,13 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
-        : popoutKind === BarWidgetPopout.Network ? 300
+        : popoutKind === BarWidgetPopout.Network ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
-        : popoutKind === BarWidgetPopout.Network ? (network?.kind === "wifi" ? 166
-            : network?.kind === "ethernet" || network?.kind === "other" ? 140 : 96)
+        : popoutKind === BarWidgetPopout.Network ? 424
         : pluginPanel ? 300
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
         : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
@@ -118,7 +118,13 @@ PanelWindow { // qmllint disable uncreatable-type
 
     Component {
         id: networkContent
-        NetworkPanel { network: root.network }
+        NetworkPanel {
+            id: networkPanel
+            network: root.network
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            wifi: WifiClient { active: networkPanel.enabled }
+            onSettingsRequested: root.networkSettingsRequested()
+        }
     }
 
     Component {

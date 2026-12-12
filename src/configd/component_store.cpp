@@ -33,6 +33,8 @@ constexpr auto systemTrayInitialPackageDigest =
     "9db4b318c70a214d9dee13c4e3a09c121c142ce8a0065a63dc8123ac4f5a5d77";
 constexpr auto networkInitialPackageDigest =
     "721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb";
+constexpr auto networkChooserPackageDigest =
+    "071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067";
 constexpr auto audioInitialPackageDigest =
     "71b2f358fa2a26e0cbf95c7605236a6095204c85a6af2f32858b6f80bc16921e";
 constexpr auto audioDisplayPackageDigest =
@@ -509,6 +511,23 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     upgradeAudioWidget(Components::microphoneComponentId, microphoneInitialPackageDigest,
                        microphoneDisplayPackageDigest, microphoneAlignmentPackageDigest);
 
+    const auto networkId = QString::fromLatin1(Components::networkComponentId);
+    const auto network = next.components.find(networkId);
+    const auto networkCatalog = catalog.entries.constFind(networkId);
+    if (network != next.components.end() && network->packageDigest == QLatin1StringView(networkInitialPackageDigest)
+        && network->grantedCapabilities.isEmpty() && network->settings.isEmpty()
+        && networkCatalog != catalog.entries.cend() && networkCatalog->packageDigest == QLatin1StringView(networkChooserPackageDigest)
+        && networkCatalog->origin == Components::ComponentOrigin::System && networkCatalog->type == Components::ComponentType::BarWidget
+        && networkCatalog->runtimeKind == Components::RuntimeKind::BuiltinV1 && networkCatalog->activationSupported
+        && networkCatalog->requestedCapabilities.isEmpty()
+        && current.revision < std::numeric_limits<quint64>::max()
+        && std::none_of(next.instances.cbegin(), next.instances.cend(), [&](const auto &instance) {
+            return instance.componentId == networkId && !instance.settings.isEmpty();
+        })) {
+        network->packageDigest = networkCatalog->packageDigest;
+        next.revision = current.revision + 1;
+    }
+
     const auto main = next.bars.find(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
@@ -616,9 +635,9 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                         QLatin1StringView(microphoneAlignmentPackageDigest), bellId,
                         stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, bellId});
-        introduceWidget(QString::fromLatin1(Components::networkComponentId),
+        introduceWidget(networkId,
                         QString::fromLatin1(Components::networkDefaultInstanceId),
-                        QLatin1StringView(networkInitialPackageDigest), audioInstanceId,
+                        QLatin1StringView(networkChooserPackageDigest), audioInstanceId,
                         stockTray && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, microphoneInstanceId, bellId});

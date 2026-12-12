@@ -4151,6 +4151,16 @@ add_test(NAME network-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "$<TARGET_FILE:hyprshelld-network-client-test>")
 set_tests_properties(network-client PROPERTIES TIMEOUT 40)
 
+foreach(backend IN ITEMS nm iwd)
+    qt_add_executable(hyprshelld-${backend}-wifi-test ${backend}_wifi_backend_test.cpp)
+    target_include_directories(hyprshelld-${backend}-wifi-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(hyprshelld-${backend}-wifi-test PRIVATE hyprshelld-client Qt6::Test Qt6::DBus)
+    add_test(NAME ${backend}-wifi COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+        "$<TARGET_FILE:hyprshelld-${backend}-wifi-test>")
+    set_tests_properties(${backend}-wifi PROPERTIES TIMEOUT 60)
+endforeach()
+
 qt_add_executable(hyprshelld-audio-client-test audio_client_test.cpp)
 target_include_directories(hyprshelld-audio-client-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-audio-client-test PRIVATE

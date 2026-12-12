@@ -122,12 +122,32 @@ your desktop.
 
 **Disconnected** means the service reports no active link to display.
 **Network status unavailable** means the widget cannot read a supported
-provider. Checking the status leaves the connection and radio settings alone.
+provider.
 
 On a fresh installation, Network sits between the system tray and speaker.
 An upgrade adds it automatically to the stock layout. On a customized main
 bar, enable it under **Settings → Components → Bar Widgets** and use
 **Settings → Bar → Widget order** to choose its position.
+
+## Join or switch Wi-Fi networks
+
+Open **Network** on the bar or frame, or go straight to **Settings → Network**.
+Both show the nearby networks for the selected Wi-Fi adapter. You can use the
+Settings page even when the widget is disabled.
+
+1. Choose an adapter if more than one is available. Select **Scan** to refresh
+   the list.
+2. Select a nearby network. Open and saved networks connect directly. For a
+   new password-protected personal network, enter its password and choose
+   **Connect**. The network service manages the saved credentials.
+3. To switch, select another network. To disconnect, select the row marked
+   **Connected · Disconnect**. Both views follow the connection change.
+
+If a password is rejected, select the network again to retry. Press **Escape**
+to dismiss password entry or use **Cancel** during an outstanding join.
+An association can succeed while the adapter is still obtaining an IP address.
+If access is denied, check that the desktop session can control the adapter
+through NetworkManager or standalone iwd.
 
 ## Adjust volume and choose an output
 

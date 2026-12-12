@@ -370,6 +370,7 @@ ApplicationWindow {
                 return false;
             root.currentPage = "time";
             return true;
+        case "network":
         case "audio":
         case "notifications":
         case "dock":
@@ -1020,7 +1021,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio"]
+                            model: ["dock", "frame", "notifications", "audio", "network"]
                             delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1035,7 +1036,8 @@ ApplicationWindow {
                                 leftPadding: 18
                                 rightPadding: 12
                                 Accessible.role: Accessible.PageTab
-                                readonly property string pageTitle: modelData === "audio" ? qsTr("Audio")
+                                readonly property string pageTitle: modelData === "network" ? qsTr("Network")
+                                    : modelData === "audio" ? qsTr("Audio")
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
                                 Accessible.name: qsTr("%1 settings").arg(pageTitle)
@@ -1054,8 +1056,14 @@ ApplicationWindow {
                                             muted: false
                                             ink: root.palette.text
                                         }
+                                        NetworkIcon {
+                                            anchors.centerIn: parent
+                                            visible: layoutItem.modelData === "network"
+                                            kind: "wifi"
+                                            strength: 100
+                                        }
                                         Rectangle {
-                                            visible: layoutItem.modelData !== "audio"
+                                            visible: layoutItem.modelData !== "audio" && layoutItem.modelData !== "network"
                                             anchors.centerIn: parent
                                             width: 22
                                             height: 16
@@ -2325,7 +2333,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3532,6 +3540,16 @@ ApplicationWindow {
                         settings: AudioSettingsClient { active: true }
                         outputClient: AudioClient
                         inputClient: MicrophoneClient
+                    }
+                }
+
+                Loader {
+                    active: root.visible && root.currentPage === "network"
+                    sourceComponent: NetworkPanel {
+                        objectName: "networkSettingsPage"
+                        settingsPage: true
+                        network: NetworkClient { active: true }
+                        wifi: WifiClient { active: true }
                     }
                 }
             }

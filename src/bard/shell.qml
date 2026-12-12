@@ -515,6 +515,10 @@ ShellRoot {
 
             onLauncherRequested: outputName =>
                 launcherRequest.toggle(outputName)
+            onNetworkSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.network"]);
+            }
             onTimeSettingsRequested: {
                 root.clearPopout();
                 Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.time"]);

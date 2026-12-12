@@ -30,8 +30,9 @@ restore hidden apps. See
 [Use the system tray](bar.md#use-the-system-tray).
 
 Enable **Network** in **Bar Widgets** to see the active connection and Wi-Fi
-signal. Open the icon on the bar or connected frame for details.
-[Check the active network connection](bar.md#check-the-active-network-connection).
+signal. From the bar or connected frame you can join, switch or disconnect
+from Wi-Fi. **Settings → Network** also works with the widget disabled.
+[Join or switch Wi-Fi networks](bar.md#join-or-switch-wi-fi-networks).
 
 Enable **Audio** in **Bar Widgets** to show the speaker, volume slider and
 default output picker. Disabling the widget keeps the Audio service running.

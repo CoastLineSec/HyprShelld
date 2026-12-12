@@ -1,4 +1,5 @@
 #include "network_client.h"
+#include "network_display_name.h"
 
 #include "iwd_stations.h"
 #include "networkd_links.h"
@@ -27,14 +28,6 @@ QString objectPath(const QVariant &value)
     return value.value<QDBusObjectPath>().path();
 }
 
-QString displayName(QString text)
-{
-    text.truncate(128);
-    for (auto &character : text)
-        if (character.category() == QChar::Other_Control || character.category() == QChar::Other_Format)
-            character = QChar::Space;
-    return text.simplified();
-}
 } // namespace
 
 void NetworkClient::setActive(bool enabled)
@@ -63,18 +56,28 @@ void NetworkClient::setOwner(const QString &owner)
     for (auto it = observations_.cbegin(); it != observations_.cend(); ++it)
         disconnectObject(it.key(), it->owner);
     observations_.clear();
-    delete stations_;
-    stations_ = nullptr;
-    delete links_;
-    links_ = nullptr;
     owner_ = owner;
-    if (fallback) {
+    watchStandalone(fallback);
+    refresh();
+}
+
+void NetworkClient::watchStandalone(bool enabled)
+{
+    if (enabled == bool(links_)) return;
+    if (enabled) {
         links_ = new NetworkdLinks(*bus_, this);
         connect(links_, &NetworkdLinks::changed, this, &NetworkClient::refresh);
         stations_ = new IwdStations(*bus_, this);
         connect(stations_, &IwdStations::changed, this, &NetworkClient::refresh);
+    } else {
+        // A reader's own change signal can cause NetworkManager to take precedence.
+        disconnect(links_, nullptr, this, nullptr);
+        disconnect(stations_, nullptr, this, nullptr);
+        links_->deleteLater();
+        stations_->deleteLater();
+        links_ = nullptr;
+        stations_ = nullptr;
     }
-    refresh();
 }
 
 void NetworkClient::disconnectObject(const Object &object, const QString &owner)
@@ -158,14 +161,14 @@ NetworkClient::Snapshot NetworkClient::fallbackConnection()
         const auto state = readProperty(iwdOwner, path, stationInterface, QStringLiteral("State")).toString();
         if (state.isEmpty()) allStatesKnown = false;
         if (state != u"connected" && state != u"roaming") continue;
-        const auto name = displayName(readProperty(iwdOwner, path, QStringLiteral("net.connman.iwd.Device"),
+        const auto name = networkDisplayName(readProperty(iwdOwner, path, QStringLiteral("net.connman.iwd.Device"),
                                                    QStringLiteral("Name")).toString());
         if (result.kind == u"wifi" && name != result.interfaceName) continue;
         result.kind = QStringLiteral("wifi");
         result.interfaceName = name;
         const auto network = objectPath(readProperty(iwdOwner, path, stationInterface, QStringLiteral("ConnectedNetwork")));
         if (!network.isEmpty() && network != u"/")
-            result.name = displayName(readProperty(iwdOwner, network, QStringLiteral("net.connman.iwd.Network"),
+            result.name = networkDisplayName(readProperty(iwdOwner, network, QStringLiteral("net.connman.iwd.Network"),
                                                    QStringLiteral("Name")).toString());
         return result;
     }
@@ -205,9 +208,13 @@ NetworkClient::Snapshot NetworkClient::currentConnection()
     const auto primary = connectionPath();
     if (primary.isEmpty()) return result;
     if (primary == u"/") {
-        result.kind = QStringLiteral("disconnected");
+        // NetworkManager may be present while standalone iwd or networkd manages the uplink.
+        watchStandalone(true);
+        result = fallbackConnection();
+        if (result.kind == u"unavailable") result.kind = QStringLiteral("disconnected");
         return result;
     }
+    watchStandalone(false);
     const auto state = read(primary, activeInterface, QStringLiteral("State"));
     if (state.metaType().id() != QMetaType::UInt || state.toUInt() == 0) return result;
     if (state.toUInt() != 2) { // NM_ACTIVE_CONNECTION_STATE_ACTIVATED
@@ -218,18 +225,18 @@ NetworkClient::Snapshot NetworkClient::currentConnection()
     if (type.isEmpty()) return result;
     const bool wifi = type == u"802-11-wireless";
     result.kind = wifi ? QStringLiteral("wifi") : type == u"802-3-ethernet" ? QStringLiteral("ethernet") : QStringLiteral("other");
-    result.name = displayName(read(primary, activeInterface, QStringLiteral("Id")).toString());
+    result.name = networkDisplayName(read(primary, activeInterface, QStringLiteral("Id")).toString());
     const auto devices = qdbus_cast<QList<QDBusObjectPath>>(read(primary, activeInterface, QStringLiteral("Devices")));
     const auto device = devices.value(0).path();
     if (device.isEmpty() || device == u"/") return result;
-    result.interfaceName = displayName(read(device, deviceInterface, QStringLiteral("Interface")).toString());
+    result.interfaceName = networkDisplayName(read(device, deviceInterface, QStringLiteral("Interface")).toString());
     if (!wifi) return result;
 
     const auto ap = objectPath(read(device, wirelessInterface, QStringLiteral("ActiveAccessPoint")));
     if (ap.isEmpty() || ap == u"/") return result;
     const auto bytes = read(ap, apInterface, QStringLiteral("Ssid")).toByteArray();
     if (bytes.size() <= 32 && bytes.isValidUtf8()) {
-        const auto ssid = displayName(QString::fromUtf8(bytes));
+        const auto ssid = networkDisplayName(QString::fromUtf8(bytes));
         if (!ssid.isEmpty()) result.name = ssid;
     }
     const auto strength = read(ap, apInterface, QStringLiteral("Strength"));
