@@ -358,6 +358,23 @@ services. It runs those services on a private bus with temporary data, verifies
 their loaded libraries, and checks refusal, zero background credential reads
 and no authenticated requests. It never activates the host's EDS services.
 
+### Optional worker qualification
+
+The worker fixtures exercise one fixed offline calculation in a disposable
+HyprShelld session. On Arch, these test targets use the headers from
+`libseccomp` and the static C library from `glibc`.
+
+```sh
+cmake --preset dev -DHYPRSHELLD_BUILD_WORKER_QUALIFICATION=ON
+cmake --build --preset dev --target hyprshelld-worker-runner hyprshelld-worker-calculation
+ctest --test-dir build/dev --output-on-failure -R '^worker-controller$'
+```
+
+The fixtures stay in the build tree. For a native run, use a disposable
+session with its own user manager, bubblewrap, unprivileged user namespaces,
+seccomp, Python D-Bus and PyGObject. The user manager needs delegated cgroup v2
+CPU, memory and PID controllers. [Guest procedure](../tests/worker-sandbox/README.md)
+
 ## Shared controls in shell surfaces and apps
 
 Import `HyprShelld.UI` and `HyprShelld.Client` in each first-party window or

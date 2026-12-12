@@ -472,6 +472,12 @@ private slots:
             validateCurrentHostSupport(*parsed.value),
             QStringLiteral("component.unsupported-by-host")
         ));
+
+        for (const auto &type : {QStringLiteral("shell-application"), QStringLiteral("shell-service")}) {
+            parsed = parseComponentManifest(userManifest(type, QStringLiteral("process-v1")), ComponentOrigin::User);
+            QVERIFY(parsed);
+            QVERIFY(hasCode(validateCurrentHostSupport(*parsed.value), QStringLiteral("component.unsupported-by-host")));
+        }
     }
 
     void capabilityLabelsCannotEndWithHyphens()

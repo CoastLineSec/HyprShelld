@@ -7,6 +7,14 @@ qt_add_executable(hyprshelld-color-config-test color_config_test.cpp)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_program(HYPRSHELLD_TEST_OPENSSL NAMES openssl REQUIRED)
 find_program(HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE NAMES dbus-run-session REQUIRED)
+
+option(HYPRSHELLD_BUILD_WORKER_QUALIFICATION "Build the isolated worker fixtures for disposable-session tests" OFF)
+if(HYPRSHELLD_BUILD_WORKER_QUALIFICATION)
+    add_subdirectory(worker-sandbox)
+    add_test(NAME worker-controller COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/worker-sandbox/test_worker_controller.py")
+endif()
+
 foreach(accounts_test IN ITEMS account_store accounts_provider accounts_service google_crypto google_callback google_provider microsoft_crypto microsoft_provider fastmail_provider dropbox_provider caldav_provider mail_probe webdav_provider proton_bridge_companion proton_drive_companion icloud_drive_adapter)
     string(REPLACE "_" "-" accounts_test_name "${accounts_test}")
     qt_add_executable(hyprshelld-${accounts_test_name}-test ${accounts_test}_test.cpp)
