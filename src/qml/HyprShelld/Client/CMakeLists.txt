@@ -123,6 +123,8 @@ qt_add_qml_module(
         incoming_firewall_client.h
         power_actions.cpp
         power_actions.h
+        power_battery.cpp
+        power_battery.h
         network_metrics_client.cpp
         network_metrics_client.h
         network_sharing_client.cpp

@@ -8,12 +8,14 @@ FocusScope {
     id: root
     objectName: "powerPanel"
     required property var actions
+    property var battery: null
     property var displaySettings: PowerWidgetSettings.defaults
     property string pending: ""
     signal settingsRequested()
     signal dismissRequested()
     focus: true
     implicitHeight: Math.ceil(body.implicitHeight + 2 * viewport.anchors.margins)
+    readonly property int batterySummaryHeight: summary.visible ? Math.ceil(summary.implicitHeight + body.spacing) : 0
 
     readonly property bool hibernateVisible: displaySettings.showHibernate && actions.hibernateSupported
     onHibernateVisibleChanged: {
@@ -85,6 +87,52 @@ FocusScope {
                 font.pixelSize: 19
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
+            }
+            RowLayout {
+                id: summary
+                objectName: "powerBatterySummary"
+                Layout.fillWidth: true
+                visible: gauge.present && !root.confirming
+                spacing: 9
+                Accessible.role: Accessible.StaticText
+                Accessible.name: gauge.description
+                PowerBatteryIndicator {
+                    id: gauge
+                    battery: root.battery
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Label {
+                        Layout.fillWidth: true
+                        text: gauge.deviceName
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurface
+                        font.family: ShellTheme.fontFamily
+                        font.weight: Font.DemiBold
+                        Accessible.ignored: true
+                    }
+                    Label {
+                        objectName: "powerBatteryState"
+                        Layout.fillWidth: true
+                        text: gauge.detail
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
+                        font.family: ShellTheme.fontFamily
+                        font.pixelSize: 12
+                        Accessible.ignored: true
+                    }
+                }
+                Label {
+                    objectName: "powerBatteryPercentage"
+                    visible: text !== ""
+                    text: gauge.levelText
+                    color: ShellTheme.onSurface
+                    font.family: ShellTheme.fontFamily
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    Accessible.ignored: true
+                }
             }
             ColumnLayout {
                 visible: !root.confirming

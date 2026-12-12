@@ -110,6 +110,15 @@ Select the power icon on the bar or connected frame to lock, suspend, hibernate,
 log out, restart or shut down. **Hibernate** appears on systems that support it.
 A temporarily blocked action shows its reason. Choose **Power
 settings** to change which actions appear or whether they require confirmation.
+
+When your machine reports a system battery or UPS, the Power icon becomes a
+battery gauge. Hover over it for a quick reading, or open the Power menu to
+see the charge percentage and charging state alongside the session controls.
+While charging, the menu shows the estimated time until full. While discharging,
+it shows the estimated time remaining. The estimate appears when UPower supplies
+one. On a laptop with multiple batteries, the gauge shows their combined charge.
+On a desktop with only battery-powered accessories, the usual Power icon opens
+the same menu.
 [Power preferences](settings.md#choose-what-appears-in-the-power-menu)
 
 ## Check the active network connection

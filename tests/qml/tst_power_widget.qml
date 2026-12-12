@@ -11,6 +11,11 @@ TestCase {
     when: windowShown
 
     Component {
+        id: buttonFixture
+        PowerButton {}
+    }
+
+    Component {
         id: fixture
         Window {
             id: window
@@ -39,6 +44,63 @@ TestCase {
                 onSettingsRequested: window.settingsRequests++
             }
         }
+    }
+
+    function test_powerSupplyReadout_data() {
+        return [
+            { tag: "discharging", kind: "battery", percentage: 67.6, state: "discharging", seconds: 7500,
+              level: "68%", detail: "Discharging · 2 h 5 min remaining" },
+            { tag: "charging", kind: "battery", percentage: 41, state: "charging", seconds: 2100,
+              level: "41%", detail: "Charging · 35 min until full" },
+            { tag: "short-estimate", kind: "ups", percentage: 1, state: "discharging", seconds: 10,
+              level: "1%", detail: "Discharging · less than a minute remaining" },
+            { tag: "no-estimate", kind: "battery", percentage: 2, state: "charging", seconds: 0,
+              level: "2%", detail: "Charging" },
+            { tag: "full-at-charge-limit", kind: "battery", percentage: 80, state: "fully-charged", seconds: 3600,
+              level: "80%", detail: "Fully charged" },
+            { tag: "empty", kind: "battery", percentage: 0, state: "empty", seconds: 0,
+              level: "0%", detail: "Empty" },
+            { tag: "waiting", kind: "battery", percentage: 56, state: "pending-charge", seconds: 3600,
+              level: "56%", detail: "Waiting to charge" },
+            { tag: "unknown", kind: "battery", percentage: -1, state: "unknown", seconds: 3600,
+              level: "", detail: "Status unavailable" }
+        ]
+    }
+
+    function test_powerSupplyReadout(data) {
+        const w = createTemporaryObject(fixture, testCase)
+        const face = createTemporaryObject(buttonFixture, w.contentItem, {edge: "left"})
+        const summary = findChild(w.panel, "powerBatterySummary")
+        const level = findChild(summary, "powerBatteryPercentage")
+        const detail = findChild(summary, "powerBatteryState")
+        const icon = findChild(face, "powerBatteryIcon")
+        const sessionIcon = findChild(face, "powerSessionIcon")
+        verify(!summary.visible && !icon.visible && sessionIcon.visible)
+        tryVerify(() => w.panel.implicitHeight > 100)
+        const withoutSummary = w.panel.implicitHeight
+        w.panel.battery = {kind: data.kind, percentage: data.percentage, state: data.state, secondsRemaining: data.seconds}
+        face.battery = w.panel.battery
+        verify(summary.visible && icon.visible && !sessionIcon.visible)
+        compare(level.text, data.level)
+        compare(level.visible, data.level !== "")
+        compare(detail.text, data.detail)
+        compare(face.Accessible.name, "Power")
+        compare(face.Accessible.description, summary.Accessible.name)
+        verify(summary.Accessible.name.startsWith(data.kind === "ups" ? "UPS" : "Battery"))
+        verify(summary.Accessible.name.endsWith(data.detail))
+        verify(icon.width <= face.implicitWidth && icon.height <= face.implicitHeight)
+        tryVerify(() => w.panel.batterySummaryHeight > 0
+            && w.panel.implicitHeight >= withoutSummary + w.panel.batterySummaryHeight - 1)
+        w.panel.choose("suspend")
+        verify(!summary.visible && w.panel.confirming)
+        findChild(w.panel, "powerCancel").click()
+        verify(summary.visible && !w.panel.confirming)
+        w.panel.battery = null
+        face.battery = null
+        tryCompare(w.panel, "batterySummaryHeight", 0)
+        tryCompare(w.panel, "implicitHeight", withoutSummary)
+        verify(!summary.visible && !icon.visible && sessionIcon.visible)
+        compare(face.Accessible.description, "Open session and power actions")
     }
 
     function test_heightFollowsActionsAndScrollsWhenSpaceIsLimited() {

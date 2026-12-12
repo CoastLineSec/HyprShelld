@@ -125,13 +125,14 @@ PanelWindow { // qmllint disable uncreatable-type
         id: powerContent
         PowerPanel {
             id: panel
+            battery: PowerBattery.battery
             displaySettings: (root.popoutTrigger as PowerButton)?.displaySettings ?? PowerWidgetSettings.defaults
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             actions: PowerActions { active: panel.enabled }
             Binding {
                 target: root
                 property: "powerPanelHeight"
-                value: Math.min(360, Math.max(1, panel.implicitHeight))
+                value: Math.min(360 + panel.batterySummaryHeight, Math.max(1, panel.implicitHeight))
             }
             Connections {
                 target: root
@@ -339,6 +340,9 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
+    readonly property bool hasPowerWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.power"
+            && instance.factory === "power"))
     readonly property bool hasNetworkWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.network"
             && instance.factory === "network"))

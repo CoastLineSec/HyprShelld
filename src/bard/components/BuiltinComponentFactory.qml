@@ -179,6 +179,8 @@ Item {
         id: powerComponent
         PowerButton {
             id: powerButton
+            battery: PowerBattery.battery
+            edge: root.barEdge
             instanceId: root.activation.instanceId
             displaySettings: root.settings
             enabled: root.interactive && SessionLockState.desktopVisible
