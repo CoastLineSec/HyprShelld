@@ -135,7 +135,7 @@ class ArchPackageContract(unittest.TestCase):
     def test_dependencies_and_no_live_hooks(self):
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
         for dependency in ("hyprland=0.56.2", "hyprland-guiutils>=0.2.2", "hyprsunset=0.4.0", "quickshell=0.3.1",
-                           "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
+                           "procps-ng", "hyprlock>=0.9.6", "hypridle>=0.1.8", "hyprshutdown>=0.1.2", "hyprpaper>=0.8.4", "hyprwire>=0.3.1", "hyprpicker>=0.4.7", "poppler>=26.08", "exiv2>=0.28", "taglib>=2.0",
                            "attr>=2.5", "glib2>=2.80", "qt6-wayland", "wayland", "qt6-shadertools>=6.8", "python-jsonschema"):
             self.assertIn(f"'{dependency}'", recipe)
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])

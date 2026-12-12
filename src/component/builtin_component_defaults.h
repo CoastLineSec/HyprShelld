@@ -13,6 +13,7 @@ inline constexpr auto notificationsDefaultInstanceId =
     "a4f2826e-57e5-46da-b5f8-76f91a88e7fa";
 inline constexpr auto systemTrayDefaultInstanceId =
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
+inline constexpr auto powerDefaultInstanceId = "25b684de-52f8-40be-9e46-e78b40e0b69a";
 inline constexpr auto networkDefaultInstanceId =
     "08f2ab65-fbde-4f96-82dd-3af1438559bf";
 inline constexpr auto audioDefaultInstanceId =
@@ -24,6 +25,8 @@ inline constexpr auto timeDefaultInstanceId =
 inline constexpr auto defaultBarLayoutId = "main";
 
 [[nodiscard]] QJsonObject workspaceSwitcherDefaultSettings();
+[[nodiscard]] QJsonObject powerWidgetDefaults();
+[[nodiscard]] bool isValidPowerWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject networkWidgetDefaults();
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject statusWidgetDefaults(QStringView componentId);

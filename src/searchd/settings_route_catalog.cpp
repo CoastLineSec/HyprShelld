@@ -118,6 +118,7 @@ struct Candidate final {
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
   case SettingsRouteDestination::Network:
+  case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
@@ -290,6 +291,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
+  case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
   case SettingsRouteDestination::Frame:
@@ -387,6 +389,9 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.network.hotspot", "hotspot", "Wi-Fi hotspot",
       "Share a connection over Wi-Fi.", "network-wireless",
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
+  add("settings.power", "", "Power",
+      "Choose the actions and confirmations in the Power widget.", "system-shutdown",
+      {"power menu", "shutdown", "shut down", "log out", "logout", "restart", "reboot", "suspend", "lock", "hyprshutdown"}, D::Power);
   add("settings.audio", "", "Audio",
       "Manage speakers, microphones, device names and playback levels.",
       "preferences-desktop-sound", {"sound", "volume", "microphone", "speakers", "mono", "hide device", "rename device"},

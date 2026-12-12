@@ -15,7 +15,7 @@ depends=(
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 're2' 'glib2>=2.80' 'libnl'
   'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
-  'hypridle>=0.1.8'
+  'hypridle>=0.1.8' 'hyprshutdown>=0.1.2'
   'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
   'evolution-data-server>=3.50' 'libical>=4.0'
 )

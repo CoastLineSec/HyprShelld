@@ -1,0 +1,160 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+FocusScope {
+    id: root
+    objectName: "powerPanel"
+    required property var actions
+    property var displaySettings: PowerWidgetSettings.defaults
+    property string pending: ""
+    signal settingsRequested()
+    signal dismissRequested()
+    focus: true
+    implicitHeight: Math.ceil(body.implicitHeight + 2 * viewport.anchors.margins)
+
+    readonly property var choices: [
+        { id: "lock", label: qsTr("Lock"), visible: displaySettings.showLock },
+        { id: "suspend", label: qsTr("Suspend"), visible: displaySettings.showSuspend,
+          question: qsTr("Put this computer to sleep?") },
+        { id: "logout", label: qsTr("Log out"), visible: displaySettings.showLogout,
+          question: qsTr("Close your apps and log out?") },
+        { id: "reboot", label: qsTr("Restart"), visible: displaySettings.showReboot,
+          question: qsTr("Close your apps and restart the computer?") },
+        { id: "poweroff", label: qsTr("Shut down"), visible: displaySettings.showPowerOff,
+          question: qsTr("Close your apps and shut down the computer?") }
+    ]
+    readonly property var selected: choices.find(choice => choice.visible && choice.id === pending)
+    readonly property bool confirming: !!selected
+    onConfirmingChanged: { if (confirming) cancel.forceActiveFocus(Qt.TabFocusReason); }
+    onEnabledChanged: { if (!enabled) pending = ""; }
+    onDisplaySettingsChanged: pending = ""
+
+    function reason(id: string): string {
+        return actions.unavailableReasons[id] ?? qsTr("Checking availability…")
+    }
+
+    function choose(id: string): void {
+        if (!enabled || actions.busy || reason(id) !== "" || !choices.some(choice => choice.visible && choice.id === id))
+            return;
+        if (id !== "lock" && displaySettings.confirmActions && pending !== id)
+            pending = id;
+        else
+            actions.request(id);
+    }
+
+    Connections {
+        target: root.actions
+        function onFinished(action, accepted) {
+            root.pending = "";
+            if (accepted && root.enabled)
+                root.dismissRequested();
+        }
+    }
+
+    ScrollView {
+        id: viewport
+        objectName: "powerViewport"
+        anchors.fill: parent
+        anchors.margins: 14
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+        ColumnLayout {
+            id: body
+            width: viewport.availableWidth
+            spacing: 6
+            Label {
+                Layout.fillWidth: true
+                text: root.confirming ? root.selected.question : qsTr("Power")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: ShellTheme.onSurface
+                font.family: ShellTheme.fontFamily
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+            ColumnLayout {
+                visible: !root.confirming
+                Layout.fillWidth: true
+                spacing: 4
+                Repeater {
+                    model: root.choices
+                    delegate: ColumnLayout {
+                        id: row
+                        required property var modelData
+                        readonly property string reason: root.reason(modelData.id)
+                        Layout.fillWidth: true
+                        spacing: 2
+                        visible: modelData.visible
+                        ShellButton {
+                            Layout.fillWidth: true
+                            objectName: "powerAction-" + row.modelData.id
+                            text: row.modelData.label
+                            enabled: row.reason === "" && !root.actions.busy
+                            Accessible.description: row.reason
+                            onClicked: root.choose(row.modelData.id)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: row.reason !== ""
+                            text: row.reason
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WordWrap
+                            color: ShellTheme.onSurfaceMuted
+                            font.family: ShellTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !root.choices.some(choice => choice.visible)
+                    text: qsTr("Choose actions in Power settings.")
+                    wrapMode: Text.WordWrap
+                    color: ShellTheme.onSurfaceMuted
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: root.actions.errorText || (root.confirming ? root.reason(root.pending) : "")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: ShellTheme.onSurface
+                font.family: ShellTheme.fontFamily
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.confirming
+                ShellButton {
+                    id: cancel
+                    objectName: "powerCancel"
+                    Layout.fillWidth: true
+                    text: qsTr("Cancel")
+                    enabled: !root.actions.busy
+                    onClicked: root.pending = ""
+                }
+                ShellButton {
+                    objectName: "powerConfirm"
+                    Layout.fillWidth: true
+                    text: root.selected?.label ?? ""
+                    enabled: root.confirming && !root.actions.busy && root.reason(root.pending) === ""
+                    onClicked: root.choose(root.pending)
+                }
+            }
+            ShellButton {
+                Layout.fillWidth: true
+                visible: !root.confirming
+                text: qsTr("Power settings")
+                onClicked: root.settingsRequested()
+            }
+        }
+    }
+}

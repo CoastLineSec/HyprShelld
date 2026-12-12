@@ -79,6 +79,7 @@ ApplicationWindow {
     property string startupRouteAnchor: ""
     property bool startupRouteApplied: false
     property string networkSection: ""
+    property string powerInstanceId: ""
     property string currentPage: "bar"
     property string hyprlandSection: "overview"
     property string hyprlandCategory: "appearance"
@@ -376,6 +377,7 @@ ApplicationWindow {
             root.networkSection = anchor;
             root.currentPage = "network";
             return true;
+        case "power":
         case "audio":
         case "notifications":
         case "dock":
@@ -1026,7 +1028,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio", "network"]
+                            model: ["dock", "frame", "notifications", "audio", "network", "power"]
                             delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1041,7 +1043,8 @@ ApplicationWindow {
                                 leftPadding: 18
                                 rightPadding: 12
                                 Accessible.role: Accessible.PageTab
-                                readonly property string pageTitle: modelData === "network" ? qsTr("Network")
+                                readonly property string pageTitle: modelData === "power" ? qsTr("Power")
+                                    : modelData === "network" ? qsTr("Network")
                                     : modelData === "audio" ? qsTr("Audio")
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
@@ -1061,6 +1064,10 @@ ApplicationWindow {
                                             muted: false
                                             ink: root.palette.text
                                         }
+                                        PowerIcon {
+                                            anchors.centerIn: parent
+                                            visible: layoutItem.modelData === "power"
+                                        }
                                         NetworkIcon {
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "network"
@@ -1068,7 +1075,7 @@ ApplicationWindow {
                                             strength: 100
                                         }
                                         Rectangle {
-                                            visible: layoutItem.modelData !== "audio" && layoutItem.modelData !== "network"
+                                            visible: !["audio", "network", "power"].includes(layoutItem.modelData)
                                             anchors.centerIn: parent
                                             width: 22
                                             height: 16
@@ -2338,7 +2345,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2355,6 +2362,10 @@ ApplicationWindow {
                         ConfigClient.setTrayOrganization(order, hidden, expectedOrder, expectedHidden)
                     onTrayResetRequested: ConfigClient.resetTrayPreferences()
                     onWidgetOrderSaveRequested: snapshot => ComponentConfigClient.replaceSnapshot(snapshot)
+                    onPowerSettingsRequested: instanceId => {
+                        root.powerInstanceId = instanceId;
+                        root.currentPage = "power";
+                    }
 
                     connectedFrameEnabled: ConfigClient.connectedFrameEnabled
                     railThickness: ConfigClient.frameRailThickness
@@ -3595,6 +3606,25 @@ ApplicationWindow {
                                 onNetworkRequested: root.networkSection = ""
                             }
                         }
+                    }
+                }
+
+                Loader {
+                    active: root.visible && root.currentPage === "power"
+                    sourceComponent: PowerSettingsPage {
+                        instanceId: root.powerInstanceId
+                        order: barPage.widgetOrder
+                        snapshot: barPage.widgetSnapshot
+                        catalog: barPage.widgetCatalog
+                        writable: barPage.componentWritable && barPage.componentCatalogAvailable
+                            && barPage.componentServiceAvailable
+                        busy: barPage.componentBusy
+                        errorText: ComponentConfigClient.lastErrorComponentId === componentId
+                            || !ComponentConfigClient.lastErrorComponentId ? ComponentConfigClient.lastErrorMessage : ""
+                        onInstanceRequested: id => root.powerInstanceId = id
+                        onSaveRequested: changes => ComponentConfigClient.replaceSnapshot(changes)
+                        onEnableRequested: (digest, value) => ComponentConfigClient.setComponentEnabled(componentId, digest, value)
+                        onAddRequested: digest => ComponentConfigClient.addComponentToBar(componentId, digest, {})
                     }
                 }
             }

@@ -257,6 +257,8 @@ set(required_files
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.power/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.power/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.audio/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.audio/settings.schema.json"

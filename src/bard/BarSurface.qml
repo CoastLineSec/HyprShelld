@@ -14,6 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal powerSettingsRequested(string instanceId)
     signal networkSettingsRequested(string section)
     signal popoutRequested(Item trigger, string placement, int kind)
     signal popoutDismissRequested()
@@ -29,7 +30,7 @@ PanelWindow { // qmllint disable uncreatable-type
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
-        || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Network
+        || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
     property Item popoutTrigger
     readonly property Components.DeclarativeComponentFactory pluginTrigger: popoutTrigger as Components.DeclarativeComponentFactory
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
@@ -57,6 +58,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
+        : popoutKind === BarWidgetPopout.Power ? powerContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
         : popoutKind === BarWidgetPopout.Tray ? trayContent
@@ -64,12 +66,15 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.Power ? 312
         : popoutKind === BarWidgetPopout.Network ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
+    property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Power ? powerPanelHeight
         : popoutKind === BarWidgetPopout.Network ? 424
         : pluginPanel ? 300
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
@@ -116,6 +121,26 @@ PanelWindow { // qmllint disable uncreatable-type
         }
     }
 
+    Component {
+        id: powerContent
+        PowerPanel {
+            id: panel
+            displaySettings: (root.popoutTrigger as PowerButton)?.displaySettings ?? PowerWidgetSettings.defaults
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            actions: PowerActions { active: panel.enabled }
+            Binding {
+                target: root
+                property: "powerPanelHeight"
+                value: Math.min(360, Math.max(1, panel.implicitHeight))
+            }
+            Connections {
+                target: root
+                function onPopoutTriggerChanged() { panel.pending = ""; }
+            }
+            onSettingsRequested: root.powerSettingsRequested((root.popoutTrigger as PowerButton)?.instanceId ?? "")
+            onDismissRequested: root.popoutDismissRequested()
+        }
+    }
     Component {
         id: networkContent
         NetworkPanel {

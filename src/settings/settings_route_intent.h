@@ -22,6 +22,7 @@ struct SettingsRouteIntent final {
   Searchd::SettingsRouteAnchor anchor = Searchd::SettingsRouteAnchor::None;
   QString destinationToken;
   QString anchorToken;
+  QString powerWidgetId;
 
   friend bool operator==(const SettingsRouteIntent &,
                          const SettingsRouteIntent &) = default;

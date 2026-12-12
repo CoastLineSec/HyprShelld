@@ -361,6 +361,9 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing System Tray"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(powerComponentId))) {
+        return {std::nullopt, QStringLiteral("System component catalog is missing Power")};
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(networkComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing Network")};
     }

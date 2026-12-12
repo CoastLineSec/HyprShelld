@@ -29,6 +29,7 @@ hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
 hyprshelld-settings --route settings.frame
 hyprshelld-settings --route settings.audio
+hyprshelld-settings --route settings.power
 hyprshelld-settings --route settings.notifications
 hyprshelld-settings --route settings.time
 hyprshelld-settings --route settings.online-accounts
@@ -49,6 +50,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
+| Lock, sleep, logout and shutdown menu choices | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
@@ -78,6 +80,25 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Choose what appears in the Power menu
+
+Open **Settings → Power** or choose **Power settings** from the bar’s Power
+menu. The menu opens preferences for the widget you clicked. You can show or
+hide **Lock**, **Suspend**, **Log out**, **Restart** and **Shut down** for each
+placement. When you open the page directly, use the placement selector to
+choose among multiple Power widgets. On an upgraded bar, turn on **Enable
+Power widget**. If the bar has no saved placement, choose **Add Power to the
+bar**.
+
+**Confirm power actions** is on by default. Lock takes effect immediately. For
+the other actions, the menu initially focuses **Cancel** so you can back out
+before the action starts. Restart and Shut down check system permissions and
+whether another application is blocking shutdown. Log out, Restart and Shut
+down use hyprshutdown to ask open windows to close before the session ends.
+If a restart or shutdown needs administrator authentication, the menu explains
+why the action is unavailable. You can save your work, log out and use the
+login screen’s power controls.
 
 ## Manage saved Wi-Fi networks
 

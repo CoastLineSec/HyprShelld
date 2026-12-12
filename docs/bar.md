@@ -104,6 +104,13 @@ To enable a disabled component, open **Settings → Components → Bar Widgets**
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
 
+## Open the Power menu
+
+Select the power icon on the bar or connected frame to lock, suspend, log out,
+restart or shut down. An unavailable action shows its reason. Choose **Power
+settings** to change which actions appear or whether they require confirmation.
+[Power preferences](settings.md#choose-what-appears-in-the-power-menu)
+
 ## Check the active network connection
 
 Select **Network** on the bar or connected frame to see the active connection

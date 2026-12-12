@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.power",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Power",
+  "description": "Lock, suspend or gracefully end your Hyprland session.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "power"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

@@ -159,9 +159,10 @@ Control {
             ]
         }
     }
+    Component { id: previewPower; PowerButton { enabled: false } }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray
+        "notifications": previewNotifications, "system-tray": previewTray, "power": previewPower
     })
 
     component WidgetRegion: BarWidgetRegion {

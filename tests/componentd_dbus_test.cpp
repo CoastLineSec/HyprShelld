@@ -334,6 +334,7 @@ private slots:
                          launcherId, QString::fromLatin1(HyprShelld::Components::microphoneComponentId),
                          QString::fromLatin1(HyprShelld::Components::networkComponentId),
                          QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
+                         QString::fromLatin1(HyprShelld::Components::powerComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId, id})
         );
         const auto catalogDigest = listReply.arguments().at(1).toString();

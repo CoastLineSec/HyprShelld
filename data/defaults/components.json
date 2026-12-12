@@ -2,6 +2,12 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.power": {
+      "packageDigest": "1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.calendard": {
       "packageDigest": "5bb3610f39bdbbcaabf4e26998efc8f1d34ff7860f39af9b3a4a47239e14b1dc",
       "enabled": true,
@@ -68,6 +74,18 @@
     }
   },
   "instances": {
+    "25b684de-52f8-40be-9e46-e78b40e0b69a": {
+      "componentId": "io.github.coastlinesec.hyprshelld.power",
+      "enabled": true,
+      "settings": {
+        "showLock": true,
+        "showSuspend": true,
+        "showLogout": true,
+        "showReboot": true,
+        "showPowerOff": true,
+        "confirmActions": true
+      }
+    },
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5": {
       "componentId": "io.github.coastlinesec.hyprshelld.system-tray",
       "enabled": true,
@@ -163,7 +181,8 @@
             "08f2ab65-fbde-4f96-82dd-3af1438559bf",
             "04aace8f-d129-44eb-ad36-5114bc1bed9a",
             "6b6f242a-321d-4bb3-84a7-2db8dfe73f03",
-            "a4f2826e-57e5-46da-b5f8-76f91a88e7fa"
+            "a4f2826e-57e5-46da-b5f8-76f91a88e7fa",
+            "25b684de-52f8-40be-9e46-e78b40e0b69a"
           ]
         }
       }

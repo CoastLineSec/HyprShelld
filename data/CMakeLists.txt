@@ -257,6 +257,9 @@ install(
 install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications")
 
+install(FILES "components/io.github.coastlinesec.hyprshelld.power/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.power/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.power")
 install(FILES "components/io.github.coastlinesec.hyprshelld.network/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.network/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network")

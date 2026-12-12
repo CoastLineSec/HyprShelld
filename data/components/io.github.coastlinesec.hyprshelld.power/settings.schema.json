@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "showLock",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Lock",
+      "description": "Show the action to lock this session.",
+      "group": "actions",
+      "order": 10,
+      "default": true
+    },
+    {
+      "key": "showSuspend",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Suspend",
+      "description": "Show the action to put the computer to sleep.",
+      "group": "actions",
+      "order": 20,
+      "default": true
+    },
+    {
+      "key": "showLogout",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Log out",
+      "description": "Show the action to end this Hyprland session.",
+      "group": "actions",
+      "order": 30,
+      "default": true
+    },
+    {
+      "key": "showReboot",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Restart",
+      "description": "Show the action to restart the computer.",
+      "group": "actions",
+      "order": 40,
+      "default": true
+    },
+    {
+      "key": "showPowerOff",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Shut down",
+      "description": "Show the action to turn off the computer.",
+      "group": "actions",
+      "order": 50,
+      "default": true
+    },
+    {
+      "key": "confirmActions",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Confirm power actions",
+      "description": "Ask before suspending, logging out, restarting or shutting down.",
+      "group": "actions",
+      "order": 60,
+      "default": true
+    }
+  ]
+}

@@ -16,6 +16,7 @@ private slots:
   void acceptsNormalStartup();
   void resolvesEveryAuthoredCatalogPair();
   void opensFrameSettings();
+  void selectsOnePowerWidget();
   void rejectsUntrustedOrAmbiguousArguments_data();
   void rejectsUntrustedOrAmbiguousArguments();
   void providesHelpWithoutLaunching();
@@ -32,7 +33,7 @@ void SettingsRouteIntentTest::acceptsNormalStartup() {
 void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
   const auto &catalog = SettingsRouteCatalog::builtIn();
   QCOMPARE(catalog.status(), SettingsRouteCatalogStatus::Ready);
-  QCOMPARE(catalog.entries().size(), 76);
+  QCOMPARE(catalog.entries().size(), 77);
 
   QSet<int> destinations;
   QSet<int> anchors;
@@ -63,8 +64,29 @@ void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
     anchors.insert(static_cast<int>(entry.anchor));
   }
 
-  QCOMPARE(destinations.size(), 25);
+  QCOMPARE(destinations.size(), 26);
   QCOMPARE(anchors.size(), 53);
+}
+
+void SettingsRouteIntentTest::selectsOnePowerWidget() {
+  const QString uuid = QStringLiteral("25b684de-52f8-40be-9e46-e78b40e0b69a");
+  const QStringList options = {"hyprshelld-settings", "--route", "settings.power", "--power-widget"};
+  const auto result = parseSettingsCommandLine(options + QStringList{uuid});
+  QCOMPARE(result.action, SettingsCommandLineAction::Launch);
+  QVERIFY(result.route);
+  QCOMPARE(result.route->destinationToken, QStringLiteral("power"));
+  QCOMPARE(result.route->powerWidgetId, uuid);
+  for (const auto &invalid : {uuid.toUpper(), uuid + QLatin1Char('\n'), QStringLiteral("widget"), QString{}}) {
+    QCOMPARE(parseSettingsCommandLine(options + QStringList{invalid}).action, SettingsCommandLineAction::Error);
+  }
+  const QStringList selector = {"--power-widget", uuid};
+  for (const QStringList &bad : {
+        QStringList{"hyprshelld-settings"} + selector,
+        QStringList{"hyprshelld-settings", "--route", "settings.bar"} + selector,
+        options + QStringList{uuid, "--anchor", "invalid"},
+        options + QStringList{uuid} + selector}) {
+    QCOMPARE(parseSettingsCommandLine(bad).action, SettingsCommandLineAction::Error);
+  }
 }
 
 void SettingsRouteIntentTest::opensFrameSettings() {

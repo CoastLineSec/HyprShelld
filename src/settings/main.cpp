@@ -47,6 +47,7 @@ int main(int argc, char *argv[])
     if (commandLine.route) {
         engine.setInitialProperties({
             {QStringLiteral("startupRouteRequested"), true},
+            {QStringLiteral("powerInstanceId"), commandLine.route->powerWidgetId},
             {QStringLiteral("startupRouteDestination"),
              commandLine.route->destinationToken},
             {QStringLiteral("startupRouteAnchor"),

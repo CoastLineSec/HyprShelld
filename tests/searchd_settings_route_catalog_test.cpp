@@ -80,6 +80,7 @@ private slots:
         QStringLiteral("settings.network.traffic|traffic"),
         QStringLiteral("settings.network.vpn|vpn"),
         QStringLiteral("settings.network.hotspot|hotspot"),
+        QStringLiteral("settings.power|"),
         QStringLiteral("settings.audio|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
@@ -170,7 +171,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 76);
+    QCOMPARE(catalog.entries().size(), 77);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

@@ -1439,6 +1439,8 @@ private slots:
         QTest::addColumn<QString>("instanceId");
         QTest::newRow("network") << QString::fromLatin1(Components::networkComponentId)
                               << QString::fromLatin1(Components::networkDefaultInstanceId);
+        QTest::newRow("power") << QString::fromLatin1(Components::powerComponentId)
+                              << QString::fromLatin1(Components::powerDefaultInstanceId);
         QTest::newRow("tray") << QString::fromLatin1(Components::systemTrayComponentId)
                               << QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         QTest::newRow("audio") << QString::fromLatin1(Components::audioComponentId)
@@ -1643,6 +1645,12 @@ private slots:
         );
 
         auto offMain = disabled;
+        auto offMainInstances = offMain.value("instances").toMap();
+        auto preserved = offMainInstances.value(instanceId).toMap();
+        const QVariantMap savedSettings{{QStringLiteral("confirmActions"), false}};
+        preserved.insert("settings", savedSettings);
+        offMainInstances.insert(instanceId, preserved);
+        offMain.insert("instances", offMainInstances);
         auto offMainLayouts = offMain.value(QStringLiteral("layouts")).toMap();
         auto offMainBars = offMainLayouts.value(QStringLiteral("bars")).toMap();
         auto offMainMain = offMainBars.value(QStringLiteral("main")).toMap();
@@ -1678,6 +1686,8 @@ private slots:
         );
         QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 4ULL, 3000);
         const auto relocated = client.snapshot();
+        QCOMPARE(relocated.value("instances").toMap().value(instanceId).toMap().value("settings").toMap(),
+                 savedSettings);
         const auto relocatedBars = relocated.value(QStringLiteral("layouts"))
                                        .toMap().value(QStringLiteral("bars"))
                                        .toMap();

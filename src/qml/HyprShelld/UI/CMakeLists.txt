@@ -21,6 +21,7 @@ qt_add_qml_module(
         color_palette.h
         time_formatter.cpp
         time_formatter.h
+        power_widget_settings.h
         network_widget_settings.h
         audio_widget_settings.h
         time_widget_settings.h
@@ -66,6 +67,9 @@ qt_add_qml_module(
         BarWidgetFace.qml
         BarWidgetSlot.qml
         NetworkIcon.qml
+        PowerButton.qml
+        PowerIcon.qml
+        PowerPanel.qml
         NetworkButton.qml
         NetworkSharingQuick.qml
         NetworkTrafficChart.qml

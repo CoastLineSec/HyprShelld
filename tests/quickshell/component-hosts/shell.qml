@@ -28,6 +28,7 @@ ShellRoot {
     property int timeRequestCount: 0
     property Item calendarTrigger
     property Item microphoneTrigger
+    property Item powerTrigger
     property Item networkTrigger
     property Item audioTrigger
     property int calendarKind: BarWidgetPopout.NoPanel
@@ -194,7 +195,7 @@ ShellRoot {
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 232,
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 280,
                     "empty tray did not collapse between launcher and audio"))
                 return;
             const audio = root.findNamed(launcherHost, "audioButton");
@@ -222,6 +223,13 @@ ShellRoot {
             network.enabled = true;
             network.click();
             if (!root.check(root.networkTrigger === network, "network click lost its panel anchor"))
+                return;
+            const power = root.findNamed(launcherHost, "powerButton");
+            if (!root.check(power && power.width === 64 && power.height === 40, "power button lost its upright target"))
+                return;
+            power.enabled = true;
+            power.click();
+            if (!root.check(root.powerTrigger === power, "power click lost its panel anchor"))
                 return;
             const bell = root.findNamed(launcherHost, "notificationButton");
             if (!root.check(bell && bell.width === 64 && bell.height === 40
@@ -512,6 +520,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-power",
+            componentId: "io.github.coastlinesec.hyprshelld.power",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "power",
+            compiledFallback: false,
+            settings: PowerWidgetSettings.defaults
+        }, {
             instanceId: "test-bell",
             componentId: "io.github.coastlinesec.hyprshelld.notifications",
             componentType: "bar-widget",
@@ -527,6 +544,8 @@ ShellRoot {
                 root.audioTrigger = trigger;
             else if (kind === BarWidgetPopout.Microphone)
                 root.microphoneTrigger = trigger;
+            else if (kind === BarWidgetPopout.Power)
+                root.powerTrigger = trigger;
             else if (kind === BarWidgetPopout.Network)
                 root.networkTrigger = trigger;
         }

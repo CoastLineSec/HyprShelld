@@ -72,6 +72,25 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
         && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
 }
 
+QJsonObject powerWidgetDefaults()
+{
+    return {
+        {QStringLiteral("showLock"), true},
+        {QStringLiteral("showSuspend"), true},
+        {QStringLiteral("showLogout"), true},
+        {QStringLiteral("showReboot"), true},
+        {QStringLiteral("showPowerOff"), true},
+        {QStringLiteral("confirmActions"), true},
+    };
+}
+
+bool isValidPowerWidgetSettings(const QJsonObject &settings)
+{
+    const auto defaults = powerWidgetDefaults();
+    return settings.keys() == defaults.keys()
+        && std::ranges::all_of(settings, [](const QJsonValue &value) { return value.isBool(); });
+}
+
 QJsonObject networkWidgetDefaults()
 {
     return {
@@ -103,6 +122,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 {
     if (isAudioWidget(componentId))
         return audioWidgetDefaults();
+    if (componentId == QLatin1StringView(powerComponentId))
+        return powerWidgetDefaults();
     return componentId == QLatin1StringView(networkComponentId) ? networkWidgetDefaults() : QJsonObject{};
 }
 
@@ -110,6 +131,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
 {
     if (isAudioWidget(componentId))
         return isValidAudioWidgetSettings(settings);
+    if (componentId == QLatin1StringView(powerComponentId))
+        return isValidPowerWidgetSettings(settings);
     return componentId == QLatin1StringView(networkComponentId) ? isValidNetworkWidgetSettings(settings) : settings.isEmpty();
 }
 
