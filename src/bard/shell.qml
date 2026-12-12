@@ -50,6 +50,11 @@ ShellRoot {
         }
     }
 
+    NetworkClient {
+        id: networkStatus
+        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsNetwork)
+    }
+
     // A single lease spans all outputs, lock transitions and temporary bar hides.
     Binding {
         target: TrayClient
@@ -417,12 +422,14 @@ ShellRoot {
     component BarOutput: Scope {
         id: output
         required property var modelData
+        readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
 
         BarSurface {
             id: barSurface
             modelData: output.modelData
+            network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
             visibilityMode: connectedFrameEnabled ? "always" : root.standaloneVisibilityMode
             windowTracker: overlapTracker.item as PanelWindowTracker

@@ -24,6 +24,12 @@
       "grantedCapabilities": [],
       "settings": {}
     },
+    "io.github.coastlinesec.hyprshelld.network": {
+      "packageDigest": "721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.audio": {
       "packageDigest": "893f9584215144c595d8c0eec9cd34711948136447dfa1aa7c43a0a839f31249",
       "enabled": true,
@@ -64,6 +70,11 @@
   "instances": {
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5": {
       "componentId": "io.github.coastlinesec.hyprshelld.system-tray",
+      "enabled": true,
+      "settings": {}
+    },
+    "08f2ab65-fbde-4f96-82dd-3af1438559bf": {
+      "componentId": "io.github.coastlinesec.hyprshelld.network",
       "enabled": true,
       "settings": {}
     },
@@ -142,6 +153,7 @@
           "center": ["f7a734d1-310f-414f-9d6b-dc316f607534"],
           "end": [
             "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5",
+            "08f2ab65-fbde-4f96-82dd-3af1438559bf",
             "04aace8f-d129-44eb-ad36-5114bc1bed9a",
             "6b6f242a-321d-4bb3-84a7-2db8dfe73f03",
             "a4f2826e-57e5-46da-b5f8-76f91a88e7fa"

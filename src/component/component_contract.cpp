@@ -1110,6 +1110,8 @@ QLatin1StringView statusWidgetFactory(QStringView componentId)
         return QLatin1StringView(notificationsComponentFactory);
     if (componentId == QLatin1StringView(systemTrayComponentId))
         return QLatin1StringView(systemTrayComponentFactory);
+    if (componentId == QLatin1StringView(networkComponentId))
+        return QLatin1StringView(networkComponentFactory);
     if (componentId == QLatin1StringView(audioComponentId))
         return QLatin1StringView(audioComponentFactory);
     if (componentId == QLatin1StringView(microphoneComponentId))
@@ -1181,7 +1183,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
             errors,
             QStringLiteral("$"),
             QStringLiteral("component.unsupported-by-host"),
-            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative user bar widgets.")
+            QStringLiteral("The current host supports its protected Launcher, Notifications, System Tray, Network, Audio, Microphone, Time, workspace switcher, Calendard and Emaild, plus data-only declarative user bar widgets.")
         );
     }
     if (!manifest.dependencies.isEmpty()) {

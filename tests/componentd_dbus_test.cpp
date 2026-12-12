@@ -332,6 +332,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          launcherId, QString::fromLatin1(HyprShelld::Components::microphoneComponentId),
+                         QString::fromLatin1(HyprShelld::Components::networkComponentId),
                          QString::fromLatin1(HyprShelld::Components::notificationsComponentId),
                          QString::fromLatin1(HyprShelld::Components::systemTrayComponentId), timeId, id})
         );

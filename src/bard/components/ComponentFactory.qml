@@ -10,6 +10,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
@@ -144,6 +145,7 @@ Item {
             barEdge: root.barEdge
             outputName: root.outputName
             workspaceSource: root.workspaceSource
+            network: root.network
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
             animationsEnabled: root.animationsEnabled

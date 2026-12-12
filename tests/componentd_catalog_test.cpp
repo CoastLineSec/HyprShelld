@@ -84,6 +84,7 @@ private slots:
             HyprShelld::Components::launcherComponentId
         );
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
+        const auto networkId = QString::fromLatin1(HyprShelld::Components::networkComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
         const auto audioId = QString::fromLatin1(HyprShelld::Components::audioComponentId);
         const auto microphoneId = QString::fromLatin1(HyprShelld::Components::microphoneComponentId);
@@ -94,7 +95,7 @@ private slots:
             first.catalog->componentIds(),
             QStringList({audioId, QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, microphoneId, notificationsId, trayId, timeId, workspaceId})
+                         launcherId, microphoneId, networkId, notificationsId, trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -174,6 +175,8 @@ private slots:
         QTest::addColumn<QString>("message");
         QTest::newRow("bell") << QString::fromLatin1(HyprShelld::Components::notificationsComponentId)
                               << QStringLiteral("missing Notifications");
+        QTest::newRow("network") << QString::fromLatin1(HyprShelld::Components::networkComponentId)
+                                 << QStringLiteral("missing Network");
         QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)
                               << QStringLiteral("missing System Tray");
         QTest::newRow("audio") << QString::fromLatin1(HyprShelld::Components::audioComponentId)
