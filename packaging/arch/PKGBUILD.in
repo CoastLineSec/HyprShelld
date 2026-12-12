@@ -26,6 +26,7 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
 checkdepends=('python-gobject' 'dbus-python' 'python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify'
   'pipewire' 'pipewire-pulse' 'wireplumber')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
+  'upower: system battery and UPS status in the Power widget'
   'networkmanager: manage connections and IP settings through NetworkManager'
   'iwd: Wi-Fi management through standalone iwd'
   'python: native IP settings and enterprise Wi-Fi enrollment'

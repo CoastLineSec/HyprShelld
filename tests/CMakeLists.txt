@@ -4228,3 +4228,10 @@ add_test(NAME power-actions COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-power-actions-test>")
 set_tests_properties(power-actions PROPERTIES TIMEOUT 60)
+
+qt_add_executable(hyprshelld-power-battery-test power_battery_test.cpp)
+target_link_libraries(hyprshelld-power-battery-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME power-battery COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-power-battery-test>")
+set_tests_properties(power-battery PROPERTIES TIMEOUT 30)

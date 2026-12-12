@@ -68,6 +68,7 @@ qt_add_qml_module(
         BarWidgetSlot.qml
         NetworkIcon.qml
         PowerButton.qml
+        PowerBatteryIndicator.qml
         PowerIcon.qml
         PowerPanel.qml
         NetworkButton.qml

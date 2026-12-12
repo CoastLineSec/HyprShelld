@@ -8,6 +8,8 @@ AbstractButton {
 
     property bool selected: false
     property string instanceId: ""
+    property string edge: "top"
+    property var battery: null
     property var displaySettings: PowerWidgetSettings.defaults
 
     objectName: "powerButton"
@@ -16,7 +18,7 @@ AbstractButton {
     hoverEnabled: true
     text: qsTr("Power")
     Accessible.name: text
-    Accessible.description: qsTr("Open session and power actions")
+    Accessible.description: enabled && indicator.present ? indicator.description : qsTr("Open session and power actions")
     Accessible.ignored: !enabled
     Accessible.checkable: true
     Accessible.checked: selected
@@ -36,6 +38,22 @@ AbstractButton {
     }
 
     contentItem: Item {
-        PowerIcon { anchors.centerIn: parent }
+        PowerIcon {
+            objectName: "powerSessionIcon"
+            visible: !indicator.present
+            anchors.centerIn: parent
+        }
+        PowerBatteryIndicator {
+            id: indicator
+            objectName: "powerBatteryIcon"
+            anchors.centerIn: parent
+            battery: root.battery
+        }
+    }
+    BarToolTip {
+        parent: root
+        edge: root.edge
+        visible: indicator.present && root.enabled && root.visible && root.hovered && !root.selected && !root.down
+        text: indicator.description
     }
 }
