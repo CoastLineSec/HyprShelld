@@ -34,7 +34,10 @@ int main(int argc, char **argv)
     HyprShelld::NetworkSampleSource source;
     QObject::connect(&source, &HyprShelld::NetworkSampleSource::sample, &app,
         [&](qint64 time, int interval, const HyprShelld::NetworkCountersByName &rows) {
-            store.observe(time, interval, rows);
+            if (!store.observe(time, interval, rows)) {
+                qWarning() << store.error();
+                app.exit(1);
+            }
         });
     QObject::connect(
         &source, &HyprShelld::NetworkSampleSource::interrupted, &app, [&] { store.interrupt(); });

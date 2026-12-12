@@ -127,6 +127,20 @@ class SystemdUnitContractTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void networkUsageExpiryReadsTheSessionStateDirectory()
+    {
+        const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                           + QStringLiteral("/hyprshelld-network-usage-expire.service"));
+        QVERIFY2(unit.error().isEmpty(), qPrintable(unit.error()));
+        // A session may import XDG_STATE_HOME after its user manager starts.
+        // The recorder and expiry process must both locate the database themselves.
+        QVERIFY(unit.values("Unit", "ConditionPathExists").isEmpty());
+        const auto args = unit.words("Service", "ExecStart");
+        QCOMPARE(args.size(), 2);
+        QVERIFY(args.first().endsWith("/hyprshelld-network-usage"));
+        QCOMPARE(args.last(), QStringLiteral("--prune"));
+    }
+
     void calendardIsAnOptionalIndependentApplication()
     {
         const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
@@ -285,6 +299,7 @@ private slots:
             sorted(target_->words(QStringLiteral("Unit"), QStringLiteral("Wants"))),
             sorted({
                 QStringLiteral("hyprshelld-configd.service"),
+                QStringLiteral("hyprshelld-network-usage-expire.timer"),
                 QStringLiteral("hyprshelld-componentd.service"),
                 QStringLiteral("hyprshelld-compositord.service"),
                 QStringLiteral("hyprshelld-searchd.service"),

@@ -1,7 +1,6 @@
 [Unit]
 Description=Expire old HyprShelld network usage
 PartOf=hyprshelld.target graphical-session.target
-ConditionPathExists=%S/hyprshelld/network-usage/usage.sqlite3
 
 [Service]
 Type=oneshot

@@ -8,7 +8,7 @@ namespace HyprShelld {
 class NetworkUsageStore {
 public:
     explicit NetworkUsageStore(QString directory = { });
-    void observe(qint64 timestamp, int interval, const NetworkCountersByName &interfaces);
+    bool observe(qint64 timestamp, int interval, const NetworkCountersByName &interfaces);
     void interrupt();
     bool flush();
     bool clear();
