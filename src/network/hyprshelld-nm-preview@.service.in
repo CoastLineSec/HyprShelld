@@ -1,0 +1,17 @@
+[Unit]
+Description=Restore an unconfirmed NetworkManager profile preview
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-nm-profile expire %i
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/hyprshelld-nm-profile
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077

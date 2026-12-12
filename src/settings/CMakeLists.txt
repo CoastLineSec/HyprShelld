@@ -72,6 +72,8 @@ qt_add_qml_module(
         DisplayTopologyPreview.qml
         EnvironmentVariablesPage.qml
         FirewallPage.qml
+        NetworkIpPage.qml
+        NetworkIpFamily.qml
         GenericComponentSettings.qml
         GestureEditor.qml
         GestureSummaryList.qml
