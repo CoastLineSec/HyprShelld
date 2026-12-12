@@ -699,7 +699,8 @@ private slots:
         QTest::addColumn<QString>("oldDigest");
         const QString initial = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
         const QString chooser = QStringLiteral("071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067");
-        for (const auto &digest : {initial, chooser}) {
+        const QString management = QStringLiteral("d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e");
+        for (const auto &digest : {initial, chooser, management}) {
             for (auto layout : {"stock", "custom", "removed"})
                 QTest::addRow("%s-%s", qPrintable(digest.left(8)), layout) << QString::fromLatin1(layout) << digest;
         }
@@ -716,6 +717,7 @@ private slots:
         auto previous = protectedDefaultConfiguration();
         previous.revision = 12;
         previous.components[networkId].packageDigest = oldDigest;
+        previous.instances[networkInstanceId].settings = {};
         if (layout == u"custom") {
             previous.components[networkId].enabled = false;
             previous.instances[networkInstanceId].enabled = false;
@@ -732,6 +734,8 @@ private slots:
         QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
         auto expected = previous;
         expected.components[networkId].packageDigest = live.entries.value(networkId).packageDigest;
+        if (expected.instances.contains(networkInstanceId))
+            expected.instances[networkInstanceId].settings = Components::networkWidgetDefaults();
         expected.revision++;
         const auto loaded = store.load(live);
         QVERIFY2(loaded.writable, qPrintable(loaded.error));
@@ -757,6 +761,7 @@ private slots:
         const ComponentStore store(paths);
         auto previous = protectedDefaultConfiguration();
         auto live = catalog();
+        previous.instances[networkInstanceId].settings = {};
         auto &old = previous.components[networkId];
         auto &target = live.entries[networkId];
         old.packageDigest = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");

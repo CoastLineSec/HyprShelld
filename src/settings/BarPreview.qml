@@ -143,14 +143,6 @@ Control {
         LauncherButton { interactive: false }
     }
     Component {
-        id: previewNetwork
-        NetworkButton {
-            enabled: false
-            network: ({ kind: "wifi", strength: 85 })
-            edge: root.barEdge
-        }
-    }
-    Component {
         id: previewNotifications
         NotificationButton { enabled: false }
     }
@@ -169,7 +161,7 @@ Control {
     }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray, "network": previewNetwork
+        "notifications": previewNotifications, "system-tray": previewTray
     })
 
     component WidgetRegion: BarWidgetRegion {
@@ -188,7 +180,7 @@ Control {
             height: region.height
             readonly property Component builtin: modelData.factory === "time" ? instanceClock
                 : modelData.factory === "audio" || modelData.factory === "microphone" ? instanceDevice
-                : region.factories[modelData.factory] || null
+                : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
             onImplicitWidthChanged: region.scheduleLayout()
@@ -197,6 +189,11 @@ Control {
             Component {
                 id: instanceClock
                 PreviewClock { widgetSettings: widget.modelData.settings || ({}) }
+            }
+
+            Component {
+                id: instanceNetwork
+                BarNetworkSample { displaySettings: widget.modelData.settings || ({}); edge: root.barEdge }
             }
 
             Component {

@@ -1,5 +1,6 @@
 #include "builtin_component_defaults.h"
 #include "settings_schema.h"
+#include "component_contract.h"
 
 #include <QJsonArray>
 #include <QStringList>
@@ -69,6 +70,47 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
         && (emphasis == QLatin1StringView("equal") || emphasis == QLatin1StringView("icon")
             || emphasis == QLatin1StringView("value"))
         && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
+}
+
+QJsonObject networkWidgetDefaults()
+{
+    return {
+        {QStringLiteral("face"), QStringLiteral("icon")},
+        {QStringLiteral("unit"), QStringLiteral("bytes")},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
+        {QStringLiteral("showTraffic"), false},
+        {QStringLiteral("showUsage"), false},
+    };
+}
+
+bool isValidNetworkWidgetSettings(const QJsonObject &settings)
+{
+    if (settings.isEmpty())
+        return true;
+    const auto face = settings.value(QStringLiteral("face")).toString();
+    const auto unit = settings.value(QStringLiteral("unit")).toString();
+    const auto layout = settings.value(QStringLiteral("layout")).toString();
+    return settings.size() == 6
+        && (face == u"icon" || face == u"name" || face == u"rates" || face == u"graph")
+        && (unit == u"bytes" || unit == u"bits") && (layout == u"inline" || layout == u"stacked")
+        && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
+        && settings.value(QStringLiteral("showTraffic")).isBool()
+        && settings.value(QStringLiteral("showUsage")).isBool();
+}
+
+QJsonObject statusWidgetDefaults(QStringView componentId)
+{
+    if (isAudioWidget(componentId))
+        return audioWidgetDefaults();
+    return componentId == QLatin1StringView(networkComponentId) ? networkWidgetDefaults() : QJsonObject{};
+}
+
+bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings)
+{
+    if (isAudioWidget(componentId))
+        return isValidAudioWidgetSettings(settings);
+    return componentId == QLatin1StringView(networkComponentId) ? isValidNetworkWidgetSettings(settings) : settings.isEmpty();
 }
 
 QJsonObject timeDefaultSettings()

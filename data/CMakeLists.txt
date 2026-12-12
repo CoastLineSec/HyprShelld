@@ -27,6 +27,9 @@ set(
     hyprshelld-configd.service.in
     hyprshelld-componentd.service.in
     hyprshelld-compositord.service.in
+    hyprshelld-network-usage-expire.timer
+    hyprshelld-network-usage-expire.service.in
+    hyprshelld-network-usage.service.in
     hyprshelld-searchd.service.in
     hyprshelld-colord.service.in
     hyprshelld-audiod.service.in
@@ -255,6 +258,7 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manife
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications")
 
 install(FILES "components/io.github.coastlinesec.hyprshelld.network/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.network/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network")
 
 install(FILES "firewalld/hyprshelld.xml"

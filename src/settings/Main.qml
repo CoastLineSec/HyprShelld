@@ -3556,8 +3556,13 @@ ApplicationWindow {
                                 network: NetworkClient { active: true }
                                 wifi: WifiClient { active: true }
                                 onFirewallRequested: networkPages.sourceComponent = firewallPage
+                                onTrafficRequested: networkPages.sourceComponent = trafficPage
                                 onIpRequested: networkPages.sourceComponent = ipPage
                             }
+                        }
+                        Component {
+                            id: trafficPage
+                            NetworkPerformancePage { onBackRequested: networkPages.sourceComponent = connectionsPage }
                         }
                         Component {
                             id: ipPage

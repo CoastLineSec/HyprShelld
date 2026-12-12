@@ -289,8 +289,7 @@ bool parseInstance(
             && isValidTimeSettings(settingsValue.toObject());
         const auto statusFactory = statusWidgetFactory(componentId.toString());
         const bool status = !statusFactory.isEmpty() && factory == statusFactory
-            && (isAudioWidget(componentId.toString()) ? isValidAudioWidgetSettings(settingsValue.toObject())
-                                                     : settingsValue.toObject().isEmpty());
+            && isValidStatusWidgetSettings(componentId.toString(), settingsValue.toObject());
         if (!workspaceFactory && !launcherFactory && !timeFactory && !status) {
             appendError(
                 errors,

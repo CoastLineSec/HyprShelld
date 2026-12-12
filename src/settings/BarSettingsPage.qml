@@ -379,6 +379,20 @@ Page {
         onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
     }
 
+    BarNetworkWidgetDialog {
+        id: networkEditor
+        readonly property var row: root.widgetEditorRow(instanceId, "network")
+
+        definitions: root.widgetDefinitions(instanceId)
+        savedSettings: row?.settings ?? null
+        writable: !!row?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
+        busy: root.componentBusy
+        errorText: root.componentErrorText
+        barEdge: barPreview.barEdge
+        barHeight: barPreview.barHeight
+        onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: root.compactPreview
@@ -916,6 +930,10 @@ Page {
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
                     onConfigureDeviceRequested: (instanceId, factory) => {
+                        if (factory === "network") {
+                            networkEditor.edit(instanceId);
+                            return;
+                        }
                         deviceEditor.factory = factory;
                         deviceEditor.edit(instanceId);
                     }

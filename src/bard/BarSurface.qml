@@ -120,6 +120,7 @@ PanelWindow { // qmllint disable uncreatable-type
         id: networkContent
         NetworkPanel {
             id: networkPanel
+            displaySettings: (root.popoutTrigger as NetworkButton)?.displaySettings ?? ({})
             network: root.network
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             wifi: WifiClient { active: networkPanel.enabled }

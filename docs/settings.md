@@ -51,6 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
+| Live traffic and optional 30-day usage history | **Network → Performance and usage** |
 | Firewall profile and incoming service exceptions | **[Network → Firewall](#manage-the-firewall)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
@@ -98,6 +99,12 @@ and offers the profiles exposed by NetworkManager.
 4. Select **Keep settings** while the countdown is running to save the change. You can revert immediately or let the timer restore the previous configuration. Closing Settings also lets the timer expire.
 
 With NetworkManager, changes apply to the selected active profile. The native editor requires Python 3 and systemd-networkd 262 or later. It creates a profile for the Ethernet interface or for the Wi-Fi interface and connected network name, preserving the original administrator profile. The editor explains when a configuration needs its original tool.
+
+## See network traffic and usage
+
+Open **Network → Performance and usage** to see receive and send rates for the active interface, or select a different measured interface. Live charts and numeric rates use the optional hyprhwmon service. When a virtual interface has no sample, select its physical uplink to see traffic there.
+
+Enable **Record network usage** to retain up to 30 days of daily, per-interface byte totals during the shell session. The recorder keeps running when you close Settings. Days with partial coverage show the measured interval. Old totals expire daily, even after recording is disabled. If the shell was offline, expiration resumes in the next shell session. Turn off recording to stop collecting, or choose **Clear usage history…** to delete the stored totals. The Network widget has independent options for the live graph and recorded usage.
 
 ## Manage the firewall
 

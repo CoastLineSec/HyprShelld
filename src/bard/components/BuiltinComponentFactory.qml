@@ -76,7 +76,7 @@ Item {
         return !!root.activation && root.activation.componentId === "io.github.coastlinesec.hyprshelld." + factory
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
-            && root.authorityValid && root.hasExactKeys(root.settings, [])
+            && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings) : root.hasExactKeys(root.settings, []))
     }
 
     readonly property bool timeFactorySupported:
@@ -176,6 +176,7 @@ Item {
         id: networkComponent
         NetworkButton {
             id: networkButton
+            displaySettings: root.settings
             network: root.network
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible

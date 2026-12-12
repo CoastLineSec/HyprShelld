@@ -1146,7 +1146,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.kind == RuntimeKind::BuiltinV1
         && manifest.runtime.factory == statusFactory
         && (manifest.id == QLatin1StringView(notificationsComponentId) || isAudioWidget(manifest.id)
-            || !manifest.settingsSchema);
+            || manifest.id == QLatin1StringView(networkComponentId) || !manifest.settingsSchema);
     const auto supportedTime = manifest.origin == ComponentOrigin::System
         && manifest.id == QLatin1StringView(timeComponentId)
         && manifest.type == ComponentType::BarWidget
