@@ -1,0 +1,6 @@
+{
+  "documentVersion": 1,
+  "type": "text-pill",
+  "text": {"literal": "Convert"},
+  "tooltip": "Convert temperatures"
+}

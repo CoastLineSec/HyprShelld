@@ -205,6 +205,7 @@ ValidationResult<ComponentManifest> validateRecordManifest(
         break;
     case RuntimeKind::DeclarativeV1:
     case RuntimeKind::DeclarativeAreaV1:
+    case RuntimeKind::DeclarativeConverterV1:
     case RuntimeKind::QmlFullTrustV1:
         if (!record.runtimeFactory.isEmpty()
             || !record.runtimeArguments.isEmpty()) {

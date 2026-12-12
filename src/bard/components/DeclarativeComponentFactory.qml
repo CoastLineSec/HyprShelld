@@ -11,16 +11,17 @@ Rectangle {
     required property string tooltipText
     required property int maximumWidth
 
-    property string areaInstanceId: ""
-    property string areaPlanDigest: ""
+    property int panelKind: BarWidgetPopout.NoPanel
+    property string instanceId: ""
+    property string planDigest: ""
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
-    readonly property bool areaWidget: areaInstanceId.length > 0
-    signal areaRequested()
+    readonly property bool hasPanel: panelKind !== BarWidgetPopout.NoPanel && instanceId.length > 0
+    signal panelRequested()
 
     function activate() {
-        if (root.areaWidget && root.interactive)
-            root.areaRequested();
+        if (root.hasPanel && root.interactive)
+            root.panelRequested();
     }
 
     objectName: "declarativeTextPill"
@@ -46,11 +47,11 @@ Rectangle {
         }
     }
 
-    activeFocusOnTab: root.areaWidget && root.interactive && root.keyboardNavigationEnabled
+    activeFocusOnTab: root.hasPanel && root.interactive && root.keyboardNavigationEnabled
     Keys.onSpacePressed: activate()
     Keys.onReturnPressed: activate()
     Keys.onEnterPressed: activate()
-    Accessible.role: root.areaWidget ? Accessible.Button : Accessible.StaticText
+    Accessible.role: root.hasPanel ? Accessible.Button : Accessible.StaticText
     Accessible.onPressAction: activate()
     Accessible.name: root.displayText
     Accessible.description: root.tooltipText
@@ -85,7 +86,7 @@ Rectangle {
     }
 
     TapHandler {
-        enabled: root.areaWidget && root.interactive
+        enabled: root.hasPanel && root.interactive
         onTapped: root.activate()
     }
 

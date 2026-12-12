@@ -30,12 +30,14 @@ Item {
         && /^[0-9a-f]{64}$/.test(
             String(root.activation.surfacePlanDigest || "")
         )
-    readonly property bool areaWidget: root.activation?.runtimeKind === "declarative-area-v1"
+    readonly property int declarativePanel: root.activation?.runtimeKind === "declarative-area-v1"
+        ? BarWidgetPopout.ApproximateLocation
+        : root.activation?.runtimeKind === "declarative-converter-v1" ? BarWidgetPopout.UnitConverter : BarWidgetPopout.NoPanel
     readonly property bool declarativeSupported:
         root.activation
         && root.activation.compiledFallback === false
         && String(root.activation.componentType || "") === "bar-widget"
-        && (root.areaWidget || root.activation.runtimeKind === "declarative-v1")
+        && (root.declarativePanel !== BarWidgetPopout.NoPanel || root.activation.runtimeKind === "declarative-v1")
         && String(root.activation.factory || "").length === 0
         && root.digestValid
         && root.planDigestValid
@@ -162,12 +164,13 @@ Item {
             displayText: String(root.activation.declarativeText)
             tooltipText: String(root.activation.declarativeTooltip)
             maximumWidth: Number(root.activation.declarativeMaximumWidth)
-            areaInstanceId: root.areaWidget ? String(root.activation.instanceId) : ""
-            areaPlanDigest: root.areaWidget ? String(root.activation.surfacePlanDigest) : ""
+            panelKind: root.declarativePanel
+            instanceId: String(root.activation.instanceId)
+            planDigest: String(root.activation.surfacePlanDigest)
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
             id: declarativePill
-            onAreaRequested: root.panelRequested(declarativePill, BarWidgetPopout.ApproximateLocation)
+            onPanelRequested: root.panelRequested(declarativePill, declarativePill.panelKind)
         }
     }
 }

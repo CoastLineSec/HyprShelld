@@ -24,11 +24,13 @@ PanelWindow { // qmllint disable uncreatable-type
     property bool mixerExpanded: false
     readonly property bool microphonePanel: popoutKind === BarWidgetPopout.Microphone
     readonly property bool devicePanel: microphonePanel || popoutKind === BarWidgetPopout.Audio
+    readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
+        || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
-        || devicePanel || popoutKind === BarWidgetPopout.ApproximateLocation
+        || devicePanel || pluginPanel
     property Item popoutTrigger
-    readonly property Components.DeclarativeComponentFactory areaTrigger: popoutTrigger as Components.DeclarativeComponentFactory
+    readonly property Components.DeclarativeComponentFactory pluginTrigger: popoutTrigger as Components.DeclarativeComponentFactory
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
     readonly property Components.TimeComponent calendarTrigger: popoutTrigger as Components.TimeComponent
     Connections {
@@ -57,14 +59,15 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Audio ? audioContent
         : popoutKind === BarWidgetPopout.Tray ? trayContent
         : popoutKind === BarWidgetPopout.ApproximateLocation ? areaContent
+        : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
-        : popoutKind === BarWidgetPopout.ApproximateLocation ? 352
+        : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
-        : popoutKind === BarWidgetPopout.ApproximateLocation ? 300
+        : pluginPanel ? 300
         : microphonePanel ? FrameGeometry.audioPanelHeight(MicrophoneClient.devices.length, MicrophoneClient.deviceError.length > 0)
         : popoutKind === BarWidgetPopout.Audio ? (mixerExpanded ? FrameGeometry.playbackPanelHeight
             : FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0))
@@ -75,12 +78,24 @@ PanelWindow { // qmllint disable uncreatable-type
         id: areaContent
         PluginAreaPanel {
             id: areaPanel
-            instanceId: root.areaTrigger?.areaInstanceId ?? ""
-            planDigest: root.areaTrigger?.areaPlanDigest ?? ""
+            instanceId: root.pluginTrigger?.instanceId ?? ""
+            planDigest: root.pluginTrigger?.planDigest ?? ""
             foreground: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
-                && !!root.areaTrigger && areaPanel.Window.active
+                && !!root.pluginTrigger && areaPanel.Window.active
             request: PluginAreaRequest { active: areaPanel.foreground }
             manual: PluginManualArea {}
+        }
+    }
+
+    Component {
+        id: converterContent
+        UnitConverterPanel {
+            id: converterPanel
+            instanceId: root.pluginTrigger?.instanceId ?? ""
+            planDigest: root.pluginTrigger?.planDigest ?? ""
+            foreground: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+                && root.pluginTrigger?.panelKind === BarWidgetPopout.UnitConverter && converterPanel.Window.active
+            request: UnitConverterClient { active: converterPanel.foreground }
         }
     }
 

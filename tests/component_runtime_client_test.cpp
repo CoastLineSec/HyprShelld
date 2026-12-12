@@ -3,12 +3,14 @@
 #include "component/surface_plan.h"
 #include "component_runtime_client.h"
 #include "plugin_permission_client.h"
+#include "unit_converter_client.h"
 
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QSignalSpy>
 #include <QTimer>
+#include <QUuid>
 #include <QtTest>
 
 #include <memory>
@@ -435,6 +437,22 @@ private:
     qsizetype healthListCount_ = 0;
 };
 
+class DelayedConverter final : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.UnitConverter1")
+public:
+    QList<QDBusMessage> calls;
+    QStringList closed;
+public slots:
+    QVariantMap Convert(const QString &, const QString &, const QString &, const QString &, int)
+    {
+        setDelayedReply(true);
+        calls.append(message());
+        return {};
+    }
+    void Close(const QString &id) { closed.append(id); }
+};
+
 class DelayedPermission final : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.PluginPermissions1")
@@ -519,6 +537,52 @@ private slots:
         QDBusConnection::disconnectFromBus(
             QStringLiteral("component-runtime-service-test")
         );
+    }
+
+    void unitConverterCancelsWorkAndDropsStaleResults()
+    {
+        const QString path = QStringLiteral("/org/hyprshelld/Coordinator1/UnitConverter");
+        DelayedConverter converter;
+        QVERIFY(serviceBus_.registerObject(path, &converter, QDBusConnection::ExportAllSlots));
+        QVERIFY(service_.start());
+        HyprShelld::UnitConverterClient client;
+        client.setActive(true);
+        client.convert("first", "plan", "c-to-f", 0);
+        QTRY_COMPARE(converter.calls.size(), 1);
+        const auto first = converter.calls.first();
+        const auto id = first.arguments().at(2).toString();
+        QVERIFY(!QUuid(id).isNull());
+        QCOMPARE(first.arguments(), (QVariantList{"first", "plan", id, "c-to-f", 0}));
+        client.setActive(false);
+        QTRY_COMPARE(converter.closed, QStringList{id});
+        client.setActive(true);
+        client.convert("second", "nextPlan", "f-to-c", 32000);
+        QTRY_COMPARE(converter.calls.size(), 2);
+        const auto second = converter.calls.last();
+        QVERIFY(second.arguments().at(2) != id);
+        const auto respond = [&](const QDBusMessage &request, const QVariant &milliValue) {
+            return serviceBus_.send(request.createReply(QVariantList{
+                QVariantMap{{"status", "result"}, {"milliValue", milliValue}}}));
+        };
+        QVERIFY(respond(second, 0));
+        QTRY_COMPARE(client.status(), QStringLiteral("result"));
+        QVERIFY(respond(first, 32000));
+        // Send the next reply after the stale one on the same service connection.
+        client.convert("second", "nextPlan", "c-to-f", 1234);
+        QTRY_COMPARE(converter.calls.size(), 3);
+        QCOMPARE(client.status(), QStringLiteral("waiting"));
+        QCOMPARE(client.resultMilli(), 0);
+        QVERIFY(respond(converter.calls.last(), QStringLiteral("34221")));
+        QTRY_COMPARE(client.status(), QStringLiteral("unavailable"));
+
+        {
+            HyprShelld::UnitConverterClient closing;
+            closing.setActive(true);
+            closing.convert("second", "nextPlan", "c-to-f", 0);
+            QTRY_COMPARE(converter.calls.size(), 4);
+        }
+        QTRY_VERIFY(converter.closed.contains(converter.calls.last().arguments().at(2).toString()));
+        serviceBus_.unregisterObject(path);
     }
 
     void dismissedOrDestroyedPermissionPanelClosesLateToken_data()

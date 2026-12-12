@@ -18,6 +18,10 @@ source tree. A local snapshot is not a supported desktop release.
 The build and checks require:
 
 - CMake 3.24 or newer, Ninja, a C++23 compiler, and pkg-config (`pkgconf` on Arch).
+- The static C library from `glibc` and the development files from `libseccomp`
+  for the temperature converter. Running a conversion also requires bubblewrap,
+  unprivileged user namespaces and delegated cgroup v2 CPU, memory and PID
+  controllers for the user manager.
 - Qt 6.8 or newer: Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Test,
   and ShaderTools. Arch provides these through `qt6-base`, `qt6-declarative`,
   and `qt6-shadertools`; `qt6-wayland` supplies native Wayland runtime support.

@@ -445,6 +445,7 @@ void validateOptionalUrl(
         break;
     case RuntimeKind::DeclarativeV1:
     case RuntimeKind::DeclarativeAreaV1:
+    case RuntimeKind::DeclarativeConverterV1:
     case RuntimeKind::QmlFullTrustV1:
         rejectUnknownFields(
             object,
@@ -732,6 +733,7 @@ QString toString(const RuntimeKind kind)
     case RuntimeKind::BuiltinV1: return QStringLiteral("builtin-v1");
     case RuntimeKind::DeclarativeV1: return QStringLiteral("declarative-v1");
     case RuntimeKind::DeclarativeAreaV1: return QStringLiteral("declarative-area-v1");
+    case RuntimeKind::DeclarativeConverterV1: return QStringLiteral("declarative-converter-v1");
     case RuntimeKind::QmlFullTrustV1:
         return QStringLiteral("qml-full-trust-v1");
     case RuntimeKind::ProcessV1: return QStringLiteral("process-v1");
@@ -763,6 +765,9 @@ std::optional<RuntimeKind> runtimeKindFromString(const QString &value)
     }
     if (value == QStringLiteral("declarative-v1")) {
         return RuntimeKind::DeclarativeV1;
+    }
+    if (value == QStringLiteral("declarative-converter-v1")) {
+        return RuntimeKind::DeclarativeConverterV1;
     }
     if (value == QStringLiteral("declarative-area-v1")) {
         return RuntimeKind::DeclarativeAreaV1;
@@ -1089,7 +1094,8 @@ ValidationResult<ComponentManifest> parseComponentManifest(
 
 bool isDeclarativeRuntime(QStringView kind)
 {
-    return kind == QLatin1StringView("declarative-v1") || kind == QLatin1StringView("declarative-area-v1");
+    return kind == QLatin1StringView("declarative-v1") || kind == QLatin1StringView("declarative-area-v1")
+        || kind == QLatin1StringView("declarative-converter-v1");
 }
 
 bool isAudioWidget(QStringView componentId)
@@ -1197,7 +1203,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
                 QStringLiteral("$.requestedCapabilities"),
                 QStringLiteral("component.unsupported-capability"),
                 areaWidget ? QStringLiteral("An area widget must request only location.approximate.")
-                           : QStringLiteral("The text widget exposes no capabilities.")
+                           : QStringLiteral("This widget runtime requires an empty capability list.")
             );
         }
         return errors;

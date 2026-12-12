@@ -82,6 +82,7 @@ qt_add_qml_module(
         BarSampleButton.qml
         BarWidgetPopout.qml
         PluginAreaPanel.qml
+        UnitConverterPanel.qml
         WidgetPopoutSample.qml
         BarHeightControl.qml
         LauncherButton.qml
