@@ -160,8 +160,15 @@ TestCase {
         w.panel.settingsRequested.connect(() => ++opens);
         mouseClick(findChild(w.panel, "openNetworkSettings"));
         compare(opens, 1);
+        const firewall = findChild(w.panel, "openFirewallSettings");
+        verify(!firewall.visible);
         w.panel.settingsPage = true;
         verify(!findChild(w.panel, "openNetworkSettings").visible);
+        let firewallOpens = 0;
+        w.panel.firewallRequested.connect(() => ++firewallOpens);
+        tryVerify(() => firewall.visible && firewall.width > 0);
+        mouseClick(firewall);
+        compare(firewallOpens, 1);
     }
 
     function visibleText(item, text) {

@@ -11,6 +11,7 @@ FocusScope {
     property var wifi: null
     property bool settingsPage: false
     signal settingsRequested()
+    signal firewallRequested()
     focus: true
 
     component PanelLabel: Label {
@@ -58,6 +59,13 @@ FocusScope {
             visible: !!root.wifi && !root.settingsPage
             text: qsTr("Network Settings")
             onClicked: root.settingsRequested()
+        }
+        ShellButton {
+            objectName: "openFirewallSettings"
+            visible: root.settingsPage
+            enabled: !root.wifi?.busy
+            text: qsTr("Firewall")
+            onClicked: root.firewallRequested()
         }
     }
 

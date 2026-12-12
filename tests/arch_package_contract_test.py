@@ -59,6 +59,7 @@ class ArchPackageContract(unittest.TestCase):
                     "data/components/io.github.coastlinesec.hyprshelld.audio/settings.schema.json",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/manifest.json",
                     "data/components/io.github.coastlinesec.hyprshelld.network/manifest.json",
+                    "data/firewalld/hyprshelld.xml",
                     "data/components/io.github.coastlinesec.hyprshelld.microphone/settings.schema.json",
                     "interfaces/dbus/org.hyprshelld.Audio1.xml",
                     "interfaces/dbus/org.hyprshelld.Microphone1.xml",
@@ -131,7 +132,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon"):
+        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "firewalld"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]
@@ -139,7 +140,7 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"'{dependency}'", checks)
         for dependency in ("tzdata", "polkit", "libpulse"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
-        self.assertIn("'hyprpolkitagent: graphical authentication for clock, time-zone and regional format changes'", recipe)
+        self.assertIn("'hyprpolkitagent:", optional)
         # CMake converts an untyped relative -D value to a build-host absolute
         # path when it first encounters this CACHE PATH option.
         self.assertIn("-DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user", recipe)
@@ -156,7 +157,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "qml-network-widget-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)

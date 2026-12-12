@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>HyprShelld Desktop</short>
+  <description>For a desktop that makes outgoing connections and shares services only when you choose to allow them. The DHCPv6 client can receive network configuration.</description>
+  <service name="dhcpv6-client"/>
+</zone>
