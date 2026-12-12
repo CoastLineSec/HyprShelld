@@ -15,7 +15,7 @@
 #include <sys/statfs.h>
 #include <unistd.h>
 
-static const char payload[] = "/usr/lib/hyprshelld/qualification/hyprshelld-worker-calculation";
+static const char payload[] = HYPRSHELLD_WORKER_PAYLOAD;
 
 static bool private_pipe(int fd, int direction)
 {
@@ -75,7 +75,7 @@ static bool bounded_cgroup(void)
 }
 
 // The filter is installed by bwrap immediately before executing the one static
-// binary. Ordinary fork is allowed for lifecycle qualification inside the unit.
+// binary. A child may fork only within the same namespaces and service cgroup.
 static bool write_filter(int fd)
 {
     scmp_filter_ctx filter = seccomp_init(SCMP_ACT_ERRNO(EPERM));
@@ -89,7 +89,7 @@ static bool write_filter(int fd)
         SCMP_SYS(set_tid_address), SCMP_SYS(set_robust_list), SCMP_SYS(rseq),
         SCMP_SYS(rt_sigaction), SCMP_SYS(rt_sigprocmask), SCMP_SYS(rt_sigreturn),
         SCMP_SYS(getpid), SCMP_SYS(gettid), SCMP_SYS(tgkill), SCMP_SYS(clock_nanosleep),
-        SCMP_SYS(wait4), // bwrap's PID-namespace init reaps the fixture with this filter active.
+        SCMP_SYS(wait4), // bwrap's PID-namespace init reaps the worker with this filter active.
 #ifdef __x86_64__
         SCMP_SYS(arch_prctl), SCMP_SYS(readlink),
 #endif

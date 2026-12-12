@@ -218,7 +218,7 @@ Page {
         const declarative = component.origin === "user"
             && component.type === "bar-widget"
             && component.runtime
-            && ["declarative-v1", "declarative-area-v1"].includes(component.runtime.kind)
+            && ["declarative-v1", "declarative-area-v1", "declarative-converter-v1"].includes(component.runtime.kind)
             && component.activationSupported !== false;
         const layouts = declarative ? [bars.main] : Object.values(bars);
         return layouts.some(layout => {

@@ -69,11 +69,13 @@ enum class RuntimeKind {
     DeclarativeAreaV1,
     QmlFullTrustV1,
     ProcessV1,
+    DeclarativeConverterV1,
 };
 
 [[nodiscard]] constexpr bool isDeclarativeRuntime(RuntimeKind kind)
 {
-    return kind == RuntimeKind::DeclarativeV1 || kind == RuntimeKind::DeclarativeAreaV1;
+    return kind == RuntimeKind::DeclarativeV1 || kind == RuntimeKind::DeclarativeAreaV1
+        || kind == RuntimeKind::DeclarativeConverterV1;
 }
 [[nodiscard]] bool isDeclarativeRuntime(QStringView kind);
 

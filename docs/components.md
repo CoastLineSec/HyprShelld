@@ -128,9 +128,27 @@ project endorsement. HyprShelld has no online component store or background
 package updater. A newly installed package is disabled and is not placed,
 granted capabilities, or executed merely by installation.
 
-HyprShelld can render a plain-text widget and an interactive area widget on the
-main bar. The area widget can ask for permission to use approximate location.
+HyprShelld can render plain-text, area and unit-converter widgets on the main
+bar. The area widget can ask for permission to use approximate location.
 An unsupported runtime, capability, or dependency keeps the package inactive.
+
+## Try the unit converter
+
+Copy the [Unit Converter folder](../examples/components/unit-converter) into
+your plugin inbox. On Arch, the installed example is under
+`/usr/share/doc/hyprshelld/examples/components/unit-converter`.
+Open **Settings → Components**, select **Refresh**, review
+**Unit Converter**, then choose **Install component** and **Add to Bar**.
+
+Select **Convert** on the bar or connected frame. Choose Celsius to Fahrenheit
+or Fahrenheit to Celsius, enter a temperature, then press **Enter** or choose
+**Convert**. For example, 20 °C gives 68 °F. You can enter negative values and
+up to three fractional digits, in the range −100,000 through 100,000 for
+either input unit.
+
+The shell runs the calculation offline on demand. Closing the panel or
+disabling the widget cancels a pending conversion. If the sandbox is
+unavailable the panel reports that the conversion could not be completed.
 
 ## Choose an area for a widget
 

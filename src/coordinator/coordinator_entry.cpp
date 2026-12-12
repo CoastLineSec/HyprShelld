@@ -5,6 +5,7 @@
 #include "component_runtime1_adaptor.h"
 #include "components/component_plan_controller.h"
 #include "components/portal_area_provider.h"
+#include "components/unit_converter_service.h"
 #include "components/component_plan_hydrator.h"
 #include "components/component_runtime_service.h"
 #include "systemd_user_manager.h"
@@ -85,6 +86,7 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
         };
     }
     PluginPermissionService permissions(&componentPlanController, connection, std::move(areaProvider));
+    UnitConverterService unitConverter(componentPlanController, permissions, connection);
     HyprShelld::ComponentRuntimeService componentRuntimeService(
         &componentPlanController,
         connection
@@ -106,6 +108,7 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
             &connection,
             &service,
             &permissions,
+            &unitConverter,
             &componentRuntimeService,
             &componentPlanController,
             &componentPlanHydrator,
@@ -155,6 +158,13 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
             if (!connection.registerObject(QStringLiteral("/org/hyprshelld/Coordinator1/PluginPermissions"),
                     &permissions, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)) {
                 qCritical() << "Cannot register plugin permissions object";
+                application.exit(EXIT_FAILURE);
+                return;
+            }
+
+            if (!connection.registerObject(QStringLiteral("/org/hyprshelld/Coordinator1/UnitConverter"),
+                    &unitConverter, QDBusConnection::ExportScriptableSlots)) {
+                qCritical() << "Cannot register unit converter";
                 application.exit(EXIT_FAILURE);
                 return;
             }

@@ -259,6 +259,7 @@ std::optional<Components::ConfigurationCatalogEntry> decodeCatalogEntry(
         break;
     case Components::RuntimeKind::DeclarativeV1:
     case Components::RuntimeKind::DeclarativeAreaV1:
+    case Components::RuntimeKind::DeclarativeConverterV1:
     case Components::RuntimeKind::QmlFullTrustV1:
         if (!arguments.at(14).toString().isEmpty()
             || !arguments.at(16).toStringList().isEmpty()) {

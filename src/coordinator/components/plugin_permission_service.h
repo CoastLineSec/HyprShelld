@@ -31,6 +31,8 @@ public:
     PluginPermissionService(ComponentPlanController *plan, QDBusConnection bus,
                             AreaProvider areaProvider = {}, PeerCheck verifyPeer = {});
 
+    [[nodiscard]] bool isVisibleBar(const QString &owner) const;
+
 public slots:
     Q_SCRIPTABLE void SetDesktopVisible(bool visible);
     Q_SCRIPTABLE QVariantMap Begin(const QString &instanceId, const QString &surfacePlanDigest);
@@ -42,6 +44,7 @@ public slots:
     Q_SCRIPTABLE QString GetDecision(const QString &componentId, const QString &packageDigest);
     Q_SCRIPTABLE bool ResetDecision(const QString &componentId, const QString &packageDigest);
 signals:
+    void desktopVisibilityChanged();
     Q_SCRIPTABLE void RequestExpired(const QString &token);
     Q_SCRIPTABLE void DecisionChanged(const QString &componentId, const QString &packageDigest);
 

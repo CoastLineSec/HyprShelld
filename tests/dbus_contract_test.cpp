@@ -1182,6 +1182,23 @@ private slots:
         });
   }
 
+  void unitConverterContract() {
+    compareContract(QStringLiteral(HYPRSHELLD_UNIT_CONVERTER_XML), {
+        QStringLiteral("node=/org/hyprshelld/Coordinator1/UnitConverter"),
+        QStringLiteral("interface=org.hyprshelld.UnitConverter1"),
+        QStringLiteral("method=Convert"),
+        QStringLiteral("arg=method:Convert:instanceId:s:in"),
+        QStringLiteral("arg=method:Convert:surfacePlanDigest:s:in"),
+        QStringLiteral("arg=method:Convert:requestId:s:in"),
+        QStringLiteral("arg=method:Convert:direction:s:in"),
+        QStringLiteral("arg=method:Convert:milliValue:i:in"),
+        QStringLiteral("arg=method:Convert:result:a{sv}:out"),
+        QStringLiteral("annotation=method:Convert:org.qtproject.QtDBus.QtTypeName.Out0:QVariantMap"),
+        QStringLiteral("method=Close"),
+        QStringLiteral("arg=method:Close:requestId:s:in"),
+    });
+  }
+
   void componentRuntimeContract() {
     compareContract(
         QStringLiteral(HYPRSHELLD_COMPONENT_RUNTIME_XML),

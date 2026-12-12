@@ -1,6 +1,10 @@
 qt_add_library(
     hyprshelld-coordinator-core
     STATIC
+        components/unit_converter_service.cpp
+        components/unit_converter_service.h
+        components/temperature_worker_job.cpp
+        components/temperature_worker_job.h
         components/area_catalog.cpp
         components/area_catalog.h
         components/portal_area_provider.cpp
@@ -51,6 +55,7 @@ target_link_libraries(
 )
 
 target_compile_definitions(hyprshelld-coordinator-core PRIVATE
+    HYPRSHELLD_CONVERTER_RUNNER="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-converter-runner"
     HYPRSHELLD_PERMISSION_BAR_EXECUTABLE="${QUICKSHELL_EXECUTABLE}"
     HYPRSHELLD_PERMISSION_SETTINGS_EXECUTABLE="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
 

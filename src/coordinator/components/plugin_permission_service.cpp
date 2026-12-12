@@ -55,6 +55,7 @@ PluginPermissionService::PluginPermissionService(ComponentPlanController *plan, 
             finish();
             watcher_.removeWatchedService(visibleOwner_);
             visibleOwner_.clear();
+            emit desktopVisibilityChanged();
         }
     });
 }
@@ -123,6 +124,11 @@ bool PluginPermissionService::ownsRequest(const QString &owner, const QString &t
     return false;
 }
 
+bool PluginPermissionService::isVisibleBar(const QString &owner) const
+{
+    return !owner.isEmpty() && owner == visibleOwner_ && isTrustedPeer(owner, Role::Bar);
+}
+
 void PluginPermissionService::SetDesktopVisible(bool visible)
 {
     const QString owner = sender(Role::Bar);
@@ -136,6 +142,7 @@ void PluginPermissionService::SetDesktopVisible(bool visible)
         watcher_.removeWatchedService(owner);
         visibleOwner_.clear();
     }
+    emit desktopVisibilityChanged();
 }
 
 QVariantMap PluginPermissionService::Begin(const QString &instanceId, const QString &surfacePlanDigest)

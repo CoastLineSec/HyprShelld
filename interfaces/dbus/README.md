@@ -13,6 +13,7 @@ different types, field counts, or ordering.
 | Microphone | `org.hyprshelld.Audio1` | `/org/hyprshelld/Microphone1` | `org.hyprshelld.Microphone1` |
 | System Tray | `org.hyprshelld.Tray1` | `/org/hyprshelld/Tray1` | `org.hyprshelld.Tray1` |
 | Component runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/Components` | `org.hyprshelld.ComponentRuntime1` |
+| Unit converter | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/UnitConverter` | `org.hyprshelld.UnitConverter1` |
 | Widget permissions | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/PluginPermissions` | `org.hyprshelld.PluginPermissions1` |
 | Automatic-locking runtime | `org.hyprshelld.Coordinator1` | `/org/hyprshelld/Coordinator1/IdleLock` | `org.hyprshelld.IdleLock1` |
 | Configuration | `org.hyprshelld.Config1` | `/org/hyprshelld/Config1` | `org.hyprshelld.Config1` |
@@ -1488,6 +1489,25 @@ unsupported, exhausted, or unreadable health storage enters third-party safe
 mode instead of activating untracked content. The recovery snapshot is the
 durable commit point; a failed active-file mirror is repaired from its newer
 revision on load.
+
+## Unit converter
+
+Bard calls `UnitConverter1.Convert` for a foreground
+`declarative-converter-v1` instance in the current authoritative plan.
+It supplies the instance ID, plan digest, a fresh request UUID, a direction
+(`c-to-f` or `f-to-c`) and a signed integer temperature in thousandths of a
+degree. The permitted input range is −100,000,000 through 100,000,000 in
+these units. A successful delayed reply contains `status=result` and a
+signed integer `milliValue` in the other scale, rounded to the nearest
+thousandth. Other statuses are `busy`, `invalid`, `unavailable` and
+`cancelled`.
+
+The coordinator owns one foreground conversion at a time. It starts a fixed
+worker in a bounded transient service, validates the reply and checks the
+instance again before delivery. Bard calls `Close` with the request UUID
+when the user dismisses the popout. That UUID is scoped to the requesting
+connection. Invalidation of the widget or loss of the visible bar cancels
+pending work.
 
 ## Plugin permissions
 

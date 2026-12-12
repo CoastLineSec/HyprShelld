@@ -520,14 +520,15 @@ bool ComponentConfigService::ClearPackageActivation(
     }
     auto next = state_;
     auto record = next.components.find(componentId);
-    // An in-flight Allow once has no durable record. Disable the outgoing
-    // location widget before Componentd publishes the incoming catalog.
-    const bool replacingAreaWidget = installed != catalog_.entries.cend()
-        && installed->runtimeKind == Components::RuntimeKind::DeclarativeAreaV1
+    // In-flight operations belong to the outgoing version. Withdraw its
+    // active instance before Componentd publishes the replacement catalog.
+    const bool replacingInteractiveWidget = installed != catalog_.entries.cend()
+        && (installed->runtimeKind == Components::RuntimeKind::DeclarativeAreaV1
+            || installed->runtimeKind == Components::RuntimeKind::DeclarativeConverterV1)
         && installed->packageDigest != matchingDesiredDigest;
     const bool changed = record != next.components.end()
         && (removing || record->packageDigest == matchingDesiredDigest
-            || (replacingAreaWidget && record->packageDigest == installed->packageDigest))
+            || (replacingInteractiveWidget && record->packageDigest == installed->packageDigest))
         && (record->enabled || !record->grantedCapabilities.isEmpty());
     if (changed) {
         if (next.revision == std::numeric_limits<quint64>::max()) {

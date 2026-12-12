@@ -694,6 +694,7 @@ target_compile_definitions(
         HYPRSHELLD_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Config1.xml"
         HYPRSHELLD_WALLPAPER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Wallpaper1.xml"
         HYPRSHELLD_COMPONENT_MANAGER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentManager1.xml"
+        HYPRSHELLD_UNIT_CONVERTER_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.UnitConverter1.xml"
         HYPRSHELLD_COMPONENT_CONFIG_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentConfig1.xml"
         HYPRSHELLD_COMPONENT_RUNTIME_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ComponentRuntime1.xml"
         HYPRSHELLD_COMPOSITOR_XML="${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Compositor1.xml"
@@ -775,6 +776,12 @@ target_link_libraries(hyprshelld-portal-area-provider-test PRIVATE Qt6::Test hyp
 add_test(NAME portal-area-provider COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     --config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf --
     $<TARGET_FILE:hyprshelld-portal-area-provider-test>)
+
+qt_add_executable(hyprshelld-unit-converter-service-test unit_converter_service_test.cpp)
+target_link_libraries(hyprshelld-unit-converter-service-test PRIVATE Qt6::Test hyprshelld-coordinator-core)
+add_test(NAME unit-converter-service COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    $<TARGET_FILE:hyprshelld-unit-converter-service-test>)
 
 qt_add_executable(hyprshelld-plugin-permissions-test plugin_permissions_test.cpp)
 target_link_libraries(hyprshelld-plugin-permissions-test PRIVATE Qt6::Test hyprshelld-coordinator-core)

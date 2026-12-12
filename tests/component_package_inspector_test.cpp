@@ -533,7 +533,7 @@ private slots:
         ));
     }
 
-    void areaPermissionRequiresTheExactRuntimeDeclaration_data()
+    void declarativeCapabilitiesMatchRuntime_data()
     {
         QTest::addColumn<QString>("kind");
         QTest::addColumn<QStringList>("operations");
@@ -541,12 +541,15 @@ private slots:
         const QString area = QStringLiteral("declarative-area-v1");
         const QString location = QString::fromLatin1(approximateLocationCapability);
         QTest::newRow("opt-in") << area << QStringList{location} << true;
+        const QString converter = QStringLiteral("declarative-converter-v1");
+        QTest::newRow("offline-converter") << converter << QStringList{} << true;
+        QTest::newRow("converter-with-location") << converter << QStringList{location} << false;
         QTest::newRow("missing-operation") << area << QStringList{} << false;
         QTest::newRow("extra-operation") << area << QStringList{location, QStringLiteral("example.extra")} << false;
         QTest::newRow("ordinary-widget") << QStringLiteral("declarative-v1") << QStringList{location} << false;
     }
 
-    void areaPermissionRequiresTheExactRuntimeDeclaration()
+    void declarativeCapabilitiesMatchRuntime()
     {
         QFETCH(QString, kind);
         QFETCH(QStringList, operations);

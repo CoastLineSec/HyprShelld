@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "id": "org.example.unit-converter",
+  "version": "1.0.0",
+  "type": "bar-widget",
+  "name": "Unit Converter",
+  "description": "Convert temperatures between Celsius and Fahrenheit.",
+  "authors": [{"name": "HyprShelld contributors"}],
+  "license": "LicenseRef-HyprShelld",
+  "componentApiVersion": "1.0",
+  "runtime": {"kind": "declarative-converter-v1", "entrypoint": "payload/widget.json"},
+  "requestedCapabilities": []
+}

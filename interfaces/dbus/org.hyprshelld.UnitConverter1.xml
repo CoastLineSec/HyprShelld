@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<node name="/org/hyprshelld/Coordinator1/UnitConverter">
+  <interface name="org.hyprshelld.UnitConverter1">
+    <!-- Only the visible Bard peer can start a conversion. Close uses the
+         caller's own request ID even while the Convert reply is pending. -->
+    <method name="Convert">
+      <arg name="instanceId" type="s" direction="in"/>
+      <arg name="surfacePlanDigest" type="s" direction="in"/>
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="direction" type="s" direction="in"/>
+      <arg name="milliValue" type="i" direction="in"/>
+      <arg name="result" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="Close"><arg name="requestId" type="s" direction="in"/></method>
+  </interface>
+</node>

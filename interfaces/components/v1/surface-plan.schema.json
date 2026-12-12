@@ -95,7 +95,7 @@
           "required": ["kind", "text", "tooltip", "maximumWidth"],
           "properties": {
             "kind": {
-              "enum": ["declarative-v1", "declarative-area-v1"]
+              "enum": ["declarative-v1", "declarative-area-v1", "declarative-converter-v1"]
             },
             "text": {
               "type": "string",

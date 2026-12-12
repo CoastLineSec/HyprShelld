@@ -1,4 +1,5 @@
 #include "component_inspector_launcher.h"
+#include "application/systemd_transient_types.h"
 
 #include <QDBusArgument>
 #include <QDBusMessage>
@@ -14,28 +15,6 @@
 
 namespace HyprShelld::SystemdInspectorTypes {
 
-struct Property final {
-    QString name;
-    QVariant value;
-};
-
-using Properties = QList<Property>;
-
-struct AuxiliaryUnit final {
-    QString name;
-    Properties properties;
-};
-
-using AuxiliaryUnits = QList<AuxiliaryUnit>;
-
-struct ExecCommand final {
-    QString path;
-    QStringList arguments;
-    bool ignoreFailure = false;
-};
-
-using ExecCommands = QList<ExecCommand>;
-
 struct BindPath final {
     QString source;
     QString destination;
@@ -49,27 +28,6 @@ struct StringListFilter final {
     bool allowList = true;
     QStringList values;
 };
-
-QDBusArgument &operator<<(QDBusArgument &argument, const Property &property)
-{
-    argument.beginStructure();
-    argument << property.name << QDBusVariant(property.value);
-    argument.endStructure();
-    return argument;
-}
-
-const QDBusArgument &operator>>(
-    const QDBusArgument &argument,
-    Property &property
-)
-{
-    QDBusVariant value;
-    argument.beginStructure();
-    argument >> property.name >> value;
-    argument.endStructure();
-    property.value = value.variant();
-    return argument;
-}
 
 QDBusArgument &operator<<(QDBusArgument &argument, const BindPath &path)
 {
@@ -88,44 +46,6 @@ const QDBusArgument &operator>>(
     argument.beginStructure();
     argument >> path.source >> path.destination >> path.ignoreMissing
              >> path.recursiveFlags;
-    argument.endStructure();
-    return argument;
-}
-
-QDBusArgument &operator<<(QDBusArgument &argument, const AuxiliaryUnit &unit)
-{
-    argument.beginStructure();
-    argument << unit.name << unit.properties;
-    argument.endStructure();
-    return argument;
-}
-
-const QDBusArgument &operator>>(
-    const QDBusArgument &argument,
-    AuxiliaryUnit &unit
-)
-{
-    argument.beginStructure();
-    argument >> unit.name >> unit.properties;
-    argument.endStructure();
-    return argument;
-}
-
-QDBusArgument &operator<<(QDBusArgument &argument, const ExecCommand &command)
-{
-    argument.beginStructure();
-    argument << command.path << command.arguments << command.ignoreFailure;
-    argument.endStructure();
-    return argument;
-}
-
-const QDBusArgument &operator>>(
-    const QDBusArgument &argument,
-    ExecCommand &command
-)
-{
-    argument.beginStructure();
-    argument >> command.path >> command.arguments >> command.ignoreFailure;
     argument.endStructure();
     return argument;
 }
@@ -154,12 +74,6 @@ const QDBusArgument &operator>>(
 
 } // namespace HyprShelld::SystemdInspectorTypes
 
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::Property)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::Properties)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::AuxiliaryUnit)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::AuxiliaryUnits)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::ExecCommand)
-Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::ExecCommands)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::BindPath)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::BindPaths)
 Q_DECLARE_METATYPE(HyprShelld::SystemdInspectorTypes::StringListFilter)
@@ -168,6 +82,7 @@ namespace HyprShelld {
 namespace {
 
 using namespace SystemdInspectorTypes;
+using namespace SystemdTransientTypes;
 
 constexpr auto systemdService = "org.freedesktop.systemd1";
 constexpr auto systemdManagerPath = "/org/freedesktop/systemd1";
@@ -202,12 +117,7 @@ const QRegularExpression &slicePattern()
 void registerSystemdTypes()
 {
     static const auto registered = [] {
-        qDBusRegisterMetaType<Property>();
-        qDBusRegisterMetaType<Properties>();
-        qDBusRegisterMetaType<AuxiliaryUnit>();
-        qDBusRegisterMetaType<AuxiliaryUnits>();
-        qDBusRegisterMetaType<ExecCommand>();
-        qDBusRegisterMetaType<ExecCommands>();
+        SystemdTransientTypes::registerTypes();
         qDBusRegisterMetaType<BindPath>();
         qDBusRegisterMetaType<BindPaths>();
         qDBusRegisterMetaType<StringListFilter>();
@@ -472,10 +382,10 @@ SystemdComponentInspectorLauncher::sandboxContractForTesting(
     ComponentInspectorSystemdContract contract;
     contract.startTransientArgumentSignature = QByteArrayLiteral("ss")
         + QDBusMetaType::typeToSignature(
-            QMetaType::fromType<SystemdInspectorTypes::Properties>()
+            QMetaType::fromType<SystemdTransientTypes::Properties>()
         )
         + QDBusMetaType::typeToSignature(
-            QMetaType::fromType<SystemdInspectorTypes::AuxiliaryUnits>()
+            QMetaType::fromType<SystemdTransientTypes::AuxiliaryUnits>()
         );
     const auto properties = hardenedProperties(
         request,
@@ -493,7 +403,7 @@ SystemdComponentInspectorLauncher::sandboxContractForTesting(
         contract.propertyValues.insert(entry.name, entry.value);
         if (entry.name == QStringLiteral("ExecStart")) {
             const auto commands = entry.value.value<
-                SystemdInspectorTypes::ExecCommands
+                SystemdTransientTypes::ExecCommands
             >();
             if (!commands.isEmpty()) {
                 contract.arguments = commands.first().arguments;
@@ -599,7 +509,7 @@ void SystemdComponentInspectorLauncher::submitStart(const QString &token)
             d_->executable,
             d_->sliceName
         )),
-        QVariant::fromValue(SystemdInspectorTypes::AuxiliaryUnits{}),
+        QVariant::fromValue(SystemdTransientTypes::AuxiliaryUnits{}),
     });
 
     auto *watcher = new QDBusPendingCallWatcher(
