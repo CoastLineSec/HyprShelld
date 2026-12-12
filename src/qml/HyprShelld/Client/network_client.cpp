@@ -151,6 +151,8 @@ NetworkClient::Snapshot NetworkClient::fallbackConnection()
     if (!links_ || !stations_) return result;
     result.kind = links_->kind();
     result.interfaceName = links_->interfaceName();
+    result.nativePortal = !result.interfaceName.isEmpty() && (result.kind == u"ethernet" || result.kind == u"wifi" || result.kind == u"other");
+    result.context = result.interfaceName;
     if (result.kind == u"ethernet" || result.kind == u"other" || !stations_->available())
         return result;
 
@@ -170,6 +172,7 @@ NetworkClient::Snapshot NetworkClient::fallbackConnection()
         if (!network.isEmpty() && network != u"/")
             result.name = networkDisplayName(readProperty(iwdOwner, network, QStringLiteral("net.connman.iwd.Network"),
                                                    QStringLiteral("Name")).toString());
+        result.context += u':' + network;
         return result;
     }
     if (result.kind == u"unavailable" && allStatesKnown) result.kind = QStringLiteral("disconnected");
@@ -230,6 +233,11 @@ NetworkClient::Snapshot NetworkClient::currentConnection()
     const auto device = devices.value(0).path();
     if (device.isEmpty() || device == u"/") return result;
     result.interfaceName = networkDisplayName(read(device, deviceInterface, QStringLiteral("Interface")).toString());
+    result.context = owner_ + primary + device;
+    const uint ipv4 = read(device, deviceInterface, QStringLiteral("Ip4Connectivity")).toUInt();
+    const uint ipv6 = read(device, deviceInterface, QStringLiteral("Ip6Connectivity")).toUInt();
+    if ((ipv4 == 2 || ipv6 == 2) && ipv4 != 4 && ipv6 != 4)
+        result.portalEntry = read(rootPath, manager, QStringLiteral("ConnectivityCheckUri")).toString();
     if (!wifi) return result;
 
     const auto ap = objectPath(read(device, wirelessInterface, QStringLiteral("ActiveAccessPoint")));

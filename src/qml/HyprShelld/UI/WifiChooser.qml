@@ -16,12 +16,15 @@ FocusScope {
     readonly property string adapterId: adapter?.id ?? ""
     readonly property var nearby: (wifi?.networks ?? []).filter(row => row.adapter === adapterId)
         .sort((a, b) => Number(b.connected) - Number(a.connected))
+    property bool settingsPage: false
+    property string enterpriseId: ""
+    readonly property var enterpriseRow: nearby.find(row => row.id === enterpriseId && row.security === "enterprise") ?? null
     property bool showHidden: false
     readonly property bool canScan: !!adapter && adapter.powered !== false && adapter.canScan !== false
     property string passwordNetworkId: ""
     readonly property var passwordNetwork: passwordNetworkId
         ? nearby.find(row => row.id === passwordNetworkId && row.security === "personal" && !row.saved && !row.connected) ?? null : null
-    readonly property bool editing: !!passwordNetwork || showHidden
+    readonly property bool editing: !!passwordNetwork || showHidden || !!enterpriseRow
     readonly property bool busy: wifi?.busy ?? false
     property bool operationStartedHere: false
 
@@ -41,9 +44,11 @@ FocusScope {
         else {
             passwordNetworkId = "";
             showHidden = false;
+            enterpriseId = "";
         }
     }
     onAdapterIdChanged: {
+        enterpriseId = "";
         showHidden = false;
         passwordNetworkId = "";
         initialScan.restart();
@@ -56,6 +61,7 @@ FocusScope {
     onEnabledChanged: {
         if (!enabled) {
             showHidden = false;
+            enterpriseId = "";
             passwordNetworkId = "";
             if (operationStartedHere && wifi?.busy)
                 wifi.cancel();
@@ -74,6 +80,9 @@ FocusScope {
         if (row.connected) {
             wifi.disconnectWifi(adapterId);
             operationStartedHere = wifi.busy;
+        } else if (row.security === "enterprise" && !row.saved) {
+            enterpriseId = row.id;
+            list.positionViewAtBeginning();
         } else if (row.security === "personal" && !row.saved) {
             passwordNetworkId = row.id;
             list.positionViewAtBeginning();
@@ -216,6 +225,24 @@ FocusScope {
                     }
                 }
             }
+            Loader {
+                Layout.fillWidth: true
+                active: !!root.enterpriseRow
+                visible: active
+                sourceComponent: EnterpriseWifiForm {
+                    networkName: root.networkName(root.enterpriseRow)
+                    nativeProvider: root.adapterId.startsWith("iwd:")
+                    saved: !!root.enterpriseRow?.saved
+                    filePicker: root.settingsPage
+                    onCancelled: root.enterpriseId = ""
+                    onSubmitted: form => {
+                        if (!root.enterpriseRow || !root.enabled || root.busy) return;
+                        root.wifi.joinEnterprise(root.adapterId, root.enterpriseId, form);
+                        root.operationStartedHere = root.wifi.busy;
+                        if (root.operationStartedHere) root.enterpriseId = "";
+                    }
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: !!root.passwordNetwork
@@ -308,7 +335,8 @@ FocusScope {
             objectName: "wifiNetworkRow"
             width: ListView.view.width
             enabled: !root.wifi.busy && (modelData.connected || modelData.security === "open"
-                || modelData.security === "personal" || (modelData.security === "enterprise" && modelData.saved))
+                || modelData.security === "personal" || modelData.security === "enterprise"
+                || (modelData.saved && modelData.security === "provisioned"))
             selectedOption: modelData.connected
             readonly property string securityLabel: {
                 if (modelData.connected) return qsTr("Connected · Disconnect");
@@ -316,7 +344,8 @@ FocusScope {
                 switch (modelData.security) {
                 case "open": return qsTr("Open");
                 case "personal": return qsTr("Password protected");
-                case "enterprise": return qsTr("Enterprise setup required");
+                case "provisioned": return qsTr("Administrator profile required");
+                case "enterprise": return qsTr("Set up enterprise Wi-Fi");
                 default: return qsTr("Unsupported security");
                 }
             }
@@ -340,6 +369,12 @@ FocusScope {
                         font.pixelSize: 12
                         color: ShellTheme.onSurfaceMuted
                     }
+                }
+                ShellButton {
+                    visible: entry.modelData.security === "enterprise" && entry.modelData.saved
+                        && !entry.modelData.connected && root.adapterId.startsWith("iwd:")
+                    text: qsTr("Sign in…")
+                    onClicked: { root.enterpriseId = entry.modelData.id; list.positionViewAtBeginning(); }
                 }
             }
             onClicked: root.select(modelData)

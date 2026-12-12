@@ -23,6 +23,7 @@ public:
     void setExcludedInterfaces(const QStringList &names) override;
     void scan(const QString &adapter) override;
     void join(const QString &adapter, const QString &network, const QString &password) override;
+    void joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &credentials) override;
     void disconnectWifi(const QString &adapter) override;
     void joinHidden(const QString &adapter, const QString &ssid, const QString &security,
                     const QString &password) override;
@@ -47,7 +48,8 @@ private:
     void finish(const QString &problem = {});
     void clearAgent();
     void connectNetwork();
-    void registerAgent(const QString &password);
+    void registerAgent(const QString &password, const QString &identity = {});
+    void awaitEnterpriseProfile(quint64 serial, int attempts, const QString &identity, const QString &password);
     bool canManageSaved() const;
     void checkWiredTarget();
     void savedAction(const QString &id, const QString &method, const QVariantList &args);
@@ -60,6 +62,7 @@ private:
     QDBusConnection bus_;
     NetworkdLinks links_;
     QTimer refreshTimer_;
+    QPointer<QProcess> enrollment_;
     QPointer<QProcess> wiredRequest_;
     QString wiredOwner_, wiredName_;
     int wiredIndex_ = 0;

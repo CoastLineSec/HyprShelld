@@ -1,4 +1,11 @@
 #include "wifi_client.h"
+#include <QFile>
+#include <QRegularExpression>
+#include <QSslCertificate>
+#include <QUrl>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "iwd_wifi_backend.h"
 #include "nm_wifi_backend.h"
@@ -241,6 +248,64 @@ void WifiClient::join(const QString &adapter, const QString &network, const QStr
     }
     perform(&WifiBackend::adapters, adapter, [&](auto &backend, const QString &id) {
         backend.join(id, network.sliced(network.indexOf(u':') + 1), password);
+    });
+}
+
+void WifiClient::joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &form)
+{
+    if (!active_ || busy()) return;
+    const auto available = networks();
+    bool saved = false;
+    const bool present = std::any_of(available.cbegin(), available.cend(), [&](const QVariant &item) {
+        const auto row = item.toMap();
+        if (row.value("adapter") != adapter || row.value("id") != network || row.value("security").toString() != u"enterprise") return false;
+        saved = row.value("saved").toBool();
+        return true;
+    });
+    if (!present) { reject(tr("This enterprise network is no longer available.")); return; }
+    const auto identity = form.value("identity").toString();
+    const auto password = form.value("password").toString();
+    if (identity.toUtf8().size() > 253 || password.isEmpty() || password.size() > 1024
+        || identity.contains(QChar::Null) || password.contains(QChar::Null)) {
+        reject(tr("Enter valid enterprise sign-in details.")); return;
+    }
+    QVariantMap credentials{{"identity",identity},{"password",password}};
+    if (!saved) {
+        const auto method = form.value("method").toString();
+        const auto server = form.value("server").toString().trimmed().toLower();
+        static const QRegularExpression hostname(QStringLiteral(R"(^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$)"));
+        if ((method != u"peap" && method != u"ttls") || identity.trimmed().isEmpty()
+            || server.size() > 253 || !hostname.match(server).hasMatch()) {
+            reject(tr("Enter your account and the exact authentication server name supplied by your administrator.")); return;
+        }
+        const auto url = form.value("ca").toUrl();
+        const QString input = form.value("ca").toString();
+        const QString path = input.startsWith(u'/') ? input
+            : url.isLocalFile() && url.host().isEmpty() ? url.toLocalFile() : QString{};
+        QFile file;
+        const auto fd = path.isEmpty() ? -1 : ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        struct stat st {};
+        if (fd < 0 || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+            if (fd >= 0) ::close(fd);
+            reject(tr("Choose a readable CA certificate file.")); return;
+        }
+        if (::fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 65536) {
+            reject(tr("Choose a CA certificate file smaller than 64 KiB.")); return;
+        }
+        const auto bytes = file.read(65537);
+        auto certs = QSslCertificate::fromData(bytes, QSsl::Pem);
+        if (certs.isEmpty()) certs = QSslCertificate::fromData(bytes, QSsl::Der);
+        if (bytes.size() > 65536 || certs.size() != 1 || certs.first().isNull()) {
+            reject(tr("Select one PEM or DER CA certificate.")); return;
+        }
+        credentials.insert("ca", certs.first().toDer());
+        credentials.insert("server", server);
+        credentials.insert("method", method);
+    } else if (!adapter.startsWith(u"iwd:") || !form.value("saved").toBool()) {
+        reject(tr("The saved profile changed. Select it again.")); return;
+    }
+    perform(&WifiBackend::adapters, adapter, [&](auto &backend, const QString &id) {
+        backend.joinEnterprise(id, network.sliced(network.indexOf(u':') + 1), credentials);
     });
 }
 

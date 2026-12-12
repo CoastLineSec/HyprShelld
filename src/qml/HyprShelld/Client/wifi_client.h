@@ -43,6 +43,7 @@ public:
 
     Q_INVOKABLE void scan(const QString &adapter);
     Q_INVOKABLE void join(const QString &adapter, const QString &network, const QString &password);
+    Q_INVOKABLE void joinEnterprise(const QString &adapter, const QString &network, const QVariantMap &form);
     Q_INVOKABLE void disconnectWifi(const QString &adapter);
     Q_INVOKABLE void joinHidden(const QString &adapter, const QString &ssid, const QString &security,
                                 const QString &password);

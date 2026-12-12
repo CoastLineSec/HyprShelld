@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import HyprShelld.Client
 
 FocusScope {
     id: root
@@ -57,6 +58,7 @@ FocusScope {
             visible: !root.showSavedNetworks
             enabled: visible
             wifi: root.wifi
+            settingsPage: root.settingsPage
             summary: connectionSummary
         }
         Loader {
@@ -135,6 +137,16 @@ FocusScope {
                     }
                 }
             }
+            NetworkPortalClient {
+                id: portal
+                connection: root.enabled && root.network instanceof NetworkClient ? root.network : null
+            }
+            ShellButton {
+                visible: portal.available
+                text: portal.busy ? qsTr("Cancel sign-in") : qsTr("Sign in to network")
+                onClicked: portal.busy ? portal.cancel() : portal.openSignIn()
+            }
+            PanelLabel { visible: portal.message.length > 0; text: portal.message }
             DetailRow {
                 caption: qsTr("Interface")
                 value: glyph.connected ? root.network?.interfaceName ?? "" : ""

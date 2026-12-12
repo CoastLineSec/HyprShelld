@@ -32,6 +32,9 @@ public:
     QString kind() const { return snapshot_.kind; }
     QString connectionName() const { return snapshot_.name; }
     QString interfaceName() const { return snapshot_.interfaceName; }
+    QString portalEntry() const { return snapshot_.portalEntry; }
+    QString portalContext() const { return snapshot_.context; }
+    bool nativePortal() const { return snapshot_.nativePortal; }
     int strength() const { return snapshot_.strength; }
 
 signals:
@@ -48,6 +51,9 @@ private:
         QString name;
         QString interfaceName;
         int strength = -1;
+        QString portalEntry;
+        QString context;
+        bool nativePortal = false;
         bool operator==(const Snapshot &) const = default;
     };
     using Object = QPair<QString, QString>; // D-Bus path and interface
