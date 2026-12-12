@@ -307,6 +307,27 @@ private slots:
         QVERIFY(client.connectionName().isEmpty());
         QVERIFY(wireless.unexpected.isEmpty());
     }
+    void standaloneNetworkWhenManagerHasNoActiveConnection()
+    {
+        NetworkManagerFixture manager;
+        manager.values[{root, nm}]["PrimaryConnection"] = path("/");
+        QVERIFY(manager.start());
+        IwdFixture wireless;
+        QVERIFY(wireless.start());
+        HyprShelld::NetworkClient client;
+        client.setActive(true);
+        QTRY_COMPARE(client.connectionName(), "Local wireless");
+        QCOMPARE(client.interfaceName(), "wlan1");
+        manager.update(root, nm, {{"PrimaryConnection", path(connection)}});
+        QTRY_COMPARE(client.connectionName(), "Test Wi-Fi");
+        QCOMPARE(client.interfaceName(), "wlan0");
+        manager.update(root, nm, {{"PrimaryConnection", path("/")}});
+        QTRY_COMPARE(client.connectionName(), "Local wireless");
+        wireless.setState("disconnected");
+        QTRY_COMPARE(client.kind(), "disconnected");
+        QVERIFY(manager.unexpected.isEmpty());
+        QVERIFY(wireless.unexpected.isEmpty());
+    }
     void iwdAccessDeniedIsUnavailable()
     {
         IwdFixture wireless;

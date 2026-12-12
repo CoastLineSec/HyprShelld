@@ -693,6 +693,84 @@ private slots:
         QCOMPARE(store.load(live).state, expected);
     }
 
+    void networkChooserUpgradePreservesUserLayout_data()
+    {
+        QTest::addColumn<QString>("layout");
+        QTest::newRow("stock") << QStringLiteral("stock");
+        QTest::newRow("disabled-and-moved") << QStringLiteral("custom");
+        QTest::newRow("instance-removed") << QStringLiteral("removed");
+    }
+
+    void networkChooserUpgradePreservesUserLayout()
+    {
+        QFETCH(QString, layout);
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 12;
+        previous.components[networkId].packageDigest = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
+        if (layout == u"custom") {
+            previous.components[networkId].enabled = false;
+            previous.instances[networkInstanceId].enabled = false;
+            auto bar = previous.bars.take(mainLayoutId);
+            bar.end.removeAll(networkInstanceId);
+            bar.start.prepend(networkInstanceId);
+            previous.bars.insert(QStringLiteral("custom"), bar);
+        } else if (layout == u"removed") {
+            previous.bars[mainLayoutId].end.removeAll(networkInstanceId);
+            previous.instances.remove(networkInstanceId);
+        }
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        expected.components[networkId].packageDigest = live.entries.value(networkId).packageDigest;
+        expected.revision++;
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(store.recognizesMigration(previous, expected, live));
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
+    void networkChooserUpgradeRequiresExactReviewedInputs_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *scenario : {"unknown-source", "unknown-target", "user-origin", "unsupported", "requested",
+                                     "old-grant", "component-settings", "instance-settings", "exhausted-revision"})
+            QTest::newRow(scenario) << QString::fromLatin1(scenario);
+    }
+
+    void networkChooserUpgradeRequiresExactReviewedInputs()
+    {
+        QFETCH(QString, scenario);
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const ComponentStore store(paths);
+        auto previous = protectedDefaultConfiguration();
+        auto live = catalog();
+        auto &old = previous.components[networkId];
+        auto &target = live.entries[networkId];
+        old.packageDigest = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
+        if (scenario == u"unknown-source") old.packageDigest.fill(QLatin1Char('1'), 64);
+        if (scenario == u"unknown-target") target.packageDigest.fill(QLatin1Char('2'), 64);
+        if (scenario == u"user-origin") target.origin = Components::ComponentOrigin::User;
+        if (scenario == u"unsupported") target.activationSupported = false;
+        if (scenario == u"requested") target.requestedCapabilities.insert(QStringLiteral("network"));
+        if (scenario == u"old-grant") old.grantedCapabilities.append(QStringLiteral("network"));
+        if (scenario == u"component-settings") old.settings.insert(QStringLiteral("custom"), true);
+        if (scenario == u"instance-settings") previous.instances[networkInstanceId].settings.insert(QStringLiteral("custom"), true);
+        if (scenario == u"exhausted-revision") previous.revision = std::numeric_limits<quint64>::max();
+        const auto result = store.migrate(previous, live);
+        QVERIFY(!result.changed);
+        QCOMPARE(result.state, previous);
+        QVERIFY(!QFileInfo::exists(paths.activeFile));
+        QVERIFY(!QFileInfo::exists(paths.recoveryFile));
+    }
+
     void statusWidgetUpgradeRespectsExistingChoices_data()
     {
         QTest::addColumn<QString>("componentId");

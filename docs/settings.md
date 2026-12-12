@@ -48,6 +48,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | What you want to change | Where to go |
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
+| Nearby Wi-Fi, connection status and switching networks | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
 | Device names, hidden microphones or outputs, output limits, mono playback and sound cards | **[Audio](#customize-audio-devices)** |
 | Show the dock and pin installed applications | **Dock** |
 | Join the bar and optional dock around selected displays | **Frame** |

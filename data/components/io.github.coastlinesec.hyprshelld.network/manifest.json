@@ -1,10 +1,10 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.network",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "bar-widget",
   "name": "Network",
-  "description": "Shows the active network connection and Wi-Fi signal strength.",
+  "description": "Shows the active connection and lets you join, switch, or disconnect from Wi-Fi.",
   "authors": [
     {
       "name": "CoastLineSec",

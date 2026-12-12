@@ -40,6 +40,10 @@ Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
+HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
+The optional hardware-monitoring dependency is `hyprhwmon`. Connecting to a
+network works independently of the monitoring package.
+
 The [network time switch](time.md#keep-the-clock-synchronized) uses the
 computer's existing systemd-recognized clock service. The
 [time zone picker](time.md#choose-a-time-zone) uses the installed `tzdata`

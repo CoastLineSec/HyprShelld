@@ -62,6 +62,7 @@ private:
     };
 
     void setOwner(const QString &owner);
+    void watchStandalone(bool enabled);
     void disconnectObject(const Object &object, const QString &owner);
     QVariant read(const QString &path, const QString &interface, const QString &name);
     QVariant readProperty(const QString &owner, const QString &path, const QString &interface, const QString &name);

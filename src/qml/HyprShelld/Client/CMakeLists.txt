@@ -115,6 +115,14 @@ qt_add_qml_module(
         networkd_links.h
         network_client.cpp
         network_client.h
+        network_display_name.h
+        wifi_backend.h
+        wifi_client.cpp
+        wifi_client.h
+        nm_wifi_backend.cpp
+        nm_wifi_backend.h
+        iwd_wifi_backend.cpp
+        iwd_wifi_backend.h
         notification_banner_client.cpp
         notification_banner_client.h
         tray_client.cpp
