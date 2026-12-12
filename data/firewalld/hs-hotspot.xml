@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>HyprShelld hotspot</short>
+  <description>DHCP and DNS for clients on a HyprShelld personal hotspot.</description>
+  <service name="dhcp"/>
+  <service name="dns"/>
+</zone>

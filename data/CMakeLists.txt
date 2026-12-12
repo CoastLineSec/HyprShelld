@@ -261,7 +261,8 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.network/manifest.jso
               "components/io.github.coastlinesec.hyprshelld.network/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.network")
 
-install(FILES "firewalld/hyprshelld.xml"
+install(FILES "firewalld/hs-hotspot-fwd.xml" DESTINATION "lib/firewalld/policies")
+install(FILES "firewalld/hyprshelld.xml" "firewalld/hs-hotspot.xml"
     DESTINATION "lib/firewalld/zones")
 
 install(FILES "components/io.github.coastlinesec.hyprshelld.system-tray/manifest.json"

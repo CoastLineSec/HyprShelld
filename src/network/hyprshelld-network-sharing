@@ -1,0 +1,144 @@
+#!/usr/bin/python3 -I
+"""On-demand hotspot and VPN operations. Keys enter on stdin only."""
+
+import json
+import os
+import socket
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "sharing"))
+
+
+def reply():
+    try:
+        import hotspot
+        import tunnels
+        from common import (
+            NET,
+            NM,
+            RUNTIME,
+            Unavailable,
+            active_session,
+            ident,
+            mutation,
+            need,
+            networkd_ready,
+            owner,
+            put,
+            root,
+            sessions,
+        )
+    except ImportError:
+        return {"ok": False, "error": "Install Python GObject bindings to manage hotspots and VPNs."}
+    try:
+        argv = sys.argv[1:]
+        if len(argv) == 2 and argv[0] in ("serve", "cleanup"):
+            need(
+                os.getuid() == 0 and os.geteuid() == 0 and "PKEXEC_UID" not in os.environ,
+                "The system manager owns this operation.",
+            )
+            k = ident(argv[1], r"(?:ap|wg)-[a-f0-9]{12}")
+            if not (RUNTIME / (k + ".info")).exists():
+                return {"ok": True}
+            cfg = active_session(k)
+            if argv[0] == "cleanup":
+                if k.startswith("ap-"):
+                    hotspot.cleanup(k, cfg)
+                else:
+                    tunnels.stop_native(k, cfg)
+                (RUNTIME / (k + ".info")).unlink(missing_ok=True)
+            else:
+                try:
+                    if k.startswith("ap-"):
+                        hotspot.boot(k, cfg, HERE)
+                    else:
+                        tunnels.start_native(k, cfg)
+                except Unavailable as error:
+                    put(RUNTIME / (k + ".failure"), str(error), 0o600)
+                    raise
+                notify = os.environ.get("NOTIFY_SOCKET")
+                need(notify, "Network session was not started by systemd.")
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                    s.sendto(b"READY=1", ("\0" + notify[1:]) if notify.startswith("@") else notify)
+                while True:
+                    time.sleep(3)
+                    if k.startswith("ap-"):
+                        if not hotspot.still_running(cfg):
+                            break
+                    else:
+                        path = Path("/sys/class/net") / cfg["dev"] / "ifindex"
+                        if not path.exists() or int(path.read_text()) != cfg["index"] or not owner(NET):
+                            break
+            return {"ok": True}
+        need(
+            len(argv) == 1 and argv[0] in ("inspect", "start", "stop", "import", "up", "down", "forget"),
+            "Unknown network action.",
+        )
+        verb = argv[0]
+        data = sys.stdin.buffer.read(131073)
+        need(len(data) <= 131072, "The connection request exceeds the size limit.")
+        req = json.loads(data)
+        need(isinstance(req, dict), "Invalid request.")
+        if verb == "inspect":
+            items = sessions()
+            uid = os.getuid()
+            return {
+                "ok": True,
+                "adapters": hotspot.adapters(),
+                "uplinks": hotspot.upstreams(),
+                "hotspots": [
+                    {
+                        "id": k,
+                        "name": v["name"],
+                        "interface": v["interface"],
+                        "uplink": v["uplink"],
+                        "owned": v["uid"] == uid or uid == 0,
+                    }
+                    for k, v in items.items()
+                    if k.startswith("ap-")
+                ],
+                "tunnels": tunnels.inventory(),
+                "nm": bool(owner(NM)),
+                "native": bool(not owner(NM) and networkd_ready()),
+            }
+        if verb == "import" and req.get("provider") == "nm":
+            need("PKEXEC_UID" not in os.environ, "NetworkManager actions must use the desktop identity.")
+            tunnels.import_tunnel(req)
+        elif verb in ("up", "down", "forget") and str(req.get("id", "")).startswith("nm:"):
+            # Remain the desktop caller, including when the VPN plugin asks its own agent.
+            need("PKEXEC_UID" not in os.environ, "NetworkManager actions must use the desktop identity.")
+            tunnels.action(req, verb)
+        else:
+            root()
+            with mutation():
+                if verb == "start":
+                    need(
+                        not any(k.startswith("ap-") for k in sessions()),
+                        "Stop the current hotspot before starting another.",
+                    )
+                    hotspot.start(req)
+                elif verb == "stop":
+                    hotspot.stop(req)
+                elif verb == "import":
+                    tunnels.import_tunnel(req)
+                else:
+                    tunnels.action(req, verb)
+        return {"ok": True}
+    except Unavailable as error:
+        return {"ok": False, "error": str(error)}
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        # Raw provider exceptions and configuration values can contain credentials.
+        return {
+            "ok": False,
+            "error": "Could not complete the network operation. Refresh and check the provider state.",
+        }
+
+
+if __name__ == "__main__":
+    result = reply()
+    print(json.dumps(result), flush=True)
+    sys.exit(0 if result.get("ok") else 1)

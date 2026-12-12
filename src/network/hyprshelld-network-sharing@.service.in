@@ -1,0 +1,21 @@
+[Unit]
+Description=HyprShelld network sharing session %i
+After=dbus.service
+
+[Service]
+Type=notify
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-network-sharing serve %i
+ExecStopPost=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-network-sharing cleanup %i
+TimeoutStartSec=75
+TimeoutStopSec=45
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+LockPersonality=yes
+PrivateTmp=yes
+UMask=0077

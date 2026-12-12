@@ -42,7 +42,7 @@ off. Build and check dependencies are listed in the recipe and
 
 HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
 The optional hardware-monitoring dependency is `hyprhwmon`. Connecting to a
-network works independently of the monitoring package.
+network works independently of the monitoring package. To manage hotspots and tunnels, install Python with PyGObject. NetworkManager shared connections use dnsmasq. Native hotspot setup uses iwd, systemd-networkd, iw and nftables. Native WireGuard profile management also uses ACL tools.
 
 For firewall controls, install the optional `firewalld` package and run its
 system service. The HyprShelld package supplies a desktop zone. Choose it in

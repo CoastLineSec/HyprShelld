@@ -75,6 +75,11 @@ private slots:
         QStringLiteral("settings.frame|"),
         QStringLiteral("settings.notifications|"),
         QStringLiteral("settings.network|"),
+        QStringLiteral("settings.network.ip|ip"),
+        QStringLiteral("settings.network.firewall|firewall"),
+        QStringLiteral("settings.network.traffic|traffic"),
+        QStringLiteral("settings.network.vpn|vpn"),
+        QStringLiteral("settings.network.hotspot|hotspot"),
         QStringLiteral("settings.audio|"),
         QStringLiteral("settings.searchd|"),
         QStringLiteral("settings.appearance|"),
@@ -165,7 +170,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 71);
+    QCOMPARE(catalog.entries().size(), 76);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policy target="CONTINUE">
+  <short>HyprShelld hotspot forwarding</short>
+  <description>IPv4 forwarding from a HyprShelld hotspot. The hotspot session restricts the uplink.</description>
+  <ingress-zone name="hs-hotspot"/>
+  <egress-zone name="ANY"/>
+  <rule family="ipv4"><source address="10.83.0.0/16"/><accept/></rule>
+</policy>

@@ -15,6 +15,17 @@ configure_file(hyprshelld-nm-preview@.service.in hyprshelld-nm-preview@.service 
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hyprshelld-nm-preview@.service"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system")
 
+pkg_check_modules(NetworkLibNl REQUIRED IMPORTED_TARGET libnl-genl-3.0)
+add_executable(hyprshelld-ap-isolate ap_isolate.c)
+target_link_libraries(hyprshelld-ap-isolate PRIVATE PkgConfig::NetworkLibNl)
+install(TARGETS hyprshelld-ap-isolate RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+install(PROGRAMS hyprshelld-network-sharing DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
+install(DIRECTORY sharing/ DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld/sharing" FILES_MATCHING PATTERN "*.py")
+configure_file(org.hyprshelld.network-sharing.policy.in org.hyprshelld.network-sharing.policy @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.hyprshelld.network-sharing.policy" DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions")
+configure_file(hyprshelld-network-sharing@.service.in hyprshelld-network-sharing@.service @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hyprshelld-network-sharing@.service" DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system")
+
 qt_add_library(hyprshelld-network-metrics STATIC
     metrics/network_sample_source.cpp metrics/network_sample_source.h
     metrics/network_usage_store.cpp metrics/network_usage_store.h)

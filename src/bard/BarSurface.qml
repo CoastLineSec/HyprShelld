@@ -14,7 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
-    signal networkSettingsRequested()
+    signal networkSettingsRequested(string section)
     signal popoutRequested(Item trigger, string placement, int kind)
     signal popoutDismissRequested()
     signal popoutClosedCompletely()
@@ -124,7 +124,8 @@ PanelWindow { // qmllint disable uncreatable-type
             network: root.network
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             wifi: WifiClient { active: networkPanel.enabled }
-            onSettingsRequested: root.networkSettingsRequested()
+            onSettingsRequested: root.networkSettingsRequested("")
+            onSharingRequested: section => root.networkSettingsRequested(section)
         }
     }
 
