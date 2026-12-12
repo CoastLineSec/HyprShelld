@@ -15,6 +15,13 @@ namespace {
 using Db = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 using Stmt = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 
+Stmt prepare(sqlite3 *db, const char *sql)
+{
+    sqlite3_stmt *stmt = nullptr;
+    sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+    return { stmt, sqlite3_finalize };
+}
+
 Db openStore(const QString &directory, bool write, QString &error)
 {
     error.clear();
@@ -43,23 +50,28 @@ Db openStore(const QString &directory, bool write, QString &error)
     sqlite3_busy_timeout(raw, 1000);
     if (write
         && sqlite3_exec(raw,
-               "PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS days(day TEXT,name TEXT,rx INTEGER,tx INTEGER,ms "
+               "PRAGMA secure_delete=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS days(day TEXT,name TEXT,rx INTEGER,tx INTEGER,ms "
                "INTEGER,firstMs INTEGER,lastMs INTEGER,PRIMARY KEY(day,name));"
                "CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT "
                "NULL);"
-               "INSERT OR IGNORE INTO state VALUES(1,0);",
+               "INSERT OR IGNORE INTO state VALUES(1,0); COMMIT;",
                nullptr, nullptr, nullptr)
             != SQLITE_OK) {
         error = QObject::tr("Cannot initialize network usage history.");
         return { nullptr, sqlite3_close };
     }
+    if (!write) {
+        // SQLite publishes the filename before its first schema transaction commits.
+        // Readers can legitimately see an empty schema during this interval.
+        auto tables = prepare(raw, "SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1");
+        const int step = tables ? sqlite3_step(tables.get()) : SQLITE_ERROR;
+        if (step != SQLITE_ROW) {
+            if (step != SQLITE_DONE)
+                error = QObject::tr("Cannot read network usage history.");
+            return { nullptr, sqlite3_close };
+        }
+    }
     return db;
-}
-Stmt prepare(sqlite3 *db, const char *sql)
-{
-    sqlite3_stmt *stmt = nullptr;
-    sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    return { stmt, sqlite3_finalize };
 }
 qint64 generation(sqlite3 *db)
 {
@@ -92,13 +104,14 @@ void NetworkUsageStore::interrupt()
     timestamp_ = 0;
 }
 
-void NetworkUsageStore::observe(qint64 when, int interval, const NetworkCountersByName &current)
+bool NetworkUsageStore::observe(qint64 when, int interval, const NetworkCountersByName &current)
 {
     if (generation_ < 0) {
         auto db = openStore(directory_, true, error_);
         if (!db || (generation_ = generation(db.get())) < 0) {
+            if (error_.isEmpty()) error_ = QObject::tr("Cannot read the network usage history revision.");
             interrupt();
-            return;
+            return false;
         }
     }
     const auto day = utcDate(when);
@@ -121,6 +134,7 @@ void NetworkUsageStore::observe(qint64 when, int interval, const NetworkCounters
     }
     previous_ = current;
     timestamp_ = when;
+    return true;
 }
 
 bool NetworkUsageStore::flush()

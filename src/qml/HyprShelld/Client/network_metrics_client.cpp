@@ -114,9 +114,10 @@ void NetworkMetricsClient::receive(qint64 when, int interval, const NetworkCount
 void NetworkMetricsClient::refreshHistory()
 {
     historyNames_ = store_.interfaces();
+    historyError_ = store_.error();
     history_ = store_.history(interface_, days_);
     if (!store_.error().isEmpty())
-        error_ = store_.error();
+        historyError_ = store_.error();
     emit changed();
     if (!querying_ && !busy_)
         unitCommand(
@@ -157,8 +158,7 @@ void NetworkMetricsClient::unitCommand(const QStringList &args, bool query)
                 recordingEnabled_ = state.contains("UnitFileState=enabled\n");
                 recordingRunning_ = state.contains("ActiveState=active\n");
             }
-            if (code != 0 && error_.isEmpty())
-                error_ = tr("The user service manager is unavailable for usage recording.");
+            managerError_ = code == 0 ? QString{} : tr("The user service manager is unavailable for usage recording.");
         } else {
             busy_ = false;
             if (code != 0)

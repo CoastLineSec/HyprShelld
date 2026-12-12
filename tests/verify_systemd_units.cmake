@@ -8,6 +8,7 @@ foreach(required IN ITEMS
     COMPOSITORD_EXECUTABLE
     SEARCHD_EXECUTABLE
     TRAYD_EXECUTABLE
+    USAGE_EXECUTABLE
     AUDIOD_EXECUTABLE
     COLORD_EXECUTABLE
     ACCOUNTSD_EXECUTABLE
@@ -37,6 +38,9 @@ set(units
     hyprshelld-componentd.service
     hyprshelld-compositord.service
     hyprshelld-searchd.service
+    hyprshelld-network-usage.service
+    hyprshelld-network-usage-expire.service
+    hyprshelld-network-usage-expire.timer
     hyprshelld-colord.service
     hyprshelld-accountsd.service
     hyprshelld-calendard.service
@@ -163,6 +167,17 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-surfaced.service.d/verify.conf"
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-hyprpaper.service.d/verify.conf"
     "[Service]\nExecStartPre=\nExecStartPre=${wallpaper_image} --check-start\nExecStart=\nExecStart=${hyprpaper}\n"
 )
+
+quoted_systemd_argument(usage "${USAGE_EXECUTABLE}")
+foreach(name IN ITEMS hyprshelld-network-usage hyprshelld-network-usage-expire)
+    file(MAKE_DIRECTORY "${VERIFY_DIRECTORY}/${name}.service.d")
+    set(arguments "")
+    if(name STREQUAL "hyprshelld-network-usage-expire")
+        set(arguments " --prune")
+    endif()
+    file(WRITE "${VERIFY_DIRECTORY}/${name}.service.d/verify.conf"
+        "[Service]\nExecStart=\nExecStart=${usage}${arguments}\n")
+endforeach()
 
 set(unit_paths)
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-lock.service.d/verify.conf"

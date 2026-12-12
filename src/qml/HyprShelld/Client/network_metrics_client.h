@@ -41,7 +41,10 @@ public:
     bool recordingEnabled() const { return recordingEnabled_; }
     bool recordingRunning() const { return recordingRunning_; }
     bool busy() const { return busy_; }
-    QString error() const { return error_; }
+    QString error() const {
+        if (!error_.isEmpty()) return error_;
+        return historyError_.isEmpty() ? managerError_ : historyError_;
+    }
     Q_INVOKABLE void setRecording(bool enable);
     Q_INVOKABLE void clearHistory();
 signals:
@@ -57,7 +60,7 @@ private:
     NetworkSampleSource source_;
     NetworkUsageStore store_;
     QTimer timer_;
-    QString interface_, error_;
+    QString interface_, error_, historyError_, managerError_;
     int days_ = 7;
     bool active_ = false, historyActive_ = false, ready_ = false, busy_ = false, querying_ = false;
     bool recordingEnabled_ = false, recordingRunning_ = false;

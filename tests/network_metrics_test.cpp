@@ -135,6 +135,35 @@ private slots:
         sqlite3_close(db);
     }
 
+    void readingDuringFirstSchemaTransaction()
+    {
+        QTemporaryDir dir;
+        sqlite3 *db = nullptr;
+        QCOMPARE(sqlite3_open(QFile::encodeName(dir.filePath("usage.sqlite3")).constData(), &db), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(db, "BEGIN IMMEDIATE; CREATE TABLE uncommitted(value INTEGER)", nullptr, nullptr, nullptr), SQLITE_OK);
+        NetworkUsageStore reader(dir.path());
+        QVERIFY(reader.interfaces().isEmpty());
+        QVERIFY(reader.error().isEmpty());
+        QVERIFY(reader.history("eth0", 7).isEmpty());
+        QVERIFY(reader.error().isEmpty());
+        QCOMPARE(sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(db);
+        QVERIFY(reader.clear());
+        QVERIFY(reader.history("eth0", 7).isEmpty());
+        QVERIFY(reader.error().isEmpty());
+    }
+
+    void recordingReportsUnwritableStorage()
+    {
+        QTemporaryDir dir;
+        const auto file = dir.filePath("file");
+        QFile blocker(file);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        NetworkUsageStore store(file + "/unavailable");
+        QVERIFY(!store.observe(1000, 1000, {}));
+        QVERIFY(!store.error().isEmpty());
+    }
+
     void missingHistoryDoesNotCreateStorage()
     {
         QTemporaryDir dir;
