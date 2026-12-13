@@ -52,6 +52,11 @@ ShellRoot {
 
     IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
 
+    BluetoothClient {
+        id: bluetoothStatus
+        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
+    }
+
     NetworkClient {
         id: networkStatus
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsNetwork)
@@ -430,6 +435,7 @@ ShellRoot {
     component BarOutput: Scope {
         id: output
         required property var modelData
+        readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
@@ -438,6 +444,7 @@ ShellRoot {
         BarSurface {
             id: barSurface
             modelData: output.modelData
+            bluetooth: bluetoothStatus
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
             visibilityMode: connectedFrameEnabled ? "always" : root.standaloneVisibilityMode
@@ -529,6 +536,10 @@ ShellRoot {
                 const args = ["hyprshelld-settings", "--route", section ? "settings.network." + section : "settings.network"];
                 if (section) args.push("--anchor", section);
                 Quickshell.execDetached(args);
+            }
+            onBluetoothSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.bluetooth"]);
             }
             onPowerSettingsRequested: instanceId => {
                 root.clearPopout();

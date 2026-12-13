@@ -169,6 +169,9 @@ private slots:
         QTest::newRow("network") << QString::fromLatin1(networkDefaultInstanceId)
                               << QString::fromLatin1(networkComponentId)
                               << QString::fromLatin1(networkComponentFactory);
+        QTest::newRow("bluetooth") << QString::fromLatin1(bluetoothDefaultInstanceId)
+                              << QString::fromLatin1(bluetoothComponentId)
+                              << QString::fromLatin1(bluetoothComponentFactory);
         QTest::newRow("power") << QString::fromLatin1(powerDefaultInstanceId)
                               << QString::fromLatin1(powerComponentId)
                               << QString::fromLatin1(powerComponentFactory);

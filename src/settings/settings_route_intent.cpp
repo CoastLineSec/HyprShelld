@@ -14,6 +14,8 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Bluetooth:
+    return QStringLiteral("bluetooth");
   case Destination::Power:
     return QStringLiteral("power");
   case Destination::Network:

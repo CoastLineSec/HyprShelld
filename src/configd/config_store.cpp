@@ -1,4 +1,5 @@
 #include "config_store.h"
+#include "config/bluetooth_adapter.h"
 
 #include "config/dock_pin.h"
 #include "config/launcher_favorites.h"
@@ -23,7 +24,8 @@ namespace HyprShelld {
 namespace {
 
 constexpr auto batteryWarningsFormatVersion = 41;
-constexpr auto formatVersion = batteryWarningsFormatVersion;
+constexpr auto bluetoothAdapterFormatVersion = 42;
+constexpr auto formatVersion = bluetoothAdapterFormatVersion;
 constexpr auto trayFormatVersion = 40;
 constexpr auto controlStyleFormatVersion = 39;
 constexpr auto timeFormatSharingFormatVersion = 38;
@@ -263,6 +265,7 @@ QByteArray serialize(
   });
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
   object.insert(QStringLiteral("batteryWarningsEnabled"), state.batteryWarningsEnabled);
+  object.insert(QStringLiteral("preferredBluetoothAdapter"), state.preferredBluetoothAdapter);
   object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
   object.insert(QStringLiteral("frameRailThickness"), static_cast<int>(state.frameRailThickness));
@@ -721,7 +724,8 @@ ReadResult readSnapshot(const QString &path) {
       version != standaloneBarVisibilityFormatVersion &&
       version != automaticTimeZoneFormatVersion &&
       version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
-      version != trayFormatVersion && version != batteryWarningsFormatVersion) {
+      version != trayFormatVersion && version != batteryWarningsFormatVersion &&
+      version != bluetoothAdapterFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -861,6 +865,13 @@ ReadResult readSnapshot(const QString &path) {
               .error = QStringLiteral("Invalid battery warnings preference in %1").arg(path)};
     }
     state.batteryWarningsEnabled = enabled.toBool();
+  }
+  if (version >= bluetoothAdapterFormatVersion) {
+    const auto address = object.value(QStringLiteral("preferredBluetoothAdapter"));
+    if (!address.isString() || !isBluetoothAdapterPreference(address.toString()))
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid Bluetooth adapter preference in %1").arg(path)};
+    state.preferredBluetoothAdapter = address.toString();
   }
   if (version >= notificationHistoryFormatVersion) {
     const auto history = object.value(QStringLiteral("notificationHistoryEnabled"));
@@ -1385,6 +1396,11 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid system tray preferences");
     return false;
   }
+  if (!isBluetoothAdapterPreference(current.preferredBluetoothAdapter) ||
+      !isBluetoothAdapterPreference(next.preferredBluetoothAdapter)) {
+    error = QStringLiteral("Invalid Bluetooth adapter preference");
+    return false;
+  }
   if (!ConfigValues::isValidFrameRailThickness(current.frameRailThickness) ||
       !ConfigValues::isValidFrameRailThickness(next.frameRailThickness)) {
     error = QStringLiteral("Invalid frame rail thickness");
@@ -1484,6 +1500,10 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
   }
   if (!state.tray.isValid()) {
     error = QStringLiteral("Invalid system tray preferences");
+    return false;
+  }
+  if (!isBluetoothAdapterPreference(state.preferredBluetoothAdapter)) {
+    error = QStringLiteral("Invalid Bluetooth adapter preference");
     return false;
   }
   if (!validateDisplayLayout(state, error))

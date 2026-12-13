@@ -13,6 +13,7 @@ inline constexpr auto notificationsDefaultInstanceId =
     "a4f2826e-57e5-46da-b5f8-76f91a88e7fa";
 inline constexpr auto systemTrayDefaultInstanceId =
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
+inline constexpr auto bluetoothDefaultInstanceId = "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30";
 inline constexpr auto powerDefaultInstanceId = "25b684de-52f8-40be-9e46-e78b40e0b69a";
 inline constexpr auto networkDefaultInstanceId =
     "08f2ab65-fbde-4f96-82dd-3af1438559bf";

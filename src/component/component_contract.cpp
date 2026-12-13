@@ -1110,6 +1110,8 @@ QLatin1StringView statusWidgetFactory(QStringView componentId)
         return QLatin1StringView(notificationsComponentFactory);
     if (componentId == QLatin1StringView(systemTrayComponentId))
         return QLatin1StringView(systemTrayComponentFactory);
+    if (componentId == QLatin1StringView(bluetoothComponentId))
+        return QLatin1StringView(bluetoothComponentFactory);
     if (componentId == QLatin1StringView(powerComponentId))
         return QLatin1StringView(powerComponentFactory);
     if (componentId == QLatin1StringView(networkComponentId))

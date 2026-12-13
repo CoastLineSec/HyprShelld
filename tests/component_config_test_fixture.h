@@ -105,7 +105,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::BarWidget,
         .origin = Components::ComponentOrigin::System,
     });
-    for (const auto *widget : {Components::systemTrayComponentId}) {
+    for (const auto *widget : {Components::systemTrayComponentId, Components::bluetoothComponentId}) {
         const auto id = QString::fromLatin1(widget);
         catalog.entries.insert(id, {
             .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),

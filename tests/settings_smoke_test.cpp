@@ -67,6 +67,7 @@ void SettingsSmokeTest::startsAtValidatedRouteWithoutConfigService_data()
     QTest::addColumn<QString>("anchor");
     QTest::newRow("search-files") << QString("settings.searchd.files-and-folders") << QString("files-and-folders");
     QTest::newRow("colors") << QString("settings.appearance.colors") << QString("colors");
+    QTest::newRow("bluetooth") << QString("settings.bluetooth") << QString();
     QTest::newRow("power") << QString("settings.power") << QString();
     QTest::newRow("network") << QString("settings.network") << QString();
     QTest::newRow("time") << QString("settings.time") << QString();

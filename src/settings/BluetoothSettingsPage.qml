@@ -1,0 +1,43 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+ScrollView {
+    id: root
+    objectName: "bluetoothSettingsPage"
+    required property var bluetooth
+    required property var preferences
+    clip: true
+    contentWidth: availableWidth
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+    ColumnLayout {
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        x: (root.availableWidth - width) / 2
+        spacing: 16
+        Label {
+            Layout.topMargin: 24
+            text: qsTr("Bluetooth")
+            color: ShellTheme.onSurface
+            font.pixelSize: 28
+            font.weight: Font.DemiBold
+            Accessible.role: Accessible.Heading
+        }
+        Pane {
+            Layout.fillWidth: true
+            padding: 18
+            background: Rectangle {
+                color: ShellTheme.card
+                border.color: ShellTheme.outline
+                radius: 16
+            }
+            contentItem: BluetoothControls {
+                bluetooth: root.bluetooth
+                preferences: root.preferences
+            }
+        }
+    }
+}

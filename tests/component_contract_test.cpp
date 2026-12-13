@@ -86,6 +86,8 @@ private slots:
         QTest::addColumn<QString>("factory");
         QTest::newRow("network") << QString::fromLatin1(networkComponentId)
                               << QString::fromLatin1(networkComponentFactory);
+        QTest::newRow("bluetooth") << QString::fromLatin1(bluetoothComponentId)
+                              << QString::fromLatin1(bluetoothComponentFactory);
         QTest::newRow("power") << QString::fromLatin1(powerComponentId)
                               << QString::fromLatin1(powerComponentFactory);
         QTest::newRow("tray") << QString::fromLatin1(systemTrayComponentId)
@@ -106,7 +108,8 @@ private slots:
         QVERIFY(parsed);
         QCOMPARE(parsed.value->id, id);
         QCOMPARE(parsed.value->runtime.factory, factory);
-        const bool supportsSettings = id != QLatin1StringView(systemTrayComponentId);
+        const bool supportsSettings = id != QLatin1StringView(systemTrayComponentId)
+            && id != QLatin1StringView(bluetoothComponentId);
         QCOMPARE(parsed.value->settingsSchema.has_value(), supportsSettings);
         QVERIFY(parsed.value->requestedCapabilities.isEmpty());
         QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());

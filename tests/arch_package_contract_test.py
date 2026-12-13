@@ -141,7 +141,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "upower", "power-profiles-daemon", "firewalld", "iw", "dnsmasq", "dbus-python", "python-gobject", "nftables"):
+        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "upower", "power-profiles-daemon", "bluez", "firewalld", "iw", "dnsmasq", "dbus-python", "python-gobject", "nftables"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]

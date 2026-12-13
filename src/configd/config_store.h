@@ -94,6 +94,7 @@ struct ConfigState final {
   TrayPreferences tray;
   bool notificationHistoryEnabled = false;
   bool batteryWarningsEnabled = true;
+  QString preferredBluetoothAdapter;
   bool hideLockScreenNotifications = true;
   bool connectedFrameEnabled = false;
   quint32 frameRailThickness = ConfigValues::defaultFrameRailThickness;

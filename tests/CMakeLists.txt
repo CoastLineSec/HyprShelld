@@ -373,6 +373,10 @@ add_test(
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerProfileSelector.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BrightnessControl.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothControls.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetRegion.qml"
@@ -456,6 +460,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetSettingsDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PowerSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BluetoothSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkSharingPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkPerformancePage.qml"
@@ -3012,7 +3017,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4275,3 +4280,10 @@ add_test(NAME backlight COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-backlight-test>")
 set_tests_properties(backlight PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-bluetooth-client-test bluetooth_client_test.cpp)
+target_link_libraries(hyprshelld-bluetooth-client-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME bluetooth-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-bluetooth-client-test>")
+set_tests_properties(bluetooth-client PROPERTIES TIMEOUT 30)

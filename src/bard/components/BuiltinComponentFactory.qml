@@ -11,6 +11,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property var bluetooth: null
     property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
@@ -68,6 +69,7 @@ Item {
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && AudioWidgetSettings.valid(root.settings)
     }
+    readonly property bool bluetoothFactorySupported: matchesStatusWidget("bluetooth")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
     readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
@@ -148,13 +150,14 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
+            || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
             : root.launcherFactorySupported
                 ? launcherButtonComponent
                 : root.timeFactorySupported ? timeComponent
                 : root.audioFactorySupported || root.microphoneFactorySupported ? audioComponent
+                : root.bluetoothFactorySupported ? bluetoothComponent
                 : root.powerFactorySupported ? powerComponent
                 : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
@@ -172,6 +175,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === deviceButton
             onClicked: root.panelRequested(deviceButton, microphone ? BarWidgetPopout.Microphone : BarWidgetPopout.Audio)
+        }
+    }
+
+    Component {
+        id: bluetoothComponent
+        BluetoothButton {
+            id: bluetoothButton
+            bluetooth: root.bluetooth
+            preferredAddress: ConfigClient.preferredBluetoothAdapter
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === bluetoothButton
+            onClicked: root.panelRequested(bluetoothButton, BarWidgetPopout.Bluetooth)
         }
     }
 

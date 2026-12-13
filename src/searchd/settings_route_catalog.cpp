@@ -118,6 +118,7 @@ struct Candidate final {
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
   case SettingsRouteDestination::Network:
+  case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
@@ -291,6 +292,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
+  case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
   case SettingsRouteDestination::Notifications:
@@ -389,6 +391,9 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
   add("settings.network.hotspot", "hotspot", "Wi-Fi hotspot",
       "Share a connection over Wi-Fi.", "network-wireless",
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
+  add("settings.bluetooth", "", "Bluetooth",
+      "Choose a Bluetooth adapter and switch it on or off.", "preferences-system-bluetooth",
+      {"bluetooth adapter", "bluetooth radio", "bluez"}, D::Bluetooth);
   add("settings.power", "", "Power",
       "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",

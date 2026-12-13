@@ -378,6 +378,7 @@ ApplicationWindow {
             root.currentPage = "network";
             return true;
         case "power":
+        case "bluetooth":
         case "audio":
         case "notifications":
         case "dock":
@@ -1028,7 +1029,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio", "network", "power"]
+                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "power"]
                             delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1045,6 +1046,7 @@ ApplicationWindow {
                                 Accessible.role: Accessible.PageTab
                                 readonly property string pageTitle: modelData === "power" ? qsTr("Power")
                                     : modelData === "network" ? qsTr("Network")
+                                    : modelData === "bluetooth" ? qsTr("Bluetooth")
                                     : modelData === "audio" ? qsTr("Audio")
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
@@ -1074,8 +1076,12 @@ ApplicationWindow {
                                             kind: "wifi"
                                             strength: 100
                                         }
+                                        BluetoothIcon {
+                                            anchors.centerIn: parent
+                                            visible: layoutItem.modelData === "bluetooth"
+                                        }
                                         Rectangle {
-                                            visible: !["audio", "network", "power"].includes(layoutItem.modelData)
+                                            visible: !["audio", "network", "bluetooth", "power"].includes(layoutItem.modelData)
                                             anchors.centerIn: parent
                                             width: 22
                                             height: 16
@@ -2345,7 +2351,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2362,6 +2368,7 @@ ApplicationWindow {
                         ConfigClient.setTrayOrganization(order, hidden, expectedOrder, expectedHidden)
                     onTrayResetRequested: ConfigClient.resetTrayPreferences()
                     onWidgetOrderSaveRequested: snapshot => ComponentConfigClient.replaceSnapshot(snapshot)
+                    onBluetoothSettingsRequested: root.currentPage = "bluetooth"
                     onPowerSettingsRequested: instanceId => {
                         root.powerInstanceId = instanceId;
                         root.currentPage = "power";
@@ -3632,6 +3639,14 @@ ApplicationWindow {
                         onSaveRequested: changes => ComponentConfigClient.replaceSnapshot(changes)
                         onEnableRequested: (digest, value) => ComponentConfigClient.setComponentEnabled(componentId, digest, value)
                         onAddRequested: digest => ComponentConfigClient.addComponentToBar(componentId, digest, {})
+                    }
+                }
+
+                Loader {
+                    active: root.visible && root.currentPage === "bluetooth"
+                    sourceComponent: BluetoothSettingsPage {
+                        bluetooth: BluetoothClient { active: true }
+                        preferences: ConfigClient
                     }
                 }
             }

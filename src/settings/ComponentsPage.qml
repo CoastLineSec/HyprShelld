@@ -237,7 +237,8 @@ Page {
     }
 
     function addToBarVisible(component) {
-        return component && component.origin === "user"
+        return component && (component.origin === "user"
+                || (component.origin === "system" && component.id === "io.github.coastlinesec.hyprshelld.bluetooth"))
             && component.type === "bar-widget"
             && component.activationSupported !== false
             && !root.digestMismatch(component)
@@ -267,7 +268,7 @@ Page {
             && !root.managerBusy
             && !root.configBusy
             && !root.packageOperationBusy
-            && !root.thirdPartySafeMode;
+            && (component.origin === "system" || !root.thirdPartySafeMode);
     }
 
     function defaultComponentSettings(component) {
@@ -358,6 +359,8 @@ Page {
                 return qsTr("Installed disabled. Add it to the bar when you're ready.");
             return qsTr("Installed disabled. Review it before enabling.");
         }
+        if (record === null && root.addToBarVisible(component))
+            return qsTr("Available to add to your bar.");
         if (record === null)
             return qsTr("Configuration does not match the installed package.");
         if (component.origin === "user"

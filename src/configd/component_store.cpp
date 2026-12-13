@@ -39,6 +39,8 @@ constexpr auto networkManagementPackageDigest =
     "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e";
 constexpr auto networkMetricsPackageDigest =
     "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af";
+constexpr auto bluetoothInitialPackageDigest =
+    "4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7";
 constexpr auto powerInitialPackageDigest =
     "1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78";
 constexpr auto powerHibernatePackageDigest =
@@ -660,13 +662,19 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                             && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, audioInstanceId, microphoneInstanceId, bellId});
         const auto networkInstanceId = QString::fromLatin1(Components::networkDefaultInstanceId);
-        introduceWidget(QString::fromLatin1(Components::powerComponentId),
-                        QString::fromLatin1(Components::powerDefaultInstanceId),
+        const bool stockDevices = stockTray && stockWidget(networkId, networkInstanceId, Components::networkWidgetDefaults())
+            && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
+            && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults());
+        const auto powerId = QString::fromLatin1(Components::powerComponentId);
+        const auto powerInstanceId = QString::fromLatin1(Components::powerDefaultInstanceId);
+        introduceWidget(powerId, powerInstanceId,
                         QLatin1StringView(powerHibernatePackageDigest), {},
-                        stockTray && stockWidget(networkId, networkInstanceId, Components::networkWidgetDefaults())
-                            && stockWidget(audioId, audioInstanceId, Components::audioWidgetDefaults())
-                            && stockWidget(microphoneId, microphoneInstanceId, Components::audioWidgetDefaults())
-                            && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId});
+                        stockDevices && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId});
+        introduceWidget(QString::fromLatin1(Components::bluetoothComponentId),
+                        QString::fromLatin1(Components::bluetoothDefaultInstanceId),
+                        QLatin1StringView(bluetoothInitialPackageDigest), audioInstanceId,
+                        stockDevices && stockWidget(powerId, powerInstanceId, Components::powerWidgetDefaults())
+                            && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId, powerInstanceId});
     }
     const auto calendardId = QString::fromLatin1(Components::calendardComponentId);
     const auto calendardCatalog = catalog.entries.constFind(calendardId);
@@ -919,6 +927,7 @@ bool protectedDefaultMatchesCatalog(
     };
     if (!validStatusWidget(Components::notificationsComponentId, Components::notificationsDefaultInstanceId)
         || !validStatusWidget(Components::systemTrayComponentId, Components::systemTrayDefaultInstanceId)
+        || !validStatusWidget(Components::bluetoothComponentId, Components::bluetoothDefaultInstanceId)
         || !validStatusWidget(Components::powerComponentId, Components::powerDefaultInstanceId)
         || !validStatusWidget(Components::networkComponentId, Components::networkDefaultInstanceId)
         || !validStatusWidget(Components::audioComponentId, Components::audioDefaultInstanceId)
@@ -958,7 +967,7 @@ bool protectedDefaultMatchesCatalog(
     const auto layout = state.bars.constFind(QString::fromLatin1(
         Components::defaultBarLayoutId
     ));
-    if (state.revision != 0 || state.components.size() != 11
+    if (state.revision != 0 || state.components.size() != 12
         || !calendardDesired->enabled
         || !calendardDesired->grantedCapabilities.isEmpty()
         || calendardDesired->settings != Components::calendardDefaultSettings()
@@ -978,7 +987,7 @@ bool protectedDefaultMatchesCatalog(
         || !launcherDesired->enabled
         || !launcherDesired->grantedCapabilities.isEmpty()
         || !launcherDesired->settings.isEmpty()
-        || state.instances.size() != 9
+        || state.instances.size() != 10
         || workspaceInstance == state.instances.cend()
         || workspaceInstance->componentId != workspaceComponentId
         || !workspaceInstance->enabled
@@ -996,6 +1005,7 @@ bool protectedDefaultMatchesCatalog(
         || layout->end != QStringList{
             QString::fromLatin1(Components::systemTrayDefaultInstanceId),
             QString::fromLatin1(Components::networkDefaultInstanceId),
+            QString::fromLatin1(Components::bluetoothDefaultInstanceId),
             QString::fromLatin1(Components::audioDefaultInstanceId),
             QString::fromLatin1(Components::microphoneDefaultInstanceId),
             QString::fromLatin1(Components::notificationsDefaultInstanceId),

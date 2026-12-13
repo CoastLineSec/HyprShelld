@@ -1,5 +1,6 @@
 #include "config_client.h"
 
+#include "config/bluetooth_adapter.h"
 #include "config/panel_layout.h"
 #include "config/config_values.h"
 #include "config/color_config.h"
@@ -235,6 +236,8 @@ bool ConfigClient::dockSupported() const { return available_ && dockSupported_; 
 bool ConfigClient::notificationHistoryEnabled() const { return notificationHistoryEnabled_; }
 bool ConfigClient::notificationHistorySupported() const { return available_ && notificationHistorySupported_; }
 bool ConfigClient::batteryWarningsEnabled() const { return batteryWarningsEnabled_; }
+QString ConfigClient::preferredBluetoothAdapter() const { return preferredBluetoothAdapter_; }
+bool ConfigClient::preferredBluetoothAdapterSupported() const { return available_ && preferredBluetoothAdapterSupported_; }
 bool ConfigClient::batteryWarningsSupported() const { return available_ && batteryWarningsSupported_; }
 bool ConfigClient::hideLockScreenNotifications() const { return !lockNotificationPrivacySupported() || hideLockScreenNotifications_; }
 bool ConfigClient::lockNotificationPrivacySupported() const { return available_ && lockNotificationPrivacySupported_; }
@@ -608,6 +611,16 @@ void ConfigClient::setBatteryWarningsEnabled(bool enabled) {
     return;
   }
   beginMutation(interface_->SetBatteryWarningsEnabled(enabled), QStringLiteral("battery-warnings-enabled"));
+}
+
+void ConfigClient::setPreferredBluetoothAdapter(const QString &address) {
+  const auto operation = QStringLiteral("preferred-bluetooth-adapter");
+  if (!preferredBluetoothAdapterSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Bluetooth adapter selection is unavailable"), operation);
+    return;
+  }
+  beginMutation(interface_->SetPreferredBluetoothAdapter(address), operation);
 }
 
 void ConfigClient::resetBatteryWarningsEnabled() {
@@ -1848,6 +1861,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("NotificationHistoryEnabled")) ||
        properties.contains(QStringLiteral("BatteryWarningsEnabled")) ||
+       properties.contains(QStringLiteral("PreferredBluetoothAdapter")) ||
        properties.contains(QStringLiteral("HideLockScreenNotifications")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("DockIconSize")) ||
@@ -1910,6 +1924,18 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
     nextNotificationHistorySupported = false;
   }
   bool nextBatteryWarningsEnabled = batteryWarningsEnabled_;
+  QString nextAdapter = preferredBluetoothAdapter_;
+  bool nextAdapterSupported = preferredBluetoothAdapterSupported_;
+  const auto adapter = properties.constFind(QStringLiteral("PreferredBluetoothAdapter"));
+  if (adapter != properties.cend()) {
+    if (adapter->metaType().id() != QMetaType::QString || !isBluetoothAdapterPreference(adapter->toString()))
+      return false;
+    nextAdapter = adapter->toString();
+    nextAdapterSupported = true;
+  } else if (requireComplete) {
+    nextAdapter.clear();
+    nextAdapterSupported = false;
+  }
   bool nextBatteryWarningsSupported = batteryWarningsSupported_;
   const auto batteryWarnings = properties.constFind(QStringLiteral("BatteryWarningsEnabled"));
   if (batteryWarnings != properties.cend()) {
@@ -2772,6 +2798,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool notificationHistoryChanged = nextNotificationHistoryEnabled != notificationHistoryEnabled_;
   const bool notificationHistorySupportDidChange = nextNotificationHistorySupported != notificationHistorySupported_;
   const bool batteryWarningsChanged = nextBatteryWarningsEnabled != batteryWarningsEnabled_;
+  const bool adapterChanged = nextAdapter != preferredBluetoothAdapter_;
+  const bool adapterSupportChanged = nextAdapterSupported != preferredBluetoothAdapterSupported_;
   const bool batteryWarningsSupportDidChange = nextBatteryWarningsSupported != batteryWarningsSupported_;
   const bool lockPrivacyChanged = nextHideLockScreenNotifications != hideLockScreenNotifications_;
   const bool lockPrivacySupportChanged = nextLockNotificationPrivacySupported != lockNotificationPrivacySupported_;
@@ -2929,6 +2957,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
          (dockSupported_ && nextDockSupported && dockChanged) ||
          (notificationHistorySupported_ && nextNotificationHistorySupported && notificationHistoryChanged) ||
          (batteryWarningsSupported_ && nextBatteryWarningsSupported && batteryWarningsChanged) ||
+         (preferredBluetoothAdapterSupported_ && nextAdapterSupported && adapterChanged) ||
          (lockNotificationPrivacySupported_ && nextLockNotificationPrivacySupported && lockPrivacyChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (dockIconSizeSupported_ && nextDockIconSizeSupported && iconSizeChanged) ||
@@ -2968,6 +2997,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   notificationHistoryEnabled_ = nextNotificationHistoryEnabled;
   notificationHistorySupported_ = nextNotificationHistorySupported;
   batteryWarningsEnabled_ = nextBatteryWarningsEnabled;
+  preferredBluetoothAdapter_ = nextAdapter;
+  preferredBluetoothAdapterSupported_ = nextAdapterSupported;
   batteryWarningsSupported_ = nextBatteryWarningsSupported;
   hideLockScreenNotifications_ = nextHideLockScreenNotifications;
   lockNotificationPrivacySupported_ = nextLockNotificationPrivacySupported;
@@ -3112,6 +3143,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (notificationHistoryChanged) emit notificationHistoryEnabledChanged();
   if (notificationHistorySupportDidChange && available_) emit notificationHistorySupportChanged();
   if (batteryWarningsChanged) emit batteryWarningsEnabledChanged();
+  if (adapterChanged) emit preferredBluetoothAdapterChanged();
+  if (adapterSupportChanged && available_) emit preferredBluetoothAdapterSupportChanged();
   if (batteryWarningsSupportDidChange && available_) emit batteryWarningsSupportChanged();
   if ((lockPrivacyChanged || lockPrivacySupportChanged) && available_) emit lockNotificationPrivacyChanged();
   if (connectedFrameChanged) emit connectedFrameEnabledChanged();
@@ -3314,6 +3347,7 @@ void ConfigClient::setAvailable(bool available) {
   if (dockSupported_) emit dockSupportChanged();
   if (notificationHistorySupported_) emit notificationHistorySupportChanged();
   if (batteryWarningsSupported_) emit batteryWarningsSupportChanged();
+  if (preferredBluetoothAdapterSupported_) emit preferredBluetoothAdapterSupportChanged();
   if (lockNotificationPrivacySupported_) emit lockNotificationPrivacyChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (dockIconSizeSupported_) emit dockIconSizeSupportedChanged();

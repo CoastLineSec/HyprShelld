@@ -430,6 +430,9 @@ private slots:
             QStringLiteral("property=BatteryWarningsEnabled:b:read"),
             QStringLiteral("annotation=property:BatteryWarningsEnabled:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=PreferredBluetoothAdapter:s:read"),
+            QStringLiteral("annotation=property:PreferredBluetoothAdapter:org.freedesktop.DBus."
+                           "Property.EmitsChangedSignal:true"),
             QStringLiteral("property=HideLockScreenNotifications:b:read"),
             QStringLiteral("annotation=property:HideLockScreenNotifications:org.freedesktop.DBus."
                            "Property.EmitsChangedSignal:true"),
@@ -791,6 +794,9 @@ private slots:
             QStringLiteral("arg=method:SetBatteryWarningsEnabled:revision:t:out"),
             QStringLiteral("method=ResetBatteryWarningsEnabled"),
             QStringLiteral("arg=method:ResetBatteryWarningsEnabled:revision:t:out"),
+            QStringLiteral("method=SetPreferredBluetoothAdapter"),
+            QStringLiteral("arg=method:SetPreferredBluetoothAdapter:address:s:in"),
+            QStringLiteral("arg=method:SetPreferredBluetoothAdapter:revision:t:out"),
             QStringLiteral("method=SetHideLockScreenNotifications"),
             QStringLiteral("arg=method:SetHideLockScreenNotifications:enabled:b:in"),
             QStringLiteral("arg=method:SetHideLockScreenNotifications:revision:t:out"),

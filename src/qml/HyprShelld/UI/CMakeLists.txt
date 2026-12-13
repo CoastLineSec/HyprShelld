@@ -67,6 +67,11 @@ qt_add_qml_module(
         BarWidgetFace.qml
         BarWidgetSlot.qml
         NetworkIcon.qml
+        BluetoothSelection.js
+        BluetoothIcon.qml
+        BluetoothButton.qml
+        BluetoothControls.qml
+        BluetoothPanel.qml
         PowerButton.qml
         PowerBatteryIndicator.qml
         PowerIcon.qml

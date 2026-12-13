@@ -28,6 +28,7 @@ ShellRoot {
     property int timeRequestCount: 0
     property Item calendarTrigger
     property Item microphoneTrigger
+    property Item bluetoothTrigger
     property Item powerTrigger
     property Item networkTrigger
     property Item audioTrigger
@@ -195,8 +196,8 @@ ShellRoot {
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 280,
-                    "empty tray did not collapse between launcher and audio"))
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 328,
+                    "empty tray did not collapse between launcher and audio; region width " + launcherHost.implicitWidth))
                 return;
             const audio = root.findNamed(launcherHost, "audioButton");
             if (!root.check(audio && audio.width === 64 && audio.height === 40,
@@ -223,6 +224,14 @@ ShellRoot {
             network.enabled = true;
             network.click();
             if (!root.check(root.networkTrigger === network, "network click lost its panel anchor"))
+                return;
+            const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
+            if (!root.check(bluetooth && bluetooth.width === 64 && bluetooth.height === 40
+                    && bluetooth.summary.includes("Fixture adapter"), "Bluetooth adapter did not reach the upright widget"))
+                return;
+            bluetooth.enabled = true;
+            bluetooth.click();
+            if (!root.check(root.bluetoothTrigger === bluetooth, "Bluetooth click lost its panel anchor"))
                 return;
             const power = root.findNamed(launcherHost, "powerButton");
             if (!root.check(power && power.width === 64 && power.height === 40, "power button lost its upright target"))
@@ -482,6 +491,7 @@ ShellRoot {
         workspaceSource: workspaceSource
         interactive: true
         animationsEnabled: false
+        bluetooth: ({available: true, adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
@@ -520,6 +530,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-bluetooth",
+            componentId: "io.github.coastlinesec.hyprshelld.bluetooth",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "bluetooth",
+            compiledFallback: false,
+            settings: {}
+        }, {
             instanceId: "test-power",
             componentId: "io.github.coastlinesec.hyprshelld.power",
             componentType: "bar-widget",
@@ -544,6 +563,8 @@ ShellRoot {
                 root.audioTrigger = trigger;
             else if (kind === BarWidgetPopout.Microphone)
                 root.microphoneTrigger = trigger;
+            else if (kind === BarWidgetPopout.Bluetooth)
+                root.bluetoothTrigger = trigger;
             else if (kind === BarWidgetPopout.Power)
                 root.powerTrigger = trigger;
             else if (kind === BarWidgetPopout.Network)
