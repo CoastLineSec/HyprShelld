@@ -45,6 +45,16 @@ TestCase {
                 property bool busy: false
                 property string error: ""
                 property var writes: []
+                property string adapterAction: ""
+                property int discoverableSeconds: -1
+                function setDiscoverable(address, value) {
+                    writes = writes.concat([{address: address, discoverable: value}]);
+                    return true;
+                }
+                function renameAdapter(address, name) {
+                    writes = writes.concat([{address: address, name: name}]);
+                    return true;
+                }
                 property string deviceAdapter: face.adapter?.address ?? ""
                 property var storedDevices: ({})
                 readonly property var pairedDevices: storedDevices[deviceAdapter] ?? []
@@ -56,6 +66,9 @@ TestCase {
                 property var managementRequests: []
                 function validDeviceName(name) {
                     return !!name.trim() && name.trim().length <= 248 && !/[\x00-\x1f]/.test(name);
+                }
+                function validAdapterName(name) {
+                    return validDeviceName(name) && name.trim().length <= 247;
                 }
                 function renameDevice(adapter, address, name) {
                     managementRequests = managementRequests.concat([{adapter: adapter, address: address, name: name}]);
@@ -195,6 +208,123 @@ TestCase {
         compare(w.prefs.writes, [usb.address, ""]);
         findChild(w.panel, "bluetoothOpenSettings").click();
         compare(w.settingsRequests, 1);
+    }
+
+    function test_temporaryVisibilityInBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        const provider = w.provider;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs, visible: false});
+        const radio = Object.assign({}, internal, {discoverable: false, discoverableTimeout: 15});
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            provider.adapters = [radio, usb];
+            const start = findChild(view, "bluetoothVisibilityStart");
+            const status = findChild(view, "bluetoothVisibilityStatus");
+            const stop = findChild(view, "bluetoothVisibilityStop");
+            verify(start.visible && start.enabled && start.text.includes("0:15") && !stop.visible);
+            findChild(view, "bluetoothStartDiscovery").click();
+            verify(provider.scanning);
+            provider.closeDiscovery();
+            compare(provider.writes, []);
+            start.click();
+            compare(provider.writes, [{address: internal.address, discoverable: true}]);
+            provider.adapterAction = "show";
+            provider.busy = true;
+            verify(!start.enabled && !stop.visible);
+            provider.adapters = [Object.assign({}, radio, {discoverable: true}), usb];
+            provider.busy = false;
+            provider.adapterAction = "";
+            provider.discoverableSeconds = 14;
+            verify(!start.visible && stop.visible && stop.enabled && status.visible);
+            verify(status.text.includes("0:14"));
+            provider.discoverableSeconds = 3;
+            verify(status.text.includes("0:03"));
+            compare(provider.writes.length, 1);
+            stop.click();
+            compare(provider.writes[1], {address: internal.address, discoverable: false});
+            provider.discoverableSeconds = 0;
+            verify(stop.visible && !start.visible);
+            provider.adapters = [radio, usb];
+            verify(start.visible && !stop.visible);
+            compare(provider.writes.length, 2);
+            provider.writes = [];
+        }
+    }
+
+    function test_visibilityLimitsAndExternalState() {
+        const w = createTemporaryObject(fixture, testCase);
+        const start = findChild(w.panel, "bluetoothVisibilityStart");
+        const stop = findChild(w.panel, "bluetoothVisibilityStop");
+        for (const timeout of [0, 181]) {
+            w.provider.adapters = [Object.assign({}, internal, {discoverable: false, discoverableTimeout: timeout})];
+            verify(start.enabled && start.text.includes("3:00"));
+        }
+        w.provider.adapters = [Object.assign({}, usb, {discoverable: false, discoverableTimeout: 60})];
+        verify(!start.visible || !start.enabled);
+        w.provider.adapters = [Object.assign({}, internal, {discoverable: false})];
+        verify(!start.visible || !start.enabled);
+        w.provider.adapters = [Object.assign({}, internal, {discoverable: true})];
+        verify(stop.visible && stop.enabled && !start.visible);
+        compare(w.provider.writes, []);
+        stop.click();
+        compare(w.provider.writes, [{address: internal.address, discoverable: false}]);
+    }
+
+    function test_heldVisibilityActionCannotFollowSelection() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        for (const visible of [false, true]) {
+            const state = {powered: true, discoverable: visible, discoverableTimeout: 15};
+            w.provider.adapters = [Object.assign({}, internal, state), Object.assign({}, usb, state)];
+            w.prefs.preferredBluetoothAdapter = internal.address;
+            const action = findChild(w.panel, visible ? "bluetoothVisibilityStop" : "bluetoothVisibilityStart");
+            action.forceActiveFocus(Qt.TabFocusReason);
+            keyPress(Qt.Key_Space);
+            verify(action.pressed);
+            w.prefs.preferredBluetoothAdapter = usb.address;
+            keyRelease(Qt.Key_Space);
+            compare(w.provider.writes, []);
+        }
+    }
+
+    function test_advertisedNameIsEditedOnlyInSettings() {
+        const w = createTemporaryObject(fixture, testCase);
+        const provider = w.provider;
+        const state = {powered: true, discoverable: false, discoverableTimeout: 15};
+        provider.adapters = [Object.assign({}, internal, state), Object.assign({}, usb, state)];
+        const widgetEdit = findChild(w.panel, "bluetoothChangeName");
+        verify(!widgetEdit || !widgetEdit.visible);
+        w.panel.visible = false;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs});
+        const edit = findChild(page, "bluetoothChangeName");
+        edit.click();
+        const field = findChild(page, "bluetoothAdapterNameField");
+        const save = findChild(page, "bluetoothSaveName");
+        compare(field.text, internal.name);
+        verify(!save.enabled);
+        for (const invalid of ["  ", "bad\x01", "a".repeat(248)]) {
+            field.text = invalid;
+            verify(!save.enabled);
+        }
+        field.text = "Draft";
+        findChild(page, "bluetoothCancelName").click();
+        verify(!field.visible);
+        edit.click();
+        compare(field.text, internal.name);
+        field.text = "Draft";
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        verify(!field.visible);
+        compare(provider.writes, []);
+        edit.click();
+        field.text = "Travel computer";
+        verify(save.enabled);
+        save.click();
+        compare(provider.writes, [{address: usb.address, name: "Travel computer"}]);
+        provider.adapters = [internal, Object.assign({}, usb, state, {name: "Travel computer"})];
+        verify(!field.visible);
+        verify(findChild(page, "bluetoothAdapterSelector").text.includes("Travel computer"));
     }
 
     function test_hotplugFallbackAndUnavailable() {

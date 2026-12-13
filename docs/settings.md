@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapters, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -154,6 +154,32 @@ specific adapter to remember it across sessions. If you unplug it, the panel
 shows which available adapter it is using. Plug the preferred adapter back
 in to select it again. The [bar widget](bar.md#switch-bluetooth-adapters)
 follows the same choice. Selecting an adapter leaves its power state alone.
+
+### Make this computer discoverable
+
+To let another device find this computer, turn on the selected adapter
+and choose **Make discoverable** in Settings or the bar widget. The button
+shows the duration in minutes and seconds. Opening either view or scanning
+for accessories leaves visibility unchanged.
+
+**Discoverable** shows the time remaining. Choose **Stop** in either view
+to hide this adapter early. Closing the panel leaves the Bluetooth service
+in charge of the timer. If the shell cannot determine when visibility
+started, it shows **Discoverable** without a countdown. You can still stop it.
+
+The shell keeps the adapter’s existing timeout if it is between one second
+and three minutes. For an unlimited or longer timeout, the panel explains
+that starting discoverability will set the adapter’s timeout to three minutes.
+This change also applies to future sessions. If the shell cannot confirm
+a time limit, it will not start discoverability.
+
+### Change this computer’s Bluetooth name
+
+In **Settings → Bluetooth**, select the adapter, choose **Change name…**,
+enter the name nearby devices should see and choose **Save name**.
+Choose a name you are comfortable sharing. This changes only the selected
+adapter’s Bluetooth name. Your computer’s hostname, other adapters and
+paired accessories keep their names. Saving a name leaves visibility unchanged.
 
 ### Pair a new device
 

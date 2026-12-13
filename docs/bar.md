@@ -145,6 +145,12 @@ unblock it, rename it or forget its pairing on this adapter. Devices marked
 **Blocked** stay in the list so you can unblock them here.
 [Manage a paired device](settings.md#manage-a-paired-device)
 
+Choose **Make discoverable** to let nearby devices find this computer
+for the time shown. The countdown continues when you close the widget.
+Choose **Stop** in the widget or Settings to hide the adapter early.
+To change the name other devices see, open **Bluetooth settings**.
+[Visibility and Bluetooth name](settings.md#make-this-computer-discoverable)
+
 Choose **Pair a new device** to scan for nearby accessories. Choose **Pair**
 beside your device and follow the prompt in the widget. The scan stops
 automatically after 30 seconds. Keep the widget open while pairing.

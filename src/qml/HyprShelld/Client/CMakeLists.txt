@@ -128,6 +128,7 @@ qt_add_qml_module(
         bluetooth_agent.h
         bluetooth_client.cpp
         bluetooth_client.h
+        bluetooth_adapter_control.cpp
         bluetooth_discovery.cpp
         backlight.cpp
         backlight.h

@@ -17,6 +17,7 @@ AbstractButton {
         if (!bluetooth?.available) return qsTr("Bluetooth service unavailable");
         if (!adapter) return bluetooth.error ? qsTr("Bluetooth status unavailable") : qsTr("No Bluetooth adapters found");
         const name = Selection.label(adapter, adapters);
+        if (adapter.discoverable === true) return qsTr("%1 · Discoverable").arg(name);
         if (adapter.blocked) return qsTr("%1 · Blocked").arg(name);
         if (!adapter.powerKnown) return qsTr("%1 · Power unknown").arg(name);
         return adapter.powered ? qsTr("%1 · On").arg(name) : qsTr("%1 · Off").arg(name);

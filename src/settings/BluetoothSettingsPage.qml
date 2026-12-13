@@ -42,6 +42,7 @@ ScrollView {
             }
             contentItem: BluetoothControls {
                 id: controls
+                allowRename: true
                 viewport: root.contentItem as Flickable
                 bluetooth: root.bluetooth
                 preferences: root.preferences

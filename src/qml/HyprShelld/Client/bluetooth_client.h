@@ -20,6 +20,8 @@ class BluetoothClient : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed FINAL)
     Q_PROPERTY(bool loading READ loading NOTIFY changed FINAL)
     Q_PROPERTY(bool busy READ busy NOTIFY changed FINAL)
+    Q_PROPERTY(QString adapterAction READ adapterAction NOTIFY changed FINAL)
+    Q_PROPERTY(int discoverableSeconds READ discoverableSeconds NOTIFY discoverableSecondsChanged FINAL)
     Q_PROPERTY(QString error READ error NOTIFY changed FINAL)
     Q_PROPERTY(QVariantList adapters READ adapters NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceAdapter READ deviceAdapter WRITE setDeviceAdapter NOTIFY deviceAdapterChanged FINAL)
@@ -46,9 +48,14 @@ public:
     bool available() const { return !owner_.isEmpty(); }
     bool loading() const { return reading_ || lookingUp_ || startingScan_; }
     bool busy() const { return !targetPath_.isEmpty(); }
+    QString adapterAction() const;
+    int discoverableSeconds() const { return remainingSeconds_; }
     QString error() const { return inventoryFailed_ ? tr("Could not read the Bluetooth adapters.") : error_; }
     QVariantList adapters() const;
     Q_INVOKABLE bool setPowered(const QString &address, bool powered);
+    Q_INVOKABLE bool setDiscoverable(const QString &address, bool discoverable);
+    Q_INVOKABLE bool renameAdapter(const QString &address, const QString &name);
+    Q_INVOKABLE bool validAdapterName(const QString &name) const;
     QString deviceAdapter() const { return deviceAdapter_; }
     void setDeviceAdapter(const QString &address);
     QVariantList pairedDevices() const;
@@ -79,6 +86,7 @@ public:
 signals:
     void activeChanged();
     void deviceAdapterChanged();
+    void discoverableSecondsChanged();
     void changed();
 
 private slots:
@@ -89,6 +97,11 @@ private slots:
 private:
     void useOwner(const QString &owner);
     void refresh();
+    enum class AdapterAction { None, Power, Name, Timeout, Show, Hide, HideUnsafe };
+    void writeAdapter(const QString &address, AdapterAction action, const QVariant &value);
+    void checkAdapterRequest();
+    void trackVisibility(const QString &path, const QVariantMap &previous, const QVariantMap &row);
+    void updateCountdown();
     void finishRequest(const QString &error);
     void watchDeviceChanges(bool watch);
     void updateBattery(const QString &path, const QVariant &percentage);
@@ -131,7 +144,13 @@ private:
     quint64 pairingOperation_ = 0;
     quint64 generation_ = 0, operation_ = 0;
     QString targetPath_, targetAddress_;
-    bool requestedPower_ = false, confirming_ = false;
+    AdapterAction adapterAction_ = AdapterAction::None;
+    QVariant adapterValue_;
+    bool confirming_ = false;
+    QTimer nameConfirmation_;
+    QMap<QString, qint64> visibilityDeadlines_;
+    QTimer countdown_;
+    int remainingSeconds_ = -1;
     bool inventoryFailed_ = false;
     bool active_ = false, lookingUp_ = false, reading_ = false, refreshPending_ = false;
 };
