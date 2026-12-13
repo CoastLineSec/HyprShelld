@@ -38,6 +38,16 @@ bool isStackAlignment(const QJsonValue &value)
     return alignment == QLatin1StringView("left") || alignment == QLatin1StringView("center")
         || alignment == QLatin1StringView("right");
 }
+
+bool hasValidIconLayout(const QJsonObject &settings)
+{
+    const auto layout = settings.value(QStringLiteral("layout")).toString();
+    const auto order = settings.value(QStringLiteral("order")).toString();
+    const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
+    return (layout == u"inline" || layout == u"stacked")
+        && (order == u"icon-first" || order == u"value-first")
+        && (emphasis == u"equal" || emphasis == u"icon" || emphasis == u"value");
+}
 } // namespace
 
 QJsonObject audioWidgetDefaults()
@@ -57,19 +67,33 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
     // The original icon-only packages publish an empty settings object.
     if (settings.isEmpty())
         return true;
-    const auto layout = settings.value(QStringLiteral("layout")).toString();
-    const auto order = settings.value(QStringLiteral("order")).toString();
-    const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
     const auto unit = settings.value(QStringLiteral("unit")).toString();
     const auto alignment = settings.value(QStringLiteral("stackAlignment"));
     // Earlier numeric faces have the same five fields and center their stack.
     return (alignment.isUndefined() ? settings.size() == 5 : settings.size() == 6 && isStackAlignment(alignment))
         && settings.value(QStringLiteral("showLevel")).isBool()
-        && (layout == QLatin1StringView("inline") || layout == QLatin1StringView("stacked"))
-        && (order == QLatin1StringView("icon-first") || order == QLatin1StringView("value-first"))
-        && (emphasis == QLatin1StringView("equal") || emphasis == QLatin1StringView("icon")
-            || emphasis == QLatin1StringView("value"))
+        && hasValidIconLayout(settings)
         && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
+}
+
+QJsonObject bluetoothWidgetDefaults()
+{
+    return {
+        {QStringLiteral("display"), QStringLiteral("icon")},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
+        {QStringLiteral("order"), QStringLiteral("icon-first")},
+        {QStringLiteral("emphasis"), QStringLiteral("equal")},
+    };
+}
+
+bool isValidBluetoothWidgetSettings(const QJsonObject &settings)
+{
+    // The original Bluetooth widget published only an icon and no settings.
+    if (settings.isEmpty()) return true;
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 5 && (display == u"icon" || display == u"count" || display == u"battery")
+        && hasValidIconLayout(settings) && isStackAlignment(settings.value(QStringLiteral("stackAlignment")));
 }
 
 QJsonObject powerWidgetDefaults()
@@ -121,6 +145,8 @@ bool isValidNetworkWidgetSettings(const QJsonObject &settings)
 
 QJsonObject statusWidgetDefaults(QStringView componentId)
 {
+    if (componentId == QLatin1StringView(bluetoothComponentId))
+        return bluetoothWidgetDefaults();
     if (isAudioWidget(componentId))
         return audioWidgetDefaults();
     if (componentId == QLatin1StringView(powerComponentId))
@@ -130,6 +156,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 
 bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings)
 {
+    if (componentId == QLatin1StringView(bluetoothComponentId))
+        return isValidBluetoothWidgetSettings(settings);
     if (isAudioWidget(componentId))
         return isValidAudioWidgetSettings(settings);
     if (componentId == QLatin1StringView(powerComponentId))

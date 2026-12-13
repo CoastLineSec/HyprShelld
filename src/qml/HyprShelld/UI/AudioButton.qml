@@ -102,45 +102,21 @@ AbstractButton {
             ? ShellTheme.primary : ShellTheme.outline
     }
     contentItem: Item {
-        BarWidgetFace {
+        BarIconReadout {
             id: face
-
-            readonly property bool valueFirst: root.showsLevel && root.displaySettings.order === "value-first"
-            readonly property bool emphasizeIcon: root.showsLevel && root.displaySettings.emphasis === "icon"
-            readonly property bool emphasizeValue: root.showsLevel && root.displaySettings.emphasis === "value"
-            readonly property real iconSize: !root.showsLevel ? (root.muteControl ? 21.6 : 19.2)
-                : emphasizeIcon ? 21 : emphasizeValue ? 14 : 17
-            readonly property int gap: column ? 1 : 4
-            // Reserve room for typical levels so a wheel step does not move the button.
-            readonly property real labelWidth: Math.ceil(Math.max(reference.advanceWidth, measured.advanceWidth))
-            readonly property bool column: root.showsLevel && (root.displaySettings.layout === "stacked"
-                || (root.vertical && root.width < iconSize + labelWidth + 8))
-            readonly property bool splitUnit: root.vertical && column && root.available
-                && (root.usesDecibels ? labelWidth > root.width - 2
-                    : measured.advanceWidth * value.minimumPixelSize / value.font.pixelSize > root.width - 2)
-            stackAlignment: column ? (root.displaySettings.stackAlignment ?? "center") : "center"
-            horizontalInset: root.vertical ? 1 : 6
-            width: !root.showsLevel ? iconSize : column ? Math.max(iconSize, value.width) : iconSize + gap + value.width
-            height: !root.showsLevel ? iconSize : column ? iconSize + gap + value.implicitHeight : Math.max(iconSize, value.implicitHeight)
-            scale: !root.vertical && height > 0 ? Math.min(1, root.height / height) : 1
-
-            TextMetrics {
-                id: reference
-                font: value.font
-                text: root.showsLevel && root.displaySettings.unit === "decibels" ? qsTr("−99.9 dB") : qsTr("100%")
-            }
-            TextMetrics {
-                id: measured
-                font: value.font
-                text: root.levelText
-            }
-            Item {
-                objectName: "audioFaceIcon"
-                width: face.iconSize
-                height: width
-                x: face.column ? face.rowX(width) : face.valueFirst ? face.width - width : 0
-                y: face.column ? (face.valueFirst ? face.height - height : 0) : (face.height - height) / 2
-
+            prefix: "audio"
+            settings: root.displaySettings
+            vertical: root.vertical
+            availableWidth: root.width
+            availableHeight: root.height
+            plainIconSize: root.muteControl ? 21.6 : 19.2
+            valueText: root.showsLevel ? root.levelText : ""
+            referenceText: root.displaySettings.unit === "decibels" ? qsTr("−99.9 dB") : qsTr("100%")
+            narrowText: root.available ? root.numberText + "\n" + root.unitText : valueText
+            preferLineBreaks: root.usesDecibels
+            valueColor: !root.available ? ShellTheme.onSurfaceDisabled
+                : root.muted ? ShellTheme.onSurfaceMuted : ShellTheme.onSurface
+            icons: [
                 MicrophoneIcon {
                     visible: root.microphone
                     anchors.centerIn: parent
@@ -148,7 +124,7 @@ AbstractButton {
                     muted: root.muted
                     ink: !root.available ? ShellTheme.onSurfaceDisabled : root.muted ? ShellTheme.warning
                         : root.muteControl || root.selected ? ShellTheme.primary : ShellTheme.onSurface
-                }
+                },
                 SpeakerIcon {
                     visible: !root.microphone
                     anchors.centerIn: parent
@@ -159,28 +135,7 @@ AbstractButton {
                         : root.muted ? ShellTheme.onSurfaceMuted : root.level > 100 ? ShellTheme.warning
                         : root.muteControl || root.selected ? ShellTheme.primary : ShellTheme.onSurface
                 }
-            }
-            Text {
-                id: value
-                objectName: "audioFaceValue"
-                visible: root.showsLevel
-                width: root.vertical ? Math.max(1, Math.min(face.labelWidth, root.width - 2)) : face.labelWidth
-                x: face.column ? face.rowX(width) : face.valueFirst ? 0 : face.width - width
-                y: face.column ? (face.valueFirst ? 0 : face.height - height) : (face.height - height) / 2
-                text: face.splitUnit ? root.numberText + "\n" + root.unitText : root.levelText
-                textFormat: Text.PlainText
-                font.family: ShellTheme.fontFamily
-                font.pixelSize: face.emphasizeValue ? 16 : face.emphasizeIcon ? 11 : 14
-                font.weight: face.emphasizeValue ? Font.DemiBold : Font.Medium
-                font.features: ({"tnum": 1})
-                fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: 7
-                horizontalAlignment: face.textAlignment
-                verticalAlignment: Text.AlignVCenter
-                color: !root.available ? ShellTheme.onSurfaceDisabled
-                    : root.muted ? ShellTheme.onSurfaceMuted : ShellTheme.onSurface
-                Accessible.ignored: true
-            }
+            ]
         }
     }
     BarToolTip {

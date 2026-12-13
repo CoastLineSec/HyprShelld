@@ -30,6 +30,8 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidPowerWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject networkWidgetDefaults();
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject bluetoothWidgetDefaults();
+[[nodiscard]] bool isValidBluetoothWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject statusWidgetDefaults(QStringView componentId);
 [[nodiscard]] bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings);
 [[nodiscard]] QJsonObject audioWidgetDefaults();

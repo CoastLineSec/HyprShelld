@@ -226,7 +226,7 @@ ShellRoot {
             if (!root.check(root.networkTrigger === network, "network click lost its panel anchor"))
                 return;
             const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
-            if (!root.check(bluetooth && bluetooth.width === 64 && bluetooth.height === 40
+            if (!root.check(bluetooth && bluetooth.width === 64 && bluetooth.height === 40 && !bluetooth.readout
                     && bluetooth.summary.includes("Fixture adapter"), "Bluetooth adapter did not reach the upright widget"))
                 return;
             bluetooth.enabled = true;
@@ -299,11 +299,17 @@ ShellRoot {
                 return;
             }
 
-            // Only the selected microphone instance changes when its bar face is configured.
-            launcherHost.instances = launcherHost.instances.map(entry => entry.factory !== "microphone"
-                ? entry : Object.assign({}, entry, {settings: Object.assign({}, AudioWidgetSettings.defaults, {
-                    showLevel: true, unit: "decibels", layout: "stacked", order: "value-first", emphasis: "value"
-                })}));
+            // Change the Bluetooth and microphone faces without changing the speaker.
+            launcherHost.instances = launcherHost.instances.map(entry => {
+                if (entry.factory === "bluetooth")
+                    return Object.assign({}, entry, {settings: Object.assign({}, BluetoothWidgetSettings.defaults,
+                        {display: "count", layout: "stacked"})});
+                if (entry.factory === "microphone")
+                    return Object.assign({}, entry, {settings: Object.assign({}, AudioWidgetSettings.defaults, {
+                        showLevel: true, unit: "decibels", layout: "stacked", order: "value-first", emphasis: "value"
+                    })});
+                return entry;
+            });
             root.instances = [
                 root.fallbackActivation(root.secondInstanceId),
                 root.fallbackActivation(root.firstInstanceId)
@@ -314,6 +320,11 @@ ShellRoot {
         }
 
         if (root.stage === 1) {
+            const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
+            if (!root.check(bluetooth && bluetooth.stackedReadout && bluetooth.width === 64
+                    && bluetooth.height === bluetooth.implicitHeight && bluetooth.readout === "2",
+                    "Bluetooth count did not reflow on the side bar"))
+                return;
             const speaker = root.findNamed(launcherHost, "audioButton");
             const microphone = root.findNamed(launcherHost, "microphoneButton");
             if (!root.check(speaker && !speaker.showsLevel && microphone && microphone.showsLevel
@@ -491,7 +502,9 @@ ShellRoot {
         workspaceSource: workspaceSource
         interactive: true
         animationsEnabled: false
-        bluetooth: ({available: true, adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
+        bluetooth: ({available: true, readoutAdapter: "00:00:00:00:00:01",
+            connectedDevices: [{name: "Fixture keyboard"}, {name: "Fixture mouse"}],
+            adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",

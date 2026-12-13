@@ -34,6 +34,7 @@ const QString microphoneId = QString::fromLatin1(Components::microphoneComponent
 const QString microphoneInstanceId = QString::fromLatin1(Components::microphoneDefaultInstanceId);
 const QString bluetoothId = QString::fromLatin1(Components::bluetoothComponentId);
 const QString bluetoothInstanceId = QString::fromLatin1(Components::bluetoothDefaultInstanceId);
+const QString bluetoothIconDigest = QStringLiteral("4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7");
 const QString powerId = QString::fromLatin1(Components::powerComponentId);
 const QString powerInstanceId = QString::fromLatin1(Components::powerDefaultInstanceId);
 const QString networkId = QString::fromLatin1(Components::networkComponentId);
@@ -719,49 +720,57 @@ private slots:
         QCOMPARE(store.load(live).state, expected);
     }
 
-    void networkUpgradePreservesUserLayout_data()
+    void iconWidgetUpgradePreservesUserLayout_data()
     {
+        QTest::addColumn<QString>("componentId");
         QTest::addColumn<QString>("layout");
         QTest::addColumn<QString>("oldDigest");
         const QString initial = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
         const QString chooser = QStringLiteral("071c4bc6a0444aa3f205ff1cfc77551459fc3fd53e4ce3cfb0cd14487b02d067");
         const QString management = QStringLiteral("d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e");
-        for (const auto &digest : {initial, chooser, management}) {
+        for (const auto &digest : {initial, chooser, management, bluetoothIconDigest}) {
+            const auto &id = digest == bluetoothIconDigest ? bluetoothId : networkId;
             for (auto layout : {"stock", "custom", "removed"})
-                QTest::addRow("%s-%s", qPrintable(digest.left(8)), layout) << QString::fromLatin1(layout) << digest;
+                QTest::addRow("%s-%s", qPrintable(digest.left(8)), layout) << id << QString::fromLatin1(layout) << digest;
         }
     }
 
-    void networkUpgradePreservesUserLayout()
+    void iconWidgetUpgradePreservesUserLayout()
     {
+        QFETCH(QString, componentId);
         QFETCH(QString, layout);
         QFETCH(QString, oldDigest);
+        const auto &instanceId = componentId == bluetoothId ? bluetoothInstanceId : networkInstanceId;
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
         ComponentStore store(paths);
         auto previous = protectedDefaultConfiguration();
         previous.revision = 12;
-        previous.components[networkId].packageDigest = oldDigest;
-        previous.instances[networkInstanceId].settings = {};
+        previous.components[componentId].packageDigest = oldDigest;
+        previous.instances[instanceId].settings = {};
         if (layout == u"custom") {
-            previous.components[networkId].enabled = false;
-            previous.instances[networkInstanceId].enabled = false;
+            previous.components[componentId].enabled = false;
+            previous.instances[instanceId].enabled = false;
+            const auto copy = QStringLiteral("38dc3fa1-50e7-4a76-986a-e0372abfaa03");
+            previous.instances[copy] = {.componentId = componentId, .enabled = true};
             auto bar = previous.bars.take(mainLayoutId);
-            bar.end.removeAll(networkInstanceId);
-            bar.start.prepend(networkInstanceId);
+            bar.end.removeAll(instanceId);
+            bar.start.prepend(instanceId);
+            bar.center.append(copy);
             previous.bars.insert(QStringLiteral("custom"), bar);
         } else if (layout == u"removed") {
-            previous.bars[mainLayoutId].end.removeAll(networkInstanceId);
-            previous.instances.remove(networkInstanceId);
+            previous.bars[mainLayoutId].end.removeAll(instanceId);
+            previous.instances.remove(instanceId);
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
         QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
         auto expected = previous;
-        expected.components[networkId].packageDigest = live.entries.value(networkId).packageDigest;
-        if (expected.instances.contains(networkInstanceId))
-            expected.instances[networkInstanceId].settings = Components::networkWidgetDefaults();
+        expected.components[componentId].packageDigest = live.entries.value(componentId).packageDigest;
+        for (auto &instance : expected.instances)
+            if (instance.componentId == componentId)
+                instance.settings = Components::statusWidgetDefaults(componentId);
         expected.revision++;
         const auto loaded = store.load(live);
         QVERIFY2(loaded.writable, qPrintable(loaded.error));
@@ -807,26 +816,32 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
-    void networkChooserUpgradeRequiresExactReviewedInputs_data()
+    void iconWidgetUpgradeRequiresExactReviewedInputs_data()
     {
+        QTest::addColumn<QString>("componentId");
         QTest::addColumn<QString>("scenario");
         for (const auto *scenario : {"unknown-source", "unknown-target", "user-origin", "unsupported", "requested",
-                                     "old-grant", "component-settings", "instance-settings", "exhausted-revision"})
-            QTest::newRow(scenario) << QString::fromLatin1(scenario);
+                                     "old-grant", "component-settings", "instance-settings", "exhausted-revision"}) {
+            QTest::addRow("network-%s", scenario) << networkId << QString::fromLatin1(scenario);
+            QTest::addRow("bluetooth-%s", scenario) << bluetoothId << QString::fromLatin1(scenario);
+        }
     }
 
-    void networkChooserUpgradeRequiresExactReviewedInputs()
+    void iconWidgetUpgradeRequiresExactReviewedInputs()
     {
+        QFETCH(QString, componentId);
         QFETCH(QString, scenario);
+        const auto &instanceId = componentId == bluetoothId ? bluetoothInstanceId : networkInstanceId;
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const ComponentStore store(paths);
         auto previous = protectedDefaultConfiguration();
         auto live = catalog();
-        previous.instances[networkInstanceId].settings = {};
-        auto &old = previous.components[networkId];
-        auto &target = live.entries[networkId];
-        old.packageDigest = QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
+        previous.instances[instanceId].settings = {};
+        auto &old = previous.components[componentId];
+        auto &target = live.entries[componentId];
+        old.packageDigest = componentId == bluetoothId ? bluetoothIconDigest
+            : QStringLiteral("721efd23e15d27a306d91d6ebb8f3444ae24a15ce9ed7e7c39b55d4531cc74cb");
         if (scenario == u"unknown-source") old.packageDigest.fill(QLatin1Char('1'), 64);
         if (scenario == u"unknown-target") target.packageDigest.fill(QLatin1Char('2'), 64);
         if (scenario == u"user-origin") target.origin = Components::ComponentOrigin::User;
@@ -834,7 +849,7 @@ private slots:
         if (scenario == u"requested") target.requestedCapabilities.insert(QStringLiteral("network"));
         if (scenario == u"old-grant") old.grantedCapabilities.append(QStringLiteral("network"));
         if (scenario == u"component-settings") old.settings.insert(QStringLiteral("custom"), true);
-        if (scenario == u"instance-settings") previous.instances[networkInstanceId].settings.insert(QStringLiteral("custom"), true);
+        if (scenario == u"instance-settings") previous.instances[instanceId].settings.insert(QStringLiteral("custom"), true);
         if (scenario == u"exhausted-revision") previous.revision = std::numeric_limits<quint64>::max();
         const auto result = store.migrate(previous, live);
         QVERIFY(!result.changed);

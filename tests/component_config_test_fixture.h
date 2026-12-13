@@ -105,17 +105,16 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::BarWidget,
         .origin = Components::ComponentOrigin::System,
     });
-    for (const auto *widget : {Components::systemTrayComponentId, Components::bluetoothComponentId}) {
-        const auto id = QString::fromLatin1(widget);
-        catalog.entries.insert(id, {
-            .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
-            .type = Components::ComponentType::BarWidget,
-            .origin = Components::ComponentOrigin::System,
-            .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
-            .activationSupported = true,
-        });
-    }
-    for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId, Components::networkComponentId, Components::powerComponentId}) {
+    const auto tray = QString::fromLatin1(Components::systemTrayComponentId);
+    catalog.entries.insert(tray, {
+        .packageDigest = desired.value(tray).toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::BarWidget,
+        .origin = Components::ComponentOrigin::System,
+        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+        .activationSupported = true,
+    });
+    for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId,
+                               Components::networkComponentId, Components::powerComponentId, Components::bluetoothComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));

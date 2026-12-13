@@ -162,6 +162,26 @@ and enable **Bluetooth**. If it has no placement yet, choose **Add to Bar**.
 You can use Bluetooth Settings even when the widget is disabled.
 [Choose a Bluetooth adapter](settings.md#choose-a-bluetooth-adapter)
 
+### Show connected devices or battery percentages
+
+Open **Settings → Bar → Widget order** and choose **Configure…** beside
+Bluetooth. **Bar display** controls what you see for the selected adapter.
+
+- **Icon only** is the default.
+- **Connected device count** shows how many devices are connected, including
+  zero when the adapter is on and nothing is connected.
+- **Battery percentages** shows up to three reported levels, lowest first.
+  Hover to match the readings to devices. If no connected device reports a
+  level, the bar shows the icon alone. A reported 0% is still shown.
+
+Choose **Side by side** or **Stacked**, put the icon or value first and
+choose which part to emphasize. **Stack alignment** places the icon and
+values at the left, center or right of the widget. Narrow side bars stack
+the items automatically and keep the text upright.
+
+The preview uses sample devices. Choose **Save** to apply the layout to
+that widget. **Bluetooth settings** opens the adapter and device controls.
+
 ## Check the active network connection
 
 Select **Network** on the bar or connected frame to see the active connection

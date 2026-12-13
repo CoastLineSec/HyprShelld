@@ -56,6 +56,12 @@ bool isPaired(const QVariantMap &values)
     return paired.metaType() == QMetaType::fromType<bool>() && paired.toBool();
 }
 
+bool isConnected(const QVariantMap &values)
+{
+    const auto connected = values.value("Connected");
+    return connected.metaType() == QMetaType::fromType<bool>() && connected.toBool();
+}
+
 void setBatteryPercentage(QVariantMap &row, const QVariant &value)
 {
     if (value.metaType() == QMetaType::fromType<uchar>() && value.toInt() <= 100)
@@ -177,7 +183,7 @@ void BluetoothClient::setActive(bool active)
     watchSignal(root, manager, "InterfacesRemoved", {}, "oas", SLOT(interfacesChanged(QDBusMessage)));
     watchSignal({}, properties, "PropertiesChanged", {adapter}, "sa{sv}as",
                 SLOT(propertiesChanged(QString,QVariantMap,QStringList,QDBusMessage)));
-    if (!deviceAdapter_.isEmpty()) watchDeviceChanges(active);
+    if (!deviceAdapter_.isEmpty() || !readoutAdapter_.isEmpty()) watchDeviceChanges(active);
     if (active) {
         watcher_.addWatchedService(bluez);
         lookingUp_ = true;
@@ -212,15 +218,33 @@ void BluetoothClient::watchDeviceChanges(bool watch)
 
 void BluetoothClient::updateBattery(const QString &path, const QVariant &percentage)
 {
-    if (deviceAdapter_.isEmpty()) return;
+    if (deviceAdapter_.isEmpty() && readoutAdapter_.isEmpty()) return;
     // Do not let an older inventory replace a battery update or miss a
     // Battery1 interface added while its Device1 is still being loaded.
     if (reading_) refreshPending_ = true;
-    const auto row = devicesByPath_.find(path);
-    if (row == devicesByPath_.end()) return;
-    const auto previous = row->value("batteryPercentage");
-    setBatteryPercentage(row.value(), percentage);
-    if (row->value("batteryPercentage") != previous) emit changed();
+    bool updated = false;
+    for (auto *rows : {&devicesByPath_, &connectedByPath_}) {
+        const auto row = rows->find(path);
+        if (row == rows->end()) continue;
+        const auto previous = row->value("batteryPercentage");
+        setBatteryPercentage(row.value(), percentage);
+        if (row->value("batteryPercentage") != previous) updated = true;
+    }
+    if (updated) emit changed();
+}
+
+// Keep passive status independent of the panel's pairing and management lifetime.
+void BluetoothClient::setReadoutAdapter(const QString &address)
+{
+    const auto selection = isBluetoothAdapterAddress(address) ? address : QString{};
+    if (selection == readoutAdapter_) return;
+    if (active_ && deviceAdapter_.isEmpty() && readoutAdapter_.isEmpty() != selection.isEmpty())
+        watchDeviceChanges(!selection.isEmpty());
+    readoutAdapter_ = selection;
+    connectedByPath_.clear();
+    if (available() && !selection.isEmpty()) refresh();
+    else emit changed();
+    emit readoutAdapterChanged();
 }
 
 void BluetoothClient::setDeviceAdapter(const QString &address)
@@ -228,7 +252,7 @@ void BluetoothClient::setDeviceAdapter(const QString &address)
     const auto selection = isBluetoothAdapterAddress(address) ? address : QString{};
     if (selection == deviceAdapter_) return;
     if (adapterAction_ == AdapterAction::Timeout) finishRequest({});
-    if (active_ && deviceAdapter_.isEmpty() != selection.isEmpty())
+    if (active_ && readoutAdapter_.isEmpty() && deviceAdapter_.isEmpty() != selection.isEmpty())
         watchDeviceChanges(!selection.isEmpty());
     resetDiscovery();
     deviceAdapter_ = selection;
@@ -250,6 +274,7 @@ void BluetoothClient::useOwner(const QString &owner)
     retry_.stop();
     byPath_.clear();
     visibilityDeadlines_.clear();
+    connectedByPath_.clear();
     devicesByPath_.clear();
     if (active_ && !pendingDevicePath_.isEmpty())
         finishDeviceRequest(tr("Bluetooth restarted before the device change was confirmed."));
@@ -286,6 +311,7 @@ void BluetoothClient::refresh()
         }
         const QDBusPendingReply<Objects> reply = *watch;
         const auto previous = std::exchange(byPath_, {});
+        connectedByPath_.clear();
         devicesByPath_.clear();
         inventoryFailed_ = reply.isError();
         if (inventoryFailed_) {
@@ -307,16 +333,26 @@ void BluetoothClient::refresh()
                 byPath_.insert(path, row);
                 trackVisibility(path, previous.value(path), row);
             }
-            if (!deviceAdapter_.isEmpty()) {
+            if (!deviceAdapter_.isEmpty() || !readoutAdapter_.isEmpty()) {
                 const auto selectedPath = pathFor(deviceAdapter_);
+                const auto readoutPath = pathFor(readoutAdapter_);
+                const bool showConnections = byPath_.value(readoutPath).value("powered").toBool();
                 QMap<QString, QVariantMap> nearby;
-                if (!selectedPath.isEmpty()) {
+                if (!selectedPath.isEmpty() || showConnections) {
                     for (auto it = objects.cbegin(); it != objects.cend(); ++it) {
                         const auto entry = it->constFind(device);
                         if (entry == it->cend()) continue;
                         const auto path = it.key().path();
                         const auto &values = entry.value();
-                        if (values.value("Adapter").value<QDBusObjectPath>().path() != selectedPath) continue;
+                        const auto ownerPath = values.value("Adapter").value<QDBusObjectPath>().path();
+                        if (showConnections && ownerPath == readoutPath && isConnected(values)) {
+                            auto row = identity(values);
+                            if (!row.isEmpty()) {
+                                setBatteryPercentage(row, it->value(battery).value("Percentage"));
+                                connectedByPath_.insert(path, row);
+                            }
+                        }
+                        if (selectedPath.isEmpty() || ownerPath != selectedPath) continue;
                         if (isPaired(values)) {
                             const auto row = pairedRow(values, it->value(battery).value("Percentage"));
                             if (!row.isEmpty()) devicesByPath_.insert(path, row);
@@ -352,6 +388,7 @@ void BluetoothClient::interfacesChanged(const QDBusMessage &message)
     if (message.member() == u"InterfacesRemoved") {
         const auto removed = args[1].toStringList();
         if (removed.contains(adapter)) {
+            if (path == pathFor(readoutAdapter_)) connectedByPath_.clear();
             if (path == pathFor(deviceAdapter_)) {
                 resetDiscovery();
                 devicesByPath_.clear();
@@ -360,8 +397,10 @@ void BluetoothClient::interfacesChanged(const QDBusMessage &message)
             trackVisibility(path, byPath_.value(path), {});
             byPath_.remove(path);
             if (path == targetPath_) finishRequest(tr("The selected Bluetooth adapter was removed."));
-        } else if (removed.contains(device) && !deviceAdapter_.isEmpty()
-                   && (devicesByPath_.contains(path) || nearbyByPath_.contains(path) || reading_ || path == pairingPath_)) {
+        } else if (removed.contains(device) && (!deviceAdapter_.isEmpty() || !readoutAdapter_.isEmpty())
+                   && (devicesByPath_.contains(path) || connectedByPath_.contains(path)
+                       || nearbyByPath_.contains(path) || reading_ || path == pairingPath_)) {
+            connectedByPath_.remove(path);
             seenDuringScan_.remove(path);
             nearbyByPath_.remove(path);
             if (path == pairingPath_) endPairing(tr("The device is no longer available."));
@@ -382,9 +421,11 @@ void BluetoothClient::interfacesChanged(const QDBusMessage &message)
                 return;
             }
             const auto values = added.value(device);
-            if (deviceAdapter_.isEmpty() || (!isPaired(values) && !scanning())
-                || values.value("Adapter").value<QDBusObjectPath>().path() != pathFor(deviceAdapter_)) return;
-            if (scanning()) seenDuringScan_.insert(path);
+            const auto radio = values.value("Adapter").value<QDBusObjectPath>().path();
+            const bool panel = !deviceAdapter_.isEmpty() && radio == pathFor(deviceAdapter_);
+            const bool readout = !readoutAdapter_.isEmpty() && radio == pathFor(readoutAdapter_);
+            if (!(panel && (isPaired(values) || scanning())) && !(readout && isConnected(values))) return;
+            if (panel && scanning()) seenDuringScan_.insert(path);
         }
     }
     refresh();
@@ -397,12 +438,13 @@ void BluetoothClient::propertiesChanged(const QString &interface, const QVariant
     if (interface == battery) {
         if (changed.contains("Percentage"))
             updateBattery(message.path(), changed.value("Percentage"));
-        else if (invalidated.contains("Percentage") && (devicesByPath_.contains(message.path()) || reading_))
+        else if (invalidated.contains("Percentage") && (devicesByPath_.contains(message.path())
+                 || connectedByPath_.contains(message.path()) || reading_))
             refresh();
         return;
     }
     if (interface == device) {
-        if (deviceAdapter_.isEmpty()) return;
+        if (deviceAdapter_.isEmpty() && readoutAdapter_.isEmpty()) return;
         if (scanning() && changed.contains("RSSI") && !seenDuringScan_.contains(message.path())
             && !nearbyByPath_.contains(message.path()) && !devicesByPath_.contains(message.path())
             && message.path().startsWith(discoveryPath_ + u'/')) {
@@ -410,9 +452,11 @@ void BluetoothClient::propertiesChanged(const QString &interface, const QVariant
             refresh();
             return;
         }
-        if (!reading_ && !devicesByPath_.contains(message.path()) && !nearbyByPath_.contains(message.path())
-            && !scanning()
-            && !isPaired(changed) && !invalidated.contains("Paired")) return;
+        const bool panel = !deviceAdapter_.isEmpty() && (devicesByPath_.contains(message.path())
+            || nearbyByPath_.contains(message.path()) || scanning() || isPaired(changed) || invalidated.contains("Paired"));
+        const bool readout = !readoutAdapter_.isEmpty() && (connectedByPath_.contains(message.path())
+            || (isConnected(changed) && message.path().startsWith(pathFor(readoutAdapter_) + u'/')));
+        if (!reading_ && !panel && !readout) return;
     }
     const auto &observed = interface == device ? deviceFields : fields;
     for (const auto &field : observed) {
@@ -436,6 +480,11 @@ QVariantList BluetoothClient::adapters() const
 QString BluetoothClient::pathFor(const QString &address) const
 {
     return uniquePath(byPath_, address);
+}
+
+QVariantList BluetoothClient::connectedDevices() const
+{
+    return sortedDevices(connectedByPath_);
 }
 
 QVariantList BluetoothClient::pairedDevices() const

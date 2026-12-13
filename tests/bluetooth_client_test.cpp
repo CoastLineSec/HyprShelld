@@ -600,6 +600,85 @@ private slots:
         QCOMPARE(provider.writes.last(), "Connect " + otherHeadset.path());
     }
 
+    void readoutTracksOnlyLiveConnectionsWithoutPanelAccess()
+    {
+        auto &accessory = provider.objects[headset][device];
+        accessory = pairedDevice(first, "Headphones");
+        accessory["Paired"] = false;
+        accessory["Connected"] = "true"; // Invalid BlueZ type.
+        provider.objects[otherHeadset][device] = pairedDevice(second, "USB headphones");
+        provider.objects[otherHeadset][device]["Connected"] = true;
+        provider.objects[second][adapter]["Powered"] = true;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setReadoutAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(reader.connectedDevices().isEmpty());
+        accessory["Connected"] = true;
+        QVERIFY(provider.announce(providerBus, headset, device, {{"Connected", true}}));
+        QTRY_COMPARE(reader.connectedDevices().size(), 1);
+        const auto row = [&] { return reader.connectedDevices().value(0).toMap(); };
+        QCOMPARE(row().value("name"), "Headphones");
+        QVERIFY(!row().contains("batteryPercentage"));
+        QVERIFY(reader.deviceAdapter().isEmpty() && reader.pairedDevices().isEmpty());
+        QVERIFY(!reader.startDiscovery(firstAddress));
+        QVERIFY(!reader.setDeviceConnected(firstAddress, headsetAddress, false));
+        const auto reads = provider.reads;
+        provider.objects[headset][battery]["Percentage"] = QVariant::fromValue(uchar(0));
+        QVERIFY(provider.announce(providerBus, headset, battery, provider.objects[headset][battery]));
+        QTRY_COMPARE(row().value("batteryPercentage"), QVariant(0));
+        QCOMPARE(provider.reads, reads);
+        provider.objects[headset].remove(battery);
+        QVERIFY(provider.presence(providerBus, headset, false, battery));
+        QTRY_VERIFY(!row().contains("batteryPercentage"));
+        reader.setReadoutAdapter(secondAddress);
+        QVERIFY(reader.connectedDevices().isEmpty());
+        QTRY_COMPARE(row().value("name"), "USB headphones");
+        provider.objects[otherHeadset][device]["Connected"] = false;
+        QVERIFY(provider.announce(providerBus, otherHeadset, device, {{"Connected", false}}));
+        QTRY_VERIFY(reader.connectedDevices().isEmpty());
+        reader.setReadoutAdapter({});
+        const auto idleReads = provider.reads;
+        QVERIFY(provider.announce(providerBus, otherHeadset, device, {{"Connected", true}}));
+        QTest::qWait(40);
+        QCOMPARE(provider.reads, idleReads);
+        QVERIFY(provider.writes.isEmpty());
+    }
+
+    void readoutOutlivesPanelButNotLock()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Headphones");
+        provider.objects[headset][device]["Connected"] = true;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        reader.setReadoutAdapter(firstAddress);
+        QTRY_COMPARE(reader.connectedDevices().size(), 1);
+        reader.setDeviceAdapter(firstAddress);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        provider.objects[headset][battery]["Percentage"] = QVariant::fromValue(uchar(86));
+        QVERIFY(provider.announce(providerBus, headset, battery, provider.objects[headset][battery]));
+        QTRY_COMPARE(reader.connectedDevices()[0].toMap().value("batteryPercentage"), QVariant(86));
+        QCOMPARE(reader.pairedDevices()[0].toMap().value("batteryPercentage"), QVariant(86));
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QTRY_VERIFY(reader.scanning() && !reader.loading());
+        reader.setDeviceAdapter({});
+        QVERIFY(!reader.discoveryOpen() && reader.pairedDevices().isEmpty());
+        QTRY_COMPARE(provider.writes, QStringList({"StartDiscovery " + first.path(), "StopDiscovery " + first.path()}));
+        QCOMPARE(reader.connectedDevices().size(), 1);
+        provider.objects.remove(headset);
+        QVERIFY(provider.presence(providerBus, headset, false, device));
+        QTRY_VERIFY(reader.connectedDevices().isEmpty());
+        provider.objects[headset][device] = pairedDevice(first, "Returned");
+        provider.objects[headset][device]["Connected"] = true;
+        QVERIFY(provider.presence(providerBus, headset, true, device));
+        QTRY_COMPARE(reader.connectedDevices().size(), 1);
+        reader.setActive(false);
+        QVERIFY(reader.connectedDevices().isEmpty());
+    }
+
     void pairedDeviceUpdatesOnlyWhenRequested()
     {
         provider.objects[headset][device] = pairedDevice(first, "Headphones");

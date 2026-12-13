@@ -364,9 +364,12 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
-    readonly property bool hasBluetoothWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
-        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.bluetooth"
-            && instance.factory === "bluetooth"))
+    readonly property var bluetoothWidgets: componentRegions.start.concat(componentRegions.center, componentRegions.end)
+        .filter(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.bluetooth"
+            && instance.factory === "bluetooth" && BluetoothWidgetSettings.valid(instance.settings))
+    readonly property bool hasBluetoothWidget: bluetoothWidgets.length > 0
+    readonly property bool hasBluetoothReadout: bluetoothWidgets.some(instance =>
+        instance.settings.display === "count" || instance.settings.display === "battery")
     readonly property bool hasPowerWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.power"
             && instance.factory === "power"))

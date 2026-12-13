@@ -1501,13 +1501,20 @@ private slots:
         expected.components[widgetId].enabled = true;
         ++expected.revision;
         QCOMPARE(ComponentStore(paths).load(live).state, expected);
-        if (Components::isAudioWidget(widgetId)) {
+        if (Components::isAudioWidget(widgetId) || widgetId == QLatin1StringView(Components::bluetoothComponentId)) {
             auto snapshot = client.snapshot();
             auto instances = snapshot.value(QStringLiteral("instances")).toMap();
             auto instance = instances.value(instanceId).toMap();
             auto settings = instance.value(QStringLiteral("settings")).toMap();
-            settings[QStringLiteral("showLevel")] = true;
-            settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            if (Components::isAudioWidget(widgetId)) {
+                settings[QStringLiteral("showLevel")] = true;
+                settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            } else {
+                settings[QStringLiteral("display")] = QStringLiteral("count");
+                settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+                settings[QStringLiteral("order")] = QStringLiteral("value-first");
+                settings[QStringLiteral("emphasis")] = QStringLiteral("value");
+            }
             settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
             instance[QStringLiteral("settings")] = settings;
             instances[instanceId] = instance;

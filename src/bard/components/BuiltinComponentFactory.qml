@@ -80,6 +80,7 @@ Item {
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
+                : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
                 : factory === "power" ? PowerWidgetSettings.valid(root.settings) : root.hasExactKeys(root.settings, []))
     }
 
@@ -183,6 +184,7 @@ Item {
         BluetoothButton {
             id: bluetoothButton
             bluetooth: root.bluetooth
+            displaySettings: root.settings
             preferredAddress: ConfigClient.preferredBluetoothAdapter
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible

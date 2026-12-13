@@ -159,18 +159,10 @@ Control {
             ]
         }
     }
-    Component {
-        id: previewBluetooth
-        BluetoothButton {
-            enabled: false
-            bluetooth: ({available: true, adapters: [{address: "00:00:00:00:00:01",
-                name: qsTr("Built-in adapter"), powered: true, powerKnown: true}]})
-        }
-    }
     Component { id: previewPower; PowerButton { enabled: false } }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray, "power": previewPower, "bluetooth": previewBluetooth
+        "notifications": previewNotifications, "system-tray": previewTray, "power": previewPower
     })
 
     component WidgetRegion: BarWidgetRegion {
@@ -189,6 +181,7 @@ Control {
             height: region.height
             readonly property Component builtin: modelData.factory === "time" ? instanceClock
                 : modelData.factory === "audio" || modelData.factory === "microphone" ? instanceDevice
+                : modelData.factory === "bluetooth" ? instanceBluetooth
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
@@ -203,6 +196,11 @@ Control {
             Component {
                 id: instanceNetwork
                 BarNetworkSample { displaySettings: widget.modelData.settings || ({}); edge: root.barEdge }
+            }
+
+            Component {
+                id: instanceBluetooth
+                BarBluetoothSample { displaySettings: widget.modelData.settings || ({}); edge: root.barEdge }
             }
 
             Component {
@@ -556,7 +554,8 @@ Control {
                 readonly property real minimumDepth: Math.max(root.railThickness, previewBar.implicitHeight)
                     + root.railThickness + (root.dockVisible ? edgePreview.dockGeometry.bodySize : 0)
                     + samplePopout.preferredPanelHeight + previewBanner.preferredPanelHeight + 2
-                readonly property real length: Math.max(560, availableLength, root.connectedFrameEnabled && availableDepth > 0
+                readonly property real length: Math.max(560, availableLength,
+                    root.widgetOrder ? previewBar.preferredPreviewLength : 0, root.connectedFrameEnabled && availableDepth > 0
                     ? availableLength * minimumDepth / availableDepth : 0)
                 width: root.verticalBar ? previewBar.implicitHeight : length
                 height: root.verticalBar ? length : previewBar.implicitHeight

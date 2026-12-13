@@ -10,6 +10,9 @@ Item {
     required property var canShrink
     property var isTray: index => false
     property bool verticalBar: false
+    // The Settings preview scales the rail to fit fixed items, while a
+    // workspace list can still collapse on a short side bar.
+    property real preferredPreviewLength: 0
 
     // A zero-sized clip can leave old delegate pixels on the software renderer.
     visible: width > 0 && height > 0
@@ -41,6 +44,7 @@ Item {
                 flexible += item.implicitWidth;
         }
         total += Math.max(0, count - 1) * spacing;
+        preferredPreviewLength = verticalBar ? total - flexible + Math.min(flexible, 40) : total;
         implicitWidth = total;
         // Overflow icons before squeezing text. Keep a cell for the chevron
         // alongside fixed controls, even if the bar can only fit one icon.

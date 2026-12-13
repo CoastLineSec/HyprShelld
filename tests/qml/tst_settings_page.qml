@@ -7086,6 +7086,88 @@ TestCase {
         dialog.close();
     }
 
+    function test_bluetoothWidgetDisplay_data() {
+        return [{tag: "horizontal", edge: "bottom"}, {tag: "side", edge: "left"}];
+    }
+
+    function test_bluetoothWidgetDisplay(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.bluetooth";
+        const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
+        const definitions = [
+            choice("display", ["icon", "count", "battery"]), choice("layout", ["inline", "stacked"]),
+            choice("order", ["icon-first", "value-first"]), choice("stackAlignment", ["left", "center", "right"]),
+            choice("emphasis", ["equal", "icon", "value"])
+        ];
+        page.widgetCatalog = [{id, name: "Bluetooth", origin: "system", runtime: {factory: "bluetooth"},
+            packageDigest: "aa", settingsDefinitions: definitions}];
+        const snapshot = {
+            revision: "15", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {radio: {componentId: id, enabled: true, settings: {}}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["radio"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-radio").widget;
+        const open = () => findChild(page, "barConfigureDevice-radio").click();
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        verify(!sample().enabled && !sample().bluetooth.setPowered);
+        compare(sample().edge, data.edge);
+        open();
+        const dialog = findChild(page, "barBluetoothWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barBluetoothDraftPreview");
+        const picker = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const save = findChild(dialog.footer, "saveBarBluetoothWidget");
+        compare(dialog.draft, ShellUI.BluetoothWidgetSettings.defaults);
+        verify(!preview.enabled && !preview.bluetooth.setPowered);
+        compare(preview.edge, data.edge);
+        compare(preview.bluetooth.connectedDevices.length, 2);
+        verify(!picker("layout").visible && !picker("stackAlignment").visible && !save.enabled);
+        picker("display").activated(1);
+        compare(preview.displaySettings.display, "count");
+        verify(picker("layout").visible && picker("emphasis").visible && save.enabled);
+        compare(picker("stackAlignment").visible, preview.stackedReadout);
+        picker("display").activated(2);
+        picker("layout").activated(1);
+        verify(preview.stackedReadout && picker("stackAlignment").visible);
+        compare(picker("order").textAt(1), "Value above icon");
+        picker("order").activated(1);
+        picker("stackAlignment").activated(2);
+        picker("emphasis").activated(2);
+        picker("display").activated(0);
+        verify(!picker("layout").visible && !picker("order").visible && !picker("emphasis").visible
+            && !picker("stackAlignment").visible);
+        picker("display").activated(2);
+        compare(preview.displaySettings, {display: "battery", layout: "stacked", order: "value-first",
+            stackAlignment: "right", emphasis: "value"});
+        verify(!sample().stackedReadout && !submitted);
+        save.click();
+        compare(submitted.instances.radio.settings, preview.displaySettings);
+        compare(submitted.components, snapshot.components);
+        compare(submitted.layouts, snapshot.layouts);
+        compare(submitted.revision, snapshot.revision);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => sample().stackedReadout);
+        compare(sample().displaySettings, submitted.instances.radio.settings);
+        open();
+        tryCompare(dialog, "opened", true);
+        picker("display").activated(1);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings.display, "battery");
+        page.componentWritable = false;
+        verify(!findChild(page, "barConfigureDevice-radio").enabled);
+        let requested = false;
+        page.bluetoothSettingsRequested.connect(() => { requested = true; });
+        findChild(page, "barBluetoothSettings-radio").click();
+        verify(requested);
+    }
+
     function traySettingsFixture(width = 720) {
         const window = createTemporaryObject(widgetOrderWindow, this);
         const page = createTemporaryObject(pageComponent, window.contentItem, {width});
@@ -7289,6 +7371,31 @@ TestCase {
         findChild(dialog, "trayConfirmReset").click();
         tryCompare(dialog, "visible", false);
         compare(resets, 1);
+    }
+
+    function test_bluetoothReadoutFitsDesktopPreview_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_bluetoothReadoutFitsDesktopPreview(data) {
+        const page = createTemporaryObject(pageComponent, this.Window.window.contentItem);
+        const preview = findChild(page, "barPreview");
+        page.standaloneBarEdge = data.edge;
+        preview.widgetOrder = {
+            start: [{id: "launcher", factory: "launcher", enabled: true}],
+            center: [{id: "clock", factory: "time", enabled: true}],
+            end: ["system-tray", "network", "bluetooth", "audio", "microphone", "notifications", "power"].map(factory =>
+                ({id: factory, factory, enabled: true, settings: factory === "bluetooth"
+                    ? {display: "battery", emphasis: "value"} : {}}))
+        };
+        const slot = findChild(preview, "barEndComponentSlot");
+        const power = findChild(preview, "barPreviewWidget-power");
+        const bluetooth = findChild(preview, "barPreviewWidget-bluetooth");
+        tryVerify(() => bluetooth.width > 40 && power.width === 40);
+        for (const placement of ["right", "center", "left"]) {
+            preview.samplePlacement = placement;
+            tryVerify(() => power.x > bluetooth.x && power.x + power.width <= slot.width + 0.1);
+        }
     }
 
     function test_trayPreviewUsesSamples_data() {

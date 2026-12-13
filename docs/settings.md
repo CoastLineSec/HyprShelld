@@ -155,6 +155,10 @@ shows which available adapter it is using. Plug the preferred adapter back
 in to select it again. The [bar widget](bar.md#switch-bluetooth-adapters)
 follows the same choice. Selecting an adapter leaves its power state alone.
 
+To show a connected device count or battery percentages on the bar,
+open **Settings → Bar → Widget order** and choose **Configure…** beside
+Bluetooth. [Bluetooth widget appearance](bar.md#show-connected-devices-or-battery-percentages)
+
 ### Make this computer discoverable
 
 To let another device find this computer, turn on the selected adapter
