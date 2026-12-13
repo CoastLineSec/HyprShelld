@@ -25,6 +25,7 @@ class BluetoothClient : public QObject {
     Q_PROPERTY(QString deviceAdapter READ deviceAdapter WRITE setDeviceAdapter NOTIFY deviceAdapterChanged FINAL)
     Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceBusyAddress READ deviceBusyAddress NOTIFY changed FINAL)
+    Q_PROPERTY(QString deviceAction READ deviceAction NOTIFY changed FINAL)
     Q_PROPERTY(bool deviceConnecting READ deviceConnecting NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceError READ deviceError NOTIFY changed FINAL)
     Q_PROPERTY(bool discoveryOpen READ discoveryOpen NOTIFY changed FINAL)
@@ -52,9 +53,13 @@ public:
     void setDeviceAdapter(const QString &address);
     QVariantList pairedDevices() const;
     QString deviceBusyAddress() const { return pendingDeviceAddress_; }
-    bool deviceConnecting() const { return !pendingDevicePath_.isEmpty() && requestedConnection_; }
+    QString deviceAction() const;
+    bool deviceConnecting() const { return action_ == DeviceAction::Connect; }
     QString deviceError() const { return deviceError_; }
     Q_INVOKABLE bool setDeviceConnected(const QString &adapterAddress, const QString &address, bool connected);
+    Q_INVOKABLE bool validDeviceName(const QString &name) const;
+    Q_INVOKABLE bool renameDevice(const QString &adapterAddress, const QString &address, const QString &name);
+    Q_INVOKABLE bool forgetDevice(const QString &adapterAddress, const QString &address);
     bool discoveryOpen() const { return !discoveryPath_.isEmpty(); }
     bool scanning() const { return scanTimer_.isActive(); }
     QVariantList nearbyDevices() const;
@@ -84,6 +89,10 @@ private:
     void refresh();
     void finishRequest(const QString &error);
     void watchDeviceChanges(bool watch);
+    void updateBattery(const QString &path, const QVariant &percentage);
+    enum class DeviceAction { None, Connect, Disconnect, Rename, Forget };
+    QString devicePathForAction(const QString &adapterAddress, const QString &address) const;
+    void startDeviceRequest(DeviceAction action, const QString &path, QDBusMessage message);
     void finishDeviceRequest(const QString &error);
     void checkDeviceRequest();
     QString pathFor(const QString &address) const;
@@ -101,10 +110,12 @@ private:
     QMap<QString, QVariantMap> byPath_;
     QString deviceAdapter_;
     QMap<QString, QVariantMap> devicesByPath_;
-    QString pendingDeviceAddress_, pendingDevicePath_, pendingDeviceName_, deviceError_;
+    QString pendingDeviceAddress_, pendingDevicePath_, pendingDeviceName_, pendingAdapterPath_, deviceError_;
+    QString requestedAlias_;
+    DeviceAction action_ = DeviceAction::None;
     quint64 deviceOperation_ = 0;
-    bool requestedConnection_ = false, confirmingConnection_ = false;
-    QTimer connectionConfirmation_;
+    bool confirmingDevice_ = false;
+    QTimer deviceConfirmation_;
     QTimer scanTimer_, pairingTimer_;
     BluetoothAgent *agent_ = nullptr;
     QString discoveryPath_, discoveryError_;

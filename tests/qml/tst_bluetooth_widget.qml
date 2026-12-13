@@ -49,9 +49,22 @@ TestCase {
                 property var storedDevices: ({})
                 readonly property var pairedDevices: storedDevices[deviceAdapter] ?? []
                 property string deviceBusyAddress: ""
+                property string deviceAction: ""
                 property bool deviceConnecting: false
                 property string deviceError: ""
                 property var deviceRequests: []
+                property var managementRequests: []
+                function validDeviceName(name) {
+                    return !!name.trim() && name.trim().length <= 248 && !/[\x00-\x1f]/.test(name);
+                }
+                function renameDevice(adapter, address, name) {
+                    managementRequests = managementRequests.concat([{adapter: adapter, address: address, name: name}]);
+                    return true;
+                }
+                function forgetDevice(adapter, address) {
+                    managementRequests = managementRequests.concat([{adapter: adapter, address: address}]);
+                    return true;
+                }
                 property bool scanning: false
                 property bool discoveryOpen: false
                 property var nearbyDevices: []
@@ -333,6 +346,132 @@ TestCase {
             keyClick(Qt.Key_Space);
         }
         compare(w.provider.deviceRequests.length, 2);
+    }
+
+    function test_batteryAndManagementStatus() {
+        const w = createTemporaryObject(fixture, testCase);
+        const provider = w.provider;
+        const headset = device(headphones, "Headphones", true);
+        const mouseDevice = device(mouse, "Mouse", false);
+        provider.storedDevices = {[internal.address]: [headset, mouseDevice]};
+        const state = findChild(w.panel, "bluetoothDeviceState-" + headphones);
+        const manage = findChild(w.panel, "bluetoothManage-" + headphones);
+        const action = findChild(w.panel, "bluetoothDeviceAction-" + headphones);
+        compare(state.text, "Connected");
+        for (const level of [71, 0, 100, -1, 101, null, "0", undefined]) {
+            provider.storedDevices = {[internal.address]: [Object.assign({}, headset, {batteryPercentage: level}), mouseDevice]};
+            const supported = [71, 0, 100].includes(level);
+            compare(state.text, supported ? "Connected · " + level + "%" : "Connected");
+            compare(action.Accessible.description, supported ? "Connected, battery " + level + "%" : "Connected");
+            compare(findChild(w.panel, "bluetoothDeviceState-" + mouse).text, "Disconnected");
+        }
+        provider.deviceBusyAddress = headphones;
+        provider.deviceAction = "rename";
+        compare(state.text, "Renaming…");
+        verify(!manage.enabled && !action.enabled);
+        provider.deviceAction = "forget";
+        compare(state.text, "Forgetting…");
+        compare(provider.managementRequests, []);
+    }
+
+    function test_managePairedDevicesInBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.height = 390;
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs, visible: false});
+        const devices = Array.from({length: 16}, (_, i) => device("AA:BB:CC:DD:EE:" + i.toString(16).padStart(2, "0"),
+            "Same name", true));
+        const last = devices[15];
+        provider.storedDevices = {[usb.address]: devices};
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            const viewport = view === page ? page.contentItem : findChild(view, "bluetoothPanelScroll").contentItem;
+            const manage = findChild(view, "bluetoothManage-" + last.address);
+            verify(manage.enabled && manage.Accessible.name.includes(last.address));
+            verify(!findChild(view, "bluetoothDeviceAction-" + last.address).enabled);
+            tryVerify(() => viewport.contentHeight > viewport.height && manage.height > 0);
+            manage.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => viewport.contentY > 0);
+            keyClick(Qt.Key_Space);
+            const entry = findChild(view, "bluetoothRenameField");
+            const cancel = findChild(view, "bluetoothCancelManagement");
+            const rename = findChild(view, "bluetoothRenameDevice");
+            const ask = findChild(view, "bluetoothAskForget");
+            const forget = findChild(view, "bluetoothConfirmForget");
+            tryCompare(entry, "activeFocus", true);
+            compare(entry.selectedText, last.name);
+            verify(!rename.enabled);
+            tryVerify(() => entry.mapToItem(viewport, 0, 0).y >= 0
+                && ask.mapToItem(viewport, 0, ask.height).y <= viewport.height + 1);
+            for (const invalid of ["  ", "test\x01", "a".repeat(249)]) {
+                entry.text = invalid;
+                verify(!rename.enabled);
+            }
+            entry.text = " My headset ";
+            verify(rename.enabled);
+            provider.loading = true;
+            verify(!rename.enabled && !ask.enabled);
+            provider.loading = false;
+            keyClick(Qt.Key_Return);
+            compare(provider.managementRequests, [{adapter: usb.address, address: last.address, name: "My headset"}]);
+            compare(entry.text, "");
+            provider.deviceError = "Rename denied.";
+            const error = findChild(view, "bluetoothDeviceError");
+            compare(error.parent, findChild(view, "bluetoothDeviceState-" + last.address).parent);
+            provider.deviceError = "";
+            manage.click();
+            ask.click();
+            tryCompare(cancel, "activeFocus", true);
+            verify(!entry.visible && forget.visible);
+            verify(findChild(view, "bluetoothForgetMessage").text.includes(usb.address));
+            verify(findChild(view, "bluetoothManagedDevice").text.includes(last.name));
+            tryVerify(() => forget.mapToItem(viewport, 0, forget.height).y <= viewport.height + 1);
+            keyClick(Qt.Key_Space);
+            tryCompare(manage, "activeFocus", true);
+            verify(!forget.visible && manage.visible);
+            compare(provider.managementRequests.length, 1);
+            manage.click();
+            ask.click();
+            forget.click();
+            compare(provider.managementRequests[1], {adapter: usb.address, address: last.address});
+            verify(!forget.visible && manage.visible);
+            provider.managementRequests = [];
+        }
+        compare(provider.deviceRequests, []);
+    }
+
+    function test_forgetConfirmationCannotFollowAnotherDevice() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        const headset = device(headphones, "Headset", true);
+        const request = findChild(w.panel, "bluetoothAskForget");
+        const confirm = findChild(w.panel, "bluetoothConfirmForget");
+        for (const change of ["adapter", "name", "unpaired", "closed", "discovery"]) {
+            provider.storedDevices = {[internal.address]: [headset], [usb.address]: [headset]};
+            w.prefs.preferredBluetoothAdapter = internal.address;
+            findChild(w.panel, "bluetoothManage-" + headphones).click();
+            request.click();
+            tryVerify(() => confirm.visible && confirm.width > 0 && confirm.height > 0);
+            waitForRendering(w.contentItem);
+            mousePress(confirm, confirm.width / 2, confirm.height / 2, Qt.LeftButton);
+            verify(confirm.pressed);
+            if (change === "adapter") w.prefs.preferredBluetoothAdapter = usb.address;
+            if (change === "name") provider.storedDevices = {[internal.address]: [device(headphones, "Other", true)]};
+            if (change === "unpaired") provider.storedDevices = {};
+            if (change === "closed") w.panel.enabled = false;
+            if (change === "discovery") provider.discoveryOpen = true;
+            mouseRelease(confirm, confirm.width / 2, confirm.height / 2, Qt.LeftButton);
+            w.panel.enabled = true;
+            provider.discoveryOpen = false;
+            verify(!confirm.visible, change);
+            compare(provider.managementRequests, []);
+        }
     }
 
     function test_discoveryIsExplicitAndResultsSurviveTimeout() {

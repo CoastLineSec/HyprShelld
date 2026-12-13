@@ -11,6 +11,7 @@ namespace {
 const QString bluez = QStringLiteral("org.bluez");
 const QString adapter = QStringLiteral("org.bluez.Adapter1");
 const QString device = QStringLiteral("org.bluez.Device1");
+const QString battery = QStringLiteral("org.bluez.Battery1");
 const QString manager = QStringLiteral("org.freedesktop.DBus.ObjectManager");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QDBusObjectPath first("/org/bluez/hci0"), second("/org/bluez/hci1");
@@ -110,11 +111,36 @@ public:
             if (holdWrite) { heldWrite = message.createReply(); return true; }
             return bus.send(message.createReply());
         }
+        if (message.interface() == adapter && message.member() == u"RemoveDevice" && message.signature() == u"o") {
+            const auto path = message.arguments().first().value<QDBusObjectPath>();
+            writes.append("RemoveDevice " + message.path() + " " + path.path());
+            const auto owner = objects.value(path).value(device).value("Adapter").value<QDBusObjectPath>();
+            if (owner.path() != message.path())
+                return bus.send(message.createErrorReply("org.bluez.Error.DoesNotExist", "wrong adapter"));
+            if (!writeError.isEmpty()) return bus.send(message.createErrorReply(writeError, "test rejection"));
+            if (!ignoreWrite) {
+                objects.remove(path);
+                presence(bus, path, false, device);
+            }
+            if (holdWrite) { heldWrite = message.createReply(); return true; }
+            return bus.send(message.createReply());
+        }
         if (message.interface() != properties || message.member() != u"Set" || message.signature() != u"ssv")
             return false;
         const auto args = message.arguments();
         const auto value = args[2].value<QDBusVariant>().variant();
         auto path = QDBusObjectPath(message.path());
+        if (args[0] == device && args[1] == "Alias" && value.metaType() == QMetaType::fromType<QString>()
+            && objects.value(path).contains(device)) {
+            writes.append("Alias " + path.path());
+            if (!writeError.isEmpty()) return bus.send(message.createErrorReply(writeError, "test rejection"));
+            if (!ignoreWrite) {
+                objects[path][device]["Alias"] = value;
+                announce(bus, path, device, {{"Alias", value}});
+            }
+            if (holdWrite) { heldWrite = message.createReply(); return true; }
+            return bus.send(message.createReply());
+        }
         if (args[0] != adapter || args[1] != "Powered" || value.metaType() != QMetaType::fromType<bool>()
             || !objects.value(path).contains(adapter)) return false;
         interactive = message.isInteractiveAuthorizationAllowed();
@@ -330,12 +356,14 @@ private slots:
         QVERIFY(provider.writes.isEmpty());
         QVERIFY(settings.setDeviceConnected(firstAddress, headsetAddress, true));
         QCOMPARE(settings.deviceBusyAddress(), headsetAddress);
+        QCOMPARE(settings.deviceAction(), "connect");
         QVERIFY(settings.deviceConnecting());
         QVERIFY(!settings.setDeviceConnected(firstAddress, headsetAddress, true));
         QTRY_VERIFY(settings.deviceBusyAddress().isEmpty() && !settings.loading());
         QTRY_VERIFY(widget.pairedDevices()[0].toMap().value("connected").toBool() && !widget.loading());
         QVERIFY(!provider.objects[otherHeadset][device].value("Connected").toBool());
         QVERIFY(widget.setDeviceConnected(firstAddress, headsetAddress, false));
+        QCOMPARE(widget.deviceAction(), "disconnect");
         QVERIFY(!widget.deviceConnecting());
         QTRY_VERIFY(widget.deviceBusyAddress().isEmpty() && !widget.loading());
         QTRY_VERIFY(!settings.pairedDevices()[0].toMap().value("connected").toBool());
@@ -478,6 +506,167 @@ private slots:
         QVERIFY(reader.deviceBusyAddress().isEmpty() && !reader.deviceError().isEmpty());
         QVERIFY(replacement.writes.isEmpty());
         QCOMPARE(provider.writes, QStringList(3, "Connect " + headset.path()));
+    }
+
+    void batteryFollowsThePairedDevice()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Desk headphones");
+        provider.objects[otherHeadset][device] = pairedDevice(second, "Travel headphones");
+        provider.objects[otherHeadset][battery] = {{"Percentage", QVariant::fromValue(uchar(83))}};
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        const auto level = [&] { return reader.pairedDevices().value(0).toMap().value("batteryPercentage"); };
+        QVERIFY(!level().isValid());
+
+        provider.objects[headset][battery] = {{"Percentage", QVariant::fromValue(uchar(0))}};
+        auto added = QDBusMessage::createSignal("/", manager, "InterfacesAdded");
+        added << headset << QVariant::fromValue(Interfaces{{battery, provider.objects[headset][battery]}});
+        QVERIFY(providerBus.send(added));
+        QTRY_COMPARE(level(), QVariant(0));
+        const auto report = [&](const QVariant &percentage) {
+            provider.objects[headset][battery]["Percentage"] = percentage;
+            return provider.announce(providerBus, headset, battery, {{"Percentage", percentage}});
+        };
+        QVERIFY(report(QVariant::fromValue(uchar(100))));
+        QTRY_COMPARE(level(), QVariant(100));
+        QVERIFY(report(QVariant::fromValue(uchar(101))));
+        QTRY_VERIFY(!level().isValid());
+        QVERIFY(report(QVariant::fromValue(uchar(57))));
+        QTRY_COMPARE(level(), QVariant(57));
+        provider.objects[headset][battery].remove("Percentage");
+        QVERIFY(provider.announce(providerBus, headset, battery, {}, {"Percentage"}));
+        QTRY_VERIFY(!level().isValid());
+        QVERIFY(report(QVariant::fromValue(uchar(48))));
+        QTRY_COMPARE(level(), QVariant(48));
+        provider.objects[headset].remove(battery);
+        QVERIFY(provider.presence(providerBus, headset, false, battery));
+        QTRY_VERIFY(!level().isValid());
+        QCOMPARE(reader.pairedDevices().size(), 1);
+        reader.setDeviceAdapter(secondAddress);
+        QTRY_COMPARE(level(), QVariant(83));
+        QVERIFY(provider.writes.isEmpty());
+    }
+
+    void manageOnlyTheSelectedPairing()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Desk headphones");
+        provider.objects[otherHeadset][device] = pairedDevice(second, "Travel headphones");
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(secondAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        QVERIFY(!reader.adapters()[1].toMap().value("powered").toBool());
+        QVERIFY(!reader.renameDevice(firstAddress, headsetAddress, "Wrong radio"));
+        QVERIFY(!reader.forgetDevice(firstAddress, headsetAddress));
+        QVERIFY(!reader.forgetDevice(secondAddress, "00:00:00:00:00:00"));
+        const QString maxName(124, u'é');
+        QVERIFY(reader.validDeviceName(maxName));
+        for (const auto &name : {QString("   "), QString("Desk\nspeaker"), maxName + "x"}) {
+            QVERIFY(!reader.validDeviceName(name));
+            QVERIFY(!reader.renameDevice(secondAddress, headsetAddress, name));
+        }
+        QVERIFY(provider.writes.isEmpty());
+        QVERIFY(reader.renameDevice(secondAddress, headsetAddress, "  Café buds  "));
+        QCOMPARE(reader.deviceAction(), "rename");
+        QCOMPARE(reader.deviceBusyAddress(), headsetAddress);
+        QVERIFY(!reader.forgetDevice(secondAddress, headsetAddress));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().isEmpty());
+        QCOMPARE(reader.pairedDevices().first().toMap().value("name"), "Café buds");
+        QCOMPARE(provider.objects[otherHeadset][device].value("Alias"), "Café buds");
+        QVERIFY(reader.forgetDevice(secondAddress, headsetAddress));
+        QCOMPARE(reader.deviceAction(), "forget");
+        QVERIFY(!reader.forgetDevice(secondAddress, headsetAddress));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().isEmpty() && reader.deviceAction().isEmpty());
+        QVERIFY(reader.pairedDevices().isEmpty());
+        QVERIFY(!provider.objects.contains(otherHeadset));
+        QCOMPARE(provider.objects.value(headset).value(device), pairedDevice(first, "Desk headphones"));
+        QCOMPARE(provider.writes, QStringList({"Alias " + otherHeadset.path(),
+                                               "RemoveDevice " + second.path() + " " + otherHeadset.path()}));
+    }
+
+    void deviceManagementRequiresConfirmation()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Headphones");
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        provider.writeError = "org.bluez.Error.NotAuthorized";
+        QVERIFY(reader.renameDevice(firstAddress, headsetAddress, "Desk"));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().contains("denied"));
+        QVERIFY(reader.forgetDevice(firstAddress, headsetAddress));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().contains("denied"));
+        QCOMPARE(reader.pairedDevices().first().toMap().value("name"), "Headphones");
+        provider.writeError.clear();
+        provider.ignoreWrite = true;
+        const auto initialReads = provider.reads;
+        QVERIFY(reader.renameDevice(firstAddress, headsetAddress, "Desk"));
+        QTRY_VERIFY(provider.reads > initialReads && !reader.loading());
+        QCOMPARE(reader.deviceAction(), "rename");
+        QCOMPARE(reader.pairedDevices().first().toMap().value("name"), "Headphones");
+        provider.objects[headset][device]["Alias"] = "Desk";
+        QVERIFY(provider.announce(providerBus, headset, device, {{"Alias", "Desk"}}));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().isEmpty());
+        QCOMPARE(reader.pairedDevices().first().toMap().value("name"), "Desk");
+        QVERIFY(reader.forgetDevice(firstAddress, headsetAddress));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().contains("confirm"));
+        QCOMPARE(reader.pairedDevices().size(), 1);
+        const auto reads = provider.reads;
+        QVERIFY(reader.forgetDevice(firstAddress, headsetAddress));
+        QTRY_VERIFY(provider.reads > reads && !reader.loading());
+        QCOMPARE(reader.deviceAction(), "forget");
+        provider.objects.remove(headset);
+        QVERIFY(provider.presence(providerBus, headset, false, device));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && reader.pairedDevices().isEmpty());
+        QVERIFY(reader.deviceError().isEmpty());
+    }
+
+    void staleRenameCannotFollowADevice()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Headphones");
+        provider.objects[otherHeadset][device] = pairedDevice(second, "Travel headphones");
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        provider.holdWrite = provider.ignoreWrite = true;
+        QVERIFY(reader.renameDevice(firstAddress, headsetAddress, "Desk"));
+        QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        reader.setDeviceAdapter(secondAddress);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        QVERIFY(providerBus.send(provider.heldWrite));
+        provider.objects[otherHeadset][device]["Alias"] = "USB headphones";
+        QVERIFY(provider.announce(providerBus, otherHeadset, device, {{"Alias", "USB headphones"}}));
+        QTRY_COMPARE(reader.pairedDevices().value(0).toMap().value("name"), "USB headphones");
+        QVERIFY(reader.deviceBusyAddress().isEmpty() && reader.deviceError().isEmpty());
+        reader.setDeviceAdapter(firstAddress);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        QVERIFY(reader.deviceBusyAddress().isEmpty() && reader.deviceError().isEmpty());
+        provider.heldWrite = {};
+        QVERIFY(reader.renameDevice(firstAddress, headsetAddress, "Desk"));
+        QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        provider.objects.remove(headset);
+        QVERIFY(provider.presence(providerBus, headset, false, device));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && reader.pairedDevices().isEmpty());
+        QVERIFY(!reader.deviceError().isEmpty());
+        QVERIFY(providerBus.send(provider.heldWrite));
+        provider.objects[headset][device] = pairedDevice(first, "Re-paired");
+        QVERIFY(provider.presence(providerBus, headset, true, device));
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        QCOMPARE(reader.pairedDevices().first().toMap().value("name"), "Re-paired");
+        QCOMPARE(provider.writes, QStringList(2, "Alias " + headset.path()));
     }
 
     void scanOnlyOnDemand()

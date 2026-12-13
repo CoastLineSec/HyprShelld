@@ -352,6 +352,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/BluetoothDiscovery.qml"
     "${qml_root}/HyprShelld/UI/BluetoothPairingPrompt.qml"
     "${qml_root}/HyprShelld/UI/BluetoothPairedDevices.qml"
+    "${qml_root}/HyprShelld/UI/BluetoothDeviceManager.qml"
     "${qml_root}/HyprShelld/UI/BluetoothPanel.qml"
     "${qml_root}/HyprShelld/UI/Bar.qml"
     "${qml_root}/HyprShelld/UI/DockGeometry.qml"

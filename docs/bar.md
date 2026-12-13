@@ -139,6 +139,10 @@ selected radio on or off. Under **Paired devices**, choose **Connect** or
 **Disconnect** beside a device. Switching adapters shows the devices paired
 with that radio.
 
+When available, the device’s battery percentage appears next to its connection
+state. Choose **⋯** beside a paired device to rename it or forget its pairing
+on this adapter. [Manage a paired device](settings.md#manage-a-paired-device)
+
 Choose **Pair a new device** to scan for nearby accessories. Choose **Pair**
 beside your device and follow the prompt in the widget. The scan stops
 automatically after 30 seconds. Keep the widget open while pairing.
