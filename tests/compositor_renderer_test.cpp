@@ -4504,6 +4504,8 @@ assert(merged.persistent == true and merged.default == true)
         QTest::addColumn<QByteArray>("shortcut");
         QTest::newRow("launcher") << QStringLiteral("hyprshelld.launcher") << QByteArray("launcher");
         QTest::newRow("lock") << QStringLiteral("hyprshelld.lock") << QByteArray("lock");
+        QTest::newRow("brighter") << QStringLiteral("hyprshelld.display.brightnessUp") << QByteArray("brightness-up");
+        QTest::newRow("dimmer") << QStringLiteral("hyprshelld.display.brightnessDown") << QByteArray("brightness-down");
         QTest::newRow("raise") << QStringLiteral("hyprshelld.media.volumeUp") << QByteArray("volume-up");
         QTest::newRow("lower") << QStringLiteral("hyprshelld.media.volumeDown") << QByteArray("volume-down");
         QTest::newRow("mute") << QStringLiteral("hyprshelld.media.toggleMute") << QByteArray("toggle-mute");

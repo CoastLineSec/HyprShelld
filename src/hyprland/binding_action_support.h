@@ -20,6 +20,12 @@ namespace HyprShelld::Hyprland {
     if (actionId == u"hyprshelld.lock") {
         return QStringLiteral("hyprshelld:lock");
     }
+    if (actionId == u"hyprshelld.display.brightnessUp") {
+        return QStringLiteral("hyprshelld:brightness-up");
+    }
+    if (actionId == u"hyprshelld.display.brightnessDown") {
+        return QStringLiteral("hyprshelld:brightness-down");
+    }
     if (actionId == u"hyprshelld.media.volumeUp") {
         return QStringLiteral("hyprshelld:volume-up");
     }

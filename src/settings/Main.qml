@@ -3177,6 +3177,7 @@ ApplicationWindow {
                         confirmationState: CompositorClient.displayConfirmationState
                         bindings: CompositorClient.bindings
                         defaultBindings: CompositorClient.defaultBindings
+                        brightnessKeyBindings: CompositorClient.brightnessKeyBindings
                         submaps: CompositorClient.submaps
                         bindingActions: CompositorClient.bindingActions
                         bindingsErrorName: CompositorClient.bindingsErrorName

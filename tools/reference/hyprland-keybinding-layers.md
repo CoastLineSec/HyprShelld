@@ -18,6 +18,12 @@ Legacy receipt is provenance, not an editable or active configuration file.
 
 ## Managed 65-row baseline
 
+When creating a profile with the reviewed action catalog, HyprShelld also
+seeds two editable records in the user layer, for `XF86MonBrightnessUp` and
+`XF86MonBrightnessDown`. Their global targets are `hyprshelld:brightness-up`
+and `hyprshelld:brightness-down`. The 65 records below are the compiled
+baseline used to reproduce previously staged generations.
+
 The first managed record is:
 
 | Legacy intent | Managed chord | Managed native action |
@@ -128,13 +134,12 @@ Legacy ordinal 2 is the one adapted process-command row in the shipped
 baseline: its old `hgs ipc` command is replaced by the typed native global
 shortcut described above. The other 31 `exec_cmd` rows remain excluded. The
 action catalog does not admit arbitrary commands into managed desired state.
-Sixteen of the remaining rows have a direct catalog-level semantic destination, but typed
-`defaultApp` and `hyprshelld` bindings are not renderable until the fixed
-action broker exists; the current renderer fails them closed with
-`renderer.broker-unavailable`. Volume and brightness destinations preserve the
-intent but cannot yet encode Legacy's exact 3% and 5% steps.
+Sixteen of the remaining rows have a direct catalog-level semantic destination.
+The renderer accepts typed shell actions with registered global shortcuts and
+reports `renderer.broker-unavailable` for actions without a handler. Display
+brightness uses a five-percent step rounded to the panel's hardware range.
 
-| Legacy ordinals | Count | Typed destination after broker implementation |
+| Legacy ordinals | Count | Corresponding typed destination |
 | --- | ---: | --- |
 | 1 | 1 | `defaultApp.terminal` |
 | 6 | 1 | `hyprshelld.settings` |

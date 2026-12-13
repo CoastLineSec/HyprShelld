@@ -280,25 +280,23 @@ const QString clientErrorPrefix = QStringLiteral(
     return result;
 }
 
-[[nodiscard]] QVariantList authoredDefaultBindings(
-    const CompositorActionCatalog *catalog
+[[nodiscard]] QVariantList authoredBindings(
+    const CompositorActionCatalog *catalog,
+    const QVector<Hyprland::BindingConfiguration> &records,
+    const Hyprland::ActionKind kind
 )
 {
     if (catalog == nullptr) return {};
-    const auto &defaults = Hyprland::shippedDefaultKeybindings();
     QVariantList result;
-    result.reserve(defaults.size());
-    for (const auto &binding : defaults) {
-        const auto *action = Hyprland::findAction(
-            catalog->catalog(), Hyprland::ActionKind::Dispatcher,
-            binding.action
-        );
+    result.reserve(records.size());
+    for (const auto &binding : records) {
+        const auto *action = Hyprland::findAction(catalog->catalog(), kind, binding.action);
         if (action == nullptr) return {};
         result.append(QVariantMap{
             {QStringLiteral("id"), binding.id},
             {QStringLiteral("modifiers"), binding.modifiers},
             {QStringLiteral("key"), binding.key},
-            {QStringLiteral("actionType"), QStringLiteral("dispatcher")},
+            {QStringLiteral("actionType"), bindingActionType(kind)},
             {QStringLiteral("action"), binding.action},
             {QStringLiteral("arguments"), binding.arguments.toVariantMap()},
             {QStringLiteral("description"), binding.description},
@@ -545,13 +543,20 @@ bool CompositorClient::bindingsProjectionAvailable() const
     return available_ && catalogAvailable_ && actionCatalogAvailable_
         && completeSnapshotValid_ && state != nullptr
         && state->projectionValid && actionCatalogAvailable()
-        && authoredDefaultBindings(actionCatalog_.get()).size()
+        && defaultBindings().size()
             == Hyprland::shippedDefaultKeybindingCount;
 }
 QVariantList CompositorClient::defaultBindings() const
 {
     return actionCatalogAvailable()
-        ? authoredDefaultBindings(actionCatalog_.get()) : QVariantList{};
+        ? authoredBindings(actionCatalog_.get(), Hyprland::shippedDefaultKeybindings(),
+                           Hyprland::ActionKind::Dispatcher) : QVariantList{};
+}
+QVariantList CompositorClient::brightnessKeyBindings() const
+{
+    return actionCatalogAvailable()
+        ? authoredBindings(actionCatalog_.get(), Hyprland::brightnessKeyBindings(),
+                           Hyprland::ActionKind::HyprShelld) : QVariantList{};
 }
 QVariantList CompositorClient::bindings() const
 {

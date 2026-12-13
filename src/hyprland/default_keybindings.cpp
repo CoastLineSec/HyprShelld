@@ -17,14 +17,15 @@ namespace {
     QString action,
     QJsonObject arguments,
     QString description,
-    BindingOptions options = {}
+    BindingOptions options = {},
+    BindingActionType actionType = BindingActionType::Dispatcher
 )
 {
     BindingConfiguration result{
         .id = std::move(id),
         .modifiers = std::move(modifiers),
         .key = std::move(key),
-        .actionType = BindingActionType::Dispatcher,
+        .actionType = actionType,
         .action = std::move(action),
         .arguments = std::move(arguments),
         .description = std::move(description),
@@ -283,6 +284,18 @@ const QVector<BindingConfiguration> &shippedDefaultKeybindings()
 {
     static const auto defaults = buildDefaults();
     return defaults;
+}
+
+QVector<BindingConfiguration> brightnessKeyBindings()
+{
+    return {
+        binding(QStringLiteral("hyprshelld.power.brightness-up"), {},
+                QStringLiteral("XF86MonBrightnessUp"), QStringLiteral("hyprshelld.display.brightnessUp"), {},
+                QStringLiteral("Increase display brightness"), {}, BindingActionType::HyprShelld),
+        binding(QStringLiteral("hyprshelld.power.brightness-down"), {},
+                QStringLiteral("XF86MonBrightnessDown"), QStringLiteral("hyprshelld.display.brightnessDown"), {},
+                QStringLiteral("Decrease display brightness"), {}, BindingActionType::HyprShelld),
+    };
 }
 
 const BindingConfiguration *shippedDefaultKeybindingById(const QStringView id)

@@ -1,5 +1,6 @@
 #include "activation_requirement.h"
 
+#include "hyprland/default_keybindings.h"
 #include "hyprland/json_support.h"
 
 #include <QJsonValue>
@@ -163,7 +164,13 @@ ActivationRequirement activationRequirementForDelta(
 )
 {
     if (!before) {
-        auto result = activationRequirementForDesiredState(after, catalog);
+        // Initial adoption full-resets the compositor with the managed keys.
+        // Subsequent shortcut edits still use the normal bindings delta policy.
+        auto initial = after;
+        if (initial.actionCatalogDigest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
+            && initial.bindings == Hyprland::brightnessKeyBindings())
+            initial.bindings.clear();
+        auto result = activationRequirementForDesiredState(initial, catalog);
         if (!after.curves.isEmpty()) {
             result = strongest(result, ActivationRequirement::Restart);
         }

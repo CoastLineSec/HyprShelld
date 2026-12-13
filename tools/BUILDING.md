@@ -25,8 +25,8 @@ The build and checks require:
 - Qt 6.8 or newer: Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Test,
   and ShaderTools. Arch provides these through `qt6-base`, `qt6-declarative`,
   and `qt6-shadertools`; `qt6-wayland` supplies native Wayland runtime support.
-- Quickshell 0.3.1; systemd/libsystemd 257 or newer, including `busctl` and
-  `systemd-analyze`; and `dbus-run-session` from `dbus`.
+- Quickshell 0.3.1, systemd 257 or newer with the libsystemd and libudev
+  development files, `busctl`, `systemd-analyze`, and `dbus-run-session` from `dbus`.
 - libnl with its generic netlink development files (`libnl-genl-3.0`) for hotspot client isolation.
 - double-conversion, libzip, and SQLite with FTS5/trigram support (`sqlite`).
 - Evolution Data Server 3.50 or newer (`evolution-data-server`) with

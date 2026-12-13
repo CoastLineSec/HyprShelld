@@ -1,4 +1,5 @@
 #include "compositord/activation_requirement.h"
+#include "hyprland/default_keybindings.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -294,6 +295,24 @@ private slots:
             activationRequirementForDesiredState(state, catalog),
             ActivationRequirement::Session
         );
+    }
+
+    void initialAdoptionIncludesOnlyTheStockBrightnessKeys()
+    {
+        const auto catalog = classifierCatalog();
+        DesiredState state;
+        state.actionCatalogDigest = QLatin1String(reviewedActionCatalogDigest);
+        state.bindings = brightnessKeyBindings();
+        QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Reload);
+
+        state.overrides.insert(QStringLiteral("restart-option"), true);
+        QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Restart);
+        state.overrides.clear();
+
+        const DesiredState existing;
+        QCOMPARE(activationRequirementForDelta(&existing, state, catalog), ActivationRequirement::Session);
+        state.bindings.first().options.locked = true;
+        QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Session);
     }
 
     void fullStateChecksAllTwelveSurfaceVectors()

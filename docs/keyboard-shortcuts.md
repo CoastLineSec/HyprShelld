@@ -18,8 +18,9 @@ not sign you out or restart the compositor.
 
 ## Use the default shortcuts
 
-The managed baseline contains 65 shortcuts. `Super` usually means the key with
-the Windows or system logo. These are useful starting points:
+The managed baseline contains 65 shortcuts. New managed profiles also start
+with two editable display-brightness shortcuts. `Super` usually means the key
+with the Windows or system logo.
 
 | Shortcut | Action |
 | --- | --- |
@@ -35,6 +36,7 @@ the Windows or system logo. These are useful starting points:
 | Super + Shift + 1–9 | Move the window to workspace 1–9 |
 | Super + left/right mouse button | Drag/resize the window |
 | Super + Shift + P | Toggle display power |
+| Brightness Up / Brightness Down | Brighten or dim the built-in panel |
 | Super + Shift + E | Exit Hyprland; save your work first |
 
 Search the list to inspect the remaining monitor-focus, monitor-move, and
@@ -42,9 +44,28 @@ incremental-resize shortcuts. Defaults apply only when the managed Lua
 configuration is actually in use. Installing or starting the shell alongside
 another shell does not attach these shortcuts to that shell's configuration.
 
-The default map does not include terminal, volume, brightness, or screenshot
+The default map does not include terminal, volume, or screenshot
 shortcuts. The compact Search bar has no separate shipped shortcut; you can
 add one using the example below.
+
+### Use the display brightness keys
+
+On an existing managed profile, open the **Shortcuts** tab, select **Add
+brightness keys**, then **Save Shortcuts**. The button adds each available
+direction and preserves existing assignments, including disabled or remapped
+shortcuts. The new bindings take effect at the next normal sign-in.
+
+`XF86MonBrightnessUp` and `XF86MonBrightnessDown` use the same panel as
+**Settings → Power**. Each press requests about five percentage points, or one
+hardware step on panels with few levels. Brightness Down stops at the lowest
+nonzero level. The shortcuts work on the unlocked desktop, including with the
+Power widget disabled.
+
+If your laptop changes brightness itself, HyprShelld checks for a matching
+hardware response before adjusting the panel. If a press consistently changes
+the level twice on your laptop, disable the two shell shortcuts to leave the
+keys to firmware. For a hand-written Hyprland configuration, the global
+shortcut targets are `hyprshelld:brightness-up` and `hyprshelld:brightness-down`.
 
 ## Change or disable a shortcut
 

@@ -37,6 +37,7 @@ public:
     QList<QVariantList> writes;
     bool denied = false;
     bool hold = false;
+    bool holdSuccess = false;
     QDBusMessage delayed;
 
     QString introspect(const QString &) const override { return {}; }
@@ -60,8 +61,18 @@ public:
         const auto target = directory + '/' + args[1].toString();
         writeFile(target + "/brightness", QByteArray::number(args[2].toUInt()));
         writeFile(target + "/actual_brightness", QByteArray::number(args[2].toUInt()));
+        if (holdSuccess) {
+            delayed = message.createReply();
+            return true;
+        }
         return connection.send(message.createReply());
     }
+};
+
+class EventBacklight : public Backlight {
+public:
+    using Backlight::Backlight;
+    using Backlight::kernelChange;
 };
 }
 
@@ -77,7 +88,7 @@ private slots:
     void init()
     {
         login.writes.clear();
-        login.hold = login.denied = false;
+        login.holdSuccess = login.hold = login.denied = false;
         login.delayed = {};
         QCOMPARE(providerBus.interface()->registerService(service, QDBusConnectionInterface::DontQueueService,
                 QDBusConnectionInterface::AllowReplacement).value(), QDBusConnectionInterface::ServiceRegistered);
@@ -166,6 +177,174 @@ private slots:
         settings.setPercent(100);
         QTRY_COMPARE(settings.percent(), 100);
         QCOMPARE(login.writes.last().last().toUInt(), std::numeric_limits<uint>::max());
+    }
+
+    void keysRecognizeFirmwareStepsOnEitherSideOfThePress()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        panel(root.path(), "panel0", "raw", 10000, 5000, 5000);
+        Backlight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        const auto sensor = root.filePath("panel0/actual_brightness");
+        writeFile(sensor, "5010");
+        view.handleKey(1);
+        view.handleKey(-1);
+        QTest::qWait(100); // ACPI video can schedule the kernel step after the key.
+        writeFile(sensor, "5005");
+        QTest::qWait(250);
+        QVERIFY(login.writes.isEmpty());
+        QCOMPARE(view.percent(), 50);
+
+        // Both real movements were below one displayed percent. Neither can
+        // suppress another press, and a rapid pair still advances two steps.
+        view.handleKey(1);
+        view.handleKey(1);
+        QTRY_COMPARE(view.percent(), 60);
+        QCOMPARE(login.writes.last(), (QVariantList{"backlight", "panel0", 6005U}));
+        view.handleKey(-1);
+        QTRY_COMPARE(view.percent(), 55);
+        QCOMPARE(login.writes.last().last().toUInt(), 5505U);
+    }
+
+    void kernelHotkeyAtFirmwareMinimumAndUnrelatedSysfsChange()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        const QString path = root.filePath("panel0");
+        panel(root.path(), "panel0", "raw", 100, 8, 8);
+        EventBacklight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        view.handleKey(-1);
+        view.kernelChange(path, "hotkey");
+        QTest::qWait(250);
+        QVERIFY(login.writes.isEmpty());
+        QCOMPARE(view.percent(), 8);
+
+        // The file notification arrives before SOURCE=sysfs. A slider write
+        // from another process must still leave the physical key actionable.
+        writeFile(path + "/actual_brightness", "30");
+        QTRY_COMPARE(view.percent(), 30);
+        view.handleKey(1);
+        view.kernelChange(path, "sysfs");
+        QTRY_COMPARE(view.percent(), 35);
+        QCOMPARE(login.writes.size(), 1);
+    }
+
+    void kernelAndSensorCountAKeyOnceAndRejectStaleSources()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        const QString path = root.filePath("panel0");
+        panel(root.path(), "panel0", "raw", 100, 40, 40);
+        EventBacklight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        writeFile(path + "/actual_brightness", "45");
+        QTRY_COMPARE(view.percent(), 45);
+        view.kernelChange(path, "hotkey");
+        view.handleKey(1);
+        view.handleKey(1);
+        QTRY_COMPARE(view.percent(), 50);
+        QCOMPARE(login.writes.size(), 1);
+
+        view.kernelChange(path, "hotkey");
+        QTest::qWait(250);
+        view.kernelChange(root.filePath("another-panel"), "hotkey");
+        view.kernelChange(path, "unknown");
+        view.handleKey(1);
+        QTRY_COMPARE(view.percent(), 55);
+        QCOMPARE(login.writes.size(), 2);
+        view.kernelChange(path, "hotkey");
+        view.setActive(false);
+        view.setActive(true);
+        view.handleKey(-1);
+        QTRY_COMPARE(view.percent(), 50);
+        QCOMPARE(login.writes.size(), 3);
+    }
+
+    void firmwareDownDoesNotConsumeASoftwareUp()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        const QString path = root.filePath("panel0");
+        panel(root.path(), "panel0", "raw", 100, 40, 40);
+        EventBacklight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        view.handleKey(1);
+        view.handleKey(-1);
+        writeFile(path + "/actual_brightness", "37");
+        view.kernelChange(path, "hotkey");
+        QTRY_COMPARE(view.percent(), 42);
+        QCOMPARE(login.writes.size(), 1);
+        QCOMPARE(login.writes.first().last().toUInt(), 42U);
+    }
+
+    void keysQueueWhileWritingAndKeepOneHardwareStepLit()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        panel(root.path(), "panel0", "raw", 7, 2, 2);
+        Backlight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        login.holdSuccess = true;
+        view.handleKey(1);
+        QTRY_COMPARE(login.delayed.type(), QDBusMessage::ReplyMessage);
+        view.handleKey(1);
+        view.handleKey(1);
+        QTest::qWait(250);
+        QCOMPARE(login.writes.size(), 1);
+        login.holdSuccess = false;
+        QVERIFY(providerBus.send(login.delayed));
+        QTRY_COMPARE(view.percent(), 71);
+        QCOMPARE(login.writes.size(), 2);
+        QCOMPARE(login.writes.last().last().toUInt(), 5U);
+        for (int i = 0; i < 10; ++i)
+            view.handleKey(-1);
+        QTRY_COMPARE(view.percent(), 14);
+        QCOMPARE(login.writes.last().last().toUInt(), 1U);
+        const auto count = login.writes.size();
+        view.handleKey(-1);
+        QTest::qWait(250);
+        QCOMPARE(login.writes.size(), count);
+    }
+
+    void keysDropPendingWorkOnRemovalLockOrFailure()
+    {
+        QTemporaryDir root;
+        login.directory = root.path();
+        panel(root.path(), "panel0", "raw", 100, 40, 40);
+        Backlight view(clientBus, root.path());
+        view.setKeyMonitor(true);
+        view.setActive(true);
+        view.handleKey(1);
+        panel(root.path(), "panel1", "firmware", 100, 20, 20);
+        QTRY_COMPARE(view.percent(), 20);
+        QTest::qWait(250);
+        QVERIFY(login.writes.isEmpty());
+        view.handleKey(1);
+        view.setActive(false);
+        view.handleKey(-1);
+        view.setActive(true);
+        QTest::qWait(250);
+        QVERIFY(login.writes.isEmpty());
+
+        login.hold = true;
+        view.handleKey(-1);
+        QTRY_COMPARE(login.delayed.type(), QDBusMessage::ErrorMessage);
+        view.handleKey(1);
+        QVERIFY(providerBus.send(login.delayed));
+        login.hold = false;
+        QTRY_VERIFY(!view.busy() && !view.errorText().isEmpty());
+        QTest::qWait(250);
+        QCOMPARE(login.writes.size(), 1);
+        view.handleKey(1);
+        QTRY_COMPARE(view.percent(), 25);
+        QCOMPARE(login.writes.size(), 2);
     }
 
     void ownerReplacementNotifiesWithTheSamePanel()

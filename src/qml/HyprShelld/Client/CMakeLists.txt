@@ -37,6 +37,7 @@ qt_add_dbus_interface(
 find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(UDev REQUIRED IMPORTED_TARGET libudev)
 find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
 set(lock_protocol "${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml")
 set(lock_client_header "${CMAKE_CURRENT_BINARY_DIR}/hyprland-lock-notify-v1-client.h")
@@ -244,6 +245,7 @@ target_link_libraries(
         Qt6::Concurrent
         Qt6::Network
         PkgConfig::CalendarAppGio
+        PkgConfig::UDev
         Qt6::WaylandClient
         ${CMAKE_DL_LIBS}
 )
