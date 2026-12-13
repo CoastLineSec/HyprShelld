@@ -392,9 +392,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Share a connection over Wi-Fi.", "network-wireless",
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
   add("settings.bluetooth", "", "Bluetooth",
-      "Choose a Bluetooth adapter, switch it on or off, and connect paired devices.", "preferences-system-bluetooth",
+      "Choose a Bluetooth adapter, pair a new device or connect paired devices.", "preferences-system-bluetooth",
       {"bluetooth adapter", "bluetooth radio", "bluez", "paired devices", "connect bluetooth device",
-       "disconnect bluetooth device"}, D::Bluetooth);
+       "disconnect bluetooth device", "pair a new device", "pair bluetooth device", "bluetooth discovery",
+       "scan for devices", "bluetooth power"}, D::Bluetooth);
   add("settings.power", "", "Power",
       "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",

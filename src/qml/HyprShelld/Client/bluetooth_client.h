@@ -4,11 +4,14 @@
 #include <QDBusMessage>
 #include <QDBusServiceWatcher>
 #include <QMap>
+#include <QSet>
 #include <QTimer>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 namespace HyprShelld {
+
+class BluetoothAgent;
 
 class BluetoothClient : public QObject {
     Q_OBJECT
@@ -24,14 +27,23 @@ class BluetoothClient : public QObject {
     Q_PROPERTY(QString deviceBusyAddress READ deviceBusyAddress NOTIFY changed FINAL)
     Q_PROPERTY(bool deviceConnecting READ deviceConnecting NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceError READ deviceError NOTIFY changed FINAL)
+    Q_PROPERTY(bool discoveryOpen READ discoveryOpen NOTIFY changed FINAL)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY changed FINAL)
+    Q_PROPERTY(QVariantList nearbyDevices READ nearbyDevices NOTIFY changed FINAL)
+    Q_PROPERTY(QString discoveryError READ discoveryError NOTIFY changed FINAL)
+    Q_PROPERTY(QString pairingAddress READ pairingAddress NOTIFY changed FINAL)
+    Q_PROPERTY(QString pairingName READ pairingName NOTIFY changed FINAL)
+    Q_PROPERTY(QString pairingPrompt READ pairingPrompt NOTIFY changed FINAL)
+    Q_PROPERTY(QString pairingCode READ pairingCode NOTIFY changed FINAL)
 
 public:
     explicit BluetoothClient(QObject *parent = nullptr);
     BluetoothClient(QDBusConnection bus, QObject *parent = nullptr);
+    ~BluetoothClient() override;
     bool active() const { return active_; }
     void setActive(bool active);
     bool available() const { return !owner_.isEmpty(); }
-    bool loading() const { return reading_ || lookingUp_; }
+    bool loading() const { return reading_ || lookingUp_ || startingScan_; }
     bool busy() const { return !targetPath_.isEmpty(); }
     QString error() const { return inventoryFailed_ ? tr("Could not read the Bluetooth adapters.") : error_; }
     QVariantList adapters() const;
@@ -43,6 +55,19 @@ public:
     bool deviceConnecting() const { return !pendingDevicePath_.isEmpty() && requestedConnection_; }
     QString deviceError() const { return deviceError_; }
     Q_INVOKABLE bool setDeviceConnected(const QString &adapterAddress, const QString &address, bool connected);
+    bool discoveryOpen() const { return !discoveryPath_.isEmpty(); }
+    bool scanning() const { return scanTimer_.isActive(); }
+    QVariantList nearbyDevices() const;
+    QString discoveryError() const { return discoveryError_; }
+    QString pairingAddress() const { return pairingAddress_; }
+    QString pairingName() const { return pairingName_; }
+    QString pairingPrompt() const;
+    QString pairingCode() const;
+    Q_INVOKABLE bool startDiscovery(const QString &adapterAddress);
+    Q_INVOKABLE void stopDiscovery();
+    Q_INVOKABLE void closeDiscovery();
+    Q_INVOKABLE bool pairDevice(const QString &adapterAddress, const QString &address);
+    Q_INVOKABLE bool answerPairing(bool accept, const QString &value);
 
 signals:
     void activeChanged();
@@ -62,6 +87,12 @@ private:
     void finishDeviceRequest(const QString &error);
     void checkDeviceRequest();
     QString pathFor(const QString &address) const;
+    void initializeDiscovery();
+    void releaseScan();
+    void resetDiscovery();
+    void requestPairing();
+    void checkDiscovery();
+    void endPairing(const QString &error);
 
     QDBusConnection bus_;
     QDBusServiceWatcher watcher_;
@@ -74,6 +105,16 @@ private:
     quint64 deviceOperation_ = 0;
     bool requestedConnection_ = false, confirmingConnection_ = false;
     QTimer connectionConfirmation_;
+    QTimer scanTimer_, pairingTimer_;
+    BluetoothAgent *agent_ = nullptr;
+    QString discoveryPath_, discoveryError_;
+    QSet<QString> seenDuringScan_;
+    QMap<QString, QVariantMap> nearbyByPath_;
+    QString pairingPath_, pairingAddress_, pairingName_;
+    enum class Pairing { Idle, Registering, Requested, Confirming };
+    Pairing pairing_ = Pairing::Idle;
+    bool startingScan_ = false;
+    quint64 pairingOperation_ = 0;
     quint64 generation_ = 0, operation_ = 0;
     QString targetPath_, targetAddress_;
     bool requestedPower_ = false, confirming_ = false;

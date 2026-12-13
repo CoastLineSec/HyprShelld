@@ -1,6 +1,7 @@
 #include "bluetooth_client.h"
 
 #include <QDBusMetaType>
+#include <QDBusPendingReply>
 #include <QDBusVirtualObject>
 #include <QtTest>
 
@@ -35,6 +36,8 @@ public:
     bool readError = false, interactive = false;
     int reads = 0;
     QDBusMessage heldWrite, heldRead;
+    QString agentOwner, agentPath;
+    QDBusMessage pairingRequest;
 
     void reset()
     {
@@ -47,6 +50,9 @@ public:
         writeError.clear();
         holdWrite = holdRead = ignoreWrite = readError = interactive = false;
         heldWrite = heldRead = {};
+        agentOwner.clear();
+        agentPath.clear();
+        pairingRequest = {};
     }
 
     QString introspect(const QString &) const override { return {}; }
@@ -59,6 +65,35 @@ public:
             const auto reply = message.createReply(QVariant::fromValue(objects));
             if (holdRead) { heldRead = reply; holdRead = false; return true; }
             return bus.send(reply);
+        }
+        if (message.interface() == adapter && (message.member() == u"StartDiscovery" || message.member() == u"StopDiscovery")) {
+            writes.append(message.member() + " " + message.path());
+            if (!writeError.isEmpty()) return bus.send(message.createErrorReply(writeError, "test rejection"));
+            if (holdWrite) { heldWrite = message.createReply(); holdWrite = false; return true; }
+            return bus.send(message.createReply());
+        }
+        if (message.interface() == u"org.bluez.AgentManager1" && message.path() == u"/org/bluez") {
+            const auto path = message.arguments().first().value<QDBusObjectPath>().path();
+            if (message.member() == u"RegisterAgent" && message.signature() == u"os") {
+                agentOwner = message.service();
+                agentPath = path;
+            } else if (message.member() == u"UnregisterAgent" && agentPath == path && agentOwner == message.service()) {
+                agentPath.clear();
+            } else {
+                return false;
+            }
+            writes.append(message.member());
+            return bus.send(message.createReply());
+        }
+        if (message.interface() == device && message.member() == u"Pair" && !agentPath.isEmpty()
+            && message.service() == agentOwner) {
+            writes.append("Pair " + message.path());
+            pairingRequest = message;
+            return true;
+        }
+        if (message.interface() == device && message.member() == u"CancelPairing") {
+            writes.append("CancelPairing " + message.path());
+            return bus.send(message.createReply());
         }
         if (message.interface() == device && (message.member() == u"Connect" || message.member() == u"Disconnect")
             && message.arguments().isEmpty()) {
@@ -105,6 +140,13 @@ public:
         if (added) message << QVariant::fromValue(objects.value(path));
         else message << QStringList{interface};
         return bus.send(message);
+    }
+
+    QDBusPendingReply<> compareCode(const QDBusConnection &bus)
+    {
+        auto call = QDBusMessage::createMethodCall(agentOwner, agentPath, "org.bluez.Agent1", "RequestConfirmation");
+        call << QDBusObjectPath(pairingRequest.path()) << 41u;
+        return bus.asyncCall(call);
     }
 };
 }
@@ -436,6 +478,166 @@ private slots:
         QVERIFY(reader.deviceBusyAddress().isEmpty() && !reader.deviceError().isEmpty());
         QVERIFY(replacement.writes.isEmpty());
         QCOMPARE(provider.writes, QStringList(3, "Connect " + headset.path()));
+    }
+
+    void scanOnlyOnDemand()
+    {
+        auto visitor = pairedDevice(second, "Other radio");
+        visitor["Paired"] = false;
+        provider.objects[otherHeadset][device] = visitor;
+        auto cached = visitor;
+        cached["Adapter"] = QVariant::fromValue(first);
+        cached["Address"] = "22:33:44:55:66:77";
+        const QDBusObjectPath stale("/org/bluez/hci0/dev_22_33_44_55_66_77");
+        provider.objects[stale][device] = cached;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(!reader.discoveryOpen() && reader.nearbyDevices().isEmpty());
+        QVERIFY(!reader.startDiscovery(secondAddress));
+        QVERIFY(!reader.pairDevice(firstAddress, headsetAddress));
+        QVERIFY(provider.writes.isEmpty());
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QVERIFY(!reader.startDiscovery(firstAddress));
+        QTRY_COMPARE(provider.writes, QStringList{"StartDiscovery " + first.path()});
+        QTRY_VERIFY(!reader.loading());
+        QVERIFY(reader.nearbyDevices().isEmpty());
+        visitor["Adapter"] = QVariant::fromValue(first);
+        visitor["Alias"] = "Nearby keyboard";
+        provider.objects[headset][device] = visitor;
+        QVERIFY(provider.presence(providerBus, headset, true, device));
+        QTRY_COMPARE(reader.nearbyDevices().size(), 1);
+        QCOMPARE(reader.nearbyDevices().first().toMap().value("name"), "Nearby keyboard");
+        QVERIFY(provider.announce(providerBus, stale, device, {{"RSSI", -60}}));
+        QTRY_COMPARE(reader.nearbyDevices().size(), 2);
+        provider.objects.remove(stale);
+        QVERIFY(provider.presence(providerBus, stale, false, device));
+        QTRY_COMPARE(reader.nearbyDevices().size(), 1);
+        reader.stopDiscovery();
+        reader.stopDiscovery();
+        QTRY_COMPARE(provider.writes, QStringList({"StartDiscovery " + first.path(), "StopDiscovery " + first.path()}));
+        QVERIFY(!reader.scanning() && reader.discoveryOpen());
+        QVERIFY(!reader.pairDevice(secondAddress, headsetAddress));
+        QVERIFY(!reader.setPowered(firstAddress, false));
+        QCOMPARE(reader.nearbyDevices().size(), 1);
+        provider.objects[headset][device]["Blocked"] = true;
+        QVERIFY(provider.announce(providerBus, headset, device, {{"Blocked", true}}));
+        QTRY_VERIFY(reader.nearbyDevices().isEmpty());
+        QVERIFY(!reader.pairDevice(firstAddress, headsetAddress));
+        reader.closeDiscovery();
+        QVERIFY(!reader.discoveryOpen());
+    }
+
+    void pairingNeedsConsentAndReadback()
+    {
+        auto visitor = pairedDevice(first, "Keyboard");
+        visitor["Paired"] = false;
+        visitor["RSSI"] = -47;
+        provider.objects[headset][device] = visitor;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QTRY_COMPARE(reader.nearbyDevices().size(), 1);
+        QVERIFY(reader.pairDevice(firstAddress, headsetAddress));
+        QVERIFY(!reader.scanning());
+        QVERIFY(!reader.pairDevice(firstAddress, headsetAddress));
+        QTRY_COMPARE(provider.pairingRequest.path(), headset.path());
+        QCOMPARE(provider.writes, QStringList({"StartDiscovery " + first.path(), "StopDiscovery " + first.path(),
+                                               "RegisterAgent", "Pair " + headset.path()}));
+        auto comparison = provider.compareCode(providerBus);
+        QTRY_COMPARE(reader.pairingPrompt(), "confirm");
+        QCOMPARE(reader.pairingCode(), "000041");
+        QVERIFY(!comparison.isFinished());
+        QVERIFY(reader.answerPairing(false, {}));
+        QTRY_VERIFY(comparison.isFinished() && provider.agentPath.isEmpty());
+        QCOMPARE(comparison.error().name(), "org.bluez.Error.Rejected");
+        QVERIFY(reader.pairingCode().isEmpty() && !reader.discoveryError().isEmpty());
+        QVERIFY(reader.pairedDevices().isEmpty());
+        const auto oldRequest = provider.pairingRequest;
+        provider.pairingRequest = {};
+        QVERIFY(reader.pairDevice(firstAddress, headsetAddress));
+        QTRY_COMPARE(provider.pairingRequest.path(), headset.path());
+        QVERIFY(providerBus.send(oldRequest.createErrorReply("org.bluez.Error.AuthenticationRejected", "declined")));
+        auto retry = provider.compareCode(providerBus);
+        QTRY_COMPARE(reader.pairingPrompt(), "confirm");
+        QVERIFY(reader.answerPairing(true, {}));
+        QTRY_VERIFY(retry.isFinished());
+        QVERIFY(!retry.isError());
+        QVERIFY(providerBus.send(provider.pairingRequest.createReply()));
+        QTRY_VERIFY(provider.agentPath.isEmpty() && !reader.loading());
+        QVERIFY(reader.pairedDevices().isEmpty() && reader.discoveryOpen());
+        provider.objects[headset][device]["Paired"] = true;
+        QVERIFY(provider.announce(providerBus, headset, device, {{"Paired", true}}));
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        QVERIFY(!reader.discoveryOpen() && reader.nearbyDevices().isEmpty());
+        QVERIFY(reader.pairingAddress().isEmpty() && reader.discoveryError().isEmpty());
+    }
+
+    void discoveryAndPairingInterruption()
+    {
+        auto visitor = pairedDevice(first, "Keyboard");
+        visitor["Paired"] = false;
+        visitor["RSSI"] = -47;
+        provider.objects[headset][device] = visitor;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        provider.writeError = "org.bluez.Error.NotAuthorized";
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QTRY_VERIFY(!reader.scanning());
+        QVERIFY(!reader.discoveryError().isEmpty());
+        reader.closeDiscovery();
+        QCOMPARE(provider.writes.size(), 1);
+        provider.writeError.clear();
+        provider.holdWrite = true;
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        reader.setDeviceAdapter(secondAddress);
+        QVERIFY(reader.loading());
+        QCOMPARE(provider.writes.last(), "StartDiscovery " + first.path());
+        QVERIFY(providerBus.send(provider.heldWrite));
+        QTRY_COMPARE(provider.writes.last(), "StopDiscovery " + first.path());
+        QTRY_VERIFY(!reader.loading());
+        QVERIFY(!reader.scanning() && !reader.discoveryOpen());
+        QVERIFY(!reader.startDiscovery(secondAddress));
+        reader.setDeviceAdapter(firstAddress);
+        QTRY_VERIFY(!reader.loading());
+        QVERIFY(reader.startDiscovery(firstAddress));
+        QTRY_COMPARE(reader.nearbyDevices().size(), 1);
+        QVERIFY(reader.pairDevice(firstAddress, headsetAddress));
+        QTRY_COMPARE(provider.pairingRequest.path(), headset.path());
+        auto comparison = provider.compareCode(providerBus);
+        QTRY_COMPARE(reader.pairingPrompt(), "confirm");
+        reader.setActive(false);
+        QTRY_VERIFY(provider.agentPath.isEmpty() && comparison.isFinished());
+        QVERIFY(comparison.isError());
+        QVERIFY(provider.writes.contains("CancelPairing " + headset.path()));
+        QVERIFY(reader.pairingCode().isEmpty() && reader.nearbyDevices().isEmpty());
+        QVERIFY(!reader.answerPairing(true, {}));
+    }
+
+    void delayedScanOutlivesSettingsPage()
+    {
+        QVERIFY(providerBus.registerService(bluez));
+        provider.holdWrite = true;
+        {
+            BluetoothClient settings(clientBus);
+            settings.setDeviceAdapter(firstAddress);
+            settings.setActive(true);
+            QTRY_COMPARE(settings.adapters().size(), 2);
+            QVERIFY(settings.startDiscovery(firstAddress));
+            QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        }
+        QCOMPARE(provider.writes, QStringList{"StartDiscovery " + first.path()});
+        QVERIFY(providerBus.send(provider.heldWrite));
+        QTRY_COMPARE(provider.writes, QStringList({"StartDiscovery " + first.path(), "StopDiscovery " + first.path()}));
     }
 
     void inventoryFailureRecovers()

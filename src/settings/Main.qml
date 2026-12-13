@@ -3645,7 +3645,7 @@ ApplicationWindow {
                 Loader {
                     active: root.visible && root.currentPage === "bluetooth"
                     sourceComponent: BluetoothSettingsPage {
-                        bluetooth: BluetoothClient { active: true }
+                        bluetooth: BluetoothClient { active: SessionLockState.desktopVisible }
                         preferences: ConfigClient
                     }
                 }

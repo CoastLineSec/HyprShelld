@@ -52,6 +52,52 @@ TestCase {
                 property bool deviceConnecting: false
                 property string deviceError: ""
                 property var deviceRequests: []
+                property bool scanning: false
+                property bool discoveryOpen: false
+                property var nearbyDevices: []
+                property string pairingAddress: ""
+                property string pairingName: ""
+                property string pairingPrompt: ""
+                property string pairingCode: ""
+                property string discoveryError: ""
+                property var scans: []
+                property var pairRequests: []
+                property var answers: []
+                function startDiscovery(adapter) {
+                    scans = scans.concat(adapter);
+                    discoveryOpen = true;
+                    scanning = true;
+                    nearbyDevices = [];
+                    discoveryError = "";
+                    return true;
+                }
+                function stopDiscovery() { scanning = false; }
+                function closeDiscovery() {
+                    stopDiscovery();
+                    discoveryOpen = false;
+                    pairingAddress = "";
+                    pairingPrompt = "";
+                    pairingCode = "";
+                    nearbyDevices = [];
+                    discoveryError = "";
+                }
+                function pairDevice(adapter, address) {
+                    pairRequests = pairRequests.concat([{adapter: adapter, address: address}]);
+                    stopDiscovery();
+                    pairingName = nearbyDevices.find(device => device.address === address).name;
+                    pairingAddress = address;
+                    return true;
+                }
+                function answerPairing(accepted, code) {
+                    answers = answers.concat([{accepted: accepted, code: code}]);
+                    pairingPrompt = "";
+                    pairingCode = "";
+                    if (!accepted) {
+                        pairingAddress = "";
+                        discoveryError = "Pairing declined.";
+                    }
+                    return true;
+                }
                 function setDeviceConnected(adapter, address, connected) {
                     deviceRequests = deviceRequests.concat([{adapter: adapter, address: address, connected: connected}]);
                     return true;
@@ -287,5 +333,166 @@ TestCase {
             keyClick(Qt.Key_Space);
         }
         compare(w.provider.deviceRequests.length, 2);
+    }
+
+    function test_discoveryIsExplicitAndResultsSurviveTimeout() {
+        const w = createTemporaryObject(fixture, testCase);
+        const provider = w.provider;
+        const start = findChild(w.panel, "bluetoothStartDiscovery");
+        const status = findChild(w.panel, "bluetoothDiscoveryStatus");
+        const scan = findChild(w.panel, "bluetoothScan");
+        compare(provider.scans, []);
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        verify(!start.enabled);
+        provider.adapters = [internal, Object.assign({}, usb, {powered: true})];
+        start.click();
+        compare(provider.scans, [usb.address]);
+        verify(!start.visible && !findChild(w.panel, "bluetoothPowerSwitch").enabled);
+        compare(scan.text, "Stop scan");
+        verify(status.text.includes("Scanning"));
+        provider.nearbyDevices = [{name: "Speaker", address: headphones}, {name: "Speaker", address: mouse}];
+        const row = findChild(w.panel, "bluetoothPair-" + headphones);
+        verify(row.Accessible.name.includes(headphones));
+        provider.loading = true;
+        verify(scan.enabled && !row.enabled);
+        verify(!findChild(w.panel, "bluetoothStatus").visible);
+        provider.scanning = false;
+        verify(!scan.enabled);
+        provider.loading = false;
+        compare(scan.text, "Scan again");
+        verify(row.enabled && row.visible);
+        scan.click();
+        compare(provider.scans, [usb.address, usb.address]);
+        scan.click();
+        verify(!provider.scanning && status.text.includes("No devices found"));
+        provider.discoveryError = "Could not scan.";
+        compare(status.text, provider.discoveryError);
+        findChild(w.panel, "bluetoothCancelDiscovery").click();
+        verify(start.visible && !provider.discoveryOpen);
+        compare(provider.pairRequests, []);
+    }
+
+    function test_pairingFromBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs, visible: false});
+        const nearby = Array.from({length: 16}, (_, i) => ({
+            name: "Accessory " + i, address: "AA:BB:CC:DD:EE:" + i.toString(16).padStart(2, "0")
+        }));
+        const last = nearby[15];
+        last.name = "Long name ".repeat(24);
+        nearby[0].name = last.name;
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            const viewport = view === page ? page.contentItem : findChild(view, "bluetoothPanelScroll").contentItem;
+            const start = findChild(view, "bluetoothStartDiscovery");
+            start.click();
+            provider.nearbyDevices = nearby;
+            const pair = findChild(view, "bluetoothPair-" + last.address);
+            verify(findChild(view, "bluetoothNearbyAddress-" + last.address).visible);
+            tryVerify(() => viewport.contentHeight > viewport.height && pair.height > 0);
+            tryCompare(findChild(view, "bluetoothScan"), "activeFocus", true);
+            pair.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => viewport.contentY > 0);
+            keyClick(Qt.Key_Space);
+            compare(provider.pairRequests[provider.pairRequests.length - 1], {adapter: internal.address, address: last.address});
+            provider.pairingCode = "000042";
+            provider.pairingPrompt = "confirm";
+            const code = findChild(view, "bluetoothPairingCode");
+            const confirm = findChild(view, "bluetoothApprovePairing");
+            const decline = findChild(view, "bluetoothDeclinePairing");
+            tryCompare(decline, "activeFocus", true);
+            tryVerify(() => code.mapToItem(viewport, 0, 0).y >= 0
+                && confirm.mapToItem(viewport, 0, confirm.height).y <= viewport.height + 1);
+            compare(code.text, "000042");
+            const address = findChild(view, "bluetoothPairingAddress");
+            verify(address.visible && address.text === last.address);
+            verify(confirm.mapToItem(viewport, confirm.width, 0).x <= viewport.width + 1);
+            compare(confirm.text, "Confirm");
+            compare(provider.answers, []);
+            decline.click();
+            compare(provider.answers, [{accepted: false, code: ""}]);
+            verify(!code.visible && findChild(view, "bluetoothDiscoveryStatus").text.includes("declined"));
+            findChild(view, "bluetoothPair-" + last.address).click();
+            provider.pairingCode = "123456";
+            provider.pairingPrompt = "confirm";
+            confirm.click();
+            compare(provider.answers[1], {accepted: true, code: ""});
+            verify(!confirm.visible && !code.visible);
+            provider.closeDiscovery();
+            provider.storedDevices = {[internal.address]: [device(last.address, last.name, true)]};
+            verify(findChild(view, "bluetoothDeviceAction-" + last.address).visible);
+            provider.storedDevices = {};
+            provider.answers = [];
+        }
+    }
+
+    function test_heldConfirmationCannotApproveAReplacedPasskey() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        findChild(w.panel, "bluetoothStartDiscovery").click();
+        provider.nearbyDevices = [{address: headphones, name: "Headphones"}];
+        findChild(w.panel, "bluetoothPair-" + headphones).click();
+        provider.pairingCode = "000001";
+        provider.pairingPrompt = "confirm";
+        const button = findChild(w.panel, "bluetoothApprovePairing");
+        tryVerify(() => button.width > 0 && button.height > 0);
+        waitForRendering(w.contentItem);
+        mousePress(button, button.width / 2, button.height / 2, Qt.LeftButton);
+        verify(button.pressed);
+        provider.pairingCode = "000002";
+        mouseRelease(button, button.width / 2, button.height / 2, Qt.LeftButton);
+        compare(provider.answers, []);
+        button.click();
+        compare(provider.answers, [{accepted: true, code: ""}]);
+    }
+
+    function test_pairingEntryAndCancellation() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        findChild(w.panel, "bluetoothStartDiscovery").click();
+        provider.nearbyDevices = [{address: headphones, name: "Headphones"}];
+        findChild(w.panel, "bluetoothPair-" + headphones).click();
+        const entry = findChild(w.panel, "bluetoothPairingEntry");
+        const approve = findChild(w.panel, "bluetoothApprovePairing");
+        const decline = findChild(w.panel, "bluetoothDeclinePairing");
+        for (const prompt of ["displayPin", "displayPasskey"]) {
+            provider.pairingPrompt = prompt;
+            provider.pairingCode = "123456";
+            verify(!entry.visible && !approve.visible && decline.text === "Cancel pairing");
+            verify(findChild(w.panel, "bluetoothPairingCode").visible);
+        }
+        provider.pairingCode = "";
+        provider.pairingPrompt = "pin";
+        tryCompare(entry, "activeFocus", true);
+        verify(!approve.enabled);
+        entry.text = "0123abcd";
+        verify(approve.enabled);
+        provider.pairingPrompt = "passkey";
+        compare(entry.text, "");
+        entry.text = "12345A";
+        verify(!approve.enabled);
+        entry.text = "012345";
+        verify(approve.enabled);
+        keyClick(Qt.Key_Return);
+        compare(provider.answers, [{accepted: true, code: "012345"}]);
+        compare(entry.text, "");
+        provider.pairingPrompt = "authorize";
+        verify(!entry.visible && approve.visible && approve.enabled);
+        approve.click();
+        compare(provider.answers[1], {accepted: true, code: ""});
+        provider.pairingPrompt = "pin";
+        entry.text = "abcd";
+        w.panel.enabled = false;
+        compare(entry.text, "");
+        verify(!provider.discoveryOpen && !entry.visible);
+        compare(provider.answers.length, 2);
     }
 }

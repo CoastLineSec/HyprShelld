@@ -124,8 +124,11 @@ qt_add_qml_module(
         incoming_firewall_client.h
         power_actions.cpp
         power_actions.h
+        bluetooth_agent.cpp
+        bluetooth_agent.h
         bluetooth_client.cpp
         bluetooth_client.h
+        bluetooth_discovery.cpp
         backlight.cpp
         backlight.h
         charge_limits.cpp

@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapter selection, power and paired devices | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapter selection, power, pairing and connections | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -154,6 +154,25 @@ specific adapter to remember it across sessions. If you unplug it, the panel
 shows which available adapter it is using. Plug the preferred adapter back
 in to select it again. The [bar widget](bar.md#switch-bluetooth-adapters)
 follows the same choice. Selecting an adapter leaves its power state alone.
+
+### Pair a new device
+
+Turn on the selected adapter and put the accessory in pairing mode. Choose
+**Pair a new device** in Bluetooth Settings or the bar widget. The scan stops
+after 30 seconds. **Stop scan** ends it early and keeps the results available.
+If the accessory is missing, put it back in pairing mode and choose **Scan again**.
+
+Choose **Pair** beside the accessory. If two devices have the same name,
+check the Bluetooth address below the name. Follow the prompt for your device.
+
+- If both screens show a passkey, compare all six digits. Choose **Confirm**
+  only if they match. Choose **Decline** if they differ.
+- If a field appears, enter the passkey shown on the device or its PIN.
+- If pairing a keyboard, type the displayed code on that keyboard and press Enter.
+
+Keep the panel open until the accessory appears under **Paired devices**.
+Choose **Connect** if it shows as disconnected. Closing the panel or
+switching adapters cancels a pending request.
 
 ### Connect a paired device
 
