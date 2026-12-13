@@ -4928,6 +4928,11 @@ private slots:
             {QStringLiteral("SharedBorderSourceRevision"), validRevision},
             {QStringLiteral("SharedBorderSyncError"), QString{}},
         };
+        QTest::newRow("oversized-error") << QVariantMap{
+            {QStringLiteral("SharedBorderSyncState"), QStringLiteral("failed")},
+            {QStringLiteral("SharedBorderSourceRevision"), validRevision},
+            {QStringLiteral("SharedBorderSyncError"), QString(1025, QLatin1Char('e'))},
+        };
     }
 
     void rejectsMalformedSharedBorderProperties()

@@ -2553,6 +2553,7 @@ bool CompositorClient::applyProperties(
             QStringLiteral("pending"), QStringLiteral("saved"),
             QStringLiteral("current"), QStringLiteral("failed"),
         }.contains(nextSharedBorderState)
+        || nextSharedBorderError.size() > maximumAuthorityErrorCodeUnits
         || ((nextSharedBorderState == QStringLiteral("unavailable")
                 || nextSharedBorderState == QStringLiteral("failed"))
             != !nextSharedBorderError.isEmpty())
@@ -2561,6 +2562,7 @@ bool CompositorClient::applyProperties(
             QStringLiteral("pending"), QStringLiteral("saved"),
             QStringLiteral("current"), QStringLiteral("failed"),
         }.contains(nextSharedSpacingState)
+        || nextSharedSpacingError.size() > maximumAuthorityErrorCodeUnits
         || ((nextSharedSpacingState == QStringLiteral("unavailable")
                 || nextSharedSpacingState == QStringLiteral("failed"))
             != !nextSharedSpacingError.isEmpty())
