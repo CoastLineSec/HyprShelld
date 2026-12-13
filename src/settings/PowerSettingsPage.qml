@@ -14,6 +14,7 @@ ScrollView {
     required property var catalog
     required property bool hibernateSupported
     required property var powerProfiles
+    required property var chargeLimits
     required property var warningPreferences
     required property bool writable
     required property bool busy
@@ -38,6 +39,22 @@ ScrollView {
     signal enableRequested(string digest, bool value)
     signal addRequested(string digest)
     signal saveRequested(var changes)
+
+    function chargeLimitDetail(battery): string {
+        if (battery.busy)
+            return qsTr("Changing the charge limit…");
+        if (!battery.writable)
+            return qsTr("Showing the last confirmed setting.");
+        if (!battery.enabled)
+            return qsTr("Use the battery’s charge limit to reduce wear while plugged in.");
+        if (battery.startThreshold >= 0 && battery.endThreshold >= 0)
+            return qsTr("Charging starts below %1% and stops at %2%.").arg(battery.startThreshold).arg(battery.endThreshold);
+        if (battery.endThreshold >= 0)
+            return qsTr("Charging stops at %1%.").arg(battery.endThreshold);
+        if (battery.startThreshold >= 0)
+            return qsTr("Charging starts below %1%.").arg(battery.startThreshold);
+        return qsTr("The battery manages its charging limit.");
+    }
 
     function placementLabel(item) {
         const region = item.region === "start" ? qsTr("Start") : item.region === "center" ? qsTr("Center") : qsTr("End");
@@ -90,6 +107,7 @@ ScrollView {
             Label {
                 Layout.fillWidth: true
                 text: option.label
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurface
             }
@@ -97,6 +115,7 @@ ScrollView {
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: option.detail
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
             }
@@ -108,7 +127,7 @@ ScrollView {
             Accessible.description: option.detail
             onClicked: {
                 const desired = checked;
-                // Keep showing the saved choice until the settings service acknowledges it.
+                // Keep showing the confirmed value while the change is pending.
                 checked = Qt.binding(() => option.value);
                 option.chosen(desired);
             }
@@ -151,6 +170,38 @@ ScrollView {
             wrapMode: Text.Wrap
             color: ShellTheme.error
             Accessible.role: Accessible.AlertMessage
+        }
+        Repeater {
+            // Rebuild controls only when their D-Bus paths change. An in-flight key
+            // press belongs to the original battery, even if its slot is replaced.
+            readonly property string paths: Array.from(root.chargeLimits.batteries, row => row.path).join("\n")
+            model: paths.length ? paths.split("\n") : []
+            delegate: ColumnLayout {
+                id: limitRow
+                required property string modelData
+                readonly property var battery: root.chargeLimits.batteries.find(row => row.path === modelData)
+                Layout.fillWidth: true
+                spacing: 2
+                Option {
+                    controlName: "chargeLimitSwitch-" + limitRow.modelData
+                    label: root.chargeLimits.batteries.length === 1 ? qsTr("Battery charge limit")
+                        : qsTr("Charge limit for %1").arg(limitRow.battery?.label ?? "")
+                    detail: limitRow.battery ? root.chargeLimitDetail(limitRow.battery) : ""
+                    value: limitRow.battery?.enabled === true
+                    enabled: limitRow.battery?.writable === true && !limitRow.battery.busy
+                    onChosen: newValue => root.chargeLimits.setEnabled(limitRow.modelData, newValue)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    objectName: "chargeLimitError-" + limitRow.modelData
+                    text: limitRow.battery?.errorText ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: ShellTheme.error
+                    Accessible.role: Accessible.AlertMessage
+                }
+            }
         }
         Heading { text: qsTr("Power widget") }
         Option {
