@@ -71,6 +71,7 @@ qt_add_qml_module(
         PowerBatteryIndicator.qml
         PowerIcon.qml
         PowerPanel.qml
+        PowerProfileSelector.qml
         NetworkButton.qml
         NetworkSharingQuick.qml
         NetworkTrafficChart.qml

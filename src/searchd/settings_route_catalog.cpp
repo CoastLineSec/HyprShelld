@@ -390,8 +390,9 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Share a connection over Wi-Fi.", "network-wireless",
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
   add("settings.power", "", "Power",
-      "Choose the actions and confirmations in the Power widget.", "system-shutdown",
-      {"power menu", "shutdown", "shut down", "log out", "logout", "restart", "reboot", "suspend", "hibernate", "lock", "hyprshutdown"}, D::Power);
+      "Choose a system power profile and configure Power widget actions.", "system-shutdown",
+      {"power menu", "power profile", "power saver", "balanced", "performance", "shutdown", "shut down",
+       "log out", "logout", "restart", "reboot", "suspend", "hibernate", "lock", "hyprshutdown"}, D::Power);
   add("settings.audio", "", "Audio",
       "Manage speakers, microphones, device names and playback levels.",
       "preferences-desktop-sound", {"sound", "volume", "microphone", "speakers", "mono", "hide device", "rename device"},

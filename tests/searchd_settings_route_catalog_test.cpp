@@ -359,6 +359,10 @@ private slots:
     QCOMPARE(result.matches.first().matchClass,
              SettingsRouteMatchClass::ExactTitle);
 
+    result = catalog.query(QStringLiteral("power saver"), 10);
+    QVERIFY(!result.matches.isEmpty());
+    QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.power"));
+
     result = catalog.query(QStringLiteral("wallpaper folders"), 10);
     QVERIFY(!result.matches.isEmpty());
     QCOMPARE(result.matches.first().route.routeId,

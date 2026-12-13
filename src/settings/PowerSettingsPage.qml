@@ -13,6 +13,7 @@ ScrollView {
     required property var snapshot
     required property var catalog
     required property bool hibernateSupported
+    required property var powerProfiles
     required property bool writable
     required property bool busy
     required property string errorText
@@ -123,6 +124,12 @@ ScrollView {
             Layout.topMargin: 24
             font.pixelSize: 28
         }
+        PowerProfileSelector {
+            Layout.fillWidth: true
+            provider: root.powerProfiles
+            explainUnavailable: true
+        }
+        Heading { text: qsTr("Power widget") }
         Option {
             controlName: "enablePowerWidget"
             label: qsTr("Enable Power widget")
