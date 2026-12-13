@@ -367,9 +367,11 @@ private slots:
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.power"));
     }
 
-    result = catalog.query(QStringLiteral("paired devices"));
-    QVERIFY(!result.matches.isEmpty());
-    QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.bluetooth"));
+    for (const auto *keyword : {"paired devices", "pair a new device", "bluetooth discovery", "scan for devices"}) {
+      result = catalog.query(QString::fromLatin1(keyword));
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.bluetooth"));
+    }
 
     result = catalog.query(QStringLiteral("wallpaper folders"), 10);
     QVERIFY(!result.matches.isEmpty());

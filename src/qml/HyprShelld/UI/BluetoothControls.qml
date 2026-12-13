@@ -18,7 +18,7 @@ ColumnLayout {
     readonly property bool canSelect: preferences?.preferredBluetoothAdapterSupported === true
         && !preferences.busy && !bluetooth?.busy
     readonly property bool canSwitch: !!adapter && !adapter.blocked && adapter.powerKnown === true && bluetooth.available
-        && !bluetooth.loading && !bluetooth.busy && !bluetooth.deviceBusyAddress && !preferences?.busy
+        && !bluetooth.discoveryOpen && !bluetooth.loading && !bluetooth.busy && !bluetooth.deviceBusyAddress && !preferences?.busy
         && (preferences?.preferredBluetoothAdapterSupported === true || adapters.length === 1)
     property bool expanded: false
     spacing: 6
@@ -31,7 +31,12 @@ ColumnLayout {
             viewport.contentY = y + item.height - viewport.height;
     }
 
-    onEnabledChanged: if (!enabled) expanded = false
+    onEnabledChanged: {
+        if (!enabled) {
+            expanded = false;
+            if (bluetooth?.discoveryOpen) bluetooth.closeDiscovery();
+        }
+    }
 
     Label {
         Layout.fillWidth: true
@@ -92,7 +97,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         text: {
-            if (root.bluetooth?.loading) return qsTr("Checking Bluetooth…");
+            if (root.bluetooth?.loading && !root.bluetooth.discoveryOpen) return qsTr("Checking Bluetooth…");
             if (!root.bluetooth?.available) return qsTr("Bluetooth service unavailable.");
             if (!root.adapter) return root.bluetooth.error ? "" : qsTr("No Bluetooth adapters found.");
             const lines = [];
@@ -154,7 +159,29 @@ ColumnLayout {
         font.family: ShellTheme.fontFamily
         Accessible.role: Accessible.AlertMessage
     }
+    ShellButton {
+        id: discover
+        objectName: "bluetoothStartDiscovery"
+        Layout.fillWidth: true
+        visible: !!root.adapter && !root.bluetooth.discoveryOpen
+        enabled: root.canSwitch && root.adapter.powered && root.bluetooth.deviceAdapter === root.adapter.address
+        text: qsTr("Pair a new device")
+        property string pressedAdapter: ""
+        onPressed: pressedAdapter = root.adapter.address
+        onClicked: {
+            if (enabled && pressedAdapter === root.adapter.address && root.bluetooth.startDiscovery(pressedAdapter))
+                root.expanded = false;
+        }
+        onVisualFocusChanged: if (visualFocus) root.revealFocus(discover)
+    }
+    BluetoothDiscovery {
+        Layout.fillWidth: true
+        bluetooth: root.bluetooth
+        adapterAddress: root.adapter?.address ?? ""
+        onKeyboardFocusRequested: control => root.revealFocus(control)
+    }
     BluetoothPairedDevices {
+        visible: !!root.adapter && !root.bluetooth.discoveryOpen
         Layout.fillWidth: true
         bluetooth: root.bluetooth
         adapter: root.adapter

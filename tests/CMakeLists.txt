@@ -376,6 +376,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothControls.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothDiscovery.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPairingPrompt.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPairedDevices.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerPanel.qml"
@@ -4288,3 +4290,10 @@ add_test(NAME bluetooth-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-bluetooth-client-test>")
 set_tests_properties(bluetooth-client PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-bluetooth-agent-test bluetooth_agent_test.cpp)
+target_link_libraries(hyprshelld-bluetooth-agent-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME bluetooth-agent COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-bluetooth-agent-test>")
+set_tests_properties(bluetooth-agent PROPERTIES TIMEOUT 30)
