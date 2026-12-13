@@ -99,13 +99,15 @@ ColumnLayout {
             readonly property alias manageButton: manage
             readonly property string status: {
                 if (pending) {
+                    if (root.bluetooth.deviceAction === "block") return qsTr("Blocking…");
+                    if (root.bluetooth.deviceAction === "unblock") return qsTr("Unblocking…");
                     if (root.bluetooth.deviceAction === "trust" || root.bluetooth.deviceAction === "untrust")
                         return qsTr("Updating trust…");
                     if (root.bluetooth.deviceAction === "rename") return qsTr("Renaming…");
                     if (root.bluetooth.deviceAction === "forget") return qsTr("Forgetting…");
                     return root.bluetooth.deviceConnecting ? qsTr("Connecting…") : qsTr("Disconnecting…");
                 }
-                if (device?.blocked) return qsTr("Blocked");
+                if (device?.blocked === true) return qsTr("Blocked");
                 if (!device?.connectionKnown) return qsTr("Connection status unknown");
                 return device.connected ? qsTr("Connected") : qsTr("Disconnected");
             }
@@ -145,7 +147,8 @@ ColumnLayout {
                     text: row.hasBattery ? qsTr("%1 · %2%").arg(row.status).arg(row.battery) : row.status
                     Accessible.name: row.hasBattery ? qsTr("%1, battery %2%").arg(row.status).arg(row.battery) : row.status
                     wrapMode: Text.Wrap
-                    color: ShellTheme.onSurfaceMuted
+                    color: row.device?.blocked === true ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                    font.weight: row.device?.blocked === true ? Font.DemiBold : Font.Normal
                     font.family: ShellTheme.fontFamily
                 }
                 ErrorLabel {

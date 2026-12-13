@@ -140,8 +140,9 @@ selected radio on or off. Under **Paired devices**, choose **Connect** or
 with that radio.
 
 When available, the device’s battery percentage appears next to its connection
-state. Choose **⋯** beside a paired device to check its trust status, grant
-or revoke trust, rename it or forget its pairing on this adapter.
+state. Choose **⋯** beside a paired device to change its trust, block or
+unblock it, rename it or forget its pairing on this adapter. Devices marked
+**Blocked** stay in the list so you can unblock them here.
 [Manage a paired device](settings.md#manage-a-paired-device)
 
 Choose **Pair a new device** to scan for nearby accessories. Choose **Pair**
