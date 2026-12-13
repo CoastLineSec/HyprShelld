@@ -97,7 +97,9 @@ bar**.
 On a laptop with a controllable backlight, move the **Display brightness**
 slider to adjust the built-in screen. The percentage follows changes made
 with the laptop’s brightness keys or from the Power menu. You can use the
-slider in Settings even when the Power widget is disabled.
+slider in Settings even when the Power widget is disabled. On an existing
+managed profile, you can [enable the laptop brightness keys](keyboard-shortcuts.md#use-the-display-brightness-keys)
+from **Shortcuts & Submaps**.
 
 **Power profile** applies to the whole computer, including when the Power
 widget is disabled. Choose **Power Saver**, **Balanced** or **Performance**

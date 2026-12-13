@@ -2,6 +2,7 @@
 
 #include "activation_requirement.h"
 
+#include "hyprland/default_keybindings.h"
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
@@ -1003,6 +1004,8 @@ struct ConfigurationTransaction::Impl final {
         return false;
       }
       desired = Hyprland::defaultDesiredState(catalog, actions);
+      if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest))
+        desired.bindings = Hyprland::brightnessKeyBindings();
       desiredBytes = Hyprland::serializeDesiredState(desired);
       const auto written = store.write(StoreFile::Desired, desiredBytes);
       if (!written.success) {

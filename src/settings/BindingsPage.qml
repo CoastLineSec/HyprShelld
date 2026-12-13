@@ -24,6 +24,7 @@ Page {
     property bool desiredStaged: false
     property string confirmationState: "idle"
     property var defaultBindings: []
+    property var brightnessKeyBindings: []
     property var bindings: []
     property var submaps: []
     property var bindingActions: []
@@ -74,6 +75,8 @@ Page {
     readonly property string selectedBindingOrigin: root.bindingOrigin(root.selectedBinding)
     readonly property bool selectedBindingCanReset: root.isDefaultBinding(root.selectedBinding) && selectedBindingOrigin !== "default"
     readonly property var visibleBindings: root.filteredBindings()
+    readonly property var missingBrightnessKeys: root.listValue(brightnessKeyBindings).filter(candidate =>
+        !root.draftBindings.some(record => root.brightnessKeyClaimed(record, candidate)))
     readonly property bool bindingViewFiltered: bindingSearchText.trim().length > 0 || bindingFilterIndex !== 0
 
     function listValue(value) {
@@ -329,6 +332,27 @@ Page {
             }
         }
         return null;
+    }
+
+    function brightnessKeyClaimed(record, candidate) {
+        // An expert global action or an evdev keycode can own the same shortcut.
+        const up = candidate.action === "hyprshelld.display.brightnessUp";
+        const globalName = up ? "hyprshelld:brightness-up" : "hyprshelld:brightness-down";
+        if (record.id === candidate.id || (record.actionType === candidate.actionType && record.action === candidate.action)
+            || (record.action === "global" && record.arguments?.name === globalName))
+            return true;
+        const key = String(record.key).toLowerCase();
+        return (!record.submap || record.options?.submapUniversal)
+            && (!root.listValue(record.modifiers).length || record.options?.ignoreMods)
+            && (key === candidate.key.toLowerCase() || key === (up ? "code:233" : "code:232"));
+    }
+
+    function addBrightnessKeys() {
+        const additions = root.missingBrightnessKeys;
+        if (!root.controlsEnabled || !additions.length
+            || root.persistedBindings(root.draftBindings).length + additions.length > 2048)
+            return;
+        root.draftBindings = root.draftBindings.concat(root.clone(additions));
     }
 
     function addBinding() {
@@ -1020,6 +1044,16 @@ Page {
                                 Accessible.description: enabled ? qsTr("Create a custom shortcut with the first unused safe placeholder chord") : qsTr("No additional placeholder chord is available")
                                 onClicked: root.addBinding()
                             }
+                        }
+
+                        ShellButton {
+                            objectName: "addBrightnessKeysButton"
+                            Layout.alignment: Qt.AlignLeft
+                            text: qsTr("Add brightness keys")
+                            visible: root.controlsEnabled && root.missingBrightnessKeys.length > 0
+                            enabled: root.persistedBindings(root.draftBindings).length + root.missingBrightnessKeys.length <= 2048
+                            Accessible.description: qsTr("Add available display brightness shortcuts to the draft")
+                            onClicked: root.addBrightnessKeys()
                         }
 
                         RowLayout {

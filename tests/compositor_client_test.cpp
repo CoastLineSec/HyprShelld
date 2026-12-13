@@ -3468,6 +3468,14 @@ private slots:
         QVERIFY(client.permissionErrorName().isEmpty());
         QVERIFY(client.inputDevicesErrorName().isEmpty());
 
+        const auto brightness = client.brightnessKeyBindings();
+        QCOMPARE(brightness.size(), 2);
+        QCOMPARE(brightness.first().toMap().value(QStringLiteral("actionType")).toString(),
+                 QStringLiteral("hyprshelld"));
+        QCOMPARE(brightness.first().toMap().value(QStringLiteral("key")).toString(),
+                 QStringLiteral("XF86MonBrightnessUp"));
+        QCOMPARE(brightness.last().toMap().value(QStringLiteral("key")).toString(),
+                 QStringLiteral("XF86MonBrightnessDown"));
         const auto defaultBindings = client.defaultBindings();
         QCOMPARE(
             defaultBindings.size(),
@@ -3573,6 +3581,8 @@ private slots:
                 || (type == QStringLiteral("hyprshelld")
                     && (id == QStringLiteral("hyprshelld.launcher")
                         || id == QStringLiteral("hyprshelld.lock")
+                        || id == QStringLiteral("hyprshelld.display.brightnessUp")
+                        || id == QStringLiteral("hyprshelld.display.brightnessDown")
                         || id == QStringLiteral("hyprshelld.media.volumeUp")
                         || id == QStringLiteral("hyprshelld.media.volumeDown")
                         || id == QStringLiteral("hyprshelld.media.toggleMute")));
@@ -5166,6 +5176,7 @@ private slots:
         QCOMPARE(client.actionCatalogAvailable(), false);
         QVERIFY(client.bindingActions().isEmpty());
         QVERIFY(client.defaultBindings().isEmpty());
+        QVERIFY(client.brightnessKeyBindings().isEmpty());
         QCOMPARE(client.bindingsProjectionAvailable(), false);
         QCOMPARE(client.environmentProjectionAvailable(), false);
         QCOMPARE(client.permissionsProjectionAvailable(), false);

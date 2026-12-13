@@ -40,6 +40,53 @@ TestCase {
         return { id: "submap." + name, name, reset: reset || "", enabled: enabled !== false };
     }
 
+    function brightnessKeys(page) {
+        return ["Up", "Down"].map(direction => Object.assign(
+            binding(page, "hyprshelld.power.brightness-" + direction.toLowerCase(), "XF86MonBrightness" + direction, ""),
+            { actionType: "hyprshelld", action: "hyprshelld.display.brightness" + direction }));
+    }
+
+    function test_addBrightnessKeysEditsTheDraftOnce() {
+        const window = createTemporaryObject(fixture, this);
+        const page = window.page;
+        configure(page, [], []);
+        const keys = brightnessKeys(page);
+        page.brightnessKeyBindings = keys;
+        page.bindingActions = page.bindingActions.concat(keys.map(record =>
+            ({ id: record.action, actionType: record.actionType, runtimeAvailable: true })));
+        const add = findChild(page, "addBrightnessKeysButton");
+        verify(add.visible);
+        add.clicked();
+        compare(page.persistedBindings(page.draftBindings), keys);
+        compare(window.saveSpy.count, 0);
+        verify(!add.visible && page.saveEnabled);
+        page.addBrightnessKeys();
+        findChild(page, "saveBindingsButton").clicked();
+        compare(window.saveSpy.signalArguments[0][0], keys);
+        page.bindings = [keys[1]];
+        page.synchronizeProjection(true);
+        compare(page.draftBindings.length, 1);
+        verify(!page.draftDirty && add.visible);
+    }
+
+    function test_addBrightnessKeysRespectsSavedChoices_data() {
+        return [{ tag: "disabled key", edit: {enabled: false} },
+                { tag: "remapped action", edit: {key: "F9", actionType: "hyprshelld", action: "hyprshelld.display.brightnessUp"} },
+                { tag: "remapped global", edit: {key: "F10", action: "global", arguments: {name: "hyprshelld:brightness-up"}} },
+                { tag: "physical keycode", edit: {key: "code:233"} }];
+    }
+
+    function test_addBrightnessKeysRespectsSavedChoices(data) {
+        const page = createTemporaryObject(fixture, this).page;
+        const existing = Object.assign(binding(page, "my-choice", "XF86MonBrightnessUp", ""), data.edit);
+        configure(page, [existing], []);
+        const keys = brightnessKeys(page);
+        page.brightnessKeyBindings = keys;
+        page.addBrightnessKeys();
+        compare(page.persistedBindings(page.draftBindings), [existing, keys[1]]);
+        verify(!findChild(page, "addBrightnessKeysButton").visible);
+    }
+
     function configure(page, records, maps, defaults) {
         page.serviceAvailable = true;
         page.writable = true;

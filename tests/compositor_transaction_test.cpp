@@ -1,6 +1,7 @@
 #include "compositord/transaction.h"
 #include "compositord/legacy_transaction_records.h"
 
+#include "hyprland/default_keybindings.h"
 #include "hyprland/json_support.h"
 
 #include <QCryptographicHash>
@@ -690,7 +691,9 @@ private slots:
         const auto snapshot = initialized.snapshot;
         QVERIFY(snapshot.available);
         QVERIFY(snapshot.writable);
-        QCOMPARE(snapshot.desiredState, serializeDesiredState(defaults));
+        auto fresh = defaults;
+        fresh.bindings = brightnessKeyBindings();
+        QCOMPARE(snapshot.desiredState, serializeDesiredState(fresh));
         QCOMPARE(snapshot.revision, quint64(0));
         QCOMPARE(snapshot.catalogDigest, defaults.catalogDigest);
         QCOMPARE(snapshot.actionCatalogDigest, defaults.actionCatalogDigest);
@@ -701,11 +704,34 @@ private slots:
         QCOMPARE(*snapshot.requiredActivation, ActivationRequirement::Reload);
         QVERIFY(snapshot.generationDigest.isEmpty());
         QCOMPARE(readBytes(fixture.paths.desiredPath()),
-                 serializeDesiredState(defaults));
+                 serializeDesiredState(fresh));
         QVERIFY(!QFileInfo::exists(fixture.paths.lastGoodPath()));
         QVERIFY(!QFileInfo::exists(fixture.paths.activationPath()));
         QVERIFY(!QFileInfo::exists(fixture.paths.pendingPath()));
         QVERIFY(!QFileInfo::exists(fixture.paths.stableEntrypointPath()));
+    }
+
+    void brightnessKeyRemovalAndRebindingSurviveRestart()
+    {
+        StoreFixture fixture;
+        auto authority = transaction(fixture.paths);
+        const auto initialized = authority->initialize();
+        QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
+        auto desired = parseDesiredState(initialized.snapshot.desiredState, catalog, actionCatalog);
+        QVERIFY(desired);
+        QCOMPARE(desired.value->bindings.size(), 2);
+        QCOMPARE(desired.value->bindings.at(0).key, QStringLiteral("XF86MonBrightnessUp"));
+        QCOMPARE(desired.value->bindings.at(1).key, QStringLiteral("XF86MonBrightnessDown"));
+        desired.value->bindings.removeLast();
+        auto &retained = desired.value->bindings.first();
+        retained.key = QStringLiteral("F24");
+        retained.enabled = false;
+        const auto replaced = authority->replaceSnapshot(0, serializeDesiredState(*desired.value));
+        QVERIFY2(replaced.success, qPrintable(replaced.errorMessage));
+        authority.reset();
+        const auto reloaded = transaction(fixture.paths)->initialize();
+        QVERIFY2(reloaded.success, qPrintable(reloaded.errorMessage));
+        QCOMPARE(reloaded.snapshot.desiredState, replaced.snapshot.desiredState);
     }
 
     void activeV1TransactionBytesMatchDormantRecoveryCodecs()
@@ -2073,6 +2099,11 @@ private slots:
         for (const auto &row : rows) {
             StoreFixture fixture;
             QVERIFY2(fixture.temporary.isValid(), qPrintable(row.label));
+            // Exercise the exact pre-brightness snapshot that produced these receipts.
+            PersistentStore legacy(fixture.paths);
+            QVERIFY(legacy.initialize().success);
+            QVERIFY(legacy.write(StoreFile::Desired, serializeDesiredState(defaults)).success);
+            legacy.shutdown();
             auto authority = transaction(fixture.paths);
             const auto initialized = authority->initialize();
             QVERIFY2(initialized.success, qPrintable(
@@ -2940,8 +2971,10 @@ private slots:
         QVERIFY(fixture.temporary.isValid());
         auto authority = transaction(fixture.paths);
         QVERIFY(initializeAppliedDefault(*authority));
+        auto reloadOnly = reloadState(0);
+        reloadOnly.bindings = brightnessKeyBindings();
         const auto replaced = authority->replaceSnapshot(
-            0, serializeDesiredState(reloadState(0))
+            0, serializeDesiredState(reloadOnly)
         );
         QVERIFY(replaced.success);
         QCOMPARE(*replaced.snapshot.requiredActivation,

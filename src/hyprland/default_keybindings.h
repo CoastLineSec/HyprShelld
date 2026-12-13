@@ -15,6 +15,10 @@ inline constexpr qsizetype shippedDefaultKeybindingCount = 65;
 [[nodiscard]] const QVector<BindingConfiguration> &
 shippedDefaultKeybindings();
 
+// Fresh profiles copy these editable records into their user layer. They are
+// separate from the frozen renderer-v1 baseline used by older generations.
+[[nodiscard]] QVector<BindingConfiguration> brightnessKeyBindings();
+
 [[nodiscard]] const BindingConfiguration *shippedDefaultKeybindingById(
     QStringView id
 );

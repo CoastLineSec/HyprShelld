@@ -62,6 +62,23 @@ ShellRoot {
         }
     }
 
+    Backlight {
+        id: brightnessKeys
+        keyMonitor: true
+        active: SessionLockState.desktopVisible
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "brightness-up"
+        description: qsTr("Increase display brightness")
+        onPressed: { if (SessionLockState.desktopVisible) brightnessKeys.handleKey(1); }
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "brightness-down"
+        description: qsTr("Decrease display brightness")
+        onPressed: { if (SessionLockState.desktopVisible) brightnessKeys.handleKey(-1); }
+    }
     GlobalShortcut {
         appid: "hyprshelld"
         name: "volume-up"
