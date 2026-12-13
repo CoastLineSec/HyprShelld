@@ -42,8 +42,10 @@ public:
 
     void reset()
     {
-        objects = {{first, {{adapter, {{"Address", firstAddress.toLower()}, {"Alias", "Built-in"}, {"Powered", true}}}}},
-                   {second, {{adapter, {{"Address", secondAddress}, {"Name", "USB"}, {"Powered", false}}}}},
+        objects = {{first, {{adapter, {{"Address", firstAddress.toLower()}, {"Alias", "Built-in"}, {"Powered", true},
+                                      {"Discoverable", false}, {"DiscoverableTimeout", 12u}, {"Pairable", false}}}}},
+                   {second, {{adapter, {{"Address", secondAddress}, {"Name", "USB"}, {"Powered", false},
+                                       {"Discoverable", false}, {"DiscoverableTimeout", 0u}}}}},
                    {QDBusObjectPath("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"),
                     {{device, {{"Address", "AA:BB:CC:DD:EE:FF"}, {"Alias", "Headphones"}}}}}};
         reads = 0;
@@ -144,12 +146,20 @@ public:
             if (holdWrite) { heldWrite = message.createReply(); return true; }
             return bus.send(message.createReply());
         }
-        if (args[0] != adapter || args[1] != "Powered" || value.metaType() != QMetaType::fromType<bool>()
-            || !objects.value(path).contains(adapter)) return false;
+        if (args[0] != adapter || !objects.value(path).contains(adapter)) return false;
+        const auto key = args[1].toString();
+        const bool flag = (key == "Powered" || key == "Discoverable" || key == "Pairable")
+                       && value.metaType() == QMetaType::fromType<bool>();
+        const bool timeout = key == "DiscoverableTimeout" && value.metaType() == QMetaType::fromType<uint>();
+        const bool alias = key == "Alias" && value.metaType() == QMetaType::fromType<QString>();
+        if (!flag && !timeout && !alias) return false;
         interactive = message.isInteractiveAuthorizationAllowed();
-        writes.append(path.path());
+        writes.append(key == "Powered" ? path.path() : key + " " + path.path());
         if (!writeError.isEmpty()) return bus.send(message.createErrorReply(writeError, "test rejection"));
-        if (!ignoreWrite) objects[path][adapter].insert("Powered", value);
+        if (!ignoreWrite) {
+            objects[path][adapter].insert(key, value);
+            if (key != "Powered") announce(bus, path, adapter, {{key, value}});
+        }
         if (holdWrite) { heldWrite = message.createReply(); return true; }
         return bus.send(message.createReply());
     }
@@ -268,6 +278,214 @@ private slots:
         QTRY_VERIFY(!reader.busy() && !reader.loading());
         QVERIFY(reader.error().contains("confirm"));
         QVERIFY(!reader.adapters()[1].toMap().value("powered").toBool());
+    }
+
+    void discoverabilityFollowsTheSelectedAdapter()
+    {
+        const auto other = provider.objects.value(second);
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient settings(clientBus);
+        settings.setDeviceAdapter(firstAddress);
+        settings.setActive(true);
+        QTRY_COMPARE(settings.adapters().size(), 2);
+        QCOMPARE(settings.adapters()[0].toMap().value("discoverable"), QVariant(false));
+        QCOMPARE(settings.adapters()[0].toMap().value("discoverableTimeout"), QVariant(12u));
+        QVERIFY(!settings.setDiscoverable(secondAddress, true));
+        QVERIFY(!settings.setDiscoverable(firstAddress, false));
+        QVERIFY(provider.writes.isEmpty());
+        QVERIFY(settings.setDiscoverable(firstAddress, true));
+        QCOMPARE(settings.adapterAction(), "show");
+        QVERIFY(!settings.setPowered(firstAddress, false));
+        QTRY_VERIFY(!settings.busy() && !settings.loading());
+        QVERIFY(settings.error().isEmpty());
+        QVERIFY(settings.discoverableSeconds() > 0 && settings.discoverableSeconds() <= 12);
+        QTRY_VERIFY(settings.discoverableSeconds() > 0 && settings.discoverableSeconds() < 12);
+
+        BluetoothClient widget(clientBus);
+        widget.setDeviceAdapter(firstAddress);
+        widget.setActive(true);
+        QTRY_COMPARE(widget.adapters().value(0).toMap().value("discoverable"), QVariant(true));
+        QVERIFY(widget.discoverableSeconds() > 0 && widget.discoverableSeconds() < 12);
+        QCOMPARE(provider.writes, QStringList{"Discoverable " + first.path()});
+        QVERIFY(widget.setDiscoverable(firstAddress, false));
+        QCOMPARE(widget.adapterAction(), "hide");
+        QTRY_VERIFY(!widget.busy() && !widget.loading());
+        QTRY_COMPARE(settings.adapters().value(0).toMap().value("discoverable"), QVariant(false));
+        QVERIFY(settings.discoverableSeconds() <= 0 && widget.discoverableSeconds() <= 0);
+        QCOMPARE(provider.writes, QStringList(2, "Discoverable " + first.path()));
+        QCOMPARE(provider.objects.value(second), other);
+        QCOMPARE(provider.objects.value(first).value(adapter).value("Pairable"), QVariant(false));
+    }
+
+    void visibilityNeedsConfirmedTimeout()
+    {
+        provider.objects[first][adapter]["DiscoverableTimeout"] = 0u;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        provider.writeError = "org.bluez.Error.NotAuthorized";
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(!reader.error().isEmpty());
+        provider.writeError.clear();
+        provider.ignoreWrite = true;
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(!reader.error().isEmpty());
+        QCOMPARE(provider.writes, QStringList(2, "DiscoverableTimeout " + first.path()));
+        provider.ignoreWrite = false;
+        provider.holdRead = true;
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_COMPARE(provider.heldRead.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(provider.objects.value(first).value(adapter).value("DiscoverableTimeout"), QVariant(180u));
+        QCOMPARE(provider.writes, QStringList(3, "DiscoverableTimeout " + first.path()));
+        QVERIFY(providerBus.send(provider.heldRead));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(reader.error().isEmpty());
+        QCOMPARE(provider.writes.size(), 4);
+        QCOMPARE(provider.writes.last(), "Discoverable " + first.path());
+        QCOMPARE(reader.adapters()[0].toMap().value("discoverable"), QVariant(true));
+    }
+
+    void pendingVisibilityCannotFollowAdapterSwitch()
+    {
+        provider.objects[first][adapter]["DiscoverableTimeout"] = 3600u;
+        provider.holdWrite = true;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(provider.writes, QStringList{"DiscoverableTimeout " + first.path()});
+        reader.setDeviceAdapter(secondAddress);
+        provider.holdWrite = false;
+        QVERIFY(providerBus.send(provider.heldWrite));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(!reader.setDiscoverable(secondAddress, true));
+        QTest::qWait(30);
+        QCOMPARE(provider.writes, QStringList{"DiscoverableTimeout " + first.path()});
+    }
+
+    void unknownVisibilityCannotStartButCanStop()
+    {
+        auto &radio = provider.objects[first][adapter];
+        radio["DiscoverableTimeout"] = "12";
+        radio["Discoverable"] = "false";
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        const auto row = [&] { return reader.adapters().value(0).toMap(); };
+        QVERIFY(!row().contains("discoverable") && !row().contains("discoverableTimeout"));
+        QVERIFY(!reader.setDiscoverable(firstAddress, true));
+        radio["Discoverable"] = false;
+        radio.remove("DiscoverableTimeout");
+        QVERIFY(provider.announce(providerBus, first, adapter, {{"Discoverable", false}}, {"DiscoverableTimeout"}));
+        QTRY_COMPARE(row().value("discoverable"), QVariant(false));
+        QVERIFY(!reader.setDiscoverable(firstAddress, true));
+        radio["Discoverable"] = true;
+        QVERIFY(provider.announce(providerBus, first, adapter, {{"Discoverable", true}}));
+        QTRY_COMPARE(row().value("discoverable"), QVariant(true));
+        QCOMPARE(reader.discoverableSeconds(), -1);
+        QVERIFY(provider.writes.isEmpty());
+        QVERIFY(reader.setDiscoverable(firstAddress, false));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QCOMPARE(row().value("discoverable"), QVariant(false));
+        QCOMPARE(provider.writes, QStringList{"Discoverable " + first.path()});
+    }
+
+    void unsafeTimeoutDuringStartStopsVisibility()
+    {
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        provider.holdWrite = true;
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_COMPARE(provider.heldWrite.type(), QDBusMessage::ReplyMessage);
+        provider.objects[first][adapter]["DiscoverableTimeout"] = 0u;
+        provider.holdWrite = false;
+        QVERIFY(providerBus.send(provider.heldWrite));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(!reader.error().isEmpty());
+        QCOMPARE(provider.writes, QStringList(2, "Discoverable " + first.path()));
+        QCOMPARE(reader.adapters()[0].toMap().value("discoverable"), QVariant(false));
+        QCOMPARE(reader.discoverableSeconds(), -1);
+    }
+
+    void countdownDoesNotOverrideBlueZ()
+    {
+        provider.objects[first][adapter]["DiscoverableTimeout"] = 1u;
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(reader.setDiscoverable(firstAddress, true));
+        QTRY_COMPARE(reader.discoverableSeconds(), 1);
+        QTRY_COMPARE(reader.discoverableSeconds(), 0);
+        QTRY_VERIFY(!reader.loading());
+        QCOMPARE(reader.adapters()[0].toMap().value("discoverable"), QVariant(true));
+        QCOMPARE(provider.writes, QStringList{"Discoverable " + first.path()});
+        provider.objects[first][adapter]["Discoverable"] = false;
+        QVERIFY(provider.announce(providerBus, first, adapter, {{"Discoverable", false}}));
+        QTRY_COMPARE(reader.discoverableSeconds(), -1);
+        QCOMPARE(reader.adapters()[0].toMap().value("discoverable"), QVariant(false));
+        QCOMPARE(provider.writes.size(), 1);
+    }
+
+    void advertisedNameRequiresValidationAndReadback()
+    {
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        QVERIFY(!reader.renameAdapter(secondAddress, "Wrong adapter"));
+        QVERIFY(reader.validAdapterName(QString(123, u'é') + u'x'));
+        QVERIFY(reader.validDeviceName(QString(124, u'é')));
+        for (const auto &name : {QString("Built-in"), QString("  "), QString("Desk\nPC"), QString(124, u'é')})
+            QVERIFY(!reader.renameAdapter(firstAddress, name));
+        QVERIFY(provider.writes.isEmpty());
+        provider.ignoreWrite = true;
+        QVERIFY(reader.renameAdapter(firstAddress, "Desk"));
+        QCOMPARE(reader.adapterAction(), "name");
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(!reader.error().isEmpty());
+        QCOMPARE(reader.adapters()[0].toMap().value("name"), "Built-in");
+        provider.ignoreWrite = false;
+        QVERIFY(reader.renameAdapter(firstAddress, "  Café PC  "));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(reader.error().isEmpty());
+        QCOMPARE(reader.adapters()[0].toMap().value("name"), "Café PC");
+        QCOMPARE(provider.objects.value(first).value(adapter).value("Alias"), "Café PC");
+        QCOMPARE(provider.writes, QStringList(2, "Alias " + first.path()));
+    }
+
+    void delayedAdapterNameConfirmation()
+    {
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.adapters().size(), 2);
+        const auto reads = provider.reads;
+        provider.ignoreWrite = true;
+        QVERIFY(reader.renameAdapter(firstAddress, "Studio"));
+        QTRY_VERIFY(provider.reads > reads && !reader.loading());
+        QVERIFY(reader.busy() && reader.error().isEmpty());
+        provider.objects[first][adapter]["Alias"] = "Studio";
+        QVERIFY(provider.announce(providerBus, first, adapter, {{"Alias", "Studio"}}));
+        QTRY_VERIFY(!reader.busy() && !reader.loading());
+        QVERIFY(reader.error().isEmpty());
+        QCOMPARE(reader.adapters()[0].toMap().value("name"), "Studio");
+        QCOMPARE(provider.writes, QStringList{"Alias " + first.path()});
     }
 
     void hotplugAndInvalidation()
@@ -899,6 +1117,7 @@ private slots:
         reader.stopDiscovery();
         reader.stopDiscovery();
         QTRY_COMPARE(provider.writes, QStringList({"StartDiscovery " + first.path(), "StopDiscovery " + first.path()}));
+        QCOMPARE(provider.objects.value(first).value(adapter).value("Discoverable"), QVariant(false));
         QVERIFY(!reader.scanning() && reader.discoveryOpen());
         QVERIFY(!reader.pairDevice(secondAddress, headsetAddress));
         QVERIFY(!reader.setPowered(firstAddress, false));

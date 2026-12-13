@@ -18,7 +18,7 @@ const QString battery = QStringLiteral("org.bluez.Battery1");
 const QString manager = QStringLiteral("org.freedesktop.DBus.ObjectManager");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString root = QStringLiteral("/");
-const QStringList fields{"Address", "Alias", "Name", "Powered", "PowerState"};
+const QStringList fields{"Address", "Alias", "Name", "Powered", "PowerState", "Discoverable", "DiscoverableTimeout"};
 const QStringList deviceFields{"Adapter", "Address", "Alias", "Name", "Paired", "Connected", "Blocked", "Trusted",
                                "Icon", "Class", "Appearance", "UUIDs"};
 using Interfaces = QMap<QString, QVariantMap>;
@@ -43,6 +43,10 @@ QVariantMap rowFor(const QVariantMap &values)
     row.insert("powered", known && power.toBool());
     row.insert("powerKnown", known);
     row.insert("blocked", values.value("PowerState").toString() == u"off-blocked");
+    const auto visible = values.value("Discoverable");
+    const auto timeout = values.value("DiscoverableTimeout");
+    if (visible.metaType() == QMetaType::fromType<bool>()) row.insert("discoverable", visible);
+    if (timeout.metaType() == QMetaType::fromType<uint>()) row.insert("discoverableTimeout", timeout);
     return row;
 }
 
@@ -142,6 +146,16 @@ BluetoothClient::BluetoothClient(QDBusConnection bus, QObject *parent) : QObject
     deviceConfirmation_.setSingleShot(true);
     deviceConfirmation_.setInterval(2000);
     connect(&deviceConfirmation_, &QTimer::timeout, this, &BluetoothClient::refresh);
+    nameConfirmation_.setSingleShot(true);
+    nameConfirmation_.setInterval(2000);
+    connect(&nameConfirmation_, &QTimer::timeout, this, &BluetoothClient::refresh);
+    countdown_.setSingleShot(true);
+    countdown_.setTimerType(Qt::PreciseTimer);
+    connect(&countdown_, &QTimer::timeout, this, [this] {
+        updateCountdown();
+        if (remainingSeconds_ == 0) refresh();
+    });
+    connect(this, &BluetoothClient::changed, this, &BluetoothClient::updateCountdown);
     initializeDiscovery();
 }
 
@@ -213,6 +227,7 @@ void BluetoothClient::setDeviceAdapter(const QString &address)
 {
     const auto selection = isBluetoothAdapterAddress(address) ? address : QString{};
     if (selection == deviceAdapter_) return;
+    if (adapterAction_ == AdapterAction::Timeout) finishRequest({});
     if (active_ && deviceAdapter_.isEmpty() != selection.isEmpty())
         watchDeviceChanges(!selection.isEmpty());
     resetDiscovery();
@@ -234,13 +249,14 @@ void BluetoothClient::useOwner(const QString &owner)
     lookingUp_ = reading_ = refreshPending_ = false;
     retry_.stop();
     byPath_.clear();
+    visibilityDeadlines_.clear();
     devicesByPath_.clear();
     if (active_ && !pendingDevicePath_.isEmpty())
         finishDeviceRequest(tr("Bluetooth restarted before the device change was confirmed."));
     else if (!active_ || owner_.isEmpty())
         finishDeviceRequest({});
     if (active_ && interrupted)
-        finishRequest(tr("Bluetooth restarted before the power change was confirmed."));
+        finishRequest(tr("Bluetooth restarted before the adapter change was confirmed."));
     else if (!active_ || owner_.isEmpty())
         finishRequest({});
     if (available()) refresh();
@@ -269,13 +285,13 @@ void BluetoothClient::refresh()
             return;
         }
         const QDBusPendingReply<Objects> reply = *watch;
-        byPath_.clear();
+        const auto previous = std::exchange(byPath_, {});
         devicesByPath_.clear();
         inventoryFailed_ = reply.isError();
         if (inventoryFailed_) {
             resetDiscovery();
             if (!pendingDevicePath_.isEmpty()) finishDeviceRequest(tr("Could not confirm the device change."));
-            if (busy()) finishRequest(tr("Could not confirm the Bluetooth power state."));
+            if (busy()) finishRequest(tr("Could not confirm the Bluetooth adapter change."));
             const auto reason = reply.error().type();
             if (reason == QDBusError::UnknownObject || reason == QDBusError::UnknownMethod
                 || reason == QDBusError::NoReply || reason == QDBusError::Timeout || reason == QDBusError::TimedOut)
@@ -286,7 +302,10 @@ void BluetoothClient::refresh()
                 const auto entry = it->constFind(adapter);
                 if (entry == it->cend()) continue;
                 const auto row = rowFor(entry.value());
-                if (!row.isEmpty()) byPath_.insert(it.key().path(), row);
+                if (row.isEmpty()) continue;
+                const auto path = it.key().path();
+                byPath_.insert(path, row);
+                trackVisibility(path, previous.value(path), row);
             }
             if (!deviceAdapter_.isEmpty()) {
                 const auto selectedPath = pathFor(deviceAdapter_);
@@ -318,13 +337,7 @@ void BluetoothClient::refresh()
                 if (discoveryOpen()) checkDiscovery();
                 checkDeviceRequest();
             }
-            if (busy() && pathFor(targetAddress_) != targetPath_) {
-                finishRequest(tr("The selected Bluetooth adapter is no longer available."));
-            } else if (confirming_) {
-                const auto &row = byPath_.value(targetPath_);
-                const bool confirmed = row.value("powerKnown").toBool() && row.value("powered").toBool() == requestedPower_;
-                finishRequest(confirmed ? QString{} : tr("Bluetooth did not confirm the requested power state."));
-            }
+            if (busy()) checkAdapterRequest();
         }
         emit changed();
     });
@@ -344,6 +357,7 @@ void BluetoothClient::interfacesChanged(const QDBusMessage &message)
                 devicesByPath_.clear();
                 if (!pendingDevicePath_.isEmpty()) finishDeviceRequest(tr("The adapter was removed."));
             }
+            trackVisibility(path, byPath_.value(path), {});
             byPath_.remove(path);
             if (path == targetPath_) finishRequest(tr("The selected Bluetooth adapter was removed."));
         } else if (removed.contains(device) && !deviceAdapter_.isEmpty()
@@ -524,58 +538,6 @@ void BluetoothClient::checkDeviceRequest()
     }
 }
 
-void BluetoothClient::finishRequest(const QString &error)
-{
-    ++operation_;
-    confirming_ = false;
-    targetPath_.clear();
-    targetAddress_.clear();
-    error_ = error;
-}
-
-bool BluetoothClient::setPowered(const QString &address, bool powered)
-{
-    if (!available() || loading() || busy() || !pendingDevicePath_.isEmpty() || discoveryOpen()) return false;
-    const auto path = pathFor(address);
-    const auto row = byPath_.value(path);
-    if (path.isEmpty() || !row.value("powerKnown").toBool() || row.value("powered").toBool() == powered)
-        return false;
-    if (powered && row.value("blocked").toBool()) {
-        error_ = tr("Bluetooth is blocked. Check the hardware switch or airplane mode.");
-        emit changed();
-        return false;
-    }
-    error_.clear();
-    targetAddress_ = address;
-    targetPath_ = path;
-    requestedPower_ = powered;
-    auto message = QDBusMessage::createMethodCall(owner_, path, properties, "Set");
-    message << adapter << QStringLiteral("Powered") << QVariant::fromValue(QDBusVariant(powered));
-    message.setAutoStartService(false);
-    message.setInteractiveAuthorizationAllowed(true);
-    auto *watch = new QDBusPendingCallWatcher(bus_.asyncCall(message, 120000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, operation = ++operation_] {
-        watch->deleteLater();
-        if (operation != operation_) return;
-        const QDBusPendingReply<> reply = *watch;
-        if (reply.isError()) {
-            const auto reason = reply.error().name();
-            if (reply.error().type() == QDBusError::AccessDenied || reason.endsWith(u".NotAuthorized")
-                || reason.endsWith(u".InteractiveAuthorizationRequired"))
-                finishRequest(tr("Permission to change Bluetooth power was denied."));
-            else if (reason.endsWith(u".Blocked"))
-                finishRequest(tr("Bluetooth is blocked. Check the hardware switch or airplane mode."));
-            else
-                finishRequest(tr("Could not change Bluetooth power. Check the adapter and airplane mode."));
-        } else {
-            confirming_ = true;
-        }
-        refresh();
-    });
-    emit changed();
-    return true;
-}
-
 QString BluetoothClient::devicePathForAction(const QString &adapterAddress, const QString &address) const
 {
     if (!available() || loading() || busy() || !pendingDevicePath_.isEmpty() || discoveryOpen()
@@ -624,15 +586,26 @@ bool BluetoothClient::setDeviceFlag(const QString &adapterAddress, const QString
     return true;
 }
 
-bool BluetoothClient::validDeviceName(const QString &name) const
+static bool validBluetoothName(const QString &name, int maxBytes)
 {
     if (!name.isValidUtf16()) return false;
     const auto trimmed = name.trimmed();
-    if (trimmed.isEmpty() || trimmed.toUtf8().size() > 248) return false;
+    if (trimmed.isEmpty() || trimmed.toUtf8().size() > maxBytes) return false;
     return std::none_of(name.cbegin(), name.cend(), [](QChar ch) {
         return ch.category() == QChar::Other_Control || ch.category() == QChar::Separator_Line
             || ch.category() == QChar::Separator_Paragraph;
     });
+}
+
+bool BluetoothClient::validAdapterName(const QString &name) const
+{
+    // BlueZ reserves the last byte of the local controller name for termination.
+    return validBluetoothName(name, 247);
+}
+
+bool BluetoothClient::validDeviceName(const QString &name) const
+{
+    return validBluetoothName(name, 248);
 }
 
 bool BluetoothClient::renameDevice(const QString &adapterAddress, const QString &address, const QString &name)

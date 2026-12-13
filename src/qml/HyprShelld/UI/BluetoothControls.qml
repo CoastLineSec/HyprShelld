@@ -10,6 +10,7 @@ ColumnLayout {
     required property var bluetooth
     required property var preferences
     required property Flickable viewport
+    property bool allowRename: false
 
     readonly property var adapters: bluetooth?.adapters ?? []
     readonly property string preferredAddress: preferences?.preferredBluetoothAdapter ?? ""
@@ -103,9 +104,14 @@ ColumnLayout {
             const lines = [];
             if (root.preferredAddress && root.adapter.address !== root.preferredAddress)
                 lines.push(qsTr("Preferred adapter disconnected. Using %1.").arg(root.adapterName));
-            if (root.bluetooth.busy)
-                lines.push(qsTr("Changing adapter power…"));
-            else if (root.adapter.blocked)
+            if (root.bluetooth.busy) {
+                switch (root.bluetooth.adapterAction) {
+                case "name": lines.push(qsTr("Changing Bluetooth name…")); break;
+                case "show": lines.push(qsTr("Starting discoverability…")); break;
+                case "hide": lines.push(qsTr("Stopping discoverability…")); break;
+                default: lines.push(qsTr("Changing adapter power…"));
+                }
+            } else if (root.adapter.blocked)
                 lines.push(qsTr("Bluetooth is blocked. Check the hardware switch or airplane mode."));
             else if (!root.adapter.powerKnown)
                 lines.push(qsTr("Adapter power is unknown."));
@@ -146,6 +152,14 @@ ColumnLayout {
             if (root.canSwitch && pressedAddress === root.adapter.address && pressedPower === root.adapter.powered)
                 root.bluetooth.setPowered(pressedAddress, !pressedPower);
         }
+    }
+    BluetoothPrivacy {
+        Layout.fillWidth: true
+        bluetooth: root.bluetooth
+        adapter: root.adapter
+        canSwitch: root.canSwitch
+        allowRename: root.allowRename
+        onKeyboardFocusRequested: control => root.revealFocus(control)
     }
     Label {
         objectName: "bluetoothError"
