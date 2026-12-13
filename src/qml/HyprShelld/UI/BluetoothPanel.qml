@@ -11,10 +11,11 @@ FocusScope {
     required property var preferences
     signal settingsRequested()
     focus: true
-    implicitHeight: Math.ceil(body.implicitHeight + 2 * viewport.anchors.margins)
+    implicitHeight: Math.ceil(body.implicitHeight + 2 * scroll.anchors.margins)
 
     ScrollView {
-        id: viewport
+        id: scroll
+        objectName: "bluetoothPanelScroll"
         anchors.fill: parent
         anchors.margins: 14
         clip: true
@@ -22,7 +23,7 @@ FocusScope {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
             id: body
-            width: viewport.availableWidth
+            width: scroll.availableWidth
             spacing: 8
             Label {
                 Layout.fillWidth: true
@@ -34,12 +35,16 @@ FocusScope {
                 Accessible.role: Accessible.Heading
             }
             BluetoothControls {
+                id: controls
+                viewport: scroll.contentItem as Flickable
                 Layout.fillWidth: true
                 bluetooth: root.bluetooth
                 preferences: root.preferences
             }
             ShellButton {
+                id: settingsButton
                 objectName: "bluetoothOpenSettings"
+                onVisualFocusChanged: if (visualFocus) controls.revealFocus(settingsButton)
                 Layout.fillWidth: true
                 text: qsTr("Bluetooth settings")
                 onClicked: root.settingsRequested()

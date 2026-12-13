@@ -54,6 +54,8 @@ ShellRoot {
 
     BluetoothClient {
         id: bluetoothStatus
+        deviceAdapter: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.Bluetooth
+            ? ((root.popoutTrigger as BluetoothButton)?.adapter?.address ?? "") : ""
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
     }
 

@@ -135,8 +135,10 @@ follows changes made in Settings or another power tool.
 
 Click the Bluetooth icon to see which adapter the bar is showing. Open
 **Adapter** to choose another radio, or use **Adapter power** to turn the
-selected radio on or off. **Bluetooth settings** opens the same controls in
-Settings. On a customized bar, open **Settings → Components → Bar Widgets**
+selected radio on or off. Under **Paired devices**, choose **Connect** or
+**Disconnect** beside a device. Switching adapters shows the devices paired
+with that radio. **Bluetooth settings** opens the same controls in Settings.
+On a customized bar, open **Settings → Components → Bar Widgets**
 and enable **Bluetooth**. If it has no placement yet, choose **Add to Bar**.
 You can use Bluetooth Settings even when the widget is disabled.
 [Choose a Bluetooth adapter](settings.md#choose-a-bluetooth-adapter)

@@ -376,6 +376,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothControls.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPairedDevices.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"

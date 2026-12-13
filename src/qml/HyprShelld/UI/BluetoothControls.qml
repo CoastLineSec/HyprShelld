@@ -9,6 +9,7 @@ ColumnLayout {
     id: root
     required property var bluetooth
     required property var preferences
+    required property Flickable viewport
 
     readonly property var adapters: bluetooth?.adapters ?? []
     readonly property string preferredAddress: preferences?.preferredBluetoothAdapter ?? ""
@@ -17,10 +18,19 @@ ColumnLayout {
     readonly property bool canSelect: preferences?.preferredBluetoothAdapterSupported === true
         && !preferences.busy && !bluetooth?.busy
     readonly property bool canSwitch: !!adapter && !adapter.blocked && adapter.powerKnown === true && bluetooth.available
-        && !bluetooth.loading && !bluetooth.busy && !preferences?.busy
+        && !bluetooth.loading && !bluetooth.busy && !bluetooth.deviceBusyAddress && !preferences?.busy
         && (preferences?.preferredBluetoothAdapterSupported === true || adapters.length === 1)
     property bool expanded: false
     spacing: 6
+    function revealFocus(item: Item) {
+        if (!viewport) return;
+        const y = item.mapToItem(viewport.contentItem, 0, 0).y;
+        if (y < viewport.contentY)
+            viewport.contentY = y;
+        else if (y + item.height > viewport.contentY + viewport.height)
+            viewport.contentY = y + item.height - viewport.height;
+    }
+
     onEnabledChanged: if (!enabled) expanded = false
 
     Label {
@@ -43,6 +53,7 @@ ColumnLayout {
         text: root.expanded ? qsTr("%1  ▴").arg(selectionLabel) : qsTr("%1  ▾").arg(selectionLabel)
         Accessible.name: qsTr("Bluetooth adapter")
         Accessible.description: selectionLabel
+        onVisualFocusChanged: if (visualFocus) root.revealFocus(selector)
         onClicked: root.expanded = !root.expanded
     }
     ColumnLayout {
@@ -55,7 +66,9 @@ ColumnLayout {
         Repeater {
             model: options.visible ? [{address: "", name: qsTr("Automatic")}].concat(root.adapters) : []
             delegate: ShellRadioButton {
+                id: choice
                 required property var modelData
+                onVisualFocusChanged: if (visualFocus) root.revealFocus(choice)
                 objectName: "bluetoothChoose-" + modelData.address
                 Layout.fillWidth: true
                 text: modelData.address ? Selection.label(modelData, root.adapters) : modelData.name
@@ -112,6 +125,7 @@ ColumnLayout {
         Accessible.role: Accessible.CheckBox
         Accessible.name: text
         Accessible.description: root.adapterName
+        onVisualFocusChanged: if (visualFocus) root.revealFocus(power)
         Accessible.checkable: true
         Accessible.checked: checked
         Accessible.onToggleAction: if (enabled) click()
@@ -139,5 +153,12 @@ ColumnLayout {
         color: ShellTheme.error
         font.family: ShellTheme.fontFamily
         Accessible.role: Accessible.AlertMessage
+    }
+    BluetoothPairedDevices {
+        Layout.fillWidth: true
+        bluetooth: root.bluetooth
+        adapter: root.adapter
+        canUseAdapter: root.canSwitch
+        onKeyboardFocusRequested: control => root.revealFocus(control)
     }
 }

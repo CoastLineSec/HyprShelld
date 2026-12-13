@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Window
 import QtTest
 import HyprShelld.UI
+import "../../src/settings" as Settings
 
 TestCase {
     id: testCase
@@ -11,6 +12,18 @@ TestCase {
     when: windowShown
     readonly property var internal: ({address: "08:F0:00:00:00:01", name: "ACME", powerKnown: true, powered: true})
     readonly property var usb: ({address: "08:F0:00:00:00:02", name: "ACME", powerKnown: true, powered: false})
+
+    readonly property string headphones: "AA:00:00:00:00:01"
+    readonly property string mouse: "AA:00:00:00:00:02"
+
+    function device(address, name, connected) {
+        return {address: address, name: name, connected: connected, connectionKnown: true, blocked: false};
+    }
+
+    Component {
+        id: settings
+        Settings.BluetoothSettingsPage { width: 380; height: 220 }
+    }
 
     Component {
         id: fixture
@@ -32,6 +45,17 @@ TestCase {
                 property bool busy: false
                 property string error: ""
                 property var writes: []
+                property string deviceAdapter: face.adapter?.address ?? ""
+                property var storedDevices: ({})
+                readonly property var pairedDevices: storedDevices[deviceAdapter] ?? []
+                property string deviceBusyAddress: ""
+                property bool deviceConnecting: false
+                property string deviceError: ""
+                property var deviceRequests: []
+                function setDeviceConnected(adapter, address, connected) {
+                    deviceRequests = deviceRequests.concat([{adapter: adapter, address: address, connected: connected}]);
+                    return true;
+                }
                 function setPowered(address, powered) { writes = writes.concat([{address: address, powered: powered}]); }
             }
             QtObject {
@@ -138,5 +162,130 @@ TestCase {
         power.forceActiveFocus(Qt.TabFocusReason);
         keyClick(Qt.Key_Space);
         compare(w.provider.writes, [{address: usb.address, powered: true}]);
+    }
+
+    function test_pairedDevicesOnSelectedAdapter() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        w.provider.storedDevices = {
+            [internal.address]: [device(headphones, "Headphones", false), device(mouse, "Mouse", true)],
+            [usb.address]: [device(headphones, "USB headphones", false)]
+        };
+        const action = findChild(w.panel, "bluetoothDeviceAction-" + headphones);
+        const state = findChild(w.panel, "bluetoothDeviceState-" + headphones);
+        compare(action.Accessible.name, "Connect Headphones");
+        compare(state.text, "Disconnected");
+        action.click();
+        compare(w.provider.deviceRequests, [{adapter: internal.address, address: headphones, connected: true}]);
+        compare(state.text, "Disconnected");
+        w.provider.deviceConnecting = true;
+        w.provider.deviceBusyAddress = headphones;
+        compare(state.text, "Connecting…");
+        verify(!action.enabled && !findChild(w.panel, "bluetoothPowerSwitch").enabled);
+        compare(findChild(w.panel, "bluetoothDeviceState-" + mouse).text, "Connected");
+
+        w.provider.storedDevices = {[internal.address]: [device(headphones, "Headphones", true), device(mouse, "Mouse", true)],
+                                    [usb.address]: [device(headphones, "USB headphones", false)]};
+        w.provider.deviceBusyAddress = "";
+        compare(findChild(w.panel, action.objectName), action);
+        compare(action.Accessible.name, "Disconnect Headphones");
+        action.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        compare(w.provider.deviceRequests[1], {adapter: internal.address, address: headphones, connected: false});
+        w.provider.deviceError = "Headphones could not be disconnected.";
+        const feedback = findChild(w.panel, "bluetoothDeviceError");
+        compare(feedback.text, w.provider.deviceError);
+        compare(feedback.parent, state.parent);
+        compare(state.text, "Connected");
+        w.provider.storedDevices = {[internal.address]: [device(mouse, "Mouse", true)],
+                                    [usb.address]: [device(headphones, "USB headphones", false)]};
+        tryVerify(() => {
+            const missing = findChild(w.panel, "bluetoothDeviceError");
+            return missing && missing.visible && missing.text === w.provider.deviceError;
+        });
+        w.provider.deviceError = "";
+
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        tryVerify(() => !findChild(w.panel, "bluetoothDeviceAction-" + mouse));
+        const usbAction = findChild(w.panel, "bluetoothDeviceAction-" + headphones);
+        compare(usbAction.Accessible.name, "Connect USB headphones");
+        verify(!usbAction.enabled);
+        verify(findChild(w.panel, "bluetoothPairedStatus").text.includes("Turn on"));
+        compare(w.provider.deviceRequests.length, 2);
+    }
+
+    function test_devicePressDoesNotFollowSelectionOrConnectionChanges() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        w.provider.adapters = [internal, Object.assign({}, usb, {powered: true})];
+        const disconnected = device(headphones, "Earbuds", false);
+        w.provider.storedDevices = {[internal.address]: [disconnected], [usb.address]: [disconnected]};
+        const id = "bluetoothDeviceAction-" + headphones;
+        function pressButton() {
+            const button = findChild(w.panel, id);
+            tryVerify(() => button.width > 0 && button.height > 0);
+            waitForPolish(w.panel);
+            button.forceActiveFocus(Qt.TabFocusReason);
+            waitForRendering(w.contentItem);
+            const point = button.mapToItem(w.contentItem, button.width / 2, button.height / 2);
+            mousePress(w.contentItem, point.x, point.y, Qt.LeftButton);
+            verify(button.pressed, "Expected an active press at (" + point.x + ", " + point.y + ") on " + button.Accessible.name);
+            return point;
+        }
+        const first = pressButton();
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        mouseRelease(w.contentItem, first.x, first.y, Qt.LeftButton);
+        compare(w.provider.deviceRequests, []);
+
+        const second = pressButton();
+        w.provider.storedDevices = {[usb.address]: [device(headphones, "Earbuds", true)]};
+        mouseRelease(w.contentItem, second.x, second.y, Qt.LeftButton);
+        compare(w.provider.deviceRequests, []);
+        findChild(w.panel, id).click();
+        compare(w.provider.deviceRequests, [{adapter: usb.address, address: headphones, connected: false}]);
+    }
+
+    function test_pairedDeviceEmptyAndUnknownStates() {
+        const w = createTemporaryObject(fixture, testCase);
+        const status = findChild(w.panel, "bluetoothPairedStatus");
+        compare(status.text, "No paired devices on this adapter.");
+        w.provider.loading = true;
+        compare(status.text, "Loading paired devices…");
+        w.provider.loading = false;
+        w.provider.storedDevices = {[internal.address]: [Object.assign(device(headphones, "Same name", false), {blocked: true}),
+                                                 Object.assign(device(mouse, "Same name", false), {connectionKnown: false})]};
+        const blocked = findChild(w.panel, "bluetoothDeviceAction-" + headphones);
+        const unknown = findChild(w.panel, "bluetoothDeviceAction-" + mouse);
+        verify(blocked.Accessible.name.includes(headphones) && unknown.Accessible.name.includes(mouse));
+        verify(!blocked.enabled && !unknown.enabled);
+        compare(findChild(w.panel, "bluetoothDeviceState-" + headphones).text, "Blocked");
+        compare(findChild(w.panel, "bluetoothDeviceState-" + mouse).text, "Connection status unknown");
+        compare(w.provider.deviceRequests, []);
+    }
+
+    function test_manyDevicesRemainKeyboardReachableInBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        const devices = Array.from({length: 16}, (_, i) => device("AA:BB:CC:DD:EE:" + i.toString(16).toUpperCase().padStart(2, "0"),
+            "Headphones with a longer name " + i, false));
+        w.provider.storedDevices = {[internal.address]: devices};
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: w.provider, preferences: w.prefs, visible: false});
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            tryVerify(() => findChild(view, "bluetoothDeviceAction-" + devices[15].address) !== null);
+            const button = findChild(view, "bluetoothDeviceAction-" + devices[15].address);
+            const viewport = view === page ? page.contentItem : findChild(w.panel, "bluetoothPanelScroll").contentItem;
+            tryVerify(() => viewport.contentHeight > viewport.height);
+            button.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => viewport.contentY > 0);
+            const y = button.mapToItem(viewport, 0, 0).y;
+            verify(y >= 0 && y + button.height <= viewport.height + 1);
+            keyClick(Qt.Key_Space);
+        }
+        compare(w.provider.deviceRequests.length, 2);
     }
 }
