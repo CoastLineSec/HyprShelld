@@ -368,7 +368,8 @@ private slots:
     }
 
     for (const auto *keyword : {"paired devices", "pair a new device", "bluetooth discovery", "scan for devices",
-                                "rename bluetooth device", "forget bluetooth device", "unpair", "bluetooth battery"}) {
+                                "rename bluetooth device", "forget bluetooth device", "unpair", "bluetooth battery",
+                                "trust bluetooth device", "trusted devices", "revoke trust"}) {
       result = catalog.query(QString::fromLatin1(keyword));
       QVERIFY2(!result.matches.isEmpty(), keyword);
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.bluetooth"));

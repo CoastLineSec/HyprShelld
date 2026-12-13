@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapters, pairing, device names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapters, pairing, device trust, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -194,6 +194,12 @@ the same name, use the Bluetooth address below the name to tell them apart.
 
 Choose **⋯** beside the device in Settings or the Bluetooth widget.
 
+- **Trust device** lets the accessory use allowed Bluetooth services without
+  asking for permission each time. Only grant trust to devices you recognize.
+  **Revoke trust** removes this permission and keeps the device paired.
+  The change applies immediately to the selected adapter. Check for
+  **Trusted** or **Not trusted** in the editor. If BlueZ cannot report the
+  current setting, the editor shows **Trust unavailable**.
 - To change the name shown on this computer, edit **Device name** and choose
   **Rename**. Other applications that use the BlueZ alias can see the new name.
 - To remove a pairing, choose **Forget device…**. Check the device address
