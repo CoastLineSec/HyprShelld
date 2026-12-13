@@ -9,6 +9,7 @@
 #include "hyprsunset_controller.h"
 #include "desktop_appearance_observer.h"
 #include "login/publication.h"
+#include "power/battery_warnings.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -140,6 +141,15 @@ int main(int argc, char *argv[]) {
                                  .arg(connection.lastError().message());
     return EXIT_FAILURE;
   }
+
+  const auto notificationAddress = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
+  const auto notifications = notificationAddress.isEmpty() ? connection
+      : QDBusConnection::connectToBus(notificationAddress, QStringLiteral("battery-notifications"));
+  HyprShelld::BatteryWarnings batteryWarnings(QDBusConnection::systemBus(), notifications,
+                                              HyprShelld::BatteryWarnings::runtimeFile(connection));
+  QObject::connect(&service, &HyprShelld::ConfigService::batteryWarningsEnabledChanged,
+                   &batteryWarnings, &HyprShelld::BatteryWarnings::setEnabled);
+  batteryWarnings.setEnabled(service.batteryWarningsEnabled());
 
   // Only the public owner can start location and compositor companions.
   service.attachAppearanceRuntime(&geoClue, &hyprsunset, &automaticTimeZone);

@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 40;
+constexpr int currentConfigFormatVersion = 41;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -863,6 +863,48 @@ private slots:
     QVERIFY2(recovered.success, qPrintable(recovered.error));
     QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
     QVERIFY(recovered.state.hideLockScreenNotifications);
+  }
+
+  void version40GainsBatteryWarningsWithoutChangingStoredSettings() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 40);
+    old.insert("revision", "9");
+    old.insert("notificationHistoryEnabled", true);
+    old.remove("batteryWarningsEnabled");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QVERIFY(migrated.state.batteryWarningsEnabled);
+    QVERIFY(migrated.state.notificationHistoryEnabled);
+    QCOMPARE(migrated.state.revision, 9ULL);
+    const auto snapshot = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(snapshot.value("batteryWarningsEnabled"), QJsonValue(true));
+    QCOMPARE(snapshot.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void malformedBatteryWarningPreferenceRestoresLastGoodValue() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto state = initial.state;
+    state.batteryWarningsEnabled = false;
+    ++state.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, state, std::nullopt, error), qPrintable(error));
+    auto malformed = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    malformed.insert("batteryWarningsEnabled", "true");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(malformed).toJson()));
+    const auto recovered = store.load();
+    QVERIFY2(recovered.success, qPrintable(recovered.error));
+    QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+    QVERIFY(!recovered.state.batteryWarningsEnabled);
   }
 
   void malformedHistoryConsentDoesNotEnableHistory() {
@@ -2426,7 +2468,7 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 51);
+    QCOMPARE(object.size(), 52);
     QCOMPARE(object.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));

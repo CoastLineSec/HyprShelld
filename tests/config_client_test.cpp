@@ -278,7 +278,35 @@ private slots:
     QCOMPARE(changes.count(), 2);
   }
 
-  void missingNotificationHistoryPropertyKeepsHistoryUnsupported() {
+  void batteryWarningsDefaultOnAndPersistWhenDisabled() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.batteryWarningsSupported());
+    QVERIFY(client.batteryWarningsEnabled());
+    QSignalSpy changes(&client, &HyprShelld::ConfigClient::batteryWarningsEnabledChanged);
+    client.setBatteryWarningsEnabled(false);
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(!client.batteryWarningsEnabled());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    client.setBatteryWarningsEnabled(false);
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(client.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!client.batteryWarningsSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(client.batteryWarningsSupported());
+    QVERIFY(!client.batteryWarningsEnabled());
+    client.resetBatteryWarningsEnabled();
+    QTRY_VERIFY(!client.busy());
+    QTRY_VERIFY(client.batteryWarningsEnabled());
+    QCOMPARE(changes.count(), 2);
+    QCOMPARE(client.revision(), 2ULL);
+  }
+
+  void missingNotificationPropertiesDisableTheirControls() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
     QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
@@ -286,6 +314,7 @@ private slots:
     QVERIFY(snapshot.isValid());
     auto previous = snapshot.value();
     previous.remove(QStringLiteral("NotificationHistoryEnabled"));
+    previous.remove(QStringLiteral("BatteryWarningsEnabled"));
     previous.remove(QStringLiteral("HideLockScreenNotifications"));
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, previous);
@@ -302,6 +331,11 @@ private slots:
     client.setNotificationHistoryEnabled(true);
     QVERIFY(!client.busy());
     QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QVERIFY(!client.batteryWarningsSupported());
+    client.setBatteryWarningsEnabled(false);
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("battery-warnings-enabled"));
     QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
@@ -1752,6 +1786,9 @@ private slots:
     QTest::newRow("lock-notification-privacy-wrong-type") << QVariantMap{{"HideLockScreenNotifications", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("lock-notification-privacy-no-revision") << QVariantMap{{"HideLockScreenNotifications", false}};
     QTest::newRow("lock-notification-privacy-reused-revision") << QVariantMap{{"HideLockScreenNotifications", false}, {"Revision", qulonglong(0)}};
+    QTest::newRow("battery-warnings-wrong-type") << QVariantMap{{"BatteryWarningsEnabled", "false"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("battery-warnings-no-revision") << QVariantMap{{"BatteryWarningsEnabled", false}};
+    QTest::newRow("battery-warnings-reused-revision") << QVariantMap{{"BatteryWarningsEnabled", false}, {"Revision", qulonglong(0)}};
     QTest::newRow("notification-history-wrong-type") << QVariantMap{{"NotificationHistoryEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("notification-history-no-revision") << QVariantMap{{"NotificationHistoryEnabled", true}};
     QTest::newRow("notification-history-reused-revision") << QVariantMap{{"NotificationHistoryEnabled", true}, {"Revision", qulonglong(0)}};

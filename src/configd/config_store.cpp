@@ -22,8 +22,9 @@
 namespace HyprShelld {
 namespace {
 
+constexpr auto batteryWarningsFormatVersion = 41;
+constexpr auto formatVersion = batteryWarningsFormatVersion;
 constexpr auto trayFormatVersion = 40;
-constexpr auto formatVersion = trayFormatVersion;
 constexpr auto controlStyleFormatVersion = 39;
 constexpr auto timeFormatSharingFormatVersion = 38;
 constexpr auto automaticTimeZoneFormatVersion = 37;
@@ -261,6 +262,7 @@ QByteArray serialize(
       {QStringLiteral("hidden"), QJsonArray::fromStringList(state.tray.hidden)},
   });
   object.insert(QStringLiteral("notificationHistoryEnabled"), state.notificationHistoryEnabled);
+  object.insert(QStringLiteral("batteryWarningsEnabled"), state.batteryWarningsEnabled);
   object.insert(QStringLiteral("hideLockScreenNotifications"), state.hideLockScreenNotifications);
   object.insert(QStringLiteral("connectedFrameEnabled"), state.connectedFrameEnabled);
   object.insert(QStringLiteral("frameRailThickness"), static_cast<int>(state.frameRailThickness));
@@ -719,7 +721,7 @@ ReadResult readSnapshot(const QString &path) {
       version != standaloneBarVisibilityFormatVersion &&
       version != automaticTimeZoneFormatVersion &&
       version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
-      version != trayFormatVersion) {
+      version != trayFormatVersion && version != batteryWarningsFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -851,6 +853,14 @@ ReadResult readSnapshot(const QString &path) {
               .error = QStringLiteral("Invalid frame inner corner radius in %1").arg(path)};
     }
     state.frameInnerRadius = static_cast<quint32>(radius);
+  }
+  if (version >= batteryWarningsFormatVersion) {
+    const auto enabled = object.value(QStringLiteral("batteryWarningsEnabled"));
+    if (!enabled.isBool()) {
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid battery warnings preference in %1").arg(path)};
+    }
+    state.batteryWarningsEnabled = enabled.toBool();
   }
   if (version >= notificationHistoryFormatVersion) {
     const auto history = object.value(QStringLiteral("notificationHistoryEnabled"));

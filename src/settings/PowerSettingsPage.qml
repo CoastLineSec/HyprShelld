@@ -14,6 +14,7 @@ ScrollView {
     required property var catalog
     required property bool hibernateSupported
     required property var powerProfiles
+    required property var warningPreferences
     required property bool writable
     required property bool busy
     required property string errorText
@@ -128,6 +129,28 @@ ScrollView {
             Layout.fillWidth: true
             provider: root.powerProfiles
             explainUnavailable: true
+        }
+        Option {
+            controlName: "batteryWarningsSwitch"
+            label: qsTr("Low and critical battery notifications")
+            detail: !root.warningPreferences.available
+                ? qsTr("Reconnect the configuration service to change battery notifications.")
+                : !root.warningPreferences.batteryWarningsSupported
+                ? qsTr("Update the configuration service to change battery notifications.")
+                : qsTr("Notify when a discharging battery or UPS reaches a low or critical level.")
+            value: root.warningPreferences.batteryWarningsEnabled
+            enabled: root.warningPreferences.batteryWarningsSupported && !root.warningPreferences.busy
+            onChosen: newValue => root.warningPreferences.setBatteryWarningsEnabled(newValue)
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: root.warningPreferences.lastErrorOperation === "battery-warnings-enabled"
+                ? root.warningPreferences.lastErrorMessage : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: ShellTheme.error
+            Accessible.role: Accessible.AlertMessage
         }
         Heading { text: qsTr("Power widget") }
         Option {

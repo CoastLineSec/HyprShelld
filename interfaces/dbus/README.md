@@ -488,6 +488,10 @@ client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
 
+Snapshot version 41 adds the boolean `BatteryWarningsEnabled`. It defaults to
+true for new and upgraded configurations. `SetBatteryWarningsEnabled(bool)`
+updates the preference and `ResetBatteryWarningsEnabled()` restores the default.
+
 Snapshot version 40 adds the shared `tray` preferences. Earlier snapshots use
 the defaults. A tray change publishes all seven properties below with
 `Revision` after persistence. Each method returns the saved revision, and

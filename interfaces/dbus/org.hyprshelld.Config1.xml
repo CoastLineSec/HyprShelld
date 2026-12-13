@@ -140,6 +140,9 @@
     <property name="NotificationHistoryEnabled" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <property name="BatteryWarningsEnabled" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
     <property name="HideLockScreenNotifications" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
@@ -575,6 +578,13 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetNotificationHistoryEnabled">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetBatteryWarningsEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetBatteryWarningsEnabled">
       <arg name="revision" type="t" direction="out"/>
     </method>
 

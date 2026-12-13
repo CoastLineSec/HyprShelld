@@ -123,6 +123,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::notificationHistoryEnabled() const { return state_.notificationHistoryEnabled; }
+bool ConfigService::batteryWarningsEnabled() const { return state_.batteryWarningsEnabled; }
 bool ConfigService::hideLockScreenNotifications() const { return state_.hideLockScreenNotifications; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::dockIconSize() const { return state_.dockIconSize; }
@@ -480,6 +481,16 @@ qulonglong ConfigService::SetNotificationHistoryEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetNotificationHistoryEnabled() {
   return SetNotificationHistoryEnabled(false);
+}
+
+qulonglong ConfigService::SetBatteryWarningsEnabled(bool enabled) {
+  auto next = state_;
+  next.batteryWarningsEnabled = enabled;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetBatteryWarningsEnabled() {
+  return SetBatteryWarningsEnabled(true);
 }
 
 qulonglong ConfigService::SetHideLockScreenNotifications(bool enabled) {
@@ -2108,6 +2119,10 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   }
   if (state_.notificationHistoryEnabled != previous.notificationHistoryEnabled) {
     changed.insert(QStringLiteral("NotificationHistoryEnabled"), state_.notificationHistoryEnabled);
+  }
+  if (state_.batteryWarningsEnabled != previous.batteryWarningsEnabled) {
+    changed.insert(QStringLiteral("BatteryWarningsEnabled"), state_.batteryWarningsEnabled);
+    emit batteryWarningsEnabledChanged(state_.batteryWarningsEnabled);
   }
   if (state_.hideLockScreenNotifications != previous.hideLockScreenNotifications) {
     changed.insert(QStringLiteral("HideLockScreenNotifications"), state_.hideLockScreenNotifications);

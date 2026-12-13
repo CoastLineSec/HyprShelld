@@ -4244,3 +4244,19 @@ add_test(NAME power-profiles COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-power-profiles-test>")
 set_tests_properties(power-profiles PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-battery-warnings-dbus-test battery_warnings_dbus_test.cpp)
+target_link_libraries(hyprshelld-battery-warnings-dbus-test PRIVATE Qt6::DBus Qt6::Test)
+add_dependencies(hyprshelld-battery-warnings-dbus-test hyprshelld-configd)
+add_test(NAME battery-warnings-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-battery-warnings-dbus-test>")
+set_tests_properties(battery-warnings-dbus PROPERTIES TIMEOUT 30
+    ENVIRONMENT "HYPRSHELLD_CONFIGD_EXECUTABLE=$<TARGET_FILE:hyprshelld-configd>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf")
+
+qt_add_executable(hyprshelld-battery-warnings-test battery_warnings_test.cpp)
+target_link_libraries(hyprshelld-battery-warnings-test PRIVATE hyprshelld-battery-warnings Qt6::Test)
+add_test(NAME battery-warnings COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-battery-warnings-test>")
+set_tests_properties(battery-warnings PROPERTIES TIMEOUT 30)

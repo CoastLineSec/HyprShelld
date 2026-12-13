@@ -5,6 +5,7 @@ target_link_libraries(hyprshelld-wall-clock PUBLIC Qt6::Core)
 
 add_subdirectory(firewall)
 add_subdirectory(network)
+add_subdirectory(power)
 add_subdirectory(component)
 add_subdirectory(application)
 add_subdirectory(calendar)
