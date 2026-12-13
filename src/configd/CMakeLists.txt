@@ -114,6 +114,7 @@ target_link_libraries(
         Qt6::Core
         Qt6::DBus
         hyprshelld-configd-core
+        hyprshelld-battery-warnings
         hyprshelld-login-publication
 )
 

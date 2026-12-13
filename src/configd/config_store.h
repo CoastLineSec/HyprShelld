@@ -93,6 +93,7 @@ struct ConfigState final {
   QStringList dockPinnedDesktopIds;
   TrayPreferences tray;
   bool notificationHistoryEnabled = false;
+  bool batteryWarningsEnabled = true;
   bool hideLockScreenNotifications = true;
   bool connectedFrameEnabled = false;
   quint32 frameRailThickness = ConfigValues::defaultFrameRailThickness;

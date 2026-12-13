@@ -222,6 +222,7 @@ target_link_libraries(
         Qt6::Core
         hyprshelld-lock-runtime
         hyprshelld-login-profile
+        hyprshelld-display-battery
         Qt6::DBus
         Qt6::Gui
         Qt6::Qml

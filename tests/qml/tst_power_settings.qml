@@ -38,6 +38,16 @@ TestCase {
             order: WidgetOrder.describe(snapshot, catalog)
             hibernateSupported: false
             powerProfiles: PowerProfilesFixture {}
+            warningPreferences: QtObject {
+                property bool available: true
+                property bool busy: false
+                property bool batteryWarningsSupported: true
+                property bool batteryWarningsEnabled: true
+                property string lastErrorOperation: ""
+                property string lastErrorMessage: ""
+                property var requests: []
+                function setBatteryWarningsEnabled(value: bool) { requests = requests.concat(value); }
+            }
             writable: true
             busy: false
             errorText: ""
@@ -51,6 +61,23 @@ TestCase {
         enable.clear();
         add.clear();
     }
+    function test_batteryWarningsUseGlobalPreferencesWithoutAWidget() {
+        const view = createTemporaryObject(page, this, { order: null, writable: false, busy: true });
+        const preferences = view.warningPreferences;
+        const toggle = findChild(view, "batteryWarningsSwitch");
+        verify(toggle.enabled && toggle.checked);
+        toggle.click();
+        compare(Array.from(preferences.requests), [false]);
+        verify(toggle.checked);
+        preferences.batteryWarningsEnabled = false;
+        verify(!toggle.checked);
+        preferences.busy = true;
+        verify(!toggle.enabled);
+        preferences.busy = false;
+        preferences.batteryWarningsSupported = false;
+        verify(!toggle.enabled);
+    }
+
     function test_systemProfilesWorkWithoutAWidgetAndReflectProviderDecisions() {
         const view = createTemporaryObject(page, this, {order: null, writable: false, busy: true});
         write.target = view;

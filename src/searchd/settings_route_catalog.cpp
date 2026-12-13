@@ -391,7 +391,8 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
   add("settings.power", "", "Power",
       "Choose a system power profile and configure Power widget actions.", "system-shutdown",
-      {"power menu", "power profile", "power saver", "balanced", "performance", "shutdown", "shut down",
+      {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",
+       "battery warnings", "battery notifications", "shutdown", "shut down",
        "log out", "logout", "restart", "reboot", "suspend", "hibernate", "lock", "hyprshutdown"}, D::Power);
   add("settings.audio", "", "Audio",
       "Manage speakers, microphones, device names and playback levels.",

@@ -25,6 +25,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint BarHeight READ barHeight)
   Q_PROPERTY(bool DockEnabled READ dockEnabled)
   Q_PROPERTY(bool NotificationHistoryEnabled READ notificationHistoryEnabled)
+  Q_PROPERTY(bool BatteryWarningsEnabled READ batteryWarningsEnabled)
   Q_PROPERTY(bool HideLockScreenNotifications READ hideLockScreenNotifications)
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint DockIconSize READ dockIconSize)
@@ -155,6 +156,7 @@ public:
   [[nodiscard]] uint barHeight() const;
   [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] bool notificationHistoryEnabled() const;
+  [[nodiscard]] bool batteryWarningsEnabled() const;
   [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint dockIconSize() const;
@@ -270,6 +272,7 @@ public:
 
 signals:
   void publicationInputsChanged() const;
+  void batteryWarningsEnabledChanged(bool enabled) const;
   void TimeZoneStatusChanged();
   void TimeFormatSharingStatusChanged();
 
@@ -280,6 +283,8 @@ public slots:
   qulonglong ResetDockEnabled();
   qulonglong SetNotificationHistoryEnabled(bool enabled);
   qulonglong ResetNotificationHistoryEnabled();
+  qulonglong SetBatteryWarningsEnabled(bool enabled);
+  qulonglong ResetBatteryWarningsEnabled();
   qulonglong SetHideLockScreenNotifications(bool enabled);
   qulonglong ResetHideLockScreenNotifications();
   qulonglong SetConnectedFrameEnabled(bool enabled);

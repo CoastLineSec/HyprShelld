@@ -32,6 +32,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool dockSupported READ dockSupported NOTIFY dockSupportChanged)
   Q_PROPERTY(bool notificationHistoryEnabled READ notificationHistoryEnabled NOTIFY notificationHistoryEnabledChanged)
   Q_PROPERTY(bool notificationHistorySupported READ notificationHistorySupported NOTIFY notificationHistorySupportChanged)
+  Q_PROPERTY(bool batteryWarningsEnabled READ batteryWarningsEnabled NOTIFY batteryWarningsEnabledChanged)
+  Q_PROPERTY(bool batteryWarningsSupported READ batteryWarningsSupported NOTIFY batteryWarningsSupportChanged)
   Q_PROPERTY(bool hideLockScreenNotifications READ hideLockScreenNotifications NOTIFY lockNotificationPrivacyChanged)
   Q_PROPERTY(bool lockNotificationPrivacySupported READ lockNotificationPrivacySupported NOTIFY lockNotificationPrivacyChanged)
   Q_PROPERTY(bool connectedFrameEnabled READ connectedFrameEnabled NOTIFY connectedFrameEnabledChanged)
@@ -284,6 +286,8 @@ public:
   [[nodiscard]] bool dockSupported() const;
   [[nodiscard]] bool notificationHistoryEnabled() const;
   [[nodiscard]] bool notificationHistorySupported() const;
+  [[nodiscard]] bool batteryWarningsEnabled() const;
+  [[nodiscard]] bool batteryWarningsSupported() const;
   [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool lockNotificationPrivacySupported() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
@@ -455,6 +459,8 @@ public:
   Q_INVOKABLE void resetDockEnabled();
   Q_INVOKABLE void setNotificationHistoryEnabled(bool enabled);
   Q_INVOKABLE void resetNotificationHistoryEnabled();
+  Q_INVOKABLE void setBatteryWarningsEnabled(bool enabled);
+  Q_INVOKABLE void resetBatteryWarningsEnabled();
   Q_INVOKABLE void setHideLockScreenNotifications(bool enabled);
   Q_INVOKABLE void resetHideLockScreenNotifications();
   Q_INVOKABLE void setConnectedFrameEnabled(bool enabled);
@@ -566,6 +572,8 @@ signals:
   void dockSupportChanged();
   void notificationHistoryEnabledChanged();
   void notificationHistorySupportChanged();
+  void batteryWarningsEnabledChanged();
+  void batteryWarningsSupportChanged();
   void lockNotificationPrivacyChanged();
   void connectedFrameEnabledChanged();
   void connectedFrameSupportChanged();
@@ -676,6 +684,8 @@ private:
   bool dockSupported_ = false;
   bool notificationHistoryEnabled_ = false;
   bool notificationHistorySupported_ = false;
+  bool batteryWarningsEnabled_ = true;
+  bool batteryWarningsSupported_ = false;
   bool hideLockScreenNotifications_ = true;
   bool lockNotificationPrivacySupported_ = false;
   bool connectedFrameEnabled_ = false;

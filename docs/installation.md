@@ -33,8 +33,8 @@ The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 257 or newer, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer, and hyprpicker
 0.4.7 or newer, hyprlock 0.9.6 or newer, hypridle 0.1.8 or newer, and Fontconfig.
 The Power widget uses hyprshutdown 0.1.2 or newer for logout, restart and shutdown.
-Install the optional `upower` package to display a system battery or UPS in the
-[Power menu](bar.md#open-the-power-menu).
+Install the optional `upower` package for battery and UPS status in the
+[Power menu](bar.md#open-the-power-menu) and low or critical charge notifications.
 For system power profiles, use `power-profiles-daemon` or a provider of its
 D-Bus interface, such as TuneD with `tuned-ppd`. The selector is independent
 of battery reporting and works on desktops as well as laptops.

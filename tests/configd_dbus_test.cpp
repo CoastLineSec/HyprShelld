@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 40;
+constexpr int expectedSnapshotVersion = 41;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -839,7 +839,7 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 51);
+    QCOMPARE(persisted.size(), 52);
     QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
@@ -853,6 +853,7 @@ private slots:
     QCOMPARE(persisted.value(QStringLiteral("standaloneBarOutput")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("dockEnabled")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("notificationHistoryEnabled")), QJsonValue(false));
+    QCOMPARE(persisted.value(QStringLiteral("batteryWarningsEnabled")), QJsonValue(true));
     QCOMPARE(persisted.value(QStringLiteral("hideLockScreenNotifications")), QJsonValue(true));
     QCOMPARE(persisted.value(QStringLiteral("connectedFrameEnabled")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("frameRailThickness")), QJsonValue(16));

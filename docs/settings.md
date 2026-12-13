@@ -50,7 +50,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Lock, sleep, logout and shutdown menu choices | **[Power](#choose-what-appears-in-the-power-menu)** |
+| Battery notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
@@ -98,6 +98,13 @@ bar**.
 widget is disabled. Choose **Power Saver**, **Balanced** or **Performance**
 from the modes your machine offers. The bar and frame show the same active
 profile. If the provider refuses a change, the selector shows the reason.
+
+**Low and critical battery notifications** is on by default. Turn it off here
+to silence battery warnings across the shell. The setting works even with the
+Power widget disabled. HyprShelld follows the warning level UPower reports
+for the system battery or UPS. During a discharge it sends one low warning
+and, if power drops further, one critical warning. Charging rearms the alerts.
+Your desktop notification provider presents them.
 
 **Confirm power actions** is on by default. Lock takes effect immediately. For
 the other actions, the menu initially focuses **Cancel** so you can back out

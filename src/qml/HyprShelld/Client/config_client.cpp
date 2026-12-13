@@ -234,6 +234,8 @@ bool ConfigClient::dockEnabled() const { return dockEnabled_; }
 bool ConfigClient::dockSupported() const { return available_ && dockSupported_; }
 bool ConfigClient::notificationHistoryEnabled() const { return notificationHistoryEnabled_; }
 bool ConfigClient::notificationHistorySupported() const { return available_ && notificationHistorySupported_; }
+bool ConfigClient::batteryWarningsEnabled() const { return batteryWarningsEnabled_; }
+bool ConfigClient::batteryWarningsSupported() const { return available_ && batteryWarningsSupported_; }
 bool ConfigClient::hideLockScreenNotifications() const { return !lockNotificationPrivacySupported() || hideLockScreenNotifications_; }
 bool ConfigClient::lockNotificationPrivacySupported() const { return available_ && lockNotificationPrivacySupported_; }
 bool ConfigClient::connectedFrameEnabled() const { return connectedFrameEnabled_; }
@@ -597,6 +599,24 @@ void ConfigClient::resetNotificationHistoryEnabled() {
     return;
   }
   beginMutation(interface_->ResetNotificationHistoryEnabled(), QStringLiteral("notification-history-enabled"));
+}
+
+void ConfigClient::setBatteryWarningsEnabled(bool enabled) {
+  if (!batteryWarningsSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Battery warning settings are unavailable"), QStringLiteral("battery-warnings-enabled"));
+    return;
+  }
+  beginMutation(interface_->SetBatteryWarningsEnabled(enabled), QStringLiteral("battery-warnings-enabled"));
+}
+
+void ConfigClient::resetBatteryWarningsEnabled() {
+  if (!batteryWarningsSupported()) {
+    setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+             QStringLiteral("Battery warning settings are unavailable"), QStringLiteral("battery-warnings-enabled"));
+    return;
+  }
+  beginMutation(interface_->ResetBatteryWarningsEnabled(), QStringLiteral("battery-warnings-enabled"));
 }
 
 void ConfigClient::setHideLockScreenNotifications(bool enabled) {
@@ -1827,6 +1847,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if ((properties.contains(QStringLiteral("BarHeight")) ||
        properties.contains(QStringLiteral("DockEnabled")) ||
        properties.contains(QStringLiteral("NotificationHistoryEnabled")) ||
+       properties.contains(QStringLiteral("BatteryWarningsEnabled")) ||
        properties.contains(QStringLiteral("HideLockScreenNotifications")) ||
        properties.contains(QStringLiteral("ConnectedFrameEnabled")) ||
        properties.contains(QStringLiteral("DockIconSize")) ||
@@ -1887,6 +1908,17 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   } else if (requireComplete) {
     nextNotificationHistoryEnabled = false;
     nextNotificationHistorySupported = false;
+  }
+  bool nextBatteryWarningsEnabled = batteryWarningsEnabled_;
+  bool nextBatteryWarningsSupported = batteryWarningsSupported_;
+  const auto batteryWarnings = properties.constFind(QStringLiteral("BatteryWarningsEnabled"));
+  if (batteryWarnings != properties.cend()) {
+    if (batteryWarnings->metaType().id() != QMetaType::Bool) return false;
+    nextBatteryWarningsEnabled = batteryWarnings->toBool();
+    nextBatteryWarningsSupported = true;
+  } else if (requireComplete) {
+    nextBatteryWarningsEnabled = true;
+    nextBatteryWarningsSupported = false;
   }
   bool nextHideLockScreenNotifications = hideLockScreenNotifications_;
   bool nextLockNotificationPrivacySupported = lockNotificationPrivacySupported_;
@@ -2739,6 +2771,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const bool dockSupportDidChange = nextDockSupported != dockSupported_;
   const bool notificationHistoryChanged = nextNotificationHistoryEnabled != notificationHistoryEnabled_;
   const bool notificationHistorySupportDidChange = nextNotificationHistorySupported != notificationHistorySupported_;
+  const bool batteryWarningsChanged = nextBatteryWarningsEnabled != batteryWarningsEnabled_;
+  const bool batteryWarningsSupportDidChange = nextBatteryWarningsSupported != batteryWarningsSupported_;
   const bool lockPrivacyChanged = nextHideLockScreenNotifications != hideLockScreenNotifications_;
   const bool lockPrivacySupportChanged = nextLockNotificationPrivacySupported != lockNotificationPrivacySupported_;
   const bool connectedFrameChanged = nextConnectedFrameEnabled != connectedFrameEnabled_;
@@ -2894,6 +2928,7 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
         (barHeightChanged || sharedBorderChanged || sharedSpacingChanged ||
          (dockSupported_ && nextDockSupported && dockChanged) ||
          (notificationHistorySupported_ && nextNotificationHistorySupported && notificationHistoryChanged) ||
+         (batteryWarningsSupported_ && nextBatteryWarningsSupported && batteryWarningsChanged) ||
          (lockNotificationPrivacySupported_ && nextLockNotificationPrivacySupported && lockPrivacyChanged) ||
          (connectedFrameSupported_ && nextConnectedFrameSupported && connectedFrameChanged) ||
          (dockIconSizeSupported_ && nextDockIconSizeSupported && iconSizeChanged) ||
@@ -2932,6 +2967,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   dockSupported_ = nextDockSupported;
   notificationHistoryEnabled_ = nextNotificationHistoryEnabled;
   notificationHistorySupported_ = nextNotificationHistorySupported;
+  batteryWarningsEnabled_ = nextBatteryWarningsEnabled;
+  batteryWarningsSupported_ = nextBatteryWarningsSupported;
   hideLockScreenNotifications_ = nextHideLockScreenNotifications;
   lockNotificationPrivacySupported_ = nextLockNotificationPrivacySupported;
   connectedFrameEnabled_ = nextConnectedFrameEnabled;
@@ -3074,6 +3111,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (dockSupportDidChange && available_) emit dockSupportChanged();
   if (notificationHistoryChanged) emit notificationHistoryEnabledChanged();
   if (notificationHistorySupportDidChange && available_) emit notificationHistorySupportChanged();
+  if (batteryWarningsChanged) emit batteryWarningsEnabledChanged();
+  if (batteryWarningsSupportDidChange && available_) emit batteryWarningsSupportChanged();
   if ((lockPrivacyChanged || lockPrivacySupportChanged) && available_) emit lockNotificationPrivacyChanged();
   if (connectedFrameChanged) emit connectedFrameEnabledChanged();
   if (connectedFrameSupportDidChange && available_) emit connectedFrameSupportChanged();
@@ -3274,6 +3313,7 @@ void ConfigClient::setAvailable(bool available) {
   if (idleLockSettingsSupported_) emit idleLockSettingsChanged();
   if (dockSupported_) emit dockSupportChanged();
   if (notificationHistorySupported_) emit notificationHistorySupportChanged();
+  if (batteryWarningsSupported_) emit batteryWarningsSupportChanged();
   if (lockNotificationPrivacySupported_) emit lockNotificationPrivacyChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();
   if (dockIconSizeSupported_) emit dockIconSizeSupportedChanged();
