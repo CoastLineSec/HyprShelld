@@ -130,10 +130,12 @@ PanelWindow { // qmllint disable uncreatable-type
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             actions: PowerActions { active: panel.enabled }
             powerProfiles: PowerProfiles { active: panel.enabled }
+            backlight: Backlight { active: panel.enabled && !panel.confirming }
             Binding {
                 target: root
                 property: "powerPanelHeight"
-                value: Math.min(360 + panel.batterySummaryHeight + panel.profileSelectorHeight, Math.max(1, panel.implicitHeight))
+                value: Math.min(360 + panel.batterySummaryHeight + panel.brightnessHeight + panel.profileSelectorHeight,
+                                Math.max(1, panel.implicitHeight))
             }
             Connections {
                 target: root

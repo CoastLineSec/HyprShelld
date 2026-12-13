@@ -390,7 +390,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Share a connection over Wi-Fi.", "network-wireless",
       {"tethering", "access point"}, D::Network, A::NetworkHotspot);
   add("settings.power", "", "Power",
-      "Check battery health and manage charging, power profiles and Power widget actions.", "system-shutdown",
+      "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",
        "battery warnings", "battery notifications", "battery charge limit", "charging threshold",
        "battery health", "design capacity", "cycle count", "shutdown", "shut down",

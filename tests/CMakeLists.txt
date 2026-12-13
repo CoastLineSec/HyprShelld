@@ -372,6 +372,7 @@ add_test(
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerProfileSelector.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BrightnessControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetRegion.qml"
@@ -4267,3 +4268,10 @@ add_test(NAME charge-limits COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-charge-limits-test>")
 set_tests_properties(charge-limits PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-backlight-test backlight_test.cpp)
+target_link_libraries(hyprshelld-backlight-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME backlight COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-backlight-test>")
+set_tests_properties(backlight PROPERTIES TIMEOUT 30)

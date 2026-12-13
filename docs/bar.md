@@ -122,6 +122,10 @@ the same menu. You can receive low and critical battery notifications with the
 Power menu closed or the widget disabled. Open **Settings → Power** to change
 that preference.
 
+On laptops with a controllable backlight, use **Display brightness** to dim or
+brighten the built-in screen. The slider shows the same level as **Settings →
+Power** and follows changes made with the laptop’s brightness keys.
+
 Under **Power profile**, select a mode to change how the whole computer balances
 power use and performance. The menu lists the modes your system offers and
 follows changes made in Settings or another power tool.

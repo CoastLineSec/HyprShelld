@@ -41,10 +41,86 @@ TestCase {
                 anchors.fill: parent
                 actions: actions
                 powerProfiles: PowerProfilesFixture {}
+                backlight: BacklightFixture {}
                 onDismissRequested: window.dismissals++
                 onSettingsRequested: window.settingsRequests++
             }
         }
+    }
+
+    function test_brightnessTracksConfirmedLevelsAndRespectsConfirmation() {
+        const w = createTemporaryObject(fixture, testCase)
+        const panel = w.panel
+        const provider = panel.backlight
+        const slider = findChild(panel, "displayBrightnessSlider")
+        const label = findChild(panel, "displayBrightnessPercent")
+        verify(!slider.visible)
+        compare(panel.brightnessHeight, 0)
+        provider.available = true
+        tryVerify(() => slider.visible && panel.brightnessHeight > 0)
+        compare(slider.Accessible.name, "Display brightness")
+        compare(slider.value, 40)
+        provider.percent = 50
+        compare(label.text, "50%")
+        compare(slider.value, 50)
+        compare(Array.from(provider.requests), [])
+
+        w.requestActivate()
+        tryCompare(w, "active", true)
+        slider.forceActiveFocus(Qt.TabFocusReason)
+        provider.stepPercent = 10
+        keyClick(Qt.Key_Right)
+        compare(Array.from(provider.requests), [60])
+        compare(slider.value, 50)
+        provider.errorText = "Permission denied"
+        compare(findChild(panel, "displayBrightnessError").text, provider.errorText)
+        provider.busy = true
+        verify(!slider.enabled)
+        provider.percent = 60
+        compare(slider.value, 60)
+        provider.busy = false
+        verify(slider.activeFocus)
+        panel.choose("suspend")
+        verify(panel.confirming && !slider.visible)
+        compare(panel.brightnessHeight, 0)
+        findChild(panel, "powerCancel").click()
+        verify(slider.visible)
+        provider.available = false
+        verify(!slider.visible)
+        compare(Array.from(provider.requests), [60])
+        compare(w.dismissals, 0)
+    }
+
+    function test_brightnessDragTargetsOriginalDeviceOnceOnRelease() {
+        const w = createTemporaryObject(fixture, testCase)
+        const provider = w.panel.backlight
+        provider.available = true
+        const slider = findChild(w.panel, "displayBrightnessSlider")
+        w.requestActivate()
+        tryCompare(w, "active", true)
+        verify(waitForRendering(slider))
+        tryVerify(() => slider.width > 80)
+        const y = slider.height / 2
+        const x = slider.width * 0.8
+        mousePress(slider, slider.width / 2, y)
+        verify(slider.pressed)
+        mouseMove(slider, x, y)
+        compare(Array.from(provider.requests), [])
+        provider.deviceRevision++
+        provider.percent = 20
+        mouseRelease(slider, x, y)
+        compare(Array.from(provider.requests), [])
+        compare(slider.value, 20)
+
+        mousePress(slider, slider.width / 2, y)
+        mouseMove(slider, x, y)
+        compare(provider.requests.length, 0)
+        mouseRelease(slider, x, y)
+        compare(provider.requests.length, 1)
+        verify(provider.requests[0] > 70)
+        compare(slider.value, 20)
+        provider.percent = provider.requests[0]
+        compare(slider.value, provider.requests[0])
     }
 
     function test_profilesFollowProviderAndStaySeparateFromSleepConfirmation() {
@@ -162,6 +238,8 @@ TestCase {
 
     function test_defaultConfirmationAndCancellation() {
         const w = createTemporaryObject(fixture, testCase)
+        w.requestActivate()
+        tryCompare(w, "active", true)
         const restart = findChild(w.panel, "powerAction-reboot")
         const cancel = findChild(w.panel, "powerCancel")
         const confirm = findChild(w.panel, "powerConfirm")

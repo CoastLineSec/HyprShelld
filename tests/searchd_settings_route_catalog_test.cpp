@@ -360,7 +360,7 @@ private slots:
              SettingsRouteMatchClass::ExactTitle);
 
     for (const auto *keyword : {"charging threshold", "battery warnings", "power saver",
-                                "battery health", "design capacity", "cycle count"}) {
+                                "battery health", "design capacity", "cycle count", "display brightness", "backlight"}) {
       result = catalog.query(QString::fromLatin1(keyword), 10);
       QVERIFY2(!result.matches.isEmpty(), keyword);
       QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.power"));

@@ -38,6 +38,7 @@ TestCase {
             order: WidgetOrder.describe(snapshot, catalog)
             hibernateSupported: false
             powerProfiles: PowerProfilesFixture {}
+            backlight: BacklightFixture {}
             chargeLimits: QtObject {
                 property var batteries: []
                 property var batteryHealth: []
@@ -69,6 +70,27 @@ TestCase {
         enable.clear();
         add.clear();
     }
+    function test_brightnessIndependentOfWidgetAndConfigService() {
+        const view = createTemporaryObject(page, this, {order: null, writable: false});
+        const slider = findChild(view, "displayBrightnessSlider");
+        const provider = view.backlight;
+        verify(!slider.visible);
+        provider.percent = 0;
+        provider.available = true;
+        verify(slider.visible && slider.enabled);
+        compare(slider.Accessible.description, "0%");
+        // Accessibility value edits take the same route as pointer and keyboard.
+        slider.value = 25;
+        compare(Array.from(provider.requests), [25]);
+        compare(slider.value, 0);
+        provider.percent = 25;
+        compare(slider.Accessible.description, "25%");
+        compare(slider.value, 25);
+        provider.available = false;
+        verify(!slider.visible);
+        compare(write.count, 0);
+    }
+
     function test_healthWithoutChargeLimitsAndPartialReadings() {
         const view = createTemporaryObject(page, this, {order: null, writable: false, locale: Qt.locale("de_DE")});
         const provider = view.chargeLimits;
