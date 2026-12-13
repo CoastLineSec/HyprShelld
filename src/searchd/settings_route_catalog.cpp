@@ -396,7 +396,7 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       {"bluetooth adapter", "bluetooth radio", "bluez", "paired devices", "connect bluetooth device",
        "disconnect bluetooth device", "pair a new device", "pair bluetooth device", "bluetooth discovery",
        "scan for devices", "bluetooth power", "rename bluetooth device", "forget bluetooth device",
-       "unpair", "bluetooth battery"}, D::Bluetooth);
+       "unpair", "bluetooth battery", "trust bluetooth device", "trusted devices", "revoke trust"}, D::Bluetooth);
   add("settings.power", "", "Power",
       "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",

@@ -65,6 +65,13 @@ TestCase {
                     managementRequests = managementRequests.concat([{adapter: adapter, address: address}]);
                     return true;
                 }
+                function setDeviceTrusted(adapter, address, trusted) {
+                    managementRequests = managementRequests.concat([{adapter: adapter, address: address, trusted: trusted}]);
+                    deviceError = "";
+                    deviceAction = trusted ? "trust" : "untrust";
+                    deviceBusyAddress = address;
+                    return true;
+                }
                 property bool scanning: false
                 property bool discoveryOpen: false
                 property var nearbyDevices: []
@@ -442,6 +449,96 @@ TestCase {
             provider.managementRequests = [];
         }
         compare(provider.deviceRequests, []);
+    }
+
+    function test_manageTrustInBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs, visible: false});
+        const headset = device(headphones, "Headphones", true);
+        function report(trusted) {
+            provider.storedDevices = {[internal.address]: [Object.assign({}, headset, {trusted: trusted})]};
+        }
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            report(false);
+            findChild(view, "bluetoothManage-" + headphones).click();
+            const entry = findChild(view, "bluetoothRenameField");
+            const status = findChild(view, "bluetoothTrustStatus");
+            const action = findChild(view, "bluetoothTrustAction");
+            const viewport = view === page ? page.contentItem : findChild(view, "bluetoothPanelScroll").contentItem;
+            tryCompare(entry, "activeFocus", true);
+            entry.text = "Unsaved name";
+            for (const unknown of [undefined, "false", 1]) {
+                report(unknown);
+                verify(status.visible);
+                compare(status.text, "Trust unavailable");
+                verify(!action.visible || !action.enabled);
+            }
+            report(false);
+            compare(status.text, "Not trusted");
+            compare(action.text, "Trust device");
+            compare(provider.managementRequests, []);
+            tryVerify(() => action.visible && action.enabled && action.height > 0);
+            action.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => action.mapToItem(viewport, 0, 0).y >= 0
+                && action.mapToItem(viewport, 0, action.height).y <= viewport.height + 1);
+            keyClick(Qt.Key_Space);
+            compare(provider.managementRequests, [{adapter: internal.address, address: headphones, trusted: true}]);
+            verify(!action.enabled && !findChild(view, "bluetoothRenameDevice").enabled);
+            verify(status.text !== "Trusted");
+            report(true);
+            provider.deviceBusyAddress = "";
+            provider.deviceAction = "";
+            compare(status.text, "Trusted");
+            compare(action.text, "Revoke trust");
+            action.click();
+            compare(provider.managementRequests[1], {adapter: internal.address, address: headphones, trusted: false});
+            provider.deviceError = "Permission denied.";
+            provider.deviceBusyAddress = "";
+            provider.deviceAction = "";
+            const error = findChild(view, "bluetoothTrustError");
+            verify(error.visible && error.text === provider.deviceError);
+            compare(status.text, "Trusted");
+            provider.deviceError = "";
+            report(false);
+            compare(status.text, "Not trusted");
+            compare(entry.text, "Unsaved name");
+            findChild(view, "bluetoothAskForget").click();
+            verify(!status.visible && !action.visible);
+            findChild(view, "bluetoothCancelManagement").click();
+            compare(provider.managementRequests.length, 2);
+            provider.managementRequests = [];
+        }
+        compare(provider.deviceRequests, []);
+    }
+
+    function test_heldTrustActionCannotReverseAnExternalChangeOrFollowAnAdapter() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const headset = Object.assign(device(headphones, "Headset", true), {trusted: false});
+        const trusted = Object.assign({}, headset, {trusted: true});
+        w.provider.storedDevices = {[internal.address]: [headset], [usb.address]: [trusted]};
+        findChild(w.panel, "bluetoothManage-" + headphones).click();
+        tryCompare(findChild(w.panel, "bluetoothRenameField"), "activeFocus", true);
+        const action = findChild(w.panel, "bluetoothTrustAction");
+        action.forceActiveFocus(Qt.TabFocusReason);
+        keyPress(Qt.Key_Space);
+        verify(action.pressed);
+        w.provider.storedDevices = {[internal.address]: [trusted], [usb.address]: [trusted]};
+        keyRelease(Qt.Key_Space);
+        compare(action.text, "Revoke trust");
+        compare(w.provider.managementRequests, []);
+        keyPress(Qt.Key_Space);
+        verify(action.pressed);
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        keyRelease(Qt.Key_Space);
+        verify(!action.visible);
+        compare(w.provider.managementRequests, []);
     }
 
     function test_forgetConfirmationCannotFollowAnotherDevice() {

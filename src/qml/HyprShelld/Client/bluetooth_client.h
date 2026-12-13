@@ -57,6 +57,7 @@ public:
     bool deviceConnecting() const { return action_ == DeviceAction::Connect; }
     QString deviceError() const { return deviceError_; }
     Q_INVOKABLE bool setDeviceConnected(const QString &adapterAddress, const QString &address, bool connected);
+    Q_INVOKABLE bool setDeviceTrusted(const QString &adapterAddress, const QString &address, bool trusted);
     Q_INVOKABLE bool validDeviceName(const QString &name) const;
     Q_INVOKABLE bool renameDevice(const QString &adapterAddress, const QString &address, const QString &name);
     Q_INVOKABLE bool forgetDevice(const QString &adapterAddress, const QString &address);
@@ -90,7 +91,7 @@ private:
     void finishRequest(const QString &error);
     void watchDeviceChanges(bool watch);
     void updateBattery(const QString &path, const QVariant &percentage);
-    enum class DeviceAction { None, Connect, Disconnect, Rename, Forget };
+    enum class DeviceAction { None, Connect, Disconnect, Trust, Untrust, Rename, Forget };
     QString devicePathForAction(const QString &adapterAddress, const QString &address) const;
     void startDeviceRequest(DeviceAction action, const QString &path, QDBusMessage message);
     void finishDeviceRequest(const QString &error);

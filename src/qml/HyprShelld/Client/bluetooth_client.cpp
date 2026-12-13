@@ -19,7 +19,7 @@ const QString manager = QStringLiteral("org.freedesktop.DBus.ObjectManager");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString root = QStringLiteral("/");
 const QStringList fields{"Address", "Alias", "Name", "Powered", "PowerState"};
-const QStringList deviceFields{"Adapter", "Address", "Alias", "Name", "Paired", "Connected", "Blocked"};
+const QStringList deviceFields{"Adapter", "Address", "Alias", "Name", "Paired", "Connected", "Blocked", "Trusted"};
 using Interfaces = QMap<QString, QVariantMap>;
 using Objects = QMap<QDBusObjectPath, Interfaces>;
 
@@ -68,6 +68,8 @@ QVariantMap pairedRow(const QVariantMap &values, const QVariant &percentage)
     row.insert("connected", known && connected.toBool());
     row.insert("connectionKnown", known);
     row.insert("blocked", values.value("Blocked").toBool());
+    const auto trusted = values.value("Trusted");
+    if (trusted.metaType() == QMetaType::fromType<bool>()) row.insert("trusted", trusted);
     setBatteryPercentage(row, percentage);
     return row;
 }
@@ -430,6 +432,8 @@ QString BluetoothClient::deviceAction() const
     switch (action_) {
     case DeviceAction::Connect: return QStringLiteral("connect");
     case DeviceAction::Disconnect: return QStringLiteral("disconnect");
+    case DeviceAction::Trust: return QStringLiteral("trust");
+    case DeviceAction::Untrust: return QStringLiteral("untrust");
     case DeviceAction::Rename: return QStringLiteral("rename");
     case DeviceAction::Forget: return QStringLiteral("forget");
     case DeviceAction::None: return {};
@@ -473,7 +477,11 @@ void BluetoothClient::checkDeviceRequest()
         return;
     }
     const auto &row = devicesByPath_.value(pendingDevicePath_);
-    if (action_ == DeviceAction::Rename) {
+    if (action_ == DeviceAction::Trust || action_ == DeviceAction::Untrust) {
+        if (confirmingDevice_ && row.contains("trusted") && row.value("trusted").toBool() == (action_ == DeviceAction::Trust))
+            finishDeviceRequest({});
+        else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm the trust change."));
+    } else if (action_ == DeviceAction::Rename) {
         if (confirmingDevice_ && row.value("name") == requestedAlias_) finishDeviceRequest({});
         else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm the new name."));
     } else if (confirmingDevice_ && row.value("connectionKnown").toBool()
@@ -561,6 +569,18 @@ bool BluetoothClient::setDeviceConnected(const QString &adapterAddress, const QS
     return true;
 }
 
+bool BluetoothClient::setDeviceTrusted(const QString &adapterAddress, const QString &address, bool trusted)
+{
+    const auto path = devicePathForAction(adapterAddress, address);
+    if (path.isEmpty()) return false;
+    const auto current = devicesByPath_.value(path).value("trusted");
+    if (!current.isValid() || current.toBool() == trusted) return false;
+    auto message = QDBusMessage::createMethodCall(owner_, path, properties, "Set");
+    message << device << QStringLiteral("Trusted") << QVariant::fromValue(QDBusVariant(trusted));
+    startDeviceRequest(trusted ? DeviceAction::Trust : DeviceAction::Untrust, path, message);
+    return true;
+}
+
 bool BluetoothClient::validDeviceName(const QString &name) const
 {
     if (!name.isValidUtf16()) return false;
@@ -620,6 +640,8 @@ void BluetoothClient::startDeviceRequest(DeviceAction action, const QString &pat
         } else if (reply.error().type() == QDBusError::AccessDenied || reason.endsWith(u".NotAuthorized")
                    || reason.endsWith(u".InteractiveAuthorizationRequired")) {
             finishDeviceRequest(tr("Permission to change this device was denied."));
+        } else if (action_ == DeviceAction::Trust || action_ == DeviceAction::Untrust) {
+            finishDeviceRequest(tr("Could not change trust for this device."));
         } else if (action_ == DeviceAction::Rename) {
             finishDeviceRequest(tr("Could not rename the device."));
         } else if (action_ == DeviceAction::Forget) {

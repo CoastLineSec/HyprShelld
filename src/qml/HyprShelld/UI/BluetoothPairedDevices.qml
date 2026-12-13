@@ -99,6 +99,8 @@ ColumnLayout {
             readonly property alias manageButton: manage
             readonly property string status: {
                 if (pending) {
+                    if (root.bluetooth.deviceAction === "trust" || root.bluetooth.deviceAction === "untrust")
+                        return qsTr("Updating trust…");
                     if (root.bluetooth.deviceAction === "rename") return qsTr("Renaming…");
                     if (root.bluetooth.deviceAction === "forget") return qsTr("Forgetting…");
                     return root.bluetooth.deviceConnecting ? qsTr("Connecting…") : qsTr("Disconnecting…");

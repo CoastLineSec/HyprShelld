@@ -17,8 +17,13 @@ ColumnLayout {
 
     property var target: null
     property bool confirming: false
+    property bool trustSubmitted: false
     readonly property bool current: !!target && adapter?.address === target.adapterAddress
         && bluetooth.deviceAdapter === target.adapterAddress && devicesByAddress[target.address]?.name === target.name
+    readonly property var trusted: current ? devicesByAddress[target.address]?.trusted : undefined
+    readonly property bool trustKnown: typeof trusted === "boolean"
+    readonly property bool changingTrust: current && bluetooth.deviceBusyAddress === target.address
+        && (bluetooth.deviceAction === "trust" || bluetooth.deviceAction === "untrust")
     readonly property bool validName: current && bluetooth.validDeviceName(entry.text)
     visible: !!target
     spacing: 6
@@ -41,6 +46,7 @@ ColumnLayout {
     function close() {
         target = null;
         confirming = false;
+        trustSubmitted = false;
         entry.text = "";
     }
     function dismiss() {
@@ -94,6 +100,66 @@ ColumnLayout {
         wrapMode: Text.Wrap
         color: ShellTheme.onSurface
         font.family: ShellTheme.fontFamily
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !root.confirming
+        Label {
+            id: trustStatus
+            objectName: "bluetoothTrustStatus"
+            Layout.fillWidth: true
+            text: root.changingTrust ? qsTr("Updating trust…") : !root.trustKnown ? qsTr("Trust unavailable")
+                : root.trusted ? qsTr("Trusted") : qsTr("Not trusted")
+            wrapMode: Text.Wrap
+            color: ShellTheme.onSurface
+            font.family: ShellTheme.fontFamily
+            font.weight: Font.DemiBold
+        }
+        ShellButton {
+            id: trust
+            objectName: "bluetoothTrustAction"
+            visible: root.trustKnown
+            enabled: root.canManage && root.trustKnown
+            text: root.trusted ? qsTr("Revoke trust") : qsTr("Trust device")
+            Accessible.description: root.target
+                ? qsTr("%1 on %2. %3. %4").arg(root.target.name).arg(Selection.label(root.adapter, root.bluetooth.adapters))
+                    .arg(trustStatus.text).arg(trustHelp.text) : ""
+            property var pressedTarget: null
+            property bool pressedTrust: false
+            onPressed: {
+                pressedTarget = root.target;
+                pressedTrust = root.trusted;
+            }
+            onClicked: {
+                if (!visible || !enabled || pressedTarget !== root.target || pressedTrust !== root.trusted) return;
+                const device = root.target;
+                if (root.bluetooth.setDeviceTrusted(device.adapterAddress, device.address, !pressedTrust)) {
+                    root.trustSubmitted = true;
+                    root.submitted(device.adapterAddress, device.address);
+                }
+            }
+            onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(trust)
+        }
+    }
+    Label {
+        id: trustHelp
+        Layout.fillWidth: true
+        visible: !root.confirming && root.trustKnown
+        text: qsTr("Trusted devices can use allowed Bluetooth services without asking each time.")
+        wrapMode: Text.Wrap
+        color: ShellTheme.onSurfaceMuted
+        font.family: ShellTheme.fontFamily
+    }
+    Label {
+        objectName: "bluetoothTrustError"
+        Layout.fillWidth: true
+        text: root.trustSubmitted ? root.bluetooth.deviceError : ""
+        visible: !root.confirming && text !== ""
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        color: ShellTheme.error
+        font.family: ShellTheme.fontFamily
+        Accessible.role: Accessible.AlertMessage
     }
     ShellTextField {
         id: entry

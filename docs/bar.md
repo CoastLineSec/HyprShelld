@@ -140,8 +140,9 @@ selected radio on or off. Under **Paired devices**, choose **Connect** or
 with that radio.
 
 When available, the device’s battery percentage appears next to its connection
-state. Choose **⋯** beside a paired device to rename it or forget its pairing
-on this adapter. [Manage a paired device](settings.md#manage-a-paired-device)
+state. Choose **⋯** beside a paired device to check its trust status, grant
+or revoke trust, rename it or forget its pairing on this adapter.
+[Manage a paired device](settings.md#manage-a-paired-device)
 
 Choose **Pair a new device** to scan for nearby accessories. Choose **Pair**
 beside your device and follow the prompt in the widget. The scan stops
