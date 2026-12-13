@@ -19,8 +19,8 @@ not sign you out or restart the compositor.
 ## Use the default shortcuts
 
 The managed baseline contains 65 shortcuts. New managed profiles also start
-with two editable display-brightness shortcuts. `Super` usually means the key
-with the Windows or system logo.
+with two editable brightness keys and five editable playback keys. `Super`
+usually means the key with the Windows or system logo.
 
 | Shortcut | Action |
 | --- | --- |
@@ -37,6 +37,7 @@ with the Windows or system logo.
 | Super + left/right mouse button | Drag/resize the window |
 | Super + Shift + P | Toggle display power |
 | Brightness Up / Brightness Down | Brighten or dim the built-in panel |
+| Play/Pause, Pause, Previous, Next, Stop | Control the [selected media player](bar.md#control-media-playback) |
 | Super + Shift + E | Exit Hyprland; save your work first |
 
 Search the list to inspect the remaining monitor-focus, monitor-move, and
@@ -47,6 +48,33 @@ another shell does not attach these shortcuts to that shell's configuration.
 The default map does not include terminal, volume, or screenshot
 shortcuts. The compact Search bar has no separate shipped shortcut; you can
 add one using the example below.
+
+### Use the media keys
+
+If you already have a managed profile, open **Shortcuts**, choose **Add media
+keys**, review the additions and select **Save Shortcuts**. Sign in again
+after staging succeeds. The button appears when there are shortcuts to add.
+It skips existing assignments in your managed draft, including disabled and
+remapped actions and common XKB keycodes. Check any hand-written bindings
+separately. HyprShelld leaves those files alone.
+
+| Keyboard key | Action | Global shortcut for a custom configuration |
+| --- | --- | --- |
+| `XF86AudioPlay` | Toggle play and pause | `hyprshelld:media-play-pause` |
+| `XF86AudioPause` | Pause only | `hyprshelld:media-pause` |
+| `XF86AudioPrev` | Previous track | `hyprshelld:media-previous` |
+| `XF86AudioNext` | Next track | `hyprshelld:media-next` |
+| `XF86AudioStop` | Stop playback | `hyprshelld:media-stop` |
+
+For a separate **Play** key, edit a shortcut and choose **Hyprland action →
+Global → Play** (`hyprshelld:media-play`). You can use the same preset menu
+to assign any playback action to another key.
+
+Each press controls the app selected in [Media Player](bar.md#control-media-playback),
+even if you hide or disable the widget. With **Automatic**, pressing Play/Pause
+again resumes the app you just paused if no other app is playing. The keys
+do nothing while locked, when no player is available or when the player
+doesn't support the action. They never start a new app.
 
 ### Use the display brightness keys
 

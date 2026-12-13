@@ -11,7 +11,7 @@ FocusScope {
     property bool showArtwork: true
     readonly property var player: media?.player ?? null
     readonly property bool track: !!player && !media.stopped
-    readonly property bool controllable: !!player?.canControl
+    readonly property bool controllable: !!media?.controllable
     readonly property bool playing: !!player?.isPlaying
     readonly property real duration: track && player.lengthSupported && Number.isFinite(player.length)
         ? Math.max(0, player.length) : 0
@@ -221,24 +221,24 @@ FocusScope {
                     objectName: "mediaPrevious"
                     text: qsTr("Previous track")
                     symbol: "previous"
-                    enabled: root.controllable && !!root.player.canGoPrevious
-                    onClicked: root.player.previous()
+                    enabled: !!root.media?.canPrevious
+                    onClicked: root.media.previous()
                 }
                 Transport {
                     objectName: "mediaPlayPause"
                     text: root.playing ? qsTr("Pause") : qsTr("Play")
                     symbol: root.playing ? "pause" : "play"
-                    enabled: root.controllable && (root.playing ? !!root.player.canPause : !!root.player.canPlay)
+                    enabled: !!root.media?.canPause || !!root.media?.canPlay
                     highlighted: enabled
                     focus: true
-                    onClicked: root.playing ? root.player.pause() : root.player.play()
+                    onClicked: root.media.togglePlaying()
                 }
                 Transport {
                     objectName: "mediaNext"
                     text: qsTr("Next track")
                     symbol: "next"
-                    enabled: root.controllable && !!root.player.canGoNext
-                    onClicked: root.player.next()
+                    enabled: !!root.media?.canNext
+                    onClicked: root.media.next()
                 }
             }
         }

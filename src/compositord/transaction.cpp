@@ -1005,7 +1005,7 @@ struct ConfigurationTransaction::Impl final {
       }
       desired = Hyprland::defaultDesiredState(catalog, actions);
       if (actions.digest == QLatin1String(Hyprland::reviewedActionCatalogDigest))
-        desired.bindings = Hyprland::brightnessKeyBindings();
+        desired.bindings = Hyprland::initialKeyBindings();
       desiredBytes = Hyprland::serializeDesiredState(desired);
       const auto written = store.write(StoreFile::Desired, desiredBytes);
       if (!written.success) {

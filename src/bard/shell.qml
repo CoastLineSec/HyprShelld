@@ -53,12 +53,49 @@ ShellRoot {
 
     IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
 
+    // Hardware keys and every output share one selection, even without a media widget.
     MediaSession {
         id: mediaSession
+        active: root.desktopVisible
         pausedState: MprisPlaybackState.Paused
-        readonly property var playerModel: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsMedia)
-            ? Mpris.players : null
+        readonly property var playerModel: active ? Mpris.players : null
         sources: playerModel?.values ?? []
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-play-pause"
+        description: qsTr("Play or pause media")
+        onPressed: mediaSession.togglePlaying()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-play"
+        description: qsTr("Play media")
+        onPressed: mediaSession.play()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-pause"
+        description: qsTr("Pause media")
+        onPressed: mediaSession.pause()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-previous"
+        description: qsTr("Previous track")
+        onPressed: mediaSession.previous()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-next"
+        description: qsTr("Next track")
+        onPressed: mediaSession.next()
+    }
+    GlobalShortcut {
+        appid: "hyprshelld"
+        name: "media-stop"
+        description: qsTr("Stop playback")
+        onPressed: mediaSession.stop()
     }
 
     BluetoothClient {
@@ -455,7 +492,6 @@ ShellRoot {
         id: output
         required property var modelData
         readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
-        readonly property bool showsMedia: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasMediaWidget
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget

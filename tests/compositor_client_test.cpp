@@ -3476,6 +3476,20 @@ private slots:
                  QStringLiteral("XF86MonBrightnessUp"));
         QCOMPARE(brightness.last().toMap().value(QStringLiteral("key")).toString(),
                  QStringLiteral("XF86MonBrightnessDown"));
+        const auto media = client.mediaKeyBindings();
+        const auto typedMedia = HyprShelld::Hyprland::mediaKeyBindings();
+        QCOMPARE(media.size(), 5);
+        QCOMPARE(media.size(), typedMedia.size());
+        for (qsizetype i = 0; i < media.size(); ++i) {
+            const auto binding = media.at(i).toMap();
+            const auto &typed = typedMedia.at(i);
+            QCOMPARE(binding.value(QStringLiteral("id")).toString(), typed.id);
+            QCOMPARE(binding.value(QStringLiteral("key")).toString(), typed.key);
+            QCOMPARE(binding.value(QStringLiteral("action")).toString(), typed.action);
+            QCOMPARE(binding.value(QStringLiteral("actionType")).toString(),
+                     i == 1 || i == 4 ? QStringLiteral("dispatcher") : QStringLiteral("hyprshelld"));
+            QCOMPARE(binding.value(QStringLiteral("arguments")).toMap(), typed.arguments.toVariantMap());
+        }
         const auto defaultBindings = client.defaultBindings();
         QCOMPARE(
             defaultBindings.size(),
@@ -3583,6 +3597,9 @@ private slots:
                         || id == QStringLiteral("hyprshelld.lock")
                         || id == QStringLiteral("hyprshelld.display.brightnessUp")
                         || id == QStringLiteral("hyprshelld.display.brightnessDown")
+                        || id == QStringLiteral("hyprshelld.media.playPause")
+                        || id == QStringLiteral("hyprshelld.media.previous")
+                        || id == QStringLiteral("hyprshelld.media.next")
                         || id == QStringLiteral("hyprshelld.media.volumeUp")
                         || id == QStringLiteral("hyprshelld.media.volumeDown")
                         || id == QStringLiteral("hyprshelld.media.toggleMute")));
@@ -5182,6 +5199,7 @@ private slots:
         QVERIFY(client.bindingActions().isEmpty());
         QVERIFY(client.defaultBindings().isEmpty());
         QVERIFY(client.brightnessKeyBindings().isEmpty());
+        QVERIFY(client.mediaKeyBindings().isEmpty());
         QCOMPARE(client.bindingsProjectionAvailable(), false);
         QCOMPARE(client.environmentProjectionAvailable(), false);
         QCOMPARE(client.permissionsProjectionAvailable(), false);

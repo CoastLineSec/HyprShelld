@@ -168,7 +168,8 @@ ActivationRequirement activationRequirementForDelta(
         // Subsequent shortcut edits still use the normal bindings delta policy.
         auto initial = after;
         if (initial.actionCatalogDigest == QLatin1String(Hyprland::reviewedActionCatalogDigest)
-            && initial.bindings == Hyprland::brightnessKeyBindings())
+            && (initial.bindings == Hyprland::initialKeyBindings()
+                || initial.bindings == Hyprland::brightnessKeyBindings()))
             initial.bindings.clear();
         auto result = activationRequirementForDesiredState(initial, catalog);
         if (!after.curves.isEmpty()) {

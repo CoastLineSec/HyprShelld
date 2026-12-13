@@ -297,13 +297,22 @@ private slots:
         );
     }
 
-    void initialAdoptionIncludesOnlyTheStockBrightnessKeys()
+    void initialAdoptionIncludesOnlyStockHardwareKeys()
     {
         const auto catalog = classifierCatalog();
         DesiredState state;
         state.actionCatalogDigest = QLatin1String(reviewedActionCatalogDigest);
         state.bindings = brightnessKeyBindings();
         QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Reload);
+        const auto previous = state;
+        state.bindings = initialKeyBindings();
+        QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Reload);
+        QCOMPARE(activationRequirementForDelta(&previous, state, catalog), ActivationRequirement::Session);
+        auto changed = state;
+        changed.bindings.last().enabled = false;
+        QCOMPARE(activationRequirementForDelta(nullptr, changed, catalog), ActivationRequirement::Session);
+        changed.bindings.removeLast();
+        QCOMPARE(activationRequirementForDelta(nullptr, changed, catalog), ActivationRequirement::Session);
 
         state.overrides.insert(QStringLiteral("restart-option"), true);
         QCOMPARE(activationRequirementForDelta(nullptr, state, catalog), ActivationRequirement::Restart);

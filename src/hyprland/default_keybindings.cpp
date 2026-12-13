@@ -298,6 +298,36 @@ QVector<BindingConfiguration> brightnessKeyBindings()
     };
 }
 
+QVector<BindingConfiguration> mediaKeyBindings()
+{
+    // Dedicated pause and stop use the native global dispatcher. The reviewed
+    // action catalog has semantic entries for toggle, previous and next.
+    return {
+        binding(QStringLiteral("hyprshelld.media.play-pause"), {},
+                QStringLiteral("XF86AudioPlay"), QStringLiteral("hyprshelld.media.playPause"), {},
+                QStringLiteral("Play or pause media"), {}, BindingActionType::HyprShelld),
+        binding(QStringLiteral("hyprshelld.media.pause"), {},
+                QStringLiteral("XF86AudioPause"), QStringLiteral("global"),
+                {{QStringLiteral("name"), QStringLiteral("hyprshelld:media-pause")}},
+                QStringLiteral("Pause media")),
+        binding(QStringLiteral("hyprshelld.media.previous"), {},
+                QStringLiteral("XF86AudioPrev"), QStringLiteral("hyprshelld.media.previous"), {},
+                QStringLiteral("Previous track"), {}, BindingActionType::HyprShelld),
+        binding(QStringLiteral("hyprshelld.media.next"), {},
+                QStringLiteral("XF86AudioNext"), QStringLiteral("hyprshelld.media.next"), {},
+                QStringLiteral("Next track"), {}, BindingActionType::HyprShelld),
+        binding(QStringLiteral("hyprshelld.media.stop"), {},
+                QStringLiteral("XF86AudioStop"), QStringLiteral("global"),
+                {{QStringLiteral("name"), QStringLiteral("hyprshelld:media-stop")}},
+                QStringLiteral("Stop playback")),
+    };
+}
+
+QVector<BindingConfiguration> initialKeyBindings()
+{
+    return brightnessKeyBindings() + mediaKeyBindings();
+}
+
 const BindingConfiguration *shippedDefaultKeybindingById(const QStringView id)
 {
     const auto &defaults = shippedDefaultKeybindings();

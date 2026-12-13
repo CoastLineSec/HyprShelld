@@ -35,10 +35,12 @@ TestCase {
             property real length: 240
             property real position: 15
             property int uniqueId: 1
-            function next() { ++uniqueId; }
-            function previous() { --uniqueId; }
-            function pause() { playbackState = 2; }
-            function play() { playbackState = 1; }
+            property int requests: 0
+            function next() { ++requests; ++uniqueId; }
+            function previous() { ++requests; --uniqueId; }
+            function pause() { ++requests; playbackState = 2; }
+            function play() { ++requests; playbackState = 1; }
+            function stop() { ++requests; playbackState = 0; }
         }
     }
     Component {
@@ -86,6 +88,88 @@ TestCase {
         compare(m.player, proxy);
         m.sources = [];
         verify(!m.activeTrack && !m.player);
+    }
+
+    function test_keysShareSelectionWithoutAWidget() {
+        const a = createTemporaryObject(source, this);
+        const b = createTemporaryObject(source, this, {dbusName: "org.mpris.MediaPlayer2.other", playbackState: 2});
+        const m = createTemporaryObject(session, this, {sources: [a, b]});
+        m.togglePlaying();
+        compare(a.playbackState, 2);
+        // The other paused app sorts first. Resuming must still address a.
+        compare(m.player, a);
+        m.togglePlaying();
+        compare(a.playbackState, 1);
+        m.select(b);
+        m.pause();
+        compare(b.requests, 0);
+        m.play();
+        m.play();
+        compare(b.requests, 1);
+        m.next();
+        compare(b.uniqueId, 2);
+        m.previous();
+        compare(b.uniqueId, 1);
+        m.stop();
+        m.stop();
+        compare(b.playbackState, 0);
+        compare(b.requests, 4);
+        compare(m.player, b);
+        m.togglePlaying();
+        compare(b.playbackState, 1);
+        compare(a.requests, 2);
+        m.sources = [a];
+        compare(m.resumeTarget, null);
+        m.pause();
+        compare(a.playbackState, 2);
+    }
+
+    function test_keysNeverFallThroughToAnotherPlayer() {
+        const a = createTemporaryObject(source, this);
+        const b = createTemporaryObject(source, this, {dbusName: "org.mpris.MediaPlayer2.other", canControl: false});
+        const m = createTemporaryObject(session, this, {sources: [a, b]});
+        m.select(b);
+        m.togglePlaying();
+        m.pause();
+        m.stop();
+        m.previous();
+        m.next();
+        b.canControl = true;
+        b.canPause = b.canPlay = b.canGoPrevious = b.canGoNext = false;
+        m.togglePlaying();
+        m.pause();
+        m.previous();
+        m.next();
+        b.playbackState = 2;
+        m.togglePlaying();
+        m.play();
+        compare(b.requests, 0);
+        compare(a.requests, 0);
+    }
+
+    function test_keysIgnoreLockAndMissingPlayer() {
+        const a = createTemporaryObject(source, this);
+        const m = createTemporaryObject(session, this, {sources: [a]});
+        m.select(a);
+        m.pause();
+        m.active = false;
+        compare(m.chosen, null);
+        compare(m.resumeTarget, null);
+        for (const active of [false, true]) {
+            if (active) m.sources = [];
+            m.active = active;
+            compare(m.player, null);
+            m.play();
+            m.togglePlaying();
+            m.pause();
+            m.stop();
+            m.next();
+            m.previous();
+        }
+        compare(a.requests, 1);
+        m.sources = [a];
+        m.play();
+        compare(a.requests, 2);
     }
 
     function test_bar_data() {

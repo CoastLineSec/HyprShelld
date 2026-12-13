@@ -18,6 +18,8 @@ shippedDefaultKeybindings();
 // Fresh profiles copy these editable records into their user layer. They are
 // separate from the frozen renderer-v1 baseline used by older generations.
 [[nodiscard]] QVector<BindingConfiguration> brightnessKeyBindings();
+[[nodiscard]] QVector<BindingConfiguration> mediaKeyBindings();
+[[nodiscard]] QVector<BindingConfiguration> initialKeyBindings();
 
 [[nodiscard]] const BindingConfiguration *shippedDefaultKeybindingById(
     QStringView id

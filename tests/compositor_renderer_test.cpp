@@ -4498,6 +4498,31 @@ assert(merged.persistent == true and merged.default == true)
                     .contents.contains("hl.env(\"XDG_CURRENT_DESKTOP\", \"Hyprland\")"));
     }
 
+    void stockMediaKeysRenderOnceWithoutCommands()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto parsed = parseState(defaults);
+        QVERIFY2(parsed, qPrintable(describeErrors(parsed.errors)));
+        parsed.value->bindings = initialKeyBindings();
+        auto rendered = render(*parsed.value,
+            QDir(temporary.path()).filePath(QString::fromLatin1(nonceA)),
+            QDir(temporary.path()).filePath(QStringLiteral("user-custom.lua")));
+        QVERIFY2(rendered, qPrintable(describeErrors(rendered.errors)));
+        const auto keys = rendered.value->files
+            .value(QStringLiteral("modules/70-keybinds.lua")).contents;
+        const auto check = [&keys](const QByteArray &key, const QByteArray &action) {
+            QCOMPARE(keys.count(key), 1);
+            QVERIFY(keys.contains("hl.bind(\"" + key + "\", hl.dsp.global(\"hyprshelld:media-" + action + "\")"));
+        };
+        check("XF86AudioPlay", "play-pause");
+        check("XF86AudioPause", "pause");
+        check("XF86AudioPrev", "previous");
+        check("XF86AudioNext", "next");
+        check("XF86AudioStop", "stop");
+        QVERIFY(!keys.contains("hl.dsp.exec("));
+    }
+
     void semanticActionsUseRegisteredGlobalShortcuts_data()
     {
         QTest::addColumn<QString>("action");
@@ -4506,6 +4531,9 @@ assert(merged.persistent == true and merged.default == true)
         QTest::newRow("lock") << QStringLiteral("hyprshelld.lock") << QByteArray("lock");
         QTest::newRow("brighter") << QStringLiteral("hyprshelld.display.brightnessUp") << QByteArray("brightness-up");
         QTest::newRow("dimmer") << QStringLiteral("hyprshelld.display.brightnessDown") << QByteArray("brightness-down");
+        QTest::newRow("toggle") << QStringLiteral("hyprshelld.media.playPause") << QByteArray("media-play-pause");
+        QTest::newRow("previous") << QStringLiteral("hyprshelld.media.previous") << QByteArray("media-previous");
+        QTest::newRow("next") << QStringLiteral("hyprshelld.media.next") << QByteArray("media-next");
         QTest::newRow("raise") << QStringLiteral("hyprshelld.media.volumeUp") << QByteArray("volume-up");
         QTest::newRow("lower") << QStringLiteral("hyprshelld.media.volumeDown") << QByteArray("volume-down");
         QTest::newRow("mute") << QStringLiteral("hyprshelld.media.toggleMute") << QByteArray("toggle-mute");

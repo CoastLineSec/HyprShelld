@@ -52,6 +52,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
 | Media Player display, cover art, width and automatic hiding | **[Bar → Widget order](bar.md#customize-media-player)** |
+| Play, pause, previous, next and stop keys | **[Hyprland → Shortcuts & Submaps](keyboard-shortcuts.md#use-the-media-keys)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |

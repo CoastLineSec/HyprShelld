@@ -117,8 +117,12 @@ known duration has no position slider.
 **Automatic** follows a playing app, then a paused one. To control a specific
 app while several are open, select it in the player menu. Select
 **Automatic** to switch back. If the chosen app closes, the widget returns
-to automatic selection. The choice is shared across displays for the active
-session.
+to automatic selection. The choice is shared across displays until you lock
+the session or restart the bar service.
+
+The [media keys](keyboard-shortcuts.md#use-the-media-keys) control the same
+player, even in fullscreen or with the widget disabled. An unsupported
+command leaves other players alone.
 
 ### Customize Media Player
 
