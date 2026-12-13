@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "display",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Bar display",
+      "description": "Choose how much track information to show on the bar.",
+      "group": "appearance",
+      "order": 10,
+      "default": "artist-title",
+      "options": [
+        {"value": "icon", "label": "Icon only"},
+        {"value": "title", "label": "Track title"},
+        {"value": "artist-title", "label": "Artist and title"}
+      ]
+    },
+    {
+      "key": "showArtwork",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show artwork",
+      "description": "Use album artwork when available.",
+      "group": "appearance",
+      "order": 20,
+      "default": true
+    },
+    {
+      "key": "hideWhenInactive",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Hide when inactive",
+      "description": "Hide the widget when playback stops or no player is available. Paused tracks stay visible.",
+      "group": "appearance",
+      "order": 30,
+      "default": true
+    },
+    {
+      "key": "maxWidth",
+      "scope": "instance",
+      "type": "integer",
+      "label": "Maximum width",
+      "description": "Limit the width of the widget on horizontal bars, in pixels.",
+      "group": "appearance",
+      "order": 40,
+      "default": 220,
+      "minimum": 100,
+      "maximum": 400,
+      "step": 1
+    }
+  ]
+}

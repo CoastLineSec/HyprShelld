@@ -86,6 +86,7 @@ private slots:
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto networkId = QString::fromLatin1(HyprShelld::Components::networkComponentId);
         const auto bluetoothId = QString::fromLatin1(HyprShelld::Components::bluetoothComponentId);
+        const auto mediaId = QString::fromLatin1(HyprShelld::Components::mediaComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
         const auto audioId = QString::fromLatin1(HyprShelld::Components::audioComponentId);
         const auto microphoneId = QString::fromLatin1(HyprShelld::Components::microphoneComponentId);
@@ -97,7 +98,7 @@ private slots:
             QStringList({audioId, bluetoothId,
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
+                         launcherId, mediaId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -151,7 +152,7 @@ private slots:
             QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
-        for (const auto &id : {audioId, microphoneId, bluetoothId}) {
+        for (const auto &id : {audioId, microphoneId, bluetoothId, mediaId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
@@ -181,6 +182,8 @@ private slots:
                                  << QStringLiteral("missing Network");
         QTest::newRow("bluetooth") << QString::fromLatin1(HyprShelld::Components::bluetoothComponentId)
                                     << QStringLiteral("missing Bluetooth");
+        QTest::newRow("media") << QString::fromLatin1(HyprShelld::Components::mediaComponentId)
+                                    << QStringLiteral("missing Media Player");
         QTest::newRow("power") << QString::fromLatin1(HyprShelld::Components::powerComponentId)
                                  << QStringLiteral("missing Power");
         QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)

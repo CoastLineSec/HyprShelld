@@ -32,6 +32,8 @@ const QString audioId = QString::fromLatin1(Components::audioComponentId);
 const QString audioInstanceId = QString::fromLatin1(Components::audioDefaultInstanceId);
 const QString microphoneId = QString::fromLatin1(Components::microphoneComponentId);
 const QString microphoneInstanceId = QString::fromLatin1(Components::microphoneDefaultInstanceId);
+const QString mediaId = QString::fromLatin1(Components::mediaComponentId);
+const QString mediaInstanceId = QString::fromLatin1(Components::mediaDefaultInstanceId);
 const QString bluetoothId = QString::fromLatin1(Components::bluetoothComponentId);
 const QString bluetoothInstanceId = QString::fromLatin1(Components::bluetoothDefaultInstanceId);
 const QString bluetoothIconDigest = QStringLiteral("4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7");
@@ -76,9 +78,18 @@ Components::ComponentConfiguration protectedDefaultConfiguration()
     return *parsed.value;
 }
 
-Components::ComponentConfiguration preBluetoothConfiguration()
+Components::ComponentConfiguration preMediaConfiguration()
 {
     auto state = protectedDefaultConfiguration();
+    state.components.remove(mediaId);
+    state.instances.remove(mediaInstanceId);
+    state.bars[mainLayoutId].start.removeAll(mediaInstanceId);
+    return state;
+}
+
+Components::ComponentConfiguration preBluetoothConfiguration()
+{
+    auto state = preMediaConfiguration();
     state.components.remove(bluetoothId);
     state.instances.remove(bluetoothInstanceId);
     state.bars[mainLayoutId].end.removeAll(bluetoothInstanceId);
@@ -137,7 +148,8 @@ void addDormantWidget(Components::ComponentConfiguration &state,
     state.components.insert(componentId, defaults.components.value(componentId));
     state.components[componentId].enabled = false;
     state.instances.insert(instanceId, defaults.instances.value(instanceId));
-    state.bars[mainLayoutId].end.append(instanceId);
+    auto &bar = state.bars[mainLayoutId];
+    (componentId == mediaId ? bar.start : bar.end).append(instanceId);
 }
 
 Components::ComponentConfiguration preLauncherProtectedDefaultConfiguration()
@@ -443,8 +455,8 @@ private slots:
         verifyPrivate(paths.activeFile);
         verifyPrivate(paths.recoveryFile);
         QCOMPARE(loaded.state.revision, quint64(0));
-        QCOMPARE(loaded.state.components.size(), 12);
-        QCOMPARE(loaded.state.instances.size(), 10);
+        QCOMPARE(loaded.state.components.size(), 13);
+        QCOMPARE(loaded.state.instances.size(), 11);
         QCOMPARE(loaded.state.bars.first().center, QStringList{timeInstanceId});
         QCOMPARE(loaded.state.bars.first().end, QStringList({trayInstanceId, networkInstanceId, bluetoothInstanceId, audioInstanceId, microphoneInstanceId, bellInstanceId, powerInstanceId}));
         QCOMPARE(loaded.state.bars.first().outputs.mode, QStringLiteral("all"));
@@ -455,6 +467,7 @@ private slots:
                 QString::fromLatin1(
                     Components::workspaceSwitcherDefaultInstanceId
                 ),
+                mediaInstanceId,
             })
         );
     }
@@ -573,6 +586,7 @@ private slots:
         addDormantWidget(expected, networkId, networkInstanceId);
         addDormantWidget(expected, powerId, powerInstanceId);
         addDormantWidget(expected, bluetoothId, bluetoothInstanceId);
+        addDormantWidget(expected, mediaId, mediaInstanceId);
         expected.revision = 1;
         QCOMPARE(reloaded.state, expected);
         QCOMPARE(Tests::readBytes(paths.activeFile),
@@ -633,6 +647,7 @@ private slots:
             addDormantWidget(expected, networkId, networkInstanceId);
             addDormantWidget(expected, powerId, powerInstanceId);
             addDormantWidget(expected, bluetoothId, bluetoothInstanceId);
+            addDormantWidget(expected, mediaId, mediaInstanceId);
             ++expected.revision;
         }
         QCOMPARE(loaded.state, expected);
@@ -870,6 +885,7 @@ private slots:
             QTest::addRow("audio-%s", name) << audioId << QString::fromLatin1(name);
             QTest::addRow("microphone-%s", name) << microphoneId << QString::fromLatin1(name);
             QTest::addRow("network-%s", name) << networkId << QString::fromLatin1(name);
+            QTest::addRow("media-%s", name) << mediaId << QString::fromLatin1(name);
             QTest::addRow("bluetooth-%s", name) << bluetoothId << QString::fromLatin1(name);
             QTest::addRow("power-%s", name) << powerId << QString::fromLatin1(name);
         }
@@ -877,6 +893,8 @@ private slots:
         QTest::newRow("microphone-disabled-audio") << microphoneId << QStringLiteral("disabled-audio");
         QTest::newRow("network-disabled-audio") << networkId << QStringLiteral("disabled-audio");
         QTest::newRow("microphone-moved-audio") << microphoneId << QStringLiteral("moved-audio");
+        QTest::newRow("media-custom-end") << mediaId << QStringLiteral("custom-end");
+        QTest::newRow("media-custom-bluetooth") << mediaId << QStringLiteral("custom-bluetooth");
         QTest::newRow("audio-custom-end") << audioId << QStringLiteral("custom-end");
     }
 
@@ -888,7 +906,8 @@ private slots:
             : componentId == audioId ? audioInstanceId
             : componentId == microphoneId ? microphoneInstanceId
             : componentId == networkId ? networkInstanceId
-            : componentId == powerId ? powerInstanceId : bluetoothInstanceId;
+            : componentId == powerId ? powerInstanceId
+            : componentId == mediaId ? mediaInstanceId : bluetoothInstanceId;
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
@@ -896,7 +915,8 @@ private slots:
             : componentId == audioId ? preAudioConfiguration()
             : componentId == microphoneId ? preMicrophoneConfiguration()
             : componentId == networkId ? preNetworkConfiguration()
-            : componentId == powerId ? prePowerConfiguration() : preBluetoothConfiguration();
+            : componentId == powerId ? prePowerConfiguration()
+            : componentId == mediaId ? preMediaConfiguration() : preBluetoothConfiguration();
         previous.revision = 23;
         auto live = catalog();
         if (scenario == QStringLiteral("disabled-audio")) {
@@ -906,6 +926,8 @@ private slots:
             previous.bars[mainLayoutId].center.prepend(audioInstanceId);
         } else if (scenario == QStringLiteral("disabled-tray")) {
             previous.components[trayId].enabled = false;
+        } else if (scenario == QStringLiteral("custom-bluetooth")) {
+            previous.instances[bluetoothInstanceId].settings.insert(QStringLiteral("display"), QStringLiteral("count"));
         } else if (scenario == QStringLiteral("custom-end")) {
             previous.bars[mainLayoutId].end.swapItemsAt(0, 1);
         } else if (scenario == QStringLiteral("reordered")) {
@@ -933,8 +955,9 @@ private slots:
         } else if (scenario == QStringLiteral("moved")) {
             addDormantWidget(previous, componentId, widgetId);
             previous.components[componentId].enabled = true;
-            previous.bars[mainLayoutId].end.removeAll(widgetId);
-            previous.bars[mainLayoutId].start.prepend(widgetId);
+            auto &bar = previous.bars[mainLayoutId];
+            (componentId == mediaId ? bar.start : bar.end).removeAll(widgetId);
+            bar.start.prepend(widgetId);
         } else if (scenario == QStringLiteral("occupied-id")) {
             previous.instances.insert(widgetId, previous.instances.take(bellInstanceId));
             auto &end = previous.bars[mainLayoutId].end;
@@ -957,24 +980,26 @@ private slots:
                    || scenario == QStringLiteral("disabled-bell") || scenario == QStringLiteral("disabled-widget")
                    || scenario == QStringLiteral("disabled-tray") || scenario == QStringLiteral("custom-end")
                    || scenario == QStringLiteral("disabled-audio") || scenario == QStringLiteral("moved-audio")
-                   || scenario == QStringLiteral("named-output")) {
+                   || scenario == QStringLiteral("custom-bluetooth") || scenario == QStringLiteral("named-output")) {
             addDormantWidget(expected, componentId, widgetId);
             ++expected.revision;
         }
         // Later widgets are available to enable even when an older migration
         // preserves an intentionally removed or customized predecessor.
-        if (componentId != bluetoothId && scenario != QStringLiteral("stock")
+        if (componentId != mediaId && scenario != QStringLiteral("stock")
             && expected.bars.contains(mainLayoutId)
             && previous.revision < std::numeric_limits<quint64>::max()) {
             if (componentId == trayId)
                 addDormantWidget(expected, audioId, audioInstanceId);
             if (componentId == trayId || componentId == audioId)
                 addDormantWidget(expected, microphoneId, microphoneInstanceId);
-            if (componentId != networkId && componentId != powerId)
+            if (componentId == trayId || componentId == audioId || componentId == microphoneId)
                 addDormantWidget(expected, networkId, networkInstanceId);
-            if (componentId != powerId)
+            if (componentId != powerId && componentId != bluetoothId)
                 addDormantWidget(expected, powerId, powerInstanceId);
-            addDormantWidget(expected, bluetoothId, bluetoothInstanceId);
+            if (componentId != bluetoothId)
+                addDormantWidget(expected, bluetoothId, bluetoothInstanceId);
+            addDormantWidget(expected, mediaId, mediaInstanceId);
             expected.revision = previous.revision + 1;
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
@@ -1001,7 +1026,7 @@ private slots:
         previous.components.remove(timeId);
         previous.instances.remove(timeInstanceId);
         previous.bars[mainLayoutId].center = {workspaceInstanceId};
-        previous.bars[mainLayoutId].start = {launcherInstanceId};
+        previous.bars[mainLayoutId].start = {launcherInstanceId, mediaInstanceId};
         previous.components[workspaceId].enabled = false;
         previous.instances[workspaceInstanceId].settings.insert(
             QStringLiteral("showNames"), true
@@ -1080,7 +1105,7 @@ private slots:
         QVERIFY(!loaded.state.instances.contains(launcherInstanceId));
         QCOMPARE(
             loaded.state.bars.value(mainLayoutId).start,
-            QStringList{workspaceInstanceId}
+            QStringList({workspaceInstanceId, mediaInstanceId})
         );
         const auto workspaceSettings =
             loaded.state.instances.value(workspaceInstanceId).settings;
@@ -1389,7 +1414,7 @@ private slots:
             .enabled = false,
             .settings = {{QStringLiteral("value"), QStringLiteral("kept")}},
         });
-        previous.bars[QStringLiteral("main")].start = {numbersId};
+        previous.bars[QStringLiteral("main")].start = {numbersId, mediaInstanceId};
         previous.bars[QStringLiteral("main")].center = {compactId, timeInstanceId};
         previous.bars[QStringLiteral("main")].end = {
             namesId, dormantInstanceId, trayInstanceId, networkInstanceId, bluetoothInstanceId, audioInstanceId, microphoneInstanceId, powerInstanceId,

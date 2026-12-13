@@ -172,7 +172,8 @@ Control {
         widgetModel: entries.filter(entry => entry.enabled)
         verticalBar: root.verticalBar
         isTray: index => region.widgetModel[index]?.factory === "system-tray"
-        canShrink: index => region.widgetModel[index]?.factory === (region.verticalBar ? "workspace-switcher" : "time")
+        canShrink: index => region.verticalBar ? region.widgetModel[index]?.factory === "workspace-switcher"
+            : ["time", "media"].includes(region.widgetModel[index]?.factory)
         widgetDelegate: BarWidgetSlot {
             id: widget
             required property int index
@@ -182,6 +183,7 @@ Control {
             readonly property Component builtin: modelData.factory === "time" ? instanceClock
                 : modelData.factory === "audio" || modelData.factory === "microphone" ? instanceDevice
                 : modelData.factory === "bluetooth" ? instanceBluetooth
+                : modelData.factory === "media" ? instanceMedia
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
@@ -201,6 +203,14 @@ Control {
             Component {
                 id: instanceBluetooth
                 BarBluetoothSample { displaySettings: widget.modelData.settings || ({}); edge: root.barEdge }
+            }
+
+            Component {
+                id: instanceMedia
+                BarMediaSample {
+                    displaySettings: Object.assign({}, MediaWidgetSettings.defaults, widget.modelData.settings)
+                    edge: root.barEdge
+                }
             }
 
             Component {

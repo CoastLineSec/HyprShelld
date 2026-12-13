@@ -13,6 +13,7 @@ inline constexpr auto notificationsDefaultInstanceId =
     "a4f2826e-57e5-46da-b5f8-76f91a88e7fa";
 inline constexpr auto systemTrayDefaultInstanceId =
     "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5";
+inline constexpr auto mediaDefaultInstanceId = "00c0204d-12d8-476a-9516-5bf9819b7fa3";
 inline constexpr auto bluetoothDefaultInstanceId = "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30";
 inline constexpr auto powerDefaultInstanceId = "25b684de-52f8-40be-9e46-e78b40e0b69a";
 inline constexpr auto networkDefaultInstanceId =
@@ -30,6 +31,8 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidPowerWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject networkWidgetDefaults();
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject mediaWidgetDefaults();
+[[nodiscard]] bool isValidMediaWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject bluetoothWidgetDefaults();
 [[nodiscard]] bool isValidBluetoothWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject statusWidgetDefaults(QStringView componentId);

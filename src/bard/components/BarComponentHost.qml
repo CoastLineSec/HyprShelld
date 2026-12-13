@@ -10,6 +10,7 @@ BarWidgetRegion {
     required property var instances
     required property string outputName
     required property var workspaceSource
+    property var media: null
     property var bluetooth: null
     property var network: null
     property string barEdge: verticalBar ? "left" : "top"
@@ -25,7 +26,10 @@ BarWidgetRegion {
     objectName: "barComponentHost"
     widgetModel: instanceModel
     isTray: index => root.instances?.[index]?.factory === "system-tray"
-    canShrink: index => root.instances?.[index]?.factory === (root.verticalBar ? "workspace-switcher" : "time")
+    canShrink: index => {
+        const factory = root.instances?.[index]?.factory;
+        return root.verticalBar ? factory === "workspace-switcher" : factory === "time" || factory === "media";
+    }
     onInstancesChanged: scheduleLayout()
 
     ScriptModel {
@@ -43,6 +47,7 @@ BarWidgetRegion {
         activation: modelData
         outputName: root.outputName
         workspaceSource: root.workspaceSource
+        media: root.media
         bluetooth: root.bluetooth
         network: root.network
         interactive: root.interactive

@@ -6,7 +6,7 @@ The bar shows the workspaces on its display and provides a quick way to open Sea
 and workspace indicators. You can save these shell preferences without letting
 HyprShelld manage your Hyprland configuration.
 
-Bar layout changes save automatically. The Date & Time editor has its own Save button.
+Bar layout changes save automatically. Use **Save** in a widget editor to apply its changes.
 Each card's **Reset** saves only that card's defaults. The pinned **Desktop
 preview** uses sample workspaces and applications, not your live session.
 Its **Maximized** switch shows how the selected placement looks with a maximized window.
@@ -14,20 +14,21 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 ## What the bar shows
 
 By default, the bar appears at the top of every active display. It shows configuration
-availability, the enabled **Launcher** button and **Workspace Switcher**,
+availability, the **Launcher** button, **Workspace Switcher**, **Media Player** during playback,
 the **Date & Time** widget, the **System Tray**, **Network**, **Bluetooth**, the **Audio** speaker, the **Microphone** button,
-the **Notifications** bell and the display name.
+the **Notifications** bell, **Power** and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, System Tray, Network, Bluetooth, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Media Player, Date & Time, System Tray, Network,
+Bluetooth, Audio, Microphone, Notifications or Power. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The calendar, tray, network, Bluetooth, audio and microphone panels, and notification center close
+gap on a floating bar. The media player, calendar, tray, network, Bluetooth, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -103,6 +104,40 @@ either entry to bring them back together at that position.
 To enable a disabled component, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
+
+## Control media playback
+
+Start a song or video in an app that supports MPRIS, the Linux desktop media
+interface. On the default bar, **Media Player** appears after Workspaces.
+Select it to see the track, artist, album and player. Use the buttons to
+pause, resume or change tracks. Drag the position slider or focus it and use
+the arrow keys to seek. Controls depend on the app. A live stream without a
+known duration has no position slider.
+
+**Automatic** follows a playing app, then a paused one. To control a specific
+app while several are open, select it in the player menu. Select
+**Automatic** to switch back. If the chosen app closes, the widget returns
+to automatic selection. The choice is shared across displays for the active
+session.
+
+### Customize Media Player
+
+Open **Settings → Bar → Widget order** and choose **Configure…** beside
+**Media Player**. If it is missing, enable it in **Settings → Components →
+Bar Widgets**. Use **Add to Bar** if the widget has no placement.
+
+- **Bar display** offers an icon, the track title, or the artist and title.
+  Side bars keep the icon or artwork upright. Hover for the track details.
+- **Maximum width** limits the text and icon together to 100–400 pixels
+  on horizontal bars. The default is 220 pixels.
+- **Show artwork** uses local or embedded covers from the player. A music
+  note appears when the cover is missing, unsupported or available only
+  from a website. The shell does not download covers.
+- **Hide when inactive** is on by default. Paused tracks stay visible.
+  Turn it off to keep the player button available when playback stops.
+
+Settings uses a sample track for the preview. Choose **Save** to apply your
+preferences. To undo customizations, choose **Restore defaults**, then **Save**.
 
 ## Open the Power menu
 

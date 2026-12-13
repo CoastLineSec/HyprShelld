@@ -2,6 +2,12 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.media": {
+      "packageDigest": "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.bluetooth": {
       "packageDigest": "9b733414c0d24e913869911eb6a0a8426a3cacdece4bec218e968ce084e2b687",
       "enabled": true,
@@ -80,6 +86,16 @@
     }
   },
   "instances": {
+    "00c0204d-12d8-476a-9516-5bf9819b7fa3": {
+      "componentId": "io.github.coastlinesec.hyprshelld.media",
+      "enabled": true,
+      "settings": {
+        "display": "artist-title",
+        "showArtwork": true,
+        "hideWhenInactive": true,
+        "maxWidth": 220
+      }
+    },
     "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30": {
       "componentId": "io.github.coastlinesec.hyprshelld.bluetooth",
       "enabled": true,
@@ -191,7 +207,8 @@
         "regions": {
           "start": [
             "e4e9c694-3f36-4a4d-9f66-62cb6d7649d5",
-            "7b4e2329-4320-4e15-894d-218fa690d782"
+            "7b4e2329-4320-4e15-894d-218fa690d782",
+            "00c0204d-12d8-476a-9516-5bf9819b7fa3"
           ],
           "center": ["f7a734d1-310f-414f-9d6b-dc316f607534"],
           "end": [

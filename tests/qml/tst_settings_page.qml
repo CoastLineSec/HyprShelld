@@ -3325,16 +3325,20 @@ TestCase {
         ));
     }
 
-    function test_unplacedBluetoothOffersAddEvenInThirdPartySafeMode() {
+    function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
+        return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"}];
+    }
+
+    function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
         const w = createTemporaryObject(componentsPageComponent, this);
         const page = w.page;
-        const bluetooth = Object.assign({}, thirdPartyDeclarativeWidgetRecord(), {
-            id: "io.github.coastlinesec.hyprshelld.bluetooth", name: "Bluetooth",
-            origin: "system", runtime: {kind: "builtin-v1", factory: "bluetooth"}
+        const widget = Object.assign({}, thirdPartyDeclarativeWidgetRecord(), {
+            id: "io.github.coastlinesec.hyprshelld." + data.tag, name: data.name,
+            origin: "system", runtime: {kind: "builtin-v1", factory: data.tag}
         });
         page.managerAvailable = true;
-        page.managerCatalogDigest = bluetooth.packageDigest;
-        page.components = [bluetooth];
+        page.managerCatalogDigest = widget.packageDigest;
+        page.components = [widget];
         page.configAvailable = true;
         page.configCatalogAvailable = true;
         page.configWritable = true;
@@ -3342,11 +3346,15 @@ TestCase {
         page.configSnapshot = {formatVersion: 1, revision: "4", components: {}, instances: {},
             layouts: {bars: {}, desktops: {}}};
         page.thirdPartySafeMode = true;
-        const add = findChild(page, "componentAddToBar-" + bluetooth.id);
+        const add = findChild(page, "componentAddToBar-" + widget.id);
         tryVerify(() => add.visible && add.enabled);
-        compare(findChild(page, "componentStatus-" + bluetooth.id).text, "Available to add to your bar.");
+        compare(findChild(page, "componentStatus-" + widget.id).text, "Available to add to your bar.");
+        let requested = null;
+        page.componentAddToBarRequested.connect((id, digest) => { requested = [id, digest]; });
+        add.click();
+        compare(requested, [widget.id, widget.packageDigest]);
         verify(!page.addToBarAvailable(thirdPartyDeclarativeWidgetRecord()));
-        verify(!page.addToBarVisible(Object.assign({}, bluetooth, {activationSupported: false})));
+        verify(!page.addToBarVisible(Object.assign({}, widget, {activationSupported: false})));
     }
 
     function test_compatibleWidgetUsesAtomicAddToBarThenGlobalToggle() {
@@ -7166,6 +7174,105 @@ TestCase {
         page.bluetoothSettingsRequested.connect(() => { requested = true; });
         findChild(page, "barBluetoothSettings-radio").click();
         verify(requested);
+    }
+
+    function test_mediaWidgetDisplay_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_mediaWidgetDisplay(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.media";
+        const definitions = [
+            {key: "display", type: "enum", options: ["icon", "title", "artist-title"].map(value => ({value, label: value}))},
+            {key: "showArtwork", type: "boolean"}, {key: "hideWhenInactive", type: "boolean"},
+            {key: "maxWidth", type: "integer", minimum: 100, maximum: 400, label: "Maximum width", description: "In pixels"}
+        ];
+        page.widgetCatalog = [{id, name: "Media Player", origin: "system", runtime: {factory: "media"},
+            packageDigest: "aa", settingsDefinitions: definitions}];
+        const snapshot = {
+            revision: "16", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}},
+                second: {componentId: id, enabled: true, settings: ShellUI.MediaWidgetSettings.defaults}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: ["second"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        const horizontal = data.edge === "top" || data.edge === "bottom";
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        verify(!sample().enabled && sample().media.activeTrack && !sample().media.player.play);
+        compare(sample().edge, data.edge);
+        compare(sample().displaySettings, ShellUI.MediaWidgetSettings.defaults);
+        compare(findChild(page, "barPreviewWidget-second").widget.displaySettings, sample().displaySettings);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, !horizontal);
+        open();
+        const dialog = findChild(page, "barMediaWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barMediaDraftPreview");
+        const picker = findChild(dialog.contentItem, "componentSettingEnum-display");
+        const width = findChild(dialog.contentItem, "barMediaMaxWidth");
+        const reset = findChild(dialog.contentItem, "barMediaReset");
+        const save = findChild(dialog.footer, "saveBarMediaWidget");
+        compare(dialog.draft, ShellUI.MediaWidgetSettings.defaults);
+        verify(!preview.enabled && preview.media.sampleArtwork && preview.media.player.trackTitle.length > 0);
+        compare(preview.edge, data.edge);
+        compare(preview.showText, horizontal);
+        verify(preview.showArt && preview.caption.includes(preview.media.player.trackArtist));
+        verify(!save.enabled && !reset.enabled);
+        compare(width.visible, horizontal);
+        compare([width.from, width.to, width.value], [100, 400, 220]);
+        picker.activated(0);
+        compare(preview.displaySettings.display, "icon");
+        verify(!preview.showText && !width.visible && reset.enabled);
+        reset.click();
+        compare(preview.displaySettings, ShellUI.MediaWidgetSettings.defaults);
+        verify(!save.enabled);
+        picker.activated(1);
+        compare(width.visible, horizontal);
+        compare(preview.caption, preview.media.player.trackTitle);
+        if (horizontal) {
+            width.value = 100;
+            width.valueModified();
+            tryVerify(() => preview.implicitWidth <= 100);
+        }
+        findChild(dialog.contentItem, "componentSettingBoolean-showArtwork").click();
+        findChild(dialog.contentItem, "componentSettingBoolean-hideWhenInactive").click();
+        const expected = {display: "title", showArtwork: false, hideWhenInactive: false, maxWidth: horizontal ? 100 : 220};
+        compare(preview.displaySettings, expected);
+        verify(!preview.showArt && save.enabled && !submitted);
+        dialog.draft = Object.assign({}, expected, {maxWidth: 401});
+        verify(!save.enabled);
+        dialog.draft = expected;
+        save.click();
+        compare(submitted.instances.first.settings, expected);
+        compare(submitted.instances.second, snapshot.instances.second);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => sample().displaySettings.display === "title");
+        compare(sample().displaySettings, expected);
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.draft, expected);
+        verify(!findChild(dialog.contentItem, "componentSettingBoolean-hideWhenInactive").checked);
+        findChild(dialog.contentItem, "barMediaReset").click();
+        compare(dialog.draft, ShellUI.MediaWidgetSettings.defaults);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+        const inactive = {activeTrack: false, stopped: true, player: null};
+        const first = findChild(page, "barPreviewWidget-first");
+        const second = findChild(page, "barPreviewWidget-second");
+        first.widget.media = inactive;
+        second.widget.media = inactive;
+        tryVerify(() => first.implicitWidth > 0 && second.implicitWidth === 0);
+        page.componentWritable = false;
+        verify(!findChild(page, "barConfigureDevice-first").enabled);
     }
 
     function traySettingsFixture(width = 720) {

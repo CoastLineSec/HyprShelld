@@ -375,6 +375,11 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BrightnessControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaSession.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaArtwork.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaGlyph.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothControls.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothPrivacy.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothDiscovery.qml"
@@ -472,6 +477,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkPerformancePage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarAudioSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarBluetoothSample.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarMediaSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarDeviceWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarTimeWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarPreview.qml"
@@ -3024,7 +3030,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
