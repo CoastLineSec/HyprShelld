@@ -72,6 +72,13 @@ TestCase {
                     deviceBusyAddress = address;
                     return true;
                 }
+                function setDeviceBlocked(adapter, address, blocked) {
+                    managementRequests = managementRequests.concat([{adapter: adapter, address: address, blocked: blocked}]);
+                    deviceError = "";
+                    deviceAction = blocked ? "block" : "unblock";
+                    deviceBusyAddress = address;
+                    return true;
+                }
                 property bool scanning: false
                 property bool discoveryOpen: false
                 property var nearbyDevices: []
@@ -538,6 +545,106 @@ TestCase {
         w.prefs.preferredBluetoothAdapter = usb.address;
         keyRelease(Qt.Key_Space);
         verify(!action.visible);
+        compare(w.provider.managementRequests, []);
+    }
+
+    function test_blockAndUnblockInBothSurfaces() {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const provider = w.provider;
+        const page = createTemporaryObject(settings, w.contentItem, {bluetooth: provider, preferences: w.prefs, visible: false});
+        for (const view of [w.panel, page]) {
+            w.panel.visible = view === w.panel;
+            page.visible = view === page;
+            const kind = view === page ? "keyboard" : "mouse";
+            const input = Object.assign(device(mouse, "Desk One", true), {inputKind: kind, trusted: true});
+            provider.storedDevices = {[internal.address]: [input]};
+            const manage = findChild(view, "bluetoothManage-" + mouse);
+            const state = findChild(view, "bluetoothDeviceState-" + mouse);
+            const connect = findChild(view, "bluetoothDeviceAction-" + mouse);
+            const ask = findChild(view, "bluetoothAskBlock");
+            const confirm = findChild(view, "bluetoothConfirmBlock");
+            const cancel = findChild(view, "bluetoothCancelManagement");
+            const warning = findChild(view, "bluetoothInputWarning");
+            for (const block of [true, false]) {
+                manage.click();
+                verify(ask.visible && ask.enabled);
+                compare(ask.text, block ? "Block device…" : "Unblock device…");
+                ask.click();
+                tryCompare(cancel, "activeFocus", true);
+                verify(confirm.visible && !findChild(view, "bluetoothConfirmForget").visible);
+                compare(confirm.text, block ? "Block" : "Unblock");
+                verify(findChild(view, "bluetoothManagedDevice").text.includes(input.name));
+                verify(findChild(view, "bluetoothBlockMessage").text.includes(internal.address));
+                compare(warning.visible, block);
+                if (block) verify(warning.text.toLowerCase().includes(kind));
+                keyClick(Qt.Key_Space);
+                tryCompare(manage, "activeFocus", true);
+                compare(provider.managementRequests, []);
+                manage.click();
+                ask.click();
+                confirm.click();
+                compare(provider.managementRequests, [{adapter: internal.address, address: mouse, blocked: block}]);
+                verify(manage.visible && !manage.enabled && !connect.enabled);
+                compare(state.text, block ? "Blocking…" : "Unblocking…");
+                provider.storedDevices = {[internal.address]: [Object.assign({}, input, {blocked: block, connected: false})]};
+                provider.deviceBusyAddress = "";
+                provider.deviceAction = "";
+                compare(state.text, block ? "Blocked" : "Disconnected");
+                compare(connect.enabled, !block);
+                provider.managementRequests = [];
+            }
+        }
+        compare(provider.deviceRequests, []);
+    }
+
+    function test_blockWarningDependsOnLiveInputAndKnownBlockState() {
+        const w = createTemporaryObject(fixture, testCase);
+        const ask = findChild(w.panel, "bluetoothAskBlock");
+        const cancel = findChild(w.panel, "bluetoothCancelManagement");
+        const warning = findChild(w.panel, "bluetoothInputWarning");
+        for (const blocked of [undefined, "false", 1]) {
+            w.provider.storedDevices = {[internal.address]: [Object.assign(device(mouse, "Desk", true), {blocked: blocked})]};
+            findChild(w.panel, "bluetoothManage-" + mouse).click();
+            verify(!ask.visible || !ask.enabled);
+            cancel.click();
+        }
+        for (const kind of ["keyboard", "", "input", "unknown"]) {
+            const row = Object.assign(device(mouse, "Desk", kind !== "keyboard"), {inputKind: kind});
+            w.provider.storedDevices = {[internal.address]: [row]};
+            findChild(w.panel, "bluetoothManage-" + mouse).click();
+            ask.click();
+            verify(findChild(w.panel, "bluetoothConfirmBlock").visible);
+            compare(warning.visible, kind === "input" || kind === "unknown");
+            cancel.click();
+        }
+        compare(w.provider.managementRequests, []);
+    }
+
+    function test_heldBlockConfirmationCannotFollowChangedState_data() {
+        return [{tag: "adapter"}, {tag: "blocked"}, {tag: "connected"}, {tag: "inputKind"}];
+    }
+
+    function test_heldBlockConfirmationCannotFollowChangedState(data) {
+        const w = createTemporaryObject(fixture, testCase);
+        w.requestActivate();
+        tryCompare(w, "active", true);
+        const row = Object.assign(device(mouse, "Desk", data.tag === "inputKind"), {inputKind: "keyboard"});
+        w.provider.storedDevices = {[internal.address]: [row], [usb.address]: [row]};
+        findChild(w.panel, "bluetoothManage-" + mouse).click();
+        findChild(w.panel, "bluetoothAskBlock").click();
+        tryCompare(findChild(w.panel, "bluetoothCancelManagement"), "activeFocus", true);
+        const confirm = findChild(w.panel, "bluetoothConfirmBlock");
+        confirm.forceActiveFocus(Qt.TabFocusReason);
+        keyPress(Qt.Key_Space);
+        verify(confirm.pressed);
+        if (data.tag === "adapter")
+            w.prefs.preferredBluetoothAdapter = usb.address;
+        else
+            w.provider.storedDevices = {[internal.address]: [Object.assign({}, row, {[data.tag]: data.tag === "inputKind" ? "mouse" : true})]};
+        keyRelease(Qt.Key_Space);
+        verify(!confirm.visible);
         compare(w.provider.managementRequests, []);
     }
 

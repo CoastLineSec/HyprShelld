@@ -16,11 +16,16 @@ ColumnLayout {
     signal dismissed(string address)
 
     property var target: null
-    property bool confirming: false
+    property string confirmation: ""
+    property string reviewedInput: ""
+    readonly property bool confirming: confirmation !== ""
+    readonly property bool confirmingBlock: confirmation === "block" || confirmation === "unblock"
     property bool trustSubmitted: false
     readonly property bool current: !!target && adapter?.address === target.adapterAddress
         && bluetooth.deviceAdapter === target.adapterAddress && devicesByAddress[target.address]?.name === target.name
-    readonly property var trusted: current ? devicesByAddress[target.address]?.trusted : undefined
+    readonly property var device: current ? devicesByAddress[target.address] : null
+    readonly property var trusted: device?.trusted
+    readonly property string blockAction: typeof device?.blocked !== "boolean" ? "" : device.blocked ? "unblock" : "block"
     readonly property bool trustKnown: typeof trusted === "boolean"
     readonly property bool changingTrust: current && bluetooth.deviceBusyAddress === target.address
         && (bluetooth.deviceAction === "trust" || bluetooth.deviceAction === "untrust")
@@ -43,9 +48,19 @@ ColumnLayout {
         }
         keyboardFocusRequested(root);
     }
+    function inputRisk(row) {
+        if (!row || row.blocked !== false || (row.connectionKnown && !row.connected)) return "";
+        return row.inputKind ?? "";
+    }
+    function ask(action) {
+        reviewedInput = action === "block" ? inputRisk(device) : "";
+        confirmation = action;
+        Qt.callLater(focusEditor);
+    }
     function close() {
+        confirmation = "";
+        reviewedInput = "";
         target = null;
-        confirming = false;
         trustSubmitted = false;
         entry.text = "";
     }
@@ -57,9 +72,15 @@ ColumnLayout {
     function submit() {
         if (!current || !canManage) return;
         const selection = target;
-        const sent = confirming
-            ? bluetooth.forgetDevice(selection.adapterAddress, selection.address)
-            : bluetooth.renameDevice(selection.adapterAddress, selection.address, entry.text.trim());
+        let sent;
+        if (confirmingBlock) {
+            if (confirmation !== blockAction) return;
+            sent = bluetooth.setDeviceBlocked(selection.adapterAddress, selection.address, confirmation === "block");
+        } else if (confirmation === "forget") {
+            sent = bluetooth.forgetDevice(selection.adapterAddress, selection.address);
+        } else {
+            sent = bluetooth.renameDevice(selection.adapterAddress, selection.address, entry.text.trim());
+        }
         if (sent) {
             submitted(selection.adapterAddress, selection.address);
             close();
@@ -67,7 +88,13 @@ ColumnLayout {
     }
 
     onAdapterChanged: if (target && adapter?.address !== target.adapterAddress) close()
-    onDevicesByAddressChanged: if (target && devicesByAddress[target.address]?.name !== target.name) close()
+    onDevicesByAddressChanged: {
+        if (!target) return;
+        const next = devicesByAddress[target.address];
+        if (next?.name !== target.name || (confirmingBlock
+            && (next.blocked !== (confirmation === "unblock") || inputRisk(next) !== reviewedInput)))
+            close();
+    }
     onVisibleChanged: if (!visible && target) close()
     onEnabledChanged: if (!enabled && target) close()
     Keys.onEscapePressed: dismiss()
@@ -76,7 +103,13 @@ ColumnLayout {
         objectName: "bluetoothManagedDevice"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        text: root.confirming ? qsTr("Forget %1?").arg(root.target?.name ?? "") : root.target?.name ?? ""
+        text: {
+            const name = root.target?.name ?? "";
+            if (root.confirmation === "block") return qsTr("Block %1?").arg(name);
+            if (root.confirmation === "unblock") return qsTr("Unblock %1?").arg(name);
+            if (root.confirmation === "forget") return qsTr("Forget %1?").arg(name);
+            return name;
+        }
         textFormat: Text.PlainText
         elide: Text.ElideRight
         color: ShellTheme.onSurface
@@ -93,13 +126,45 @@ ColumnLayout {
     Label {
         objectName: "bluetoothForgetMessage"
         Layout.fillWidth: true
-        visible: root.confirming
+        visible: root.confirmation === "forget"
         text: qsTr("Remove this pairing from %1? You’ll need to pair the device again.")
             .arg(Selection.label(root.adapter, root.bluetooth.adapters))
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: ShellTheme.onSurface
         font.family: ShellTheme.fontFamily
+    }
+    Label {
+        id: blockMessage
+        objectName: "bluetoothBlockMessage"
+        Layout.fillWidth: true
+        visible: root.confirmingBlock
+        text: (root.confirmation === "unblock" ? qsTr("Allow this device to connect to %1 again?")
+            : qsTr("This will end any current connection and block new connections on %1. The device stays paired."))
+            .arg(Selection.label(root.adapter, root.bluetooth.adapters))
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: ShellTheme.onSurface
+        font.family: ShellTheme.fontFamily
+    }
+    Label {
+        id: inputWarning
+        objectName: "bluetoothInputWarning"
+        Layout.fillWidth: true
+        visible: root.confirmation === "block" && text !== ""
+        text: {
+            switch (root.reviewedInput) {
+            case "keyboard": return qsTr("Blocking this keyboard can interrupt typing. Make sure you have another way to control this computer.");
+            case "mouse": return qsTr("Blocking this mouse can interrupt pointer control. Make sure you have another way to control this computer.");
+            case "input": return qsTr("Blocking this input device can interrupt typing or pointer control. Have another keyboard or mouse ready.");
+            case "unknown": return qsTr("If you use this device to type or move the pointer, have another keyboard or mouse ready.");
+            default: return "";
+            }
+        }
+        wrapMode: Text.Wrap
+        color: ShellTheme.error
+        font.family: ShellTheme.fontFamily
+        Accessible.role: Accessible.AlertMessage
     }
     RowLayout {
         Layout.fillWidth: true
@@ -206,30 +271,56 @@ ColumnLayout {
             id: forget
             objectName: "bluetoothConfirmForget"
             Layout.fillWidth: true
-            visible: root.confirming
+            visible: root.confirmation === "forget"
             enabled: root.current && root.canManage
             text: qsTr("Forget")
             palette.buttonText: enabled ? ShellTheme.error : ShellTheme.onSurfaceDisabled
             Accessible.description: root.target ? qsTr("Forget %1 from %2").arg(root.target.name).arg(root.adapter?.name ?? "") : ""
             property var pressedTarget: null
             onPressed: pressedTarget = root.target
-            onClicked: if (visible && enabled && root.confirming && pressedTarget === root.target) root.submit()
+            onClicked: if (visible && enabled && root.confirmation === "forget" && pressedTarget === root.target) root.submit()
             onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(forget)
         }
+        ShellButton {
+            id: confirmBlock
+            objectName: "bluetoothConfirmBlock"
+            Layout.fillWidth: true
+            visible: root.confirmingBlock
+            enabled: root.current && root.canManage && root.confirmation === root.blockAction
+            text: root.confirmation === "unblock" ? qsTr("Unblock") : qsTr("Block")
+            Accessible.description: [root.target?.name, root.target?.address, blockMessage.text, inputWarning.text].join(" ")
+            property var pressedTarget: null
+            onPressed: pressedTarget = root.target
+            onClicked: if (visible && enabled && root.confirmingBlock && pressedTarget === root.target) root.submit()
+            onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(confirmBlock)
+        }
     }
-    ShellButton {
-        id: askForget
-        objectName: "bluetoothAskForget"
+    RowLayout {
         Layout.fillWidth: true
         visible: !root.confirming
-        enabled: root.current && root.canManage
-        text: qsTr("Forget device…")
-        flat: true
-        palette.buttonText: enabled ? ShellTheme.error : ShellTheme.onSurfaceDisabled
-        onClicked: {
-            root.confirming = true;
-            Qt.callLater(root.focusEditor);
+        ShellButton {
+            id: askBlock
+            objectName: "bluetoothAskBlock"
+            Layout.fillWidth: true
+            enabled: root.canManage && root.blockAction !== ""
+            text: !root.blockAction ? qsTr("Block unavailable") : root.blockAction === "unblock"
+                ? qsTr("Unblock device…") : qsTr("Block device…")
+            flat: true
+            property string pressedAction: ""
+            onPressed: pressedAction = root.blockAction
+            onClicked: if (visible && enabled && pressedAction === root.blockAction) root.ask(pressedAction)
+            onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(askBlock)
         }
-        onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(askForget)
+        ShellButton {
+            id: askForget
+            objectName: "bluetoothAskForget"
+            Layout.fillWidth: true
+            enabled: root.current && root.canManage
+            text: qsTr("Forget device…")
+            flat: true
+            palette.buttonText: enabled ? ShellTheme.error : ShellTheme.onSurfaceDisabled
+            onClicked: root.ask("forget")
+            onVisualFocusChanged: if (visualFocus) root.keyboardFocusRequested(askForget)
+        }
     }
 }

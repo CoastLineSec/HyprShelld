@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapters, pairing, device trust, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapters, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -205,6 +205,21 @@ Choose **⋯** beside the device in Settings or the Bluetooth widget.
 - To remove a pairing, choose **Forget device…**. Check the device address
   and adapter, then choose **Forget**. You’ll need to pair the device again
   to use it with that adapter. Choose **Cancel** to keep the pairing.
+
+### Block or unblock a paired device
+
+In **Settings → Bluetooth** or the bar widget, check the selected adapter.
+Under **Paired devices**, choose **⋯** beside the accessory, then **Block
+device…**. Check the device name, address and adapter before choosing **Block**.
+**Cancel** keeps the current setting.
+
+Blocking disconnects the device and prevents it from reconnecting on that
+adapter. The pairing and trust setting stay intact. If you use the device to
+type or move the pointer, have another way to control the computer ready.
+The confirmation warns you when it detects a connected keyboard or mouse.
+
+To allow connections again, find the device marked **Blocked** and choose
+**⋯ → Unblock device…**, then **Unblock**. Choose **Connect** if needed.
 
 ## Manage saved Wi-Fi networks
 

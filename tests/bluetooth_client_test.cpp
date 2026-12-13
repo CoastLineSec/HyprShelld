@@ -25,7 +25,7 @@ using Objects = QMap<QDBusObjectPath, Interfaces>;
 QVariantMap pairedDevice(const QDBusObjectPath &radio, const QString &name)
 {
     return {{"Adapter", QVariant::fromValue(radio)}, {"Address", headsetAddress},
-            {"Alias", name}, {"Connected", false}, {"Paired", true}, {"Trusted", false}};
+            {"Alias", name}, {"Connected", false}, {"Paired", true}, {"Trusted", false}, {"Blocked", false}};
 }
 
 class Bluez final : public QDBusVirtualObject {
@@ -133,8 +133,8 @@ public:
         if (args[0] == device && objects.value(path).contains(device)) {
             const auto key = args[1].toString();
             const bool alias = key == "Alias" && value.metaType() == QMetaType::fromType<QString>();
-            const bool trust = key == "Trusted" && value.metaType() == QMetaType::fromType<bool>();
-            if (!alias && !trust) return false;
+            const bool flag = (key == "Trusted" || key == "Blocked") && value.metaType() == QMetaType::fromType<bool>();
+            if (!alias && !flag) return false;
             writes.append(key + " " + path.path());
             if (!writeError.isEmpty()) return bus.send(message.createErrorReply(writeError, "test rejection"));
             if (!ignoreWrite) {
@@ -357,6 +357,7 @@ private slots:
         QVERIFY(!settings.setDeviceConnected(secondAddress, headsetAddress, true));
         QVERIFY(!settings.setDeviceConnected(firstAddress, nearby.value("Address").toString(), true));
         QVERIFY(!settings.setDeviceTrusted(firstAddress, nearby.value("Address").toString(), false));
+        QVERIFY(!settings.setDeviceBlocked(firstAddress, nearby.value("Address").toString(), true));
         QVERIFY(provider.writes.isEmpty());
         QVERIFY(settings.setDeviceConnected(firstAddress, headsetAddress, true));
         QCOMPARE(settings.deviceBusyAddress(), headsetAddress);
@@ -629,6 +630,116 @@ private slots:
         QTRY_VERIFY(!trusted().isValid());
         QVERIFY(!reader.setDeviceTrusted(firstAddress, headsetAddress, true));
         QCOMPARE(provider.writes, QStringList(2, "Trusted " + headset.path()));
+    }
+
+    void blockingPreservesTrustAndTheOtherPairing()
+    {
+        auto original = pairedDevice(first, "Headphones");
+        original["Trusted"] = true;
+        provider.objects[headset][device] = original;
+        provider.objects[otherHeadset][device] = pairedDevice(second, "Headphones");
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient settings(clientBus), widget(clientBus);
+        for (auto *reader : {&settings, &widget}) {
+            reader->setDeviceAdapter(firstAddress);
+            reader->setActive(true);
+            QTRY_COMPARE(reader->pairedDevices().value(0).toMap().value("blocked"), QVariant(false));
+        }
+        QVERIFY(!settings.setDeviceBlocked(secondAddress, headsetAddress, true));
+        QVERIFY(!settings.setDeviceBlocked(firstAddress, headsetAddress, false));
+        QVERIFY(provider.writes.isEmpty());
+        QVERIFY(settings.setDeviceBlocked(firstAddress, headsetAddress, true));
+        QCOMPARE(settings.deviceAction(), "block");
+        QCOMPARE(settings.deviceBusyAddress(), headsetAddress);
+        QVERIFY(!settings.setDeviceBlocked(firstAddress, headsetAddress, true));
+        QVERIFY(!settings.forgetDevice(firstAddress, headsetAddress));
+        QTRY_VERIFY(settings.deviceBusyAddress().isEmpty() && !settings.loading());
+        QVERIFY(settings.deviceError().isEmpty());
+        QTRY_COMPARE(widget.pairedDevices().value(0).toMap().value("blocked"), QVariant(true));
+        QVERIFY(!widget.setDeviceConnected(firstAddress, headsetAddress, true));
+        QVERIFY(widget.pairedDevices().first().toMap().value("trusted").toBool());
+        QCOMPARE(provider.objects.value(otherHeadset).value(device), pairedDevice(second, "Headphones"));
+        QVERIFY(widget.setDeviceBlocked(firstAddress, headsetAddress, false));
+        QCOMPARE(widget.deviceAction(), "unblock");
+        QTRY_VERIFY(widget.deviceBusyAddress().isEmpty() && !widget.loading());
+        QVERIFY(widget.deviceError().isEmpty());
+        QTRY_COMPARE(settings.pairedDevices().value(0).toMap().value("blocked"), QVariant(false));
+        QCOMPARE(provider.objects.value(headset).value(device), original);
+        QCOMPARE(provider.writes, QStringList(2, "Blocked " + headset.path()));
+    }
+
+    void blockingRequiresKnownAndConfirmedState()
+    {
+        provider.objects[headset][device] = pairedDevice(first, "Headphones");
+        provider.objects[headset][device]["Blocked"] = "false";
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        QTRY_COMPARE(reader.pairedDevices().size(), 1);
+        const auto blocked = [&] { return reader.pairedDevices().value(0).toMap().value("blocked"); };
+        QVERIFY(!blocked().isValid());
+        QVERIFY(!reader.setDeviceBlocked(firstAddress, headsetAddress, true));
+        provider.objects[headset][device]["Blocked"] = true;
+        QVERIFY(provider.announce(providerBus, headset, device, {{"Blocked", true}}));
+        QTRY_COMPARE(blocked(), QVariant(true));
+        QVERIFY(provider.writes.isEmpty());
+
+        provider.writeError = "org.bluez.Error.NotAuthorized";
+        QVERIFY(reader.setDeviceBlocked(firstAddress, headsetAddress, false));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().contains("denied"));
+        QCOMPARE(blocked(), QVariant(true));
+        provider.writeError.clear();
+        provider.ignoreWrite = true;
+        QVERIFY(reader.setDeviceBlocked(firstAddress, headsetAddress, false));
+        QTRY_VERIFY(reader.deviceBusyAddress().isEmpty() && !reader.loading());
+        QVERIFY(reader.deviceError().contains("confirm"));
+        QCOMPARE(blocked(), QVariant(true));
+        provider.objects[headset][device].remove("Blocked");
+        QVERIFY(provider.announce(providerBus, headset, device, {}, {"Blocked"}));
+        QTRY_VERIFY(!blocked().isValid());
+        QVERIFY(!reader.setDeviceBlocked(firstAddress, headsetAddress, false));
+        QCOMPARE(provider.writes, QStringList(2, "Blocked " + headset.path()));
+    }
+
+    void inputKindFollowsDeviceMetadata()
+    {
+        auto &values = provider.objects[headset][device];
+        values = pairedDevice(first, "Desk speaker");
+        values["Connected"] = true;
+        values["Icon"] = "input-keyboard";
+        QVERIFY(providerBus.registerService(bluez));
+        BluetoothClient reader(clientBus);
+        reader.setDeviceAdapter(firstAddress);
+        reader.setActive(true);
+        const auto kind = [&] { return reader.pairedDevices().value(0).toMap().value("inputKind").toString(); };
+        QTRY_COMPARE(kind(), "keyboard");
+        const auto report = [&](const QString &field, const QVariant &value) {
+            values[field] = value;
+            return provider.announce(providerBus, headset, device, {{field, value}});
+        };
+        QVERIFY(report("Icon", "input-mouse"));
+        QTRY_COMPARE(kind(), "mouse");
+        values.remove("Icon");
+        QVERIFY(report("Class", 0x0540u));
+        QTRY_COMPARE(kind(), "keyboard");
+        QVERIFY(report("Class", 0x0580u));
+        QTRY_COMPARE(kind(), "mouse");
+        values.remove("Class");
+        QVERIFY(report("Appearance", QVariant::fromValue(quint16(0x03c1))));
+        QTRY_COMPARE(kind(), "keyboard");
+        QVERIFY(report("Appearance", QVariant::fromValue(quint16(0x03c2))));
+        QTRY_COMPARE(kind(), "mouse");
+        values.remove("Appearance");
+        QVERIFY(report("UUIDs", QStringList{"00001812-0000-1000-8000-00805f9b34fb"}));
+        QTRY_COMPARE(kind(), "input");
+        values.remove("UUIDs");
+        QVERIFY(provider.announce(providerBus, headset, device, {}, {"UUIDs"}));
+        QTRY_COMPARE(kind(), "unknown");
+        QVERIFY(report("Icon", "audio-headphones"));
+        QTRY_VERIFY(kind().isEmpty());
+        QVERIFY(provider.writes.isEmpty());
     }
 
     void manageOnlyTheSelectedPairing()

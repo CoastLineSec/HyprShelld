@@ -19,7 +19,8 @@ const QString manager = QStringLiteral("org.freedesktop.DBus.ObjectManager");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString root = QStringLiteral("/");
 const QStringList fields{"Address", "Alias", "Name", "Powered", "PowerState"};
-const QStringList deviceFields{"Adapter", "Address", "Alias", "Name", "Paired", "Connected", "Blocked", "Trusted"};
+const QStringList deviceFields{"Adapter", "Address", "Alias", "Name", "Paired", "Connected", "Blocked", "Trusted",
+                               "Icon", "Class", "Appearance", "UUIDs"};
 using Interfaces = QMap<QString, QVariantMap>;
 using Objects = QMap<QDBusObjectPath, Interfaces>;
 
@@ -59,6 +60,28 @@ void setBatteryPercentage(QVariantMap &row, const QVariant &value)
         row.remove("batteryPercentage");
 }
 
+QString inputKind(const QVariantMap &values)
+{
+    // Bluetooth Classic uses the peripheral class bits. LE uses GAP appearance.
+    const auto icon = values.value("Icon").toString();
+    const auto deviceClass = values.value("Class").toUInt();
+    const auto peripheral = (deviceClass & 0x1f00) == 0x0500;
+    const auto appearance = values.value("Appearance").toUInt();
+    const bool keyboard = icon == u"input-keyboard" || (peripheral && (deviceClass & 0x40)) || appearance == 0x03c1;
+    const bool mouse = icon == u"input-mouse" || (peripheral && (deviceClass & 0x80)) || appearance == 0x03c2;
+    if (keyboard && mouse) return QStringLiteral("input");
+    if (keyboard) return QStringLiteral("keyboard");
+    if (mouse) return QStringLiteral("mouse");
+
+    const auto services = values.value("UUIDs").toStringList();
+    if (peripheral || (appearance >> 6) == 0x0f || icon.startsWith(u"input-")
+        || services.contains(QStringLiteral("00001124-0000-1000-8000-00805f9b34fb"), Qt::CaseInsensitive)
+        || services.contains(QStringLiteral("00001812-0000-1000-8000-00805f9b34fb"), Qt::CaseInsensitive))
+        return QStringLiteral("input");
+    if (icon.isEmpty() && !deviceClass && !appearance && services.isEmpty()) return QStringLiteral("unknown");
+    return {};
+}
+
 QVariantMap pairedRow(const QVariantMap &values, const QVariant &percentage)
 {
     auto row = identity(values);
@@ -67,7 +90,9 @@ QVariantMap pairedRow(const QVariantMap &values, const QVariant &percentage)
     const bool known = connected.metaType() == QMetaType::fromType<bool>();
     row.insert("connected", known && connected.toBool());
     row.insert("connectionKnown", known);
-    row.insert("blocked", values.value("Blocked").toBool());
+    row.insert("inputKind", inputKind(values));
+    const auto blocked = values.value("Blocked");
+    if (blocked.metaType() == QMetaType::fromType<bool>()) row.insert("blocked", blocked);
     const auto trusted = values.value("Trusted");
     if (trusted.metaType() == QMetaType::fromType<bool>()) row.insert("trusted", trusted);
     setBatteryPercentage(row, percentage);
@@ -434,6 +459,8 @@ QString BluetoothClient::deviceAction() const
     case DeviceAction::Disconnect: return QStringLiteral("disconnect");
     case DeviceAction::Trust: return QStringLiteral("trust");
     case DeviceAction::Untrust: return QStringLiteral("untrust");
+    case DeviceAction::Block: return QStringLiteral("block");
+    case DeviceAction::Unblock: return QStringLiteral("unblock");
     case DeviceAction::Rename: return QStringLiteral("rename");
     case DeviceAction::Forget: return QStringLiteral("forget");
     case DeviceAction::None: return {};
@@ -477,10 +504,13 @@ void BluetoothClient::checkDeviceRequest()
         return;
     }
     const auto &row = devicesByPath_.value(pendingDevicePath_);
-    if (action_ == DeviceAction::Trust || action_ == DeviceAction::Untrust) {
-        if (confirmingDevice_ && row.contains("trusted") && row.value("trusted").toBool() == (action_ == DeviceAction::Trust))
-            finishDeviceRequest({});
-        else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm the trust change."));
+    const bool changingBlock = action_ == DeviceAction::Block || action_ == DeviceAction::Unblock;
+    if (changingBlock || action_ == DeviceAction::Trust || action_ == DeviceAction::Untrust) {
+        const auto actual = row.value(changingBlock ? "blocked" : "trusted");
+        const bool requested = action_ == DeviceAction::Block || action_ == DeviceAction::Trust;
+        if (confirmingDevice_ && actual.isValid() && actual.toBool() == requested) finishDeviceRequest({});
+        else if (expired) finishDeviceRequest(changingBlock ? tr("Bluetooth did not confirm the block status.")
+                                                           : tr("Bluetooth did not confirm the trust change."));
     } else if (action_ == DeviceAction::Rename) {
         if (confirmingDevice_ && row.value("name") == requestedAlias_) finishDeviceRequest({});
         else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm the new name."));
@@ -571,13 +601,26 @@ bool BluetoothClient::setDeviceConnected(const QString &adapterAddress, const QS
 
 bool BluetoothClient::setDeviceTrusted(const QString &adapterAddress, const QString &address, bool trusted)
 {
+    return setDeviceFlag(adapterAddress, address, trusted ? DeviceAction::Trust : DeviceAction::Untrust);
+}
+
+bool BluetoothClient::setDeviceBlocked(const QString &adapterAddress, const QString &address, bool blocked)
+{
+    return setDeviceFlag(adapterAddress, address, blocked ? DeviceAction::Block : DeviceAction::Unblock);
+}
+
+bool BluetoothClient::setDeviceFlag(const QString &adapterAddress, const QString &address, DeviceAction action)
+{
     const auto path = devicePathForAction(adapterAddress, address);
     if (path.isEmpty()) return false;
-    const auto current = devicesByPath_.value(path).value("trusted");
-    if (!current.isValid() || current.toBool() == trusted) return false;
+    const bool changingBlock = action == DeviceAction::Block || action == DeviceAction::Unblock;
+    const bool requested = action == DeviceAction::Block || action == DeviceAction::Trust;
+    const auto current = devicesByPath_.value(path).value(changingBlock ? "blocked" : "trusted");
+    if (!current.isValid() || current.toBool() == requested) return false;
     auto message = QDBusMessage::createMethodCall(owner_, path, properties, "Set");
-    message << device << QStringLiteral("Trusted") << QVariant::fromValue(QDBusVariant(trusted));
-    startDeviceRequest(trusted ? DeviceAction::Trust : DeviceAction::Untrust, path, message);
+    message << device << (changingBlock ? QStringLiteral("Blocked") : QStringLiteral("Trusted"))
+            << QVariant::fromValue(QDBusVariant(requested));
+    startDeviceRequest(action, path, message);
     return true;
 }
 
@@ -642,6 +685,9 @@ void BluetoothClient::startDeviceRequest(DeviceAction action, const QString &pat
             finishDeviceRequest(tr("Permission to change this device was denied."));
         } else if (action_ == DeviceAction::Trust || action_ == DeviceAction::Untrust) {
             finishDeviceRequest(tr("Could not change trust for this device."));
+        } else if (action_ == DeviceAction::Block || action_ == DeviceAction::Unblock) {
+            finishDeviceRequest(action_ == DeviceAction::Block ? tr("Could not block the device.")
+                                                              : tr("Could not unblock the device."));
         } else if (action_ == DeviceAction::Rename) {
             finishDeviceRequest(tr("Could not rename the device."));
         } else if (action_ == DeviceAction::Forget) {
