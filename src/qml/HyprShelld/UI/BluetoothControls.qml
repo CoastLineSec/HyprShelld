@@ -97,7 +97,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         text: {
-            if (root.bluetooth?.loading && !root.bluetooth.discoveryOpen) return qsTr("Checking Bluetooth…");
+            if (root.bluetooth?.loading && !root.adapters.length) return qsTr("Checking Bluetooth…");
             if (!root.bluetooth?.available) return qsTr("Bluetooth service unavailable.");
             if (!root.adapter) return root.bluetooth.error ? "" : qsTr("No Bluetooth adapters found.");
             const lines = [];
@@ -186,6 +186,8 @@ ColumnLayout {
         bluetooth: root.bluetooth
         adapter: root.adapter
         canUseAdapter: root.canSwitch
+        canManage: root.bluetooth.available && !root.bluetooth.loading && !root.bluetooth.busy
+            && !root.bluetooth.deviceBusyAddress && !root.preferences?.busy && !root.bluetooth.discoveryOpen
         onKeyboardFocusRequested: control => root.revealFocus(control)
     }
 }

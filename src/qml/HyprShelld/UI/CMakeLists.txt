@@ -74,6 +74,7 @@ qt_add_qml_module(
         BluetoothDiscovery.qml
         BluetoothPairingPrompt.qml
         BluetoothPairedDevices.qml
+        BluetoothDeviceManager.qml
         BluetoothPanel.qml
         PowerButton.qml
         PowerBatteryIndicator.qml

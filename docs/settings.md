@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapter selection, power, pairing and connections | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapters, pairing, device names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -185,6 +185,20 @@ Each adapter has its own list. If a device is missing, select the adapter you
 paired it with. If a connection fails, check that the device is awake and in
 range, then try **Connect** again. The same controls are available from the
 Bluetooth icon on the bar.
+
+### Manage a paired device
+
+Under **Paired devices**, the battery percentage appears beside the connection
+state when the accessory reports a level through BlueZ. If two devices have
+the same name, use the Bluetooth address below the name to tell them apart.
+
+Choose **⋯** beside the device in Settings or the Bluetooth widget.
+
+- To change the name shown on this computer, edit **Device name** and choose
+  **Rename**. Other applications that use the BlueZ alias can see the new name.
+- To remove a pairing, choose **Forget device…**. Check the device address
+  and adapter, then choose **Forget**. You’ll need to pair the device again
+  to use it with that adapter. Choose **Cancel** to keep the pairing.
 
 ## Manage saved Wi-Fi networks
 

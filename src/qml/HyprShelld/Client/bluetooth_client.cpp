@@ -14,6 +14,7 @@ namespace {
 const QString bluez = QStringLiteral("org.bluez");
 const QString adapter = QStringLiteral("org.bluez.Adapter1");
 const QString device = QStringLiteral("org.bluez.Device1");
+const QString battery = QStringLiteral("org.bluez.Battery1");
 const QString manager = QStringLiteral("org.freedesktop.DBus.ObjectManager");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString root = QStringLiteral("/");
@@ -50,7 +51,15 @@ bool isPaired(const QVariantMap &values)
     return paired.metaType() == QMetaType::fromType<bool>() && paired.toBool();
 }
 
-QVariantMap pairedRow(const QVariantMap &values)
+void setBatteryPercentage(QVariantMap &row, const QVariant &value)
+{
+    if (value.metaType() == QMetaType::fromType<uchar>() && value.toInt() <= 100)
+        row.insert("batteryPercentage", value.toInt());
+    else
+        row.remove("batteryPercentage");
+}
+
+QVariantMap pairedRow(const QVariantMap &values, const QVariant &percentage)
 {
     auto row = identity(values);
     if (row.isEmpty()) return {};
@@ -59,6 +68,7 @@ QVariantMap pairedRow(const QVariantMap &values)
     row.insert("connected", known && connected.toBool());
     row.insert("connectionKnown", known);
     row.insert("blocked", values.value("Blocked").toBool());
+    setBatteryPercentage(row, percentage);
     return row;
 }
 
@@ -101,10 +111,10 @@ BluetoothClient::BluetoothClient(QDBusConnection bus, QObject *parent) : QObject
     retry_.setSingleShot(true);
     retry_.setInterval(3000);
     connect(&retry_, &QTimer::timeout, this, &BluetoothClient::refresh);
-    // Some profiles settle Connected shortly after the method reply.
-    connectionConfirmation_.setSingleShot(true);
-    connectionConfirmation_.setInterval(2000);
-    connect(&connectionConfirmation_, &QTimer::timeout, this, &BluetoothClient::refresh);
+    // ObjectManager updates can arrive just after the method reply.
+    deviceConfirmation_.setSingleShot(true);
+    deviceConfirmation_.setInterval(2000);
+    connect(&deviceConfirmation_, &QTimer::timeout, this, &BluetoothClient::refresh);
     initializeDiscovery();
 }
 
@@ -151,10 +161,25 @@ void BluetoothClient::setActive(bool active)
 void BluetoothClient::watchDeviceChanges(bool watch)
 {
     const auto slot = SLOT(propertiesChanged(QString,QVariantMap,QStringList,QDBusMessage));
-    if (watch)
-        bus_.connect(bluez, {}, properties, "PropertiesChanged", {device}, "sa{sv}as", this, slot);
-    else
-        bus_.disconnect(bluez, {}, properties, "PropertiesChanged", {device}, "sa{sv}as", this, slot);
+    for (const auto &interface : {device, battery}) {
+        if (watch)
+            bus_.connect(bluez, {}, properties, "PropertiesChanged", {interface}, "sa{sv}as", this, slot);
+        else
+            bus_.disconnect(bluez, {}, properties, "PropertiesChanged", {interface}, "sa{sv}as", this, slot);
+    }
+}
+
+void BluetoothClient::updateBattery(const QString &path, const QVariant &percentage)
+{
+    if (deviceAdapter_.isEmpty()) return;
+    // Do not let an older inventory replace a battery update or miss a
+    // Battery1 interface added while its Device1 is still being loaded.
+    if (reading_) refreshPending_ = true;
+    const auto row = devicesByPath_.find(path);
+    if (row == devicesByPath_.end()) return;
+    const auto previous = row->value("batteryPercentage");
+    setBatteryPercentage(row.value(), percentage);
+    if (row->value("batteryPercentage") != previous) emit changed();
 }
 
 void BluetoothClient::setDeviceAdapter(const QString &address)
@@ -184,7 +209,7 @@ void BluetoothClient::useOwner(const QString &owner)
     byPath_.clear();
     devicesByPath_.clear();
     if (active_ && !pendingDevicePath_.isEmpty())
-        finishDeviceRequest(tr("Bluetooth restarted before the connection state was confirmed."));
+        finishDeviceRequest(tr("Bluetooth restarted before the device change was confirmed."));
     else if (!active_ || owner_.isEmpty())
         finishDeviceRequest({});
     if (active_ && interrupted)
@@ -222,7 +247,7 @@ void BluetoothClient::refresh()
         inventoryFailed_ = reply.isError();
         if (inventoryFailed_) {
             resetDiscovery();
-            if (!pendingDevicePath_.isEmpty()) finishDeviceRequest(tr("Could not confirm the connection state."));
+            if (!pendingDevicePath_.isEmpty()) finishDeviceRequest(tr("Could not confirm the device change."));
             if (busy()) finishRequest(tr("Could not confirm the Bluetooth power state."));
             const auto reason = reply.error().type();
             if (reason == QDBusError::UnknownObject || reason == QDBusError::UnknownMethod
@@ -247,7 +272,7 @@ void BluetoothClient::refresh()
                         const auto &values = entry.value();
                         if (values.value("Adapter").value<QDBusObjectPath>().path() != selectedPath) continue;
                         if (isPaired(values)) {
-                            const auto row = pairedRow(values);
+                            const auto row = pairedRow(values, it->value(battery).value("Percentage"));
                             if (!row.isEmpty()) devicesByPath_.insert(path, row);
                             continue;
                         }
@@ -300,13 +325,21 @@ void BluetoothClient::interfacesChanged(const QDBusMessage &message)
             nearbyByPath_.remove(path);
             if (path == pairingPath_) endPairing(tr("The device is no longer available."));
             devicesByPath_.remove(path);
-            if (path == pendingDevicePath_) finishDeviceRequest(tr("The device is no longer available."));
+            if (path == pendingDevicePath_ && action_ != DeviceAction::Forget)
+                finishDeviceRequest(tr("The device is no longer available."));
+        } else if (removed.contains(battery)) {
+            updateBattery(path, {});
+            return;
         } else {
             return;
         }
     } else {
         const auto added = qdbus_cast<Interfaces>(args[1]);
         if (!added.contains(adapter)) {
+            if (added.contains(battery) && !added.contains(device)) {
+                updateBattery(path, added.value(battery).value("Percentage"));
+                return;
+            }
             const auto values = added.value(device);
             if (deviceAdapter_.isEmpty() || (!isPaired(values) && !scanning())
                 || values.value("Adapter").value<QDBusObjectPath>().path() != pathFor(deviceAdapter_)) return;
@@ -320,6 +353,13 @@ void BluetoothClient::propertiesChanged(const QString &interface, const QVariant
                                        const QStringList &invalidated, const QDBusMessage &message)
 {
     if (message.service() != owner_) return;
+    if (interface == battery) {
+        if (changed.contains("Percentage"))
+            updateBattery(message.path(), changed.value("Percentage"));
+        else if (invalidated.contains("Percentage") && (devicesByPath_.contains(message.path()) || reading_))
+            refresh();
+        return;
+    }
     if (interface == device) {
         if (deviceAdapter_.isEmpty()) return;
         if (scanning() && changed.contains("RSSI") && !seenDuringScan_.contains(message.path())
@@ -385,12 +425,27 @@ bool BluetoothClient::pairDevice(const QString &adapterAddress, const QString &a
     return true;
 }
 
+QString BluetoothClient::deviceAction() const
+{
+    switch (action_) {
+    case DeviceAction::Connect: return QStringLiteral("connect");
+    case DeviceAction::Disconnect: return QStringLiteral("disconnect");
+    case DeviceAction::Rename: return QStringLiteral("rename");
+    case DeviceAction::Forget: return QStringLiteral("forget");
+    case DeviceAction::None: return {};
+    }
+    Q_UNREACHABLE();
+}
+
 void BluetoothClient::finishDeviceRequest(const QString &error)
 {
     ++deviceOperation_;
-    connectionConfirmation_.stop();
-    confirmingConnection_ = false;
+    deviceConfirmation_.stop();
+    confirmingDevice_ = false;
+    action_ = DeviceAction::None;
     deviceError_ = error.isEmpty() ? QString{} : tr("%1: %2").arg(pendingDeviceName_, error);
+    requestedAlias_.clear();
+    pendingAdapterPath_.clear();
     pendingDevicePath_.clear();
     pendingDeviceName_.clear();
     pendingDeviceAddress_.clear();
@@ -399,17 +454,34 @@ void BluetoothClient::finishDeviceRequest(const QString &error)
 void BluetoothClient::checkDeviceRequest()
 {
     if (pendingDevicePath_.isEmpty()) return;
+    if (pathFor(deviceAdapter_) != pendingAdapterPath_) {
+        finishDeviceRequest(tr("The selected Bluetooth adapter is no longer available."));
+        return;
+    }
+    const bool expired = confirmingDevice_ && !deviceConfirmation_.isActive();
+    if (action_ == DeviceAction::Forget) {
+        // RemoveDevice may unpair an object or remove it before replying.
+        const bool stillPaired = std::any_of(devicesByPath_.cbegin(), devicesByPath_.cend(), [this](const auto &row) {
+            return row.value("address") == pendingDeviceAddress_;
+        });
+        if (confirmingDevice_ && !stillPaired) finishDeviceRequest({});
+        else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm that the device was forgotten."));
+        return;
+    }
     if (uniquePath(devicesByPath_, pendingDeviceAddress_) != pendingDevicePath_) {
         finishDeviceRequest(tr("The device is no longer paired with this adapter."));
         return;
     }
     const auto &row = devicesByPath_.value(pendingDevicePath_);
-    if (confirmingConnection_ && row.value("connectionKnown").toBool()
-        && row.value("connected").toBool() == requestedConnection_) {
+    if (action_ == DeviceAction::Rename) {
+        if (confirmingDevice_ && row.value("name") == requestedAlias_) finishDeviceRequest({});
+        else if (expired) finishDeviceRequest(tr("Bluetooth did not confirm the new name."));
+    } else if (confirmingDevice_ && row.value("connectionKnown").toBool()
+               && row.value("connected").toBool() == deviceConnecting()) {
         finishDeviceRequest({});
-    } else if (!byPath_.value(pathFor(deviceAdapter_)).value("powered").toBool()) {
+    } else if (!byPath_.value(pendingAdapterPath_).value("powered").toBool()) {
         finishDeviceRequest(tr("The adapter is off."));
-    } else if (confirmingConnection_ && !connectionConfirmation_.isActive()) {
+    } else if (expired) {
         finishDeviceRequest(tr("Bluetooth did not confirm the requested connection state."));
     }
 }
@@ -466,25 +538,72 @@ bool BluetoothClient::setPowered(const QString &address, bool powered)
     return true;
 }
 
-bool BluetoothClient::setDeviceConnected(const QString &adapterAddress, const QString &address, bool connected)
+QString BluetoothClient::devicePathForAction(const QString &adapterAddress, const QString &address) const
 {
     if (!available() || loading() || busy() || !pendingDevicePath_.isEmpty() || discoveryOpen()
-        || adapterAddress.isEmpty() || adapterAddress != deviceAdapter_)
-        return false;
+        || adapterAddress.isEmpty() || adapterAddress != deviceAdapter_ || pathFor(adapterAddress).isEmpty())
+        return {};
+    return uniquePath(devicesByPath_, address);
+}
+
+bool BluetoothClient::setDeviceConnected(const QString &adapterAddress, const QString &address, bool connected)
+{
+    const auto path = devicePathForAction(adapterAddress, address);
+    if (path.isEmpty()) return false;
     const auto radio = byPath_.value(pathFor(adapterAddress));
     if (!radio.value("powered").toBool() || radio.value("blocked").toBool()) return false;
-    const auto path = uniquePath(devicesByPath_, address);
     const auto row = devicesByPath_.value(path);
-    if (path.isEmpty() || !row.value("connectionKnown").toBool()
+    if (!row.value("connectionKnown").toBool()
         || row.value("connected").toBool() == connected || (connected && row.value("blocked").toBool()))
         return false;
-
-    pendingDevicePath_ = path;
-    pendingDeviceAddress_ = address;
-    pendingDeviceName_ = row.value("name").toString();
-    requestedConnection_ = connected;
-    deviceError_.clear();
     auto message = QDBusMessage::createMethodCall(owner_, path, device, connected ? "Connect" : "Disconnect");
+    startDeviceRequest(connected ? DeviceAction::Connect : DeviceAction::Disconnect, path, message);
+    return true;
+}
+
+bool BluetoothClient::validDeviceName(const QString &name) const
+{
+    if (!name.isValidUtf16()) return false;
+    const auto trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.toUtf8().size() > 248) return false;
+    return std::none_of(name.cbegin(), name.cend(), [](QChar ch) {
+        return ch.category() == QChar::Other_Control || ch.category() == QChar::Separator_Line
+            || ch.category() == QChar::Separator_Paragraph;
+    });
+}
+
+bool BluetoothClient::renameDevice(const QString &adapterAddress, const QString &address, const QString &name)
+{
+    const auto path = devicePathForAction(adapterAddress, address);
+    if (path.isEmpty() || !validDeviceName(name)) return false;
+    const auto alias = name.trimmed();
+    if (devicesByPath_.value(path).value("name") == alias) return false;
+    auto message = QDBusMessage::createMethodCall(owner_, path, properties, "Set");
+    message << device << QStringLiteral("Alias") << QVariant::fromValue(QDBusVariant(alias));
+    requestedAlias_ = alias;
+    startDeviceRequest(DeviceAction::Rename, path, message);
+    return true;
+}
+
+bool BluetoothClient::forgetDevice(const QString &adapterAddress, const QString &address)
+{
+    const auto path = devicePathForAction(adapterAddress, address);
+    if (path.isEmpty()) return false;
+    auto message = QDBusMessage::createMethodCall(owner_, pathFor(adapterAddress), adapter, "RemoveDevice");
+    message << QDBusObjectPath(path);
+    startDeviceRequest(DeviceAction::Forget, path, message);
+    return true;
+}
+
+void BluetoothClient::startDeviceRequest(DeviceAction action, const QString &path, QDBusMessage message)
+{
+    const auto row = devicesByPath_.value(path);
+    action_ = action;
+    pendingAdapterPath_ = pathFor(deviceAdapter_);
+    pendingDevicePath_ = path;
+    pendingDeviceAddress_ = row.value("address").toString();
+    pendingDeviceName_ = row.value("name").toString();
+    deviceError_.clear();
     message.setAutoStartService(false);
     message.setInteractiveAuthorizationAllowed(true);
     auto *watch = new QDBusPendingCallWatcher(bus_.asyncCall(message, 120000), this);
@@ -493,23 +612,27 @@ bool BluetoothClient::setDeviceConnected(const QString &adapterAddress, const QS
         if (operation != deviceOperation_) return;
         const QDBusPendingReply<> reply = *watch;
         const auto reason = reply.error().name();
-        if (!reply.isError() || (requestedConnection_ && reason == u"org.bluez.Error.AlreadyConnected")
-            || (!requestedConnection_ && reason == u"org.bluez.Error.NotConnected")) {
-            confirmingConnection_ = true;
-            connectionConfirmation_.start();
+        if (!reply.isError() || (action_ == DeviceAction::Connect && reason == u"org.bluez.Error.AlreadyConnected")
+            || (action_ == DeviceAction::Disconnect && reason == u"org.bluez.Error.NotConnected")
+            || (action_ == DeviceAction::Forget && reason == u"org.bluez.Error.DoesNotExist")) {
+            confirmingDevice_ = true;
+            deviceConfirmation_.start();
         } else if (reply.error().type() == QDBusError::AccessDenied || reason.endsWith(u".NotAuthorized")
                    || reason.endsWith(u".InteractiveAuthorizationRequired")) {
-            finishDeviceRequest(tr("Permission to change the connection was denied."));
+            finishDeviceRequest(tr("Permission to change this device was denied."));
+        } else if (action_ == DeviceAction::Rename) {
+            finishDeviceRequest(tr("Could not rename the device."));
+        } else if (action_ == DeviceAction::Forget) {
+            finishDeviceRequest(tr("Could not forget the device."));
         } else if (reason == u"org.bluez.Error.InProgress") {
             finishDeviceRequest(tr("Another connection change is already in progress."));
         } else {
-            finishDeviceRequest(requestedConnection_ ? tr("Could not connect. Check that the device is on and in range.")
-                                                     : tr("Could not disconnect the device."));
+            finishDeviceRequest(deviceConnecting() ? tr("Could not connect. Check that the device is on and in range.")
+                                                   : tr("Could not disconnect the device."));
         }
         refresh();
     });
     emit changed();
-    return true;
 }
 
 } // namespace HyprShelld
