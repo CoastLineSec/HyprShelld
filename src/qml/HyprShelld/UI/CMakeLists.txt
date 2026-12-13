@@ -72,6 +72,7 @@ qt_add_qml_module(
         PowerIcon.qml
         PowerPanel.qml
         PowerProfileSelector.qml
+        BrightnessControl.qml
         NetworkButton.qml
         NetworkSharingQuick.qml
         NetworkTrafficChart.qml

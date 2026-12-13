@@ -3614,6 +3614,7 @@ ApplicationWindow {
                     sourceComponent: PowerSettingsPage {
                         PowerActions { id: powerCapabilities; active: true }
                         powerProfiles: PowerProfiles { active: true }
+                        backlight: Backlight { active: true }
                         chargeLimits: ChargeLimits { active: true }
                         warningPreferences: ConfigClient
                         hibernateSupported: powerCapabilities.hibernateSupported

@@ -14,6 +14,7 @@ ScrollView {
     required property var catalog
     required property bool hibernateSupported
     required property var powerProfiles
+    required property var backlight
     required property var chargeLimits
     required property var warningPreferences
     required property bool writable
@@ -178,6 +179,10 @@ ScrollView {
             text: qsTr("Power")
             Layout.topMargin: 24
             font.pixelSize: 28
+        }
+        BrightnessControl {
+            Layout.fillWidth: true
+            provider: root.backlight
         }
         PowerProfileSelector {
             Layout.fillWidth: true

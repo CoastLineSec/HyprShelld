@@ -50,7 +50,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
+| Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
@@ -93,6 +93,11 @@ machine. When you open the page directly, use the placement selector to
 choose among multiple Power widgets. On an upgraded bar, turn on **Enable
 Power widget**. If the bar has no saved placement, choose **Add Power to the
 bar**.
+
+On a laptop with a controllable backlight, move the **Display brightness**
+slider to adjust the built-in screen. The percentage follows changes made
+with the laptop’s brightness keys or from the Power menu. You can use the
+slider in Settings even when the Power widget is disabled.
 
 **Power profile** applies to the whole computer, including when the Power
 widget is disabled. Choose **Power Saver**, **Balanced** or **Performance**

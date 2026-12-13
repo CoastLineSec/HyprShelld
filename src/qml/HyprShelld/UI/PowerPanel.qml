@@ -9,6 +9,7 @@ FocusScope {
     objectName: "powerPanel"
     required property var actions
     required property var powerProfiles
+    required property var backlight
     property var battery: null
     property var displaySettings: PowerWidgetSettings.defaults
     property string pending: ""
@@ -18,6 +19,7 @@ FocusScope {
     implicitHeight: Math.ceil(body.implicitHeight + 2 * viewport.anchors.margins)
     readonly property int batterySummaryHeight: summary.visible ? Math.ceil(summary.implicitHeight + body.spacing) : 0
     readonly property int profileSelectorHeight: profiles.visible ? Math.ceil(profiles.implicitHeight + body.spacing) : 0
+    readonly property int brightnessHeight: brightness.visible ? Math.ceil(brightness.implicitHeight + body.spacing) : 0
 
     readonly property bool hibernateVisible: displaySettings.showHibernate && actions.hibernateSupported
     onHibernateVisibleChanged: {
@@ -135,6 +137,12 @@ FocusScope {
                     font.weight: Font.DemiBold
                     Accessible.ignored: true
                 }
+            }
+            BrightnessControl {
+                id: brightness
+                Layout.fillWidth: true
+                provider: root.backlight
+                visible: available && !root.confirming
             }
             PowerProfileSelector {
                 id: profiles
