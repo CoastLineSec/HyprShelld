@@ -56,6 +56,14 @@ ScrollView {
         return qsTr("The battery manages its charging limit.");
     }
 
+    function capacityText(wattHours): string {
+        if (wattHours === undefined)
+            return qsTr("Unavailable");
+        if (wattHours < 0.1)
+            return qsTr("<%1 Wh").arg((0.1).toLocaleString(locale, "f", 1));
+        return qsTr("%1 Wh").arg(wattHours.toLocaleString(locale, "f", 1));
+    }
+
     function placementLabel(item) {
         const region = item.region === "start" ? qsTr("Start") : item.region === "center" ? qsTr("Center") : qsTr("End");
         return qsTr("%1 · position %2").arg(region).arg(item.position);
@@ -89,6 +97,33 @@ ScrollView {
         font.weight: Font.DemiBold
         wrapMode: Text.Wrap
         Accessible.role: Accessible.Heading
+    }
+
+    component BatteryMetric: ColumnLayout {
+        id: metric
+        required property string label
+        required property string value
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
+        spacing: 2
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("%1: %2").arg(label).arg(value)
+        Label {
+            Layout.fillWidth: true
+            text: metric.label
+            color: ShellTheme.onSurfaceMuted
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            Accessible.ignored: true
+        }
+        Label {
+            Layout.fillWidth: true
+            text: metric.value
+            color: ShellTheme.onSurface
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            Accessible.ignored: true
+        }
     }
 
     component Option: RowLayout {
@@ -184,7 +219,8 @@ ScrollView {
                 spacing: 2
                 Option {
                     controlName: "chargeLimitSwitch-" + limitRow.modelData
-                    label: root.chargeLimits.batteries.length === 1 ? qsTr("Battery charge limit")
+                    label: root.chargeLimits.batteries.length === 1 && root.chargeLimits.batteryHealth.length <= 1
+                        ? qsTr("Battery charge limit")
                         : qsTr("Charge limit for %1").arg(limitRow.battery?.label ?? "")
                     detail: limitRow.battery ? root.chargeLimitDetail(limitRow.battery) : ""
                     value: limitRow.battery?.enabled === true
@@ -200,6 +236,67 @@ ScrollView {
                     wrapMode: Text.WordWrap
                     color: ShellTheme.error
                     Accessible.role: Accessible.AlertMessage
+                }
+            }
+        }
+        Heading {
+            objectName: "batteryHealthHeading"
+            text: qsTr("Battery health")
+            visible: healthPacks.count > 0
+        }
+        Repeater {
+            id: healthPacks
+            readonly property string paths: Array.from(root.chargeLimits.batteryHealth, row => row.path).join("\n")
+            model: paths.length ? paths.split("\n") : []
+            delegate: ColumnLayout {
+                id: pack
+                required property string modelData
+                readonly property var battery: root.chargeLimits.batteryHealth.find(row => row.path === modelData)
+                readonly property bool hasMetrics: battery?.fullWh !== undefined
+                    || battery?.designWh !== undefined || battery?.cycles !== undefined
+                Layout.fillWidth: true
+                spacing: 4
+                Label {
+                    objectName: "batteryHealthLabel-" + pack.modelData
+                    Layout.fillWidth: true
+                    text: pack.battery?.label ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurface
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    visible: pack.hasMetrics
+                    columns: width >= 520 && pack.battery?.cycles !== undefined ? 3 : width >= 330 ? 2 : 1
+                    uniformCellWidths: true
+                    columnSpacing: 18
+                    rowSpacing: 4
+                    BatteryMetric {
+                        objectName: "batteryHealthFull-" + pack.modelData
+                        label: qsTr("Full-charge capacity")
+                        value: root.capacityText(pack.battery?.fullWh)
+                    }
+                    BatteryMetric {
+                        objectName: "batteryHealthDesign-" + pack.modelData
+                        label: qsTr("Design capacity")
+                        value: root.capacityText(pack.battery?.designWh)
+                    }
+                    BatteryMetric {
+                        objectName: "batteryHealthCycles-" + pack.modelData
+                        label: qsTr("Charge cycles")
+                        visible: pack.battery?.cycles !== undefined
+                        value: pack.battery?.cycles?.toLocaleString(root.locale, "f", 0) ?? ""
+                    }
+                }
+                Label {
+                    objectName: "batteryHealthUnavailable-" + pack.modelData
+                    Layout.fillWidth: true
+                    visible: !pack.hasMetrics
+                    text: qsTr("Battery health information is unavailable.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
                 }
             }
         }

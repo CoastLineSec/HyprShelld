@@ -50,7 +50,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Battery charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
+| Battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
@@ -100,11 +100,17 @@ from the modes your machine offers. The bar and frame show the same active
 profile. If the provider refuses a change, the selector shows the reason.
 
 On supported laptops, turn on **Battery charge limit** to use the battery’s
-built-in charging policy. If several batteries support it, each has its own
-switch. Settings shows the start or stop percentage when UPower reports one.
+built-in charging policy. On a computer with multiple batteries, each switch
+names the battery it controls. Settings shows the start or stop percentage
+when UPower reports one.
 Some firmware manages charging without reporting a percentage. You can turn
 the switch off to return to the battery’s normal charging behavior. Your
 system may ask you to authenticate before applying a change.
+
+**Battery health** shows how much energy each battery can hold at full charge
+alongside its original design capacity, both in watt-hours (Wh). The cycle
+count appears when the battery reports it. You can see these details even if
+the battery has no charge-limit switch or the Power widget is disabled.
 
 **Low and critical battery notifications** is on by default. Turn it off here
 to silence battery warnings across the shell. The setting works even with the

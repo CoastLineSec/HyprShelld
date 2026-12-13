@@ -16,6 +16,7 @@ class ChargeLimits : public QObject {
     QML_ELEMENT
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged FINAL)
     Q_PROPERTY(QVariantList batteries READ batteries NOTIFY changed FINAL)
+    Q_PROPERTY(QVariantList batteryHealth READ batteryHealth NOTIFY batteryHealthChanged FINAL)
 
 public:
     explicit ChargeLimits(QObject *parent = nullptr);
@@ -23,11 +24,13 @@ public:
     bool active() const { return active_; }
     void setActive(bool active);
     QVariantList batteries() const;
+    QVariantList batteryHealth() const;
     Q_INVOKABLE void setEnabled(const QString &path, bool enabled);
 
 signals:
     void activeChanged();
     void changed();
+    void batteryHealthChanged();
 
 private slots:
     void deviceAdded(const QDBusObjectPath &path, const QDBusMessage &message);
@@ -38,8 +41,10 @@ private slots:
 private:
     struct Device {
         QVariantMap row;
+        QVariantMap health;
         QString error;
         quint64 read = 0;
+        quint64 healthRead = 0;
         quint64 write = 0;
         bool readFailed = false;
         bool requested = false;
@@ -49,7 +54,8 @@ private:
     void useOwner(const QString &owner);
     void enumerate();
     void add(const QString &path);
-    void read(const QString &path);
+    enum class ReadScope { All, Health };
+    void read(const QString &path, ReadScope scope = ReadScope::All);
 
     QDBusConnection bus_;
     QDBusServiceWatcher watcher_;
