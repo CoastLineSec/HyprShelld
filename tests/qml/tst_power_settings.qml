@@ -38,6 +38,13 @@ TestCase {
             order: WidgetOrder.describe(snapshot, catalog)
             hibernateSupported: false
             powerProfiles: PowerProfilesFixture {}
+            chargeLimits: QtObject {
+                property var batteries: []
+                property var requests: []
+                function setEnabled(path: string, enabled: bool) {
+                    requests = requests.concat([{path, enabled}]);
+                }
+            }
             warningPreferences: QtObject {
                 property bool available: true
                 property bool busy: false
@@ -61,6 +68,67 @@ TestCase {
         enable.clear();
         add.clear();
     }
+    function test_replacingBatteryCancelsItsPendingKeyPress() {
+        const view = createTemporaryObject(page, this);
+        const limits = view.chargeLimits;
+        const first = {path: "/b/BAT0", label: "Internal", enabled: false, busy: false, writable: true,
+                       startThreshold: -1, endThreshold: 80, errorText: ""};
+        limits.batteries = [first];
+        const toggle = findChild(view, "chargeLimitSwitch-" + first.path);
+        toggle.forceActiveFocus(Qt.TabFocusReason);
+        keyPress(Qt.Key_Space);
+        verify(toggle.pressed);
+        limits.batteries = [Object.assign({}, first, {path: "/b/BAT1"})];
+        keyRelease(Qt.Key_Space);
+        compare(limits.requests.length, 0);
+    }
+
+    function test_chargeLimitsFollowEachSupportedBattery() {
+        const view = createTemporaryObject(page, this, {order: null, writable: false, busy: true});
+        const limits = view.chargeLimits;
+        const first = {path: "/b/BAT0", label: "Internal battery", enabled: false, busy: false, writable: true,
+                       startThreshold: 70, endThreshold: 80, errorText: ""};
+        const second = {path: "/b/BAT1", label: "Secondary battery", enabled: true, busy: false, writable: true,
+                        startThreshold: -1, endThreshold: 85, errorText: ""};
+        const control = battery => findChild(view, "chargeLimitSwitch-" + battery.path);
+        verify(!control(first));
+        limits.batteries = [first, second];
+        const toggle = control(first);
+        verify(toggle.enabled && !toggle.checked);
+        compare(toggle.Accessible.name, "Charge limit for Internal battery");
+        verify(control(second).checked);
+        compare(control(second).Accessible.description, "Charging stops at 85%.");
+
+        toggle.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(toggle, "activeFocus", true);
+        keyClick(Qt.Key_Space);
+        compare(Array.from(limits.requests), [{path: first.path, enabled: true}]);
+        verify(!toggle.checked);
+        limits.batteries = [Object.assign({}, first, {busy: true}), second];
+        verify(!toggle.enabled && !toggle.checked && control(second).enabled);
+        compare(toggle.Accessible.description, "Changing the charge limit…");
+        limits.batteries = [Object.assign({}, first, {errorText: "Permission denied"}), second];
+        verify(control(first) === toggle && toggle.enabled && !toggle.checked);
+        verify(toggle.activeFocus);
+        compare(findChild(view, "chargeLimitError-" + first.path).text, "Permission denied");
+        limits.batteries = [Object.assign({}, first, {enabled: true}), second];
+        verify(toggle.checked);
+        compare(toggle.Accessible.description, "Charging starts below 70% and stops at 80%.");
+        limits.batteries = [Object.assign({}, first, {enabled: true, writable: false}), second];
+        verify(!toggle.enabled && toggle.checked && control(second).enabled);
+        compare(toggle.Accessible.description, "Showing the last confirmed setting.");
+
+        limits.batteries = [Object.assign({}, second, {endThreshold: -1, startThreshold: 55})];
+        verify(!control(first));
+        compare(control(second).Accessible.name, "Battery charge limit");
+        compare(control(second).Accessible.description, "Charging starts below 55%.");
+        limits.batteries = [Object.assign({}, second, {endThreshold: -1})];
+        compare(control(second).Accessible.description, "The battery manages its charging limit.");
+        limits.batteries = [];
+        verify(!control(second));
+        compare(limits.requests.length, 1);
+    }
+
     function test_batteryWarningsUseGlobalPreferencesWithoutAWidget() {
         const view = createTemporaryObject(page, this, { order: null, writable: false, busy: true });
         const preferences = view.warningPreferences;

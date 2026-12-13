@@ -4260,3 +4260,10 @@ add_test(NAME battery-warnings COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-battery-warnings-test>")
 set_tests_properties(battery-warnings PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-charge-limits-test charge_limits_test.cpp)
+target_link_libraries(hyprshelld-charge-limits-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME charge-limits COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-charge-limits-test>")
+set_tests_properties(charge-limits PROPERTIES TIMEOUT 30)
