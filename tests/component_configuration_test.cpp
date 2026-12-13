@@ -107,6 +107,47 @@ private slots:
         QVERIFY(!Components::normalizeSettingValue(*selected, sources));
     }
 
+    void mediaWidgetSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::mediaComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::mediaWidgetDefaults());
+        for (const auto *display : {"icon", "title", "artist-title"}) {
+            for (const int width : {100, 221, 400}) {
+                auto settings = *defaults.value;
+                settings[QStringLiteral("display")] = QString::fromLatin1(display);
+                settings[QStringLiteral("maxWidth")] = width;
+                settings[QStringLiteral("hideWhenInactive")] = false;
+                settings[QStringLiteral("showArtwork")] = false;
+                QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+                const auto normalized = Components::normalizeSettings(schema, scope, settings);
+                QVERIFY(normalized);
+                QCOMPARE(*normalized.value, settings);
+                QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, settings));
+            }
+        }
+        for (const auto &key : defaults.value->keys()) {
+            auto malformed = *defaults.value;
+            malformed[key] = QStringLiteral("unknown");
+            QVERIFY(!Components::isValidMediaWidgetSettings(malformed));
+            QVERIFY(!Components::normalizeSettings(schema, scope, malformed));
+            malformed.remove(key);
+            QVERIFY(!Components::isValidMediaWidgetSettings(malformed));
+        }
+        for (const auto width : {99.0, 100.5, 401.0}) {
+            auto malformed = *defaults.value;
+            malformed[QStringLiteral("maxWidth")] = width;
+            QVERIFY(!Components::isValidMediaWidgetSettings(malformed));
+            QVERIFY(!Components::normalizeSettings(schema, scope, malformed));
+        }
+        auto extra = *defaults.value;
+        extra.insert(QStringLiteral("command"), true);
+        QVERIFY(!Components::isValidMediaWidgetSettings(extra));
+    }
+
     void bluetoothWidgetSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::bluetoothComponentId);
@@ -241,14 +282,16 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 12);
-        QCOMPARE(parsed.value->instances.size(), 10);
+        QCOMPARE(parsed.value->components.size(), 13);
+        QCOMPARE(parsed.value->instances.size(), 11);
         const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);
         QVERIFY(parsed.value->components.value(trayId).enabled);
         QCOMPARE(parsed.value->instances.value(tray).componentId, trayId);
         QVERIFY(parsed.value->instances.value(tray).enabled);
         QVERIFY(parsed.value->instances.value(tray).settings.isEmpty());
+        const auto media = QString::fromLatin1(Components::mediaDefaultInstanceId);
+        QCOMPARE(parsed.value->instances.value(media).settings, Components::mediaWidgetDefaults());
         const auto bluetooth = QString::fromLatin1(Components::bluetoothDefaultInstanceId);
         QCOMPARE(parsed.value->instances.value(bluetooth).settings, Components::bluetoothWidgetDefaults());
         const auto audio = QString::fromLatin1(Components::audioDefaultInstanceId);
@@ -295,6 +338,7 @@ private slots:
                 QString::fromLatin1(
                     Components::workspaceSwitcherDefaultInstanceId
                 ),
+                media,
             })
         );
         const auto canonical = Components::serializeComponentConfiguration(

@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.media",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Media Player",
+  "description": "Show the current track and control playback in compatible media players.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "media"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

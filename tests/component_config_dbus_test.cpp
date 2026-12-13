@@ -1441,6 +1441,8 @@ private slots:
                               << QString::fromLatin1(Components::networkDefaultInstanceId);
         QTest::newRow("bluetooth") << QString::fromLatin1(Components::bluetoothComponentId)
                               << QString::fromLatin1(Components::bluetoothDefaultInstanceId);
+        QTest::newRow("media") << QString::fromLatin1(Components::mediaComponentId)
+                              << QString::fromLatin1(Components::mediaDefaultInstanceId);
         QTest::newRow("power") << QString::fromLatin1(Components::powerComponentId)
                               << QString::fromLatin1(Components::powerDefaultInstanceId);
         QTest::newRow("tray") << QString::fromLatin1(Components::systemTrayComponentId)
@@ -1470,7 +1472,9 @@ private slots:
         auto previous = *parsed.value;
         previous.components.remove(widgetId);
         previous.instances.remove(instanceId);
-        previous.bars.first().end.removeAll(instanceId);
+        const bool media = widgetId == QLatin1StringView(Components::mediaComponentId);
+        auto &bar = previous.bars.first();
+        (media ? bar.start : bar.end).removeAll(instanceId);
         if (widgetId == QLatin1StringView(Components::microphoneComponentId))
             previous.components[QString::fromLatin1(Components::audioComponentId)].enabled = false;
         else
@@ -1491,7 +1495,8 @@ private slots:
         QCOMPARE(dormant.state.revision, 1ULL);
         QVERIFY(!dormant.state.components.value(widgetId).enabled);
         QVERIFY(dormant.state.instances.value(instanceId).enabled);
-        QCOMPARE(dormant.state.bars.first().end.last(), instanceId);
+        const auto &placement = dormant.state.bars.first();
+        QCOMPARE((media ? placement.start : placement.end).last(), instanceId);
 
         client.setComponentEnabled(widgetId, live.entries.value(widgetId).packageDigest, true);
         QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 2ULL, 3000);
@@ -1501,12 +1506,17 @@ private slots:
         expected.components[widgetId].enabled = true;
         ++expected.revision;
         QCOMPARE(ComponentStore(paths).load(live).state, expected);
-        if (Components::isAudioWidget(widgetId) || widgetId == QLatin1StringView(Components::bluetoothComponentId)) {
+        if (media || Components::isAudioWidget(widgetId) || widgetId == QLatin1StringView(Components::bluetoothComponentId)) {
             auto snapshot = client.snapshot();
             auto instances = snapshot.value(QStringLiteral("instances")).toMap();
             auto instance = instances.value(instanceId).toMap();
             auto settings = instance.value(QStringLiteral("settings")).toMap();
-            if (Components::isAudioWidget(widgetId)) {
+            if (media) {
+                settings[QStringLiteral("display")] = QStringLiteral("title");
+                settings[QStringLiteral("maxWidth")] = 165;
+                settings[QStringLiteral("hideWhenInactive")] = false;
+                settings[QStringLiteral("showArtwork")] = false;
+            } else if (Components::isAudioWidget(widgetId)) {
                 settings[QStringLiteral("showLevel")] = true;
                 settings[QStringLiteral("unit")] = QStringLiteral("decibels");
             } else {
@@ -1515,7 +1525,8 @@ private slots:
                 settings[QStringLiteral("order")] = QStringLiteral("value-first");
                 settings[QStringLiteral("emphasis")] = QStringLiteral("value");
             }
-            settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
+            if (!media)
+                settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
             instance[QStringLiteral("settings")] = settings;
             instances[instanceId] = instance;
             snapshot[QStringLiteral("instances")] = instances;

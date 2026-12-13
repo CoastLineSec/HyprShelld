@@ -25,6 +25,9 @@ qt_add_qml_module(
         network_widget_settings.h
         audio_widget_settings.h
         bluetooth_widget_settings.h
+        media_widget_settings.h
+        media_cover.cpp
+        media_cover.h
         time_widget_settings.h
         time_clock.cpp
         time_clock.h
@@ -72,6 +75,11 @@ qt_add_qml_module(
         BluetoothSelection.js
         BluetoothIcon.qml
         BluetoothButton.qml
+        MediaSession.qml
+        MediaButton.qml
+        MediaArtwork.qml
+        MediaGlyph.qml
+        MediaPanel.qml
         BluetoothControls.qml
         BluetoothPrivacy.qml
         BluetoothDiscovery.qml
@@ -149,6 +157,7 @@ target_link_libraries(
         hyprshelld-lock-presentation
         PkgConfig::Fontconfig
     PRIVATE
+        Qt6::Concurrent
         hyprshelld-wall-clock
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")

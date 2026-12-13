@@ -114,7 +114,8 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .activationSupported = true,
     });
     for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId,
-                               Components::networkComponentId, Components::powerComponentId, Components::bluetoothComponentId}) {
+                               Components::networkComponentId, Components::powerComponentId,
+                               Components::bluetoothComponentId, Components::mediaComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));

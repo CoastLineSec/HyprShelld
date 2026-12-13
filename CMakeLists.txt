@@ -22,6 +22,7 @@ find_package(
     Qt6 6.8 REQUIRED
     COMPONENTS
         Core
+        Concurrent
         DBus
         Gui
         Network

@@ -29,6 +29,7 @@ ShellRoot {
     property Item calendarTrigger
     property Item microphoneTrigger
     property Item bluetoothTrigger
+    property Item mediaTrigger
     property Item powerTrigger
     property Item networkTrigger
     property Item audioTrigger
@@ -195,6 +196,10 @@ ShellRoot {
             }
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
+            const media = root.findNamed(launcherHost, "mediaButton");
+            if (!root.check(media && !media.shown && media.implicitHeight === 0,
+                    "an idle player did not release its bar slot"))
+                return;
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
             if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 328,
                     "empty tray did not collapse between launcher and audio; region width " + launcherHost.implicitWidth))
@@ -299,6 +304,8 @@ ShellRoot {
                 return;
             }
 
+            launcherHost.media = {activeTrack: true, stopped: false, player: {identity: "Radio",
+                isPlaying: true, trackTitle: "The shipping forecast", trackArtist: "", trackArtUrl: ""}};
             // Change the Bluetooth and microphone faces without changing the speaker.
             launcherHost.instances = launcherHost.instances.map(entry => {
                 if (entry.factory === "bluetooth")
@@ -320,6 +327,15 @@ ShellRoot {
         }
 
         if (root.stage === 1) {
+            const media = root.findNamed(launcherHost, "mediaButton");
+            if (!root.check(media && media.shown && media.width === 64 && media.height === 40
+                    && !media.showText && media.summary.includes("The shipping forecast"),
+                    "the upright player did not reappear after playback started"))
+                return;
+            media.enabled = true;
+            media.click();
+            if (!root.check(root.mediaTrigger === media, "media click lost its panel anchor"))
+                return;
             const bluetooth = root.findNamed(launcherHost, "bluetoothButton");
             if (!root.check(bluetooth && bluetooth.stackedReadout && bluetooth.width === 64
                     && bluetooth.height === bluetooth.implicitHeight && bluetooth.readout === "2",
@@ -552,6 +568,15 @@ ShellRoot {
             compiledFallback: false,
             settings: {}
         }, {
+            instanceId: "test-media",
+            componentId: "io.github.coastlinesec.hyprshelld.media",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "media",
+            compiledFallback: false,
+            settings: MediaWidgetSettings.defaults
+        }, {
             instanceId: "test-power",
             componentId: "io.github.coastlinesec.hyprshelld.power",
             componentType: "bar-widget",
@@ -578,6 +603,8 @@ ShellRoot {
                 root.microphoneTrigger = trigger;
             else if (kind === BarWidgetPopout.Bluetooth)
                 root.bluetoothTrigger = trigger;
+            else if (kind === BarWidgetPopout.Media)
+                root.mediaTrigger = trigger;
             else if (kind === BarWidgetPopout.Power)
                 root.powerTrigger = trigger;
             else if (kind === BarWidgetPopout.Network)

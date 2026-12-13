@@ -30,6 +30,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
+        || popoutKind === BarWidgetPopout.Media
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
         || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Bluetooth || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
     property Item popoutTrigger
@@ -57,6 +58,7 @@ PanelWindow { // qmllint disable uncreatable-type
         Qt.point(sideMargin, outerMargin), triggerWatcher.transform)
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
+        : popoutKind === BarWidgetPopout.Media ? mediaContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothContent
@@ -69,15 +71,17 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
         : (popoutKind === BarWidgetPopout.Power || popoutKind === BarWidgetPopout.Bluetooth) ? 312
-        : popoutKind === BarWidgetPopout.Network ? 348
+        : popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     property int bluetoothPanelHeight: 240
+    property int mediaPanelHeight: 266
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
+        : popoutKind === BarWidgetPopout.Media ? mediaPanelHeight
         : popoutKind === BarWidgetPopout.Power ? powerPanelHeight
         : popoutKind === BarWidgetPopout.Network ? 424
         : pluginPanel ? 300
@@ -122,6 +126,21 @@ PanelWindow { // qmllint disable uncreatable-type
                 PlaybackMixer { client: PlaybackClient {} }
             }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
+        }
+    }
+
+    Component {
+        id: mediaContent
+        MediaPanel {
+            id: panel
+            media: root.media
+            showArtwork: (root.popoutTrigger as MediaButton)?.displaySettings?.showArtwork ?? false
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            Binding {
+                target: root
+                property: "mediaPanelHeight"
+                value: Math.min(350, Math.max(1, panel.implicitHeight))
+            }
         }
     }
 
@@ -334,6 +353,7 @@ PanelWindow { // qmllint disable uncreatable-type
     required property string failureNoticeScreenName
     required property string failureNoticeText
     required property var workspaceSource
+    property var media: null
     property var bluetooth: null
     property var network: null
     property int shellInnerSpacing: 8
@@ -364,7 +384,10 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
-    readonly property var bluetoothWidgets: componentRegions.start.concat(componentRegions.center, componentRegions.end)
+    readonly property var widgets: componentRegions.start.concat(componentRegions.center, componentRegions.end)
+    readonly property bool hasMediaWidget: widgets.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.media"
+        && instance.factory === "media" && MediaWidgetSettings.valid(instance.settings))
+    readonly property var bluetoothWidgets: widgets
         .filter(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.bluetooth"
             && instance.factory === "bluetooth" && BluetoothWidgetSettings.valid(instance.settings))
     readonly property bool hasBluetoothWidget: bluetoothWidgets.length > 0
@@ -479,6 +502,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "left", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                media: root.media
                 bluetooth: root.bluetooth
                 network: root.network
                 interactive: true
@@ -500,6 +524,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "center", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                media: root.media
                 bluetooth: root.bluetooth
                 network: root.network
                 interactive: true
@@ -521,6 +546,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "right", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                media: root.media
                 bluetooth: root.bluetooth
                 network: root.network
                 interactive: true

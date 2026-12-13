@@ -10,6 +10,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property var media: null
     property var bluetooth: null
     property var network: null
     property bool verticalBar: false
@@ -146,6 +147,7 @@ Item {
             barEdge: root.barEdge
             outputName: root.outputName
             workspaceSource: root.workspaceSource
+            media: root.media
             bluetooth: root.bluetooth
             network: root.network
             interactive: root.interactive

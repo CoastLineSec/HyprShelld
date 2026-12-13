@@ -172,6 +172,9 @@ private slots:
         QTest::newRow("bluetooth") << QString::fromLatin1(bluetoothDefaultInstanceId)
                               << QString::fromLatin1(bluetoothComponentId)
                               << QString::fromLatin1(bluetoothComponentFactory);
+        QTest::newRow("media") << QString::fromLatin1(mediaDefaultInstanceId)
+                              << QString::fromLatin1(mediaComponentId)
+                              << QString::fromLatin1(mediaComponentFactory);
         QTest::newRow("power") << QString::fromLatin1(powerDefaultInstanceId)
                               << QString::fromLatin1(powerComponentId)
                               << QString::fromLatin1(powerComponentFactory);
@@ -236,9 +239,15 @@ private slots:
         QVERIFY(disabled.value->barLayouts.value(QStringLiteral("main")).end.isEmpty());
 
         configuration.instances[widget].enabled = true;
-        if (isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
+        const bool media = component == QLatin1StringView(mediaComponentId);
+        if (media || isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
-            if (isAudioWidget(component)) {
+            if (media) {
+                settings[QStringLiteral("display")] = QStringLiteral("icon");
+                settings[QStringLiteral("showArtwork")] = false;
+                settings[QStringLiteral("hideWhenInactive")] = false;
+                settings[QStringLiteral("maxWidth")] = 400;
+            } else if (isAudioWidget(component)) {
                 settings[QStringLiteral("showLevel")] = true;
                 settings[QStringLiteral("unit")] = QStringLiteral("decibels");
             } else {
@@ -246,7 +255,8 @@ private slots:
                 settings[QStringLiteral("layout")] = QStringLiteral("stacked");
                 settings[QStringLiteral("stackAlignment")] = QStringLiteral("left");
             }
-            settings[QStringLiteral("order")] = QStringLiteral("value-first");
+            if (!media)
+                settings[QStringLiteral("order")] = QStringLiteral("value-first");
             configuration.instances[widget].settings = settings;
             const auto styled = buildSurfacePlan(catalog, configuration);
             QVERIFY(styled);
@@ -259,7 +269,7 @@ private slots:
         }
         configuration.instances[widget].settings = {{QStringLiteral("customCommand"), true}};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
-        configuration.instances[widget].settings = {};
+        configuration.instances[widget].settings = statusWidgetDefaults(component);
         catalog.entries[component].capabilityIds = {QString::fromLatin1(launcherOpenCapability)};
         QVERIFY(!buildSurfacePlan(catalog, configuration));
         catalog.entries[component].capabilityIds.clear();

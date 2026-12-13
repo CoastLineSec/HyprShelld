@@ -238,7 +238,8 @@ Page {
 
     function addToBarVisible(component) {
         return component && (component.origin === "user"
-                || (component.origin === "system" && component.id === "io.github.coastlinesec.hyprshelld.bluetooth"))
+                || (component.origin === "system" && (component.id === "io.github.coastlinesec.hyprshelld.bluetooth"
+                    || component.id === "io.github.coastlinesec.hyprshelld.media")))
             && component.type === "bar-widget"
             && component.activationSupported !== false
             && !root.digestMismatch(component)

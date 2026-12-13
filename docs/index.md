@@ -22,7 +22,7 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 
 - [Settings basics](settings.md) — find a page, understand previews, save
   changes, and handle a conflicting draft.
-- [Bar](bar.md) — size, borders, spacing, and workspace-switcher presentation.
+- [Bar](bar.md) — size, spacing, widget order, [media playback](bar.md#control-media-playback) and workspace switching.
 - [Audio](settings.md#customize-audio-devices) — outputs, microphones, device names, volume limits and server compatibility.
 - [Time](time.md) — set the clock and time zone, choose personal and system
   formats, and share the 12-hour or 24-hour choice with compatible apps.

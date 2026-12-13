@@ -13,24 +13,28 @@ BarWidgetSettingsDialog {
     required property int barHeight
     readonly property bool vertical: FrameGeometry.vertical(barEdge)
     readonly property bool bluetooth: factory === "bluetooth"
+    readonly property bool media: factory === "media"
+    readonly property var defaults: media ? MediaWidgetSettings.defaults
+        : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
     readonly property bool stackedReadout: bluetooth
         ? (preview.item as BluetoothButton)?.stackedReadout ?? false
         : (preview.item as AudioButton)?.stackedReadout ?? false
 
-    objectName: bluetooth ? "barBluetoothWidgetDialog" : "barAudioWidgetDialog"
-    title: bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
-    saveButtonName: bluetooth ? "saveBarBluetoothWidget" : "saveBarAudioWidget"
+    objectName: media ? "barMediaWidgetDialog" : bluetooth ? "barBluetoothWidgetDialog" : "barAudioWidgetDialog"
+    title: media ? qsTr("Media Player widget") : bluetooth ? qsTr("Bluetooth widget")
+        : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
+    saveButtonName: media ? "saveBarMediaWidget" : bluetooth ? "saveBarBluetoothWidget" : "saveBarAudioWidget"
     current: {
         if (!savedSettings)
             return null;
-        const defaults = bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults;
         const values = Object.assign({}, defaults, savedSettings);
         return valid(values) ? values : null;
     }
     validDraft: valid(draft)
 
     function valid(values) {
-        return bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
+        return media ? MediaWidgetSettings.valid(values)
+            : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
     }
 
     function showSetting(definition) {
@@ -43,6 +47,8 @@ BarWidgetSettingsDialog {
     }
 
     function displayDefinition(definition) {
+        if (media && vertical && definition.key === "display")
+            return Object.assign({}, definition, { description: qsTr("Side bars show only the icon or artwork. This choice applies to horizontal bars.") });
         if (definition.key === "unit" && draft.unit === "decibels")
             return Object.assign({}, definition, { description: qsTr("0 dB corresponds to 100% device gain. Devices without a decibel scale show a percentage.") });
         if (definition.key !== "order")
@@ -63,7 +69,15 @@ BarWidgetSettingsDialog {
             Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
             Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
-            sourceComponent: root.bluetooth ? bluetoothSample : audioSample
+            sourceComponent: root.media ? mediaSample : root.bluetooth ? bluetoothSample : audioSample
+        }
+        Component {
+            id: mediaSample
+            BarMediaSample {
+                objectName: "barMediaDraftPreview"
+                displaySettings: root.draft
+                edge: root.barEdge
+            }
         }
         Component {
             id: bluetoothSample
@@ -99,7 +113,8 @@ BarWidgetSettingsDialog {
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
 
                 Repeater {
-                    model: root.visible ? root.definitions : []
+                    model: !root.visible ? [] : root.media
+                        ? Array.from(root.definitions).filter(field => field.key !== "maxWidth") : root.definitions
                     delegate: SchemaSettingRow {
                         required property var modelData
                         Layout.fillWidth: true
@@ -109,6 +124,32 @@ BarWidgetSettingsDialog {
                         visible: root.showSetting(definition)
                         onValueEdited: value => root.draft = Object.assign({}, root.draft, { [settingKey]: value })
                     }
+                }
+                Repeater {
+                    model: root.visible && root.media
+                        ? Array.from(root.definitions).filter(field => field.key === "maxWidth") : []
+                    delegate: SettingsSpinBoxRow {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        visible: !root.vertical && root.draft.display !== "icon"
+                        enabled: root.editable
+                        controlObjectName: "barMediaMaxWidth"
+                        title: modelData.label
+                        description: modelData.description
+                        from: modelData.minimum
+                        to: modelData.maximum
+                        stepSize: modelData.step ?? 1
+                        editable: true
+                        value: root.draft.maxWidth
+                        onValueModified: value => root.draft = Object.assign({}, root.draft, {maxWidth: value})
+                    }
+                }
+                ShellButton {
+                    objectName: "barMediaReset"
+                    visible: root.media
+                    enabled: root.editable && !root.same(root.draft, root.defaults)
+                    text: qsTr("Restore defaults")
+                    onClicked: root.draft = Object.assign({}, root.defaults)
                 }
             }
         }

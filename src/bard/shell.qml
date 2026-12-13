@@ -8,6 +8,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Services.Mpris
 import HyprShelld.Client
 import HyprShelld.UI
 import HyprShelld.Dock
@@ -51,6 +52,14 @@ ShellRoot {
     }
 
     IncomingFirewallPrompt { desktopVisible: root.desktopVisible }
+
+    MediaSession {
+        id: mediaSession
+        pausedState: MprisPlaybackState.Paused
+        readonly property var playerModel: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsMedia)
+            ? Mpris.players : null
+        sources: playerModel?.values ?? []
+    }
 
     BluetoothClient {
         id: bluetoothStatus
@@ -196,11 +205,15 @@ ShellRoot {
                 : trayAnchor.overflow ? trayAnchor.overflowItems.length > 0
                 && (!TrayClient.menuToken || trayAnchor.overflowItems.some(row => row.token === TrayClient.menuToken))
                 : trayAnchor.token === TrayClient.menuToken))
-    function checkTrayAnchor() {
-        if (!trayAnchorValid)
+    readonly property bool mediaAnchorValid: popoutKind !== BarWidgetPopout.Media
+        || !!(popoutTrigger as MediaButton)?.shown
+    // A direct switch to another widget updates the trigger and kind in sequence.
+    function checkPanelAnchor() {
+        if (!trayAnchorValid || !mediaAnchorValid)
             clearPopout();
     }
-    onTrayAnchorValidChanged: { if (!trayAnchorValid) Qt.callLater(checkTrayAnchor); }
+    onTrayAnchorValidChanged: { if (!trayAnchorValid) Qt.callLater(checkPanelAnchor); }
+    onMediaAnchorValidChanged: { if (!mediaAnchorValid) Qt.callLater(checkPanelAnchor); }
     onPopoutSourceChanged: { if (!popoutSource) popoutOpen = false; }
 
     property bool failureNoticeVisible: false
@@ -442,6 +455,7 @@ ShellRoot {
         id: output
         required property var modelData
         readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
+        readonly property bool showsMedia: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasMediaWidget
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
@@ -452,6 +466,7 @@ ShellRoot {
             id: barSurface
             modelData: output.modelData
             bluetooth: bluetoothStatus
+            media: mediaSession
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
             visibilityMode: connectedFrameEnabled ? "always" : root.standaloneVisibilityMode

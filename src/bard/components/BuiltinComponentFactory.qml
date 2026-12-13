@@ -11,6 +11,7 @@ Item {
     required property var activation
     required property string outputName
     required property var workspaceSource
+    property var media: null
     property var bluetooth: null
     property var network: null
     property bool verticalBar: false
@@ -70,6 +71,7 @@ Item {
             && root.authorityValid && AudioWidgetSettings.valid(root.settings)
     }
     readonly property bool bluetoothFactorySupported: matchesStatusWidget("bluetooth")
+    readonly property bool mediaFactorySupported: matchesStatusWidget("media")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
     readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
@@ -81,6 +83,7 @@ Item {
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
+                : factory === "media" ? MediaWidgetSettings.valid(root.settings)
                 : factory === "power" ? PowerWidgetSettings.valid(root.settings) : root.hasExactKeys(root.settings, []))
     }
 
@@ -151,6 +154,7 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
+            || root.mediaFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
@@ -159,6 +163,7 @@ Item {
                 : root.timeFactorySupported ? timeComponent
                 : root.audioFactorySupported || root.microphoneFactorySupported ? audioComponent
                 : root.bluetoothFactorySupported ? bluetoothComponent
+                : root.mediaFactorySupported ? mediaComponent
                 : root.powerFactorySupported ? powerComponent
                 : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
@@ -176,6 +181,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === deviceButton
             onClicked: root.panelRequested(deviceButton, microphone ? BarWidgetPopout.Microphone : BarWidgetPopout.Audio)
+        }
+    }
+
+    Component {
+        id: mediaComponent
+        MediaButton {
+            id: mediaButton
+            media: root.media
+            displaySettings: root.settings
+            edge: root.barEdge
+            enabled: root.interactive && shown && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === mediaButton
+            onClicked: root.panelRequested(mediaButton, BarWidgetPopout.Media)
         }
     }
 

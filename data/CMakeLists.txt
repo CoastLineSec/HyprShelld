@@ -257,6 +257,9 @@ install(
 install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications")
 
+install(FILES "components/io.github.coastlinesec.hyprshelld.media/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.media/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.media")
 install(FILES "components/io.github.coastlinesec.hyprshelld.bluetooth/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.bluetooth/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.bluetooth")

@@ -76,6 +76,25 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
         && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
 }
 
+QJsonObject mediaWidgetDefaults()
+{
+    return {
+        {QStringLiteral("display"), QStringLiteral("artist-title")},
+        {QStringLiteral("showArtwork"), true},
+        {QStringLiteral("hideWhenInactive"), true},
+        {QStringLiteral("maxWidth"), 220},
+    };
+}
+
+bool isValidMediaWidgetSettings(const QJsonObject &settings)
+{
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 4 && (display == u"icon" || display == u"title" || display == u"artist-title")
+        && settings.value(QStringLiteral("showArtwork")).isBool()
+        && settings.value(QStringLiteral("hideWhenInactive")).isBool()
+        && isExactInteger(settings.value(QStringLiteral("maxWidth")), 100, 400);
+}
+
 QJsonObject bluetoothWidgetDefaults()
 {
     return {
@@ -145,6 +164,8 @@ bool isValidNetworkWidgetSettings(const QJsonObject &settings)
 
 QJsonObject statusWidgetDefaults(QStringView componentId)
 {
+    if (componentId == QLatin1StringView(mediaComponentId))
+        return mediaWidgetDefaults();
     if (componentId == QLatin1StringView(bluetoothComponentId))
         return bluetoothWidgetDefaults();
     if (isAudioWidget(componentId))
@@ -156,6 +177,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 
 bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings)
 {
+    if (componentId == QLatin1StringView(mediaComponentId))
+        return isValidMediaWidgetSettings(settings);
     if (componentId == QLatin1StringView(bluetoothComponentId))
         return isValidBluetoothWidgetSettings(settings);
     if (isAudioWidget(componentId))
