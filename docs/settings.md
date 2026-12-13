@@ -51,7 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
-| Bluetooth adapter selection and power | **[Bluetooth](#choose-a-bluetooth-adapter)** |
+| Bluetooth adapter selection, power and paired devices | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -154,6 +154,18 @@ specific adapter to remember it across sessions. If you unplug it, the panel
 shows which available adapter it is using. Plug the preferred adapter back
 in to select it again. The [bar widget](bar.md#switch-bluetooth-adapters)
 follows the same choice. Selecting an adapter leaves its power state alone.
+
+### Connect a paired device
+
+With the adapter on, find your headphones, keyboard or other accessory under
+**Paired devices** and choose **Connect**. The list shows the connection state
+reported by Bluetooth. Choose **Disconnect** to end the connection and keep
+the pairing for next time.
+
+Each adapter has its own list. If a device is missing, select the adapter you
+paired it with. If a connection fails, check that the device is awake and in
+range, then try **Connect** again. The same controls are available from the
+Bluetooth icon on the bar.
 
 ## Manage saved Wi-Fi networks
 

@@ -14,6 +14,12 @@ ScrollView {
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
+    Binding {
+        target: root.bluetooth
+        property: "deviceAdapter"
+        value: controls.adapter?.address ?? ""
+    }
+
     ColumnLayout {
         width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
         x: (root.availableWidth - width) / 2
@@ -35,6 +41,8 @@ ScrollView {
                 radius: 16
             }
             contentItem: BluetoothControls {
+                id: controls
+                viewport: root.contentItem as Flickable
                 bluetooth: root.bluetooth
                 preferences: root.preferences
             }
