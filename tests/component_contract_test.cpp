@@ -108,8 +108,7 @@ private slots:
         QVERIFY(parsed);
         QCOMPARE(parsed.value->id, id);
         QCOMPARE(parsed.value->runtime.factory, factory);
-        const bool supportsSettings = id != QLatin1StringView(systemTrayComponentId)
-            && id != QLatin1StringView(bluetoothComponentId);
+        const bool supportsSettings = id != QLatin1StringView(systemTrayComponentId);
         QCOMPARE(parsed.value->settingsSchema.has_value(), supportsSettings);
         QVERIFY(parsed.value->requestedCapabilities.isEmpty());
         QVERIFY(validateCurrentHostSupport(*parsed.value).isEmpty());

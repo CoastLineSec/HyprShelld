@@ -3,7 +3,7 @@
   "revision": "0",
   "components": {
     "io.github.coastlinesec.hyprshelld.bluetooth": {
-      "packageDigest": "4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7",
+      "packageDigest": "9b733414c0d24e913869911eb6a0a8426a3cacdece4bec218e968ce084e2b687",
       "enabled": true,
       "grantedCapabilities": [],
       "settings": {}
@@ -83,7 +83,13 @@
     "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30": {
       "componentId": "io.github.coastlinesec.hyprshelld.bluetooth",
       "enabled": true,
-      "settings": {}
+      "settings": {
+        "display": "icon",
+        "layout": "inline",
+        "stackAlignment": "center",
+        "order": "icon-first",
+        "emphasis": "equal"
+      }
     },
     "25b684de-52f8-40be-9e46-e78b40e0b69a": {
       "componentId": "io.github.coastlinesec.hyprshelld.power",

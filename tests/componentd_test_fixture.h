@@ -139,6 +139,10 @@ inline bool createValidCatalog(
                    + QStringLiteral("/manifest.json")),
                bluetoothDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::bluetoothComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               bluetoothDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::powerComponentId)
                    + QStringLiteral("/manifest.json")),
                powerDestination + QStringLiteral("/manifest.json"), error)

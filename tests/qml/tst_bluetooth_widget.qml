@@ -56,6 +56,8 @@ TestCase {
                     return true;
                 }
                 property string deviceAdapter: face.adapter?.address ?? ""
+                property string readoutAdapter: ""
+                property var connectedDevices: []
                 property var storedDevices: ({})
                 readonly property var pairedDevices: storedDevices[deviceAdapter] ?? []
                 property string deviceBusyAddress: ""
@@ -166,6 +168,95 @@ TestCase {
                 visible: false
                 bluetooth: provider
                 preferredAddress: prefs.preferredBluetoothAdapter
+            }
+        }
+    }
+
+    function test_displayFollowsSelectedAdapter() {
+        const w = createTemporaryObject(fixture, testCase);
+        const b = w.face;
+        const p = w.provider;
+        const label = findChild(b, "bluetoothFaceValue");
+        b.visible = true;
+        p.readoutAdapter = internal.address;
+        p.connectedDevices = [
+            {name: "Mouse", batteryPercentage: 88}, {name: "Keyboard", batteryPercentage: 0},
+            {name: "Headphones", batteryPercentage: 42}, {name: "Pen", batteryPercentage: 99},
+            {name: "Gamepad"}, {name: "Invalid", batteryPercentage: 101}, {name: "Unknown", batteryPercentage: "0"}
+        ];
+        compare(b.implicitWidth, 40);
+        verify(!label.visible && !b.summary.includes("Mouse"));
+        b.displaySettings = {display: "count"};
+        verify(label.visible);
+        compare(label.text, "7");
+        verify(b.Accessible.description.includes("7 connected devices"));
+        b.displaySettings = {display: "battery"};
+        compare(label.text, "0% · 42% · 88%");
+        verify(b.summary.includes("Keyboard · 0%") && b.summary.includes("+1 more"));
+        compare(p.connectedDevices[0].name, "Mouse");
+        w.prefs.preferredBluetoothAdapter = usb.address;
+        verify(!label.visible && !b.summary.includes("Keyboard"));
+        p.adapters = [internal, Object.assign({}, usb, {powered: true})];
+        verify(!label.visible);
+        p.connectedDevices = [{name: "Gamepad"}];
+        p.readoutAdapter = usb.address;
+        verify(!label.visible && b.summary.includes("No battery"));
+        p.connectedDevices = [{name: "Gamepad", batteryPercentage: 100}];
+        compare(label.text, "100%");
+        b.displaySettings = {display: "count"};
+        compare(label.text, "1");
+        p.connectedDevices = [];
+        compare(label.text, "0");
+        p.available = false;
+        verify(!label.visible && b.summary.includes("unavailable"));
+        compare(p.writes, []);
+    }
+
+    function test_readoutGeometry_data() {
+        return [
+            {tag: "top-inline", edge: "top", thickness: 32, layout: "inline", column: false},
+            {tag: "bottom-short", edge: "bottom", thickness: 24, layout: "stacked", column: true},
+            {tag: "left-narrow", edge: "left", thickness: 24, layout: "inline", column: true},
+            {tag: "right-stack", edge: "right", thickness: 40, layout: "stacked", column: true}
+        ];
+    }
+
+    function test_readoutGeometry(data) {
+        const w = createTemporaryObject(fixture, testCase);
+        const b = w.face;
+        b.visible = true;
+        b.edge = data.edge;
+        if (b.vertical) b.width = data.thickness;
+        else b.height = data.thickness;
+        w.provider.readoutAdapter = internal.address;
+        w.provider.connectedDevices = [100, 8, 63].map(level => ({name: "Device " + level, batteryPercentage: level}));
+        const label = findChild(b, "bluetoothFaceValue");
+        const icon = findChild(b, "bluetoothFaceIcon");
+        const inset = b.vertical ? 1 : 6;
+        for (const order of ["icon-first", "value-first"]) {
+            for (const alignment of ["left", "center", "right"]) {
+                const sizes = [];
+                for (const emphasis of ["icon", "equal", "value"]) {
+                    b.displaySettings = {display: "battery", layout: data.layout, order, emphasis, stackAlignment: alignment};
+                    wait(0);
+                    compare(b.stackedReadout, data.column);
+                    compare(label.text, b.vertical ? "8%\n63%\n100%" : "8% · 63% · 100%");
+                    verify(!label.truncated && label.contentWidth <= label.width + 1 && label.contentHeight <= label.height + 1);
+                    const first = order === "icon-first" ? icon : label;
+                    const last = first === icon ? label : icon;
+                    verify(data.column ? first.y + first.height <= last.y + 0.01 : first.x + first.width <= last.x + 0.01);
+                    for (const item of [icon, label]) {
+                        const start = item.mapToItem(b, 0, 0);
+                        const end = item.mapToItem(b, item.width, item.height);
+                        verify(start.x >= -1 && start.y >= -1 && end.x <= b.width + 1 && end.y <= b.height + 1);
+                        if (data.column) {
+                            const f = alignment === "left" ? 0 : alignment === "right" ? 1 : 0.5;
+                            fuzzyCompare(item.mapToItem(b, item.width * f, 0).x, inset + f * (b.width - 2 * inset), 0.51);
+                        }
+                    }
+                    sizes.push(icon.width / label.font.pixelSize);
+                }
+                verify(sizes[0] > sizes[1] && sizes[1] > sizes[2]);
             }
         }
     }

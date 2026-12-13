@@ -54,6 +54,10 @@ ShellRoot {
 
     BluetoothClient {
         id: bluetoothStatus
+        readonly property string selectedAddress: BluetoothSelection.findAdapter(adapters,
+            ConfigClient.preferredBluetoothAdapter)?.address ?? ""
+        readoutAdapter: active && bars.instances.some(output => (output as BarOutput)?.showsBluetoothReadout)
+            ? selectedAddress : ""
         deviceAdapter: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.Bluetooth
             ? ((root.popoutTrigger as BluetoothButton)?.adapter?.address ?? "") : ""
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
@@ -438,6 +442,7 @@ ShellRoot {
         id: output
         required property var modelData
         readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
+        readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget

@@ -1,10 +1,10 @@
 {
   "manifestVersion": 1,
   "id": "io.github.coastlinesec.hyprshelld.bluetooth",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "bar-widget",
   "name": "Bluetooth",
-  "description": "Select a Bluetooth adapter and turn its radio on or off.",
+  "description": "Manage Bluetooth devices and optionally show the connected device count or battery percentages.",
   "authors": [
     {
       "name": "CoastLineSec",
@@ -20,5 +20,6 @@
     "kind": "builtin-v1",
     "factory": "bluetooth"
   },
+  "settingsSchema": "settings.schema.json",
   "requestedCapabilities": []
 }

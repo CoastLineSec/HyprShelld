@@ -24,6 +24,8 @@ class BluetoothClient : public QObject {
     Q_PROPERTY(int discoverableSeconds READ discoverableSeconds NOTIFY discoverableSecondsChanged FINAL)
     Q_PROPERTY(QString error READ error NOTIFY changed FINAL)
     Q_PROPERTY(QVariantList adapters READ adapters NOTIFY changed FINAL)
+    Q_PROPERTY(QString readoutAdapter READ readoutAdapter WRITE setReadoutAdapter NOTIFY readoutAdapterChanged FINAL)
+    Q_PROPERTY(QVariantList connectedDevices READ connectedDevices NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceAdapter READ deviceAdapter WRITE setDeviceAdapter NOTIFY deviceAdapterChanged FINAL)
     Q_PROPERTY(QVariantList pairedDevices READ pairedDevices NOTIFY changed FINAL)
     Q_PROPERTY(QString deviceBusyAddress READ deviceBusyAddress NOTIFY changed FINAL)
@@ -52,6 +54,9 @@ public:
     int discoverableSeconds() const { return remainingSeconds_; }
     QString error() const { return inventoryFailed_ ? tr("Could not read the Bluetooth adapters.") : error_; }
     QVariantList adapters() const;
+    QString readoutAdapter() const { return readoutAdapter_; }
+    void setReadoutAdapter(const QString &address);
+    QVariantList connectedDevices() const;
     Q_INVOKABLE bool setPowered(const QString &address, bool powered);
     Q_INVOKABLE bool setDiscoverable(const QString &address, bool discoverable);
     Q_INVOKABLE bool renameAdapter(const QString &address, const QString &name);
@@ -85,6 +90,7 @@ public:
 
 signals:
     void activeChanged();
+    void readoutAdapterChanged();
     void deviceAdapterChanged();
     void discoverableSecondsChanged();
     void changed();
@@ -124,6 +130,8 @@ private:
     QTimer retry_;
     QString owner_, error_;
     QMap<QString, QVariantMap> byPath_;
+    QString readoutAdapter_;
+    QMap<QString, QVariantMap> connectedByPath_;
     QString deviceAdapter_;
     QMap<QString, QVariantMap> devicesByPath_;
     QString pendingDeviceAddress_, pendingDevicePath_, pendingDeviceName_, pendingAdapterPath_, deviceError_;

@@ -236,11 +236,17 @@ private slots:
         QVERIFY(disabled.value->barLayouts.value(QStringLiteral("main")).end.isEmpty());
 
         configuration.instances[widget].enabled = true;
-        if (isAudioWidget(component)) {
-            auto settings = audioWidgetDefaults();
-            settings[QStringLiteral("showLevel")] = true;
+        if (isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
+            auto settings = statusWidgetDefaults(component);
+            if (isAudioWidget(component)) {
+                settings[QStringLiteral("showLevel")] = true;
+                settings[QStringLiteral("unit")] = QStringLiteral("decibels");
+            } else {
+                settings[QStringLiteral("display")] = QStringLiteral("battery");
+                settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+                settings[QStringLiteral("stackAlignment")] = QStringLiteral("left");
+            }
             settings[QStringLiteral("order")] = QStringLiteral("value-first");
-            settings[QStringLiteral("unit")] = QStringLiteral("decibels");
             configuration.instances[widget].settings = settings;
             const auto styled = buildSurfacePlan(catalog, configuration);
             QVERIFY(styled);

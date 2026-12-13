@@ -21,6 +21,20 @@ Item {
         renderedBorderWidth + auxiliaryLoader.x,
         renderedBorderWidth + auxiliaryLoader.y,
         auxiliaryLoader.width, auxiliaryLoader.height)
+    // Preserve the centered region and the sample button when the Settings
+    // preview is narrower than the configured bar.
+    readonly property real preferredPreviewLength: {
+        const start = (startComponentLoader.item as BarWidgetRegion)?.preferredPreviewLength ?? 0;
+        const center = (centerComponentLoader.item as BarWidgetRegion)?.preferredPreviewLength ?? 0;
+        const end = (endComponentLoader.item as BarWidgetRegion)?.preferredPreviewLength ?? 0;
+        const sample = auxiliaryLoader.active ? auxiliaryLoader.implicitWidth + 10 : 0;
+        const brand = vertical ? brandLabel.implicitHeight : brandLabel.implicitWidth;
+        const left = 18 + 9 + 10 + brand + 20 + start + (background.sampleLeft ? sample : 0);
+        const right = 18 + screenSlot.naturalLength + 20 + end
+            + (background.sampleCenter ? center + 10 : background.sampleLeft ? 0 : sample);
+        return 2 * (renderedBorderWidth + Math.max(left, right))
+            + (background.sampleCenter ? auxiliaryLoader.implicitWidth : center);
+    }
     property bool animationsEnabled: true
     property bool attachedToTopEdge: false
     property bool maximized: false

@@ -365,12 +365,11 @@ Page {
         onSettingsRequested: settings => root.saveWidgetSettings(instanceId, settings)
     }
 
-    BarAudioWidgetDialog {
+    BarDeviceWidgetDialog {
         id: deviceEditor
-        property string factory: ""
+        factory: ""
         readonly property var row: root.widgetEditorRow(instanceId, factory)
 
-        microphone: factory === "microphone"
         definitions: root.widgetDefinitions(instanceId)
         savedSettings: row?.settings ?? null
         writable: !!row?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
@@ -931,11 +930,8 @@ Page {
                     Layout.fillWidth: true
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
+                    onBluetoothSettingsRequested: root.bluetoothSettingsRequested()
                     onConfigureDeviceRequested: (instanceId, factory) => {
-                        if (factory === "bluetooth") {
-                            root.bluetoothSettingsRequested();
-                            return;
-                        }
                         if (factory === "power") {
                             root.powerSettingsRequested(instanceId);
                             return;

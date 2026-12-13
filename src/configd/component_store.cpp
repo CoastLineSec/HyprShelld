@@ -41,6 +41,8 @@ constexpr auto networkMetricsPackageDigest =
     "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af";
 constexpr auto bluetoothInitialPackageDigest =
     "4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7";
+constexpr auto bluetoothDisplayPackageDigest =
+    "9b733414c0d24e913869911eb6a0a8426a3cacdece4bec218e968ce084e2b687";
 constexpr auto powerInitialPackageDigest =
     "1409921ebfd26e0b0b88966cad8b4a8eb639937af49c6478cc5216971ef9cb78";
 constexpr auto powerHibernatePackageDigest =
@@ -487,7 +489,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     }
     // Validate every instance before upgrading the component, including disabled ones.
     const auto upgradeWidgetSettings = [&](const char *id, const char *oldDigest, const char *newDigest,
-                                           const char *newSetting, QLatin1StringView emptySettingsDigest = {}) {
+                                           const char *newSetting = nullptr, QLatin1StringView emptySettingsDigest = {}) {
         auto desired = next.components.find(QString::fromLatin1(id));
         const auto entry = catalog.entries.constFind(QString::fromLatin1(id));
         if (current.revision == std::numeric_limits<quint64>::max()
@@ -500,12 +502,12 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported
             || !entry->requestedCapabilities.isEmpty())
             return;
-        const bool expectsEmptySettings = desired->packageDigest == emptySettingsDigest;
+        const bool expectsEmptySettings = !newSetting || desired->packageDigest == emptySettingsDigest;
         auto migrated = next.instances;
         for (auto &instance : migrated) {
             if (instance.componentId != QLatin1StringView(id))
                 continue;
-            if ((expectsEmptySettings && !instance.settings.isEmpty()) || instance.settings.contains(QLatin1StringView(newSetting)))
+            if (expectsEmptySettings ? !instance.settings.isEmpty() : instance.settings.contains(QLatin1StringView(newSetting)))
                 return;
             const auto settings = Components::normalizeSettings(
                 entry->settingsSchema, Components::SettingScope::Instance, instance.settings);
@@ -523,6 +525,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                           "stackAlignment", QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           "showHibernate");
+    upgradeWidgetSettings(Components::bluetoothComponentId, bluetoothInitialPackageDigest, bluetoothDisplayPackageDigest);
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);
     const auto network = next.components.find(networkId);
@@ -672,7 +675,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                         stockDevices && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId});
         introduceWidget(QString::fromLatin1(Components::bluetoothComponentId),
                         QString::fromLatin1(Components::bluetoothDefaultInstanceId),
-                        QLatin1StringView(bluetoothInitialPackageDigest), audioInstanceId,
+                        QLatin1StringView(bluetoothDisplayPackageDigest), audioInstanceId,
                         stockDevices && stockWidget(powerId, powerInstanceId, Components::powerWidgetDefaults())
                             && main->end == QStringList{trayInstanceId, networkInstanceId, audioInstanceId, microphoneInstanceId, bellId, powerInstanceId});
     }

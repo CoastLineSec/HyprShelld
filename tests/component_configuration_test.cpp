@@ -107,6 +107,41 @@ private slots:
         QVERIFY(!Components::normalizeSettingValue(*selected, sources));
     }
 
+    void bluetoothWidgetSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::bluetoothComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        const auto defaults = Components::normalizeSettings(schema, Components::SettingScope::Instance, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::bluetoothWidgetDefaults());
+        QCOMPARE(defaults.value->value(QStringLiteral("display")), QJsonValue(QStringLiteral("icon")));
+        QVERIFY(Components::isValidBluetoothWidgetSettings({}));
+        for (const auto *display : {"icon", "count", "battery"}) {
+            auto settings = *defaults.value;
+            settings[QStringLiteral("display")] = QString::fromLatin1(display);
+            settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+            settings[QStringLiteral("order")] = QStringLiteral("value-first");
+            settings[QStringLiteral("emphasis")] = QStringLiteral("value");
+            settings[QStringLiteral("stackAlignment")] = QStringLiteral("left");
+            QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+            const auto normalized = Components::normalizeSettings(schema, Components::SettingScope::Instance, settings);
+            QVERIFY(normalized);
+            QCOMPARE(*normalized.value, settings);
+            QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, settings));
+        }
+        for (const auto &key : defaults.value->keys()) {
+            auto malformed = *defaults.value;
+            malformed[key] = QStringLiteral("unknown");
+            QVERIFY(!Components::isValidBluetoothWidgetSettings(malformed));
+            QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Instance, malformed));
+            malformed.remove(key);
+            QVERIFY(!Components::isValidBluetoothWidgetSettings(malformed));
+        }
+        auto extra = *defaults.value;
+        extra.insert(QStringLiteral("unit"), QStringLiteral("decibels"));
+        QVERIFY(!Components::isValidBluetoothWidgetSettings(extra));
+    }
+
     void audioWidgetSchemaMatchesProtectedPlanSettings()
     {
         const auto live = catalog();
@@ -214,6 +249,8 @@ private slots:
         QCOMPARE(parsed.value->instances.value(tray).componentId, trayId);
         QVERIFY(parsed.value->instances.value(tray).enabled);
         QVERIFY(parsed.value->instances.value(tray).settings.isEmpty());
+        const auto bluetooth = QString::fromLatin1(Components::bluetoothDefaultInstanceId);
+        QCOMPARE(parsed.value->instances.value(bluetooth).settings, Components::bluetoothWidgetDefaults());
         const auto audio = QString::fromLatin1(Components::audioDefaultInstanceId);
         const auto audioId = QString::fromLatin1(Components::audioComponentId);
         QVERIFY(parsed.value->components.value(audioId).enabled);
@@ -228,7 +265,7 @@ private slots:
         QCOMPARE(parsed.value->instances.value(microphone).settings, Components::audioWidgetDefaults());
         QCOMPARE(parsed.value->bars.first().end, QStringList({
             tray, QString::fromLatin1(Components::networkDefaultInstanceId),
-            QString::fromLatin1(Components::bluetoothDefaultInstanceId), audio, microphone, QString::fromLatin1(Components::notificationsDefaultInstanceId),
+            bluetooth, audio, microphone, QString::fromLatin1(Components::notificationsDefaultInstanceId),
             QString::fromLatin1(Components::powerDefaultInstanceId)
         }));
         QCOMPARE(parsed.value->instances.value(QString::fromLatin1(

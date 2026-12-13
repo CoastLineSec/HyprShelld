@@ -24,6 +24,7 @@ qt_add_qml_module(
         power_widget_settings.h
         network_widget_settings.h
         audio_widget_settings.h
+        bluetooth_widget_settings.h
         time_widget_settings.h
         time_clock.cpp
         time_clock.h
@@ -65,6 +66,7 @@ qt_add_qml_module(
         Bar.qml
         BarWidgetRegion.qml
         BarWidgetFace.qml
+        BarIconReadout.qml
         BarWidgetSlot.qml
         NetworkIcon.qml
         BluetoothSelection.js

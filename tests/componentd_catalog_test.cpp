@@ -85,6 +85,7 @@ private slots:
         );
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto networkId = QString::fromLatin1(HyprShelld::Components::networkComponentId);
+        const auto bluetoothId = QString::fromLatin1(HyprShelld::Components::bluetoothComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
         const auto audioId = QString::fromLatin1(HyprShelld::Components::audioComponentId);
         const auto microphoneId = QString::fromLatin1(HyprShelld::Components::microphoneComponentId);
@@ -93,7 +94,7 @@ private slots:
         );
         QCOMPARE(
             first.catalog->componentIds(),
-            QStringList({audioId, QString::fromLatin1(HyprShelld::Components::bluetoothComponentId),
+            QStringList({audioId, bluetoothId,
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          launcherId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
@@ -150,7 +151,7 @@ private slots:
             QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
-        for (const auto &id : {audioId, microphoneId}) {
+        for (const auto &id : {audioId, microphoneId, bluetoothId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);

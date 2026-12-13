@@ -14,6 +14,7 @@ Frame {
     signal moveRequested(string region, string instanceId, int step)
     signal configureTimeRequested(string instanceId)
     signal configureDeviceRequested(string instanceId, string factory)
+    signal bluetoothSettingsRequested()
     signal configureTrayRequested()
     signal splitClockRequested(string instanceId)
     signal combineClocksRequested(string anchorId, string peerId)
@@ -235,12 +236,14 @@ Frame {
                             Layout.preferredWidth: 0
                             Layout.preferredHeight: childrenRect.height
                             visible: row.device || row.modelData.factory === "time" || row.modelData.factory === "system-tray"
+                                || row.modelData.factory === "bluetooth"
                             spacing: 4
 
                             ShellButton {
                                 readonly property bool tray: row.modelData.factory === "system-tray"
                                 objectName: (tray ? "barConfigureTray-" : row.device ? "barConfigureDevice-" : "barConfigureTime-") + row.modelData.id
-                                enabled: tray || row.modelData.factory === "bluetooth" ? row.modelData.available
+                                visible: tray || row.device || row.modelData.factory === "time"
+                                enabled: tray ? row.modelData.available
                                     : root.writable && row.modelData.available && !root.order?.protectedLayout
                                 text: qsTr("Configure…")
                                 Accessible.name: qsTr("Configure %1").arg(row.modelData.name)
@@ -252,6 +255,13 @@ Frame {
                                     else
                                         root.configureTimeRequested(row.modelData.id);
                                 }
+                            }
+                            ShellButton {
+                                objectName: "barBluetoothSettings-" + row.modelData.id
+                                visible: row.modelData.factory === "bluetooth"
+                                enabled: row.modelData.available
+                                text: qsTr("Bluetooth settings")
+                                onClicked: root.bluetoothSettingsRequested()
                             }
                             ShellButton {
                                 id: clockPlacement
