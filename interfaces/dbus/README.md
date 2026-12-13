@@ -488,6 +488,13 @@ client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
 
+Snapshot version 42 adds `PreferredBluetoothAdapter`. An empty string selects
+Automatic and is the default for new and upgraded profiles. An explicit
+selection stores the local controller's uppercase colon-separated address.
+`SetPreferredBluetoothAdapter(address)` changes the preference and returns
+the saved revision. Clients observe the address and revision together. Radio
+power is read from and written to the selected BlueZ `org.bluez.Adapter1`.
+
 Snapshot version 41 adds the boolean `BatteryWarningsEnabled`. It defaults to
 true for new and upgraded configurations. `SetBatteryWarningsEnabled(bool)`
 updates the preference and `ResetBatteryWarningsEnabled()` restores the default.

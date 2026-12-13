@@ -3325,6 +3325,30 @@ TestCase {
         ));
     }
 
+    function test_unplacedBluetoothOffersAddEvenInThirdPartySafeMode() {
+        const w = createTemporaryObject(componentsPageComponent, this);
+        const page = w.page;
+        const bluetooth = Object.assign({}, thirdPartyDeclarativeWidgetRecord(), {
+            id: "io.github.coastlinesec.hyprshelld.bluetooth", name: "Bluetooth",
+            origin: "system", runtime: {kind: "builtin-v1", factory: "bluetooth"}
+        });
+        page.managerAvailable = true;
+        page.managerCatalogDigest = bluetooth.packageDigest;
+        page.components = [bluetooth];
+        page.configAvailable = true;
+        page.configCatalogAvailable = true;
+        page.configWritable = true;
+        page.configCatalogDigest = page.managerCatalogDigest;
+        page.configSnapshot = {formatVersion: 1, revision: "4", components: {}, instances: {},
+            layouts: {bars: {}, desktops: {}}};
+        page.thirdPartySafeMode = true;
+        const add = findChild(page, "componentAddToBar-" + bluetooth.id);
+        tryVerify(() => add.visible && add.enabled);
+        compare(findChild(page, "componentStatus-" + bluetooth.id).text, "Available to add to your bar.");
+        verify(!page.addToBarAvailable(thirdPartyDeclarativeWidgetRecord()));
+        verify(!page.addToBarVisible(Object.assign({}, bluetooth, {activationSupported: false})));
+    }
+
     function test_compatibleWidgetUsesAtomicAddToBarThenGlobalToggle() {
         const testWindow = createTemporaryObject(
             componentsPageComponent,

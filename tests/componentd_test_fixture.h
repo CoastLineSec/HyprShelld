@@ -80,6 +80,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::systemTrayComponentId));
     const auto networkDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::networkComponentId));
+    const auto bluetoothDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::bluetoothComponentId));
     const auto powerDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::powerComponentId));
     const auto audioDestination = QDir(catalogRoot).filePath(
@@ -93,6 +95,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(launcherDestination)
         || !QDir().mkpath(notificationsDestination)
         || !QDir().mkpath(trayDestination)
+        || !QDir().mkpath(bluetoothDestination)
         || !QDir().mkpath(powerDestination)
         || !QDir().mkpath(networkDestination)
         || !QDir().mkpath(audioDestination)
@@ -131,6 +134,10 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::networkComponentId)
                    + QStringLiteral("/settings.schema.json")),
                networkDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::bluetoothComponentId)
+                   + QStringLiteral("/manifest.json")),
+               bluetoothDestination + QStringLiteral("/manifest.json"), error)
         && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::powerComponentId)
                    + QStringLiteral("/manifest.json")),

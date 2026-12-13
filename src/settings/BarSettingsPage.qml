@@ -67,6 +67,7 @@ Page {
     readonly property var widgetOrder: componentServiceAvailable && componentCatalogAvailable
         ? WidgetOrder.describe(widgetSnapshot, widgetCatalog) : null
     signal widgetOrderSaveRequested(var snapshot)
+    signal bluetoothSettingsRequested()
     signal powerSettingsRequested(string instanceId)
     property bool workspaceInstanceAvailable: false
     property bool workspaceFeatureAvailable: workspaceInstanceAvailable
@@ -931,6 +932,10 @@ Page {
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
                     onConfigureDeviceRequested: (instanceId, factory) => {
+                        if (factory === "bluetooth") {
+                            root.bluetoothSettingsRequested();
+                            return;
+                        }
                         if (factory === "power") {
                             root.powerSettingsRequested(instanceId);
                             return;

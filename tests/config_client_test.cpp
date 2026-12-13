@@ -306,6 +306,37 @@ private slots:
     QCOMPARE(client.revision(), 2ULL);
   }
 
+  void bluetoothSelectionIsSharedAndSurvivesRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient settings(bus_, nullptr);
+    HyprShelld::ConfigClient widget(bus_, nullptr);
+    QTRY_VERIFY(settings.preferredBluetoothAdapterSupported());
+    QTRY_VERIFY(widget.preferredBluetoothAdapterSupported());
+    QVERIFY(widget.preferredBluetoothAdapter().isEmpty());
+    const auto address = QStringLiteral("02:00:00:00:00:AB");
+    settings.setPreferredBluetoothAdapter(address);
+    QTRY_COMPARE(widget.preferredBluetoothAdapter(), address);
+    QTRY_VERIFY(!settings.busy());
+    QCOMPARE(widget.revision(), 1ULL);
+    widget.setPreferredBluetoothAdapter(address);
+    QTRY_VERIFY(!widget.busy());
+    QCOMPARE(widget.revision(), 1ULL);
+    widget.setPreferredBluetoothAdapter(QStringLiteral("/org/bluez/hci0"));
+    QTRY_COMPARE(widget.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidBluetoothAdapter"));
+    QCOMPARE(widget.preferredBluetoothAdapter(), address);
+    QCOMPARE(widget.revision(), 1ULL);
+    stopService();
+    QTRY_VERIFY(!settings.preferredBluetoothAdapterSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(settings.preferredBluetoothAdapterSupported());
+    QTRY_VERIFY(widget.preferredBluetoothAdapterSupported());
+    QCOMPARE(settings.preferredBluetoothAdapter(), address);
+    widget.setPreferredBluetoothAdapter({});
+    QTRY_COMPARE(settings.preferredBluetoothAdapter(), QString());
+    QCOMPARE(settings.revision(), 2ULL);
+  }
+
   void missingNotificationPropertiesDisableTheirControls() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -315,6 +346,7 @@ private slots:
     auto previous = snapshot.value();
     previous.remove(QStringLiteral("NotificationHistoryEnabled"));
     previous.remove(QStringLiteral("BatteryWarningsEnabled"));
+    previous.remove(QStringLiteral("PreferredBluetoothAdapter"));
     previous.remove(QStringLiteral("HideLockScreenNotifications"));
     stopService();
     LegacyTimePropertiesFixture fixture(bus_, previous);
@@ -336,6 +368,9 @@ private slots:
     QVERIFY(!client.busy());
     QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
     QCOMPARE(client.lastErrorOperation(), QStringLiteral("battery-warnings-enabled"));
+    QVERIFY(!client.preferredBluetoothAdapterSupported());
+    client.setPreferredBluetoothAdapter({});
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("preferred-bluetooth-adapter"));
     QCOMPARE(fixture.unexpectedCalls, 0);
   }
 
@@ -1788,6 +1823,8 @@ private slots:
     QTest::newRow("lock-notification-privacy-reused-revision") << QVariantMap{{"HideLockScreenNotifications", false}, {"Revision", qulonglong(0)}};
     QTest::newRow("battery-warnings-wrong-type") << QVariantMap{{"BatteryWarningsEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("battery-warnings-no-revision") << QVariantMap{{"BatteryWarningsEnabled", false}};
+    QTest::newRow("bluetooth-invalid-address") << QVariantMap{{"PreferredBluetoothAdapter", "hci0"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("bluetooth-no-revision") << QVariantMap{{"PreferredBluetoothAdapter", "02:00:00:00:00:AB"}};
     QTest::newRow("battery-warnings-reused-revision") << QVariantMap{{"BatteryWarningsEnabled", false}, {"Revision", qulonglong(0)}};
     QTest::newRow("notification-history-wrong-type") << QVariantMap{{"NotificationHistoryEnabled", "false"}, {"Revision", qulonglong(1)}};
     QTest::newRow("notification-history-no-revision") << QVariantMap{{"NotificationHistoryEnabled", true}};

@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 41;
+constexpr int currentConfigFormatVersion = 42;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -863,6 +863,27 @@ private slots:
     QVERIFY2(recovered.success, qPrintable(recovered.error));
     QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
     QVERIFY(recovered.state.hideLockScreenNotifications);
+  }
+
+  void version41GainsAutomaticBluetoothSelection() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    QVERIFY(store.load().success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 41);
+    old.insert("revision", "17");
+    old.insert("batteryWarningsEnabled", false);
+    old.remove("preferredBluetoothAdapter");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    QCOMPARE(migrated.state.revision, 17ULL);
+    QVERIFY(!migrated.state.batteryWarningsEnabled);
+    QVERIFY(migrated.state.preferredBluetoothAdapter.isEmpty());
+    const auto saved = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(saved.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(saved.value("preferredBluetoothAdapter"), QJsonValue(QString()));
   }
 
   void version40GainsBatteryWarningsWithoutChangingStoredSettings() {
@@ -2468,7 +2489,7 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 52);
+    QCOMPARE(object.size(), 53);
     QCOMPARE(object.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));

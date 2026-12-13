@@ -159,10 +159,18 @@ Control {
             ]
         }
     }
+    Component {
+        id: previewBluetooth
+        BluetoothButton {
+            enabled: false
+            bluetooth: ({available: true, adapters: [{address: "00:00:00:00:00:01",
+                name: qsTr("Built-in adapter"), powered: true, powerKnown: true}]})
+        }
+    }
     Component { id: previewPower; PowerButton { enabled: false } }
     readonly property var previewFactories: ({
         "launcher": previewLauncher, "workspace-switcher": previewWorkspaceComponent,
-        "notifications": previewNotifications, "system-tray": previewTray, "power": previewPower
+        "notifications": previewNotifications, "system-tray": previewTray, "power": previewPower, "bluetooth": previewBluetooth
     })
 
     component WidgetRegion: BarWidgetRegion {

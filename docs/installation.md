@@ -52,6 +52,10 @@ HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
 The optional hardware-monitoring dependency is `hyprhwmon`. Connecting to a
 network works independently of the monitoring package. To manage hotspots and tunnels, install Python with PyGObject. NetworkManager shared connections use dnsmasq. Native hotspot setup uses iwd, systemd-networkd, iw and nftables. Native WireGuard profile management also uses ACL tools.
 
+For Bluetooth controls, install the optional Arch package `bluez` and start
+`bluetooth.service`. [Bluetooth settings](settings.md#choose-a-bluetooth-adapter)
+and the bar widget both use the adapters reported by that service.
+
 For firewall controls, install the optional `firewalld` package and run its
 system service. The HyprShelld package supplies a desktop zone. Choose it in
 [Network → Firewall](settings.md#manage-the-firewall) when you want it to apply.

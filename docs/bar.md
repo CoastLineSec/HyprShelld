@@ -15,19 +15,19 @@ Its **Maximized** switch shows how the selected placement looks with a maximized
 
 By default, the bar appears at the top of every active display. It shows configuration
 availability, the enabled **Launcher** button and **Workspace Switcher**,
-the **Date & Time** widget, the **System Tray**, **Network**, the **Audio** speaker, the **Microphone** button,
+the **Date & Time** widget, the **System Tray**, **Network**, **Bluetooth**, the **Audio** speaker, the **Microphone** button,
 the **Notifications** bell and the display name.
 By default, Date & Time sits in the center and the bell sits on the right. The
 Launcher button opens your preferred [Searchd mode](launcher.md) on that display.
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Date & Time, System Tray, Network, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
+button, Workspace Switcher, Date & Time, System Tray, Network, Bluetooth, Audio, Microphone, or Notifications. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The calendar, tray, network, audio and microphone panels, and notification center close
+gap on a floating bar. The calendar, tray, network, Bluetooth, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -130,6 +130,16 @@ Under **Power profile**, select a mode to change how the whole computer balances
 power use and performance. The menu lists the modes your system offers and
 follows changes made in Settings or another power tool.
 [Power preferences](settings.md#choose-what-appears-in-the-power-menu)
+
+## Switch Bluetooth adapters
+
+Click the Bluetooth icon to see which adapter the bar is showing. Open
+**Adapter** to choose another radio, or use **Adapter power** to turn the
+selected radio on or off. **Bluetooth settings** opens the same controls in
+Settings. On a customized bar, open **Settings → Components → Bar Widgets**
+and enable **Bluetooth**. If it has no placement yet, choose **Add to Bar**.
+You can use Bluetooth Settings even when the widget is disabled.
+[Choose a Bluetooth adapter](settings.md#choose-a-bluetooth-adapter)
 
 ## Check the active network connection
 

@@ -93,7 +93,8 @@ private slots:
         );
         QCOMPARE(
             first.catalog->componentIds(),
-            QStringList({audioId, QString::fromLatin1(HyprShelld::Components::calendardComponentId),
+            QStringList({audioId, QString::fromLatin1(HyprShelld::Components::bluetoothComponentId),
+                         QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
                          launcherId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
         );
@@ -177,6 +178,8 @@ private slots:
                               << QStringLiteral("missing Notifications");
         QTest::newRow("network") << QString::fromLatin1(HyprShelld::Components::networkComponentId)
                                  << QStringLiteral("missing Network");
+        QTest::newRow("bluetooth") << QString::fromLatin1(HyprShelld::Components::bluetoothComponentId)
+                                    << QStringLiteral("missing Bluetooth");
         QTest::newRow("power") << QString::fromLatin1(HyprShelld::Components::powerComponentId)
                                  << QStringLiteral("missing Power");
         QTest::newRow("tray") << QString::fromLatin1(HyprShelld::Components::systemTrayComponentId)

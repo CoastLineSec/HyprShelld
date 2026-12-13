@@ -14,6 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal bluetoothSettingsRequested()
     signal powerSettingsRequested(string instanceId)
     signal networkSettingsRequested(string section)
     signal popoutRequested(Item trigger, string placement, int kind)
@@ -30,7 +31,7 @@ PanelWindow { // qmllint disable uncreatable-type
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
-        || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
+        || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Bluetooth || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
     property Item popoutTrigger
     readonly property Components.DeclarativeComponentFactory pluginTrigger: popoutTrigger as Components.DeclarativeComponentFactory
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
@@ -58,6 +59,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
+        : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothContent
         : popoutKind === BarWidgetPopout.Power ? powerContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
@@ -66,14 +68,16 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
-        : popoutKind === BarWidgetPopout.Power ? 312
+        : (popoutKind === BarWidgetPopout.Power || popoutKind === BarWidgetPopout.Bluetooth) ? 312
         : popoutKind === BarWidgetPopout.Network ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelWidth
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
+    property int bluetoothPanelHeight: 240
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
         : popoutKind === BarWidgetPopout.Power ? powerPanelHeight
         : popoutKind === BarWidgetPopout.Network ? 424
         : pluginPanel ? 300
@@ -118,6 +122,22 @@ PanelWindow { // qmllint disable uncreatable-type
                 PlaybackMixer { client: PlaybackClient {} }
             }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
+        }
+    }
+
+    Component {
+        id: bluetoothContent
+        BluetoothPanel {
+            id: panel
+            bluetooth: root.bluetooth
+            preferences: ConfigClient
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            Binding {
+                target: root
+                property: "bluetoothPanelHeight"
+                value: Math.min(390, Math.max(1, panel.implicitHeight))
+            }
+            onSettingsRequested: root.bluetoothSettingsRequested()
         }
     }
 
@@ -314,6 +334,7 @@ PanelWindow { // qmllint disable uncreatable-type
     required property string failureNoticeScreenName
     required property string failureNoticeText
     required property var workspaceSource
+    property var bluetooth: null
     property var network: null
     property int shellInnerSpacing: 8
     property int shellOuterSpacing: 12
@@ -343,6 +364,9 @@ PanelWindow { // qmllint disable uncreatable-type
         ? 0 : root.configuredInnerSpacing
     property var componentRegions: ({ start: [], center: [], end: [] })
 
+    readonly property bool hasBluetoothWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.bluetooth"
+            && instance.factory === "bluetooth"))
     readonly property bool hasPowerWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.power"
             && instance.factory === "power"))
@@ -452,6 +476,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "left", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                bluetooth: root.bluetooth
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
@@ -472,6 +497,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "center", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                bluetooth: root.bluetooth
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false
@@ -492,6 +518,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 onPanelRequested: (trigger, kind) => root.popoutRequested(trigger, "right", kind)
                 outputName: root.outputName
                 workspaceSource: root.workspaceSource
+                bluetooth: root.bluetooth
                 network: root.network
                 interactive: true
                 keyboardNavigationEnabled: false

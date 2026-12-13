@@ -29,6 +29,7 @@ hyprshelld-settings --route settings.appearance.colors --anchor colors
 hyprshelld-settings --route settings.wallpaper
 hyprshelld-settings --route settings.frame
 hyprshelld-settings --route settings.audio
+hyprshelld-settings --route settings.bluetooth
 hyprshelld-settings --route settings.power
 hyprshelld-settings --route settings.notifications
 hyprshelld-settings --route settings.time
@@ -50,6 +51,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | --- | --- |
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
+| Bluetooth adapter selection and power | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
@@ -139,6 +141,19 @@ Suspend and Hibernate follow the saved **Lock & Login → Automatic locking**
 settings. When both **Enable automatic locking** and **Lock before sleep** are
 on, the Power menu waits for Hyprland to confirm the screen is locked before
 requesting sleep. [Automatic locking](lock-login.md#choose-automatic-locking)
+
+## Choose a Bluetooth adapter
+
+Open **Settings → Bluetooth**. Use **Adapter** to choose a built-in radio
+or a USB adapter, then use **Adapter power** to turn that adapter on or off.
+Turning it off disconnects devices using that radio. Other adapters keep
+their current power state.
+
+**Automatic** selects the first available adapter in address order. Pick a
+specific adapter to remember it across sessions. If you unplug it, the panel
+shows which available adapter it is using. Plug the preferred adapter back
+in to select it again. The [bar widget](bar.md#switch-bluetooth-adapters)
+follows the same choice. Selecting an adapter leaves its power state alone.
 
 ## Manage saved Wi-Fi networks
 

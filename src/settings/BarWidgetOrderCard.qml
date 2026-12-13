@@ -240,7 +240,7 @@ Frame {
                             ShellButton {
                                 readonly property bool tray: row.modelData.factory === "system-tray"
                                 objectName: (tray ? "barConfigureTray-" : row.device ? "barConfigureDevice-" : "barConfigureTime-") + row.modelData.id
-                                enabled: tray ? row.modelData.available
+                                enabled: tray || row.modelData.factory === "bluetooth" ? row.modelData.available
                                     : root.writable && row.modelData.available && !root.order?.protectedLayout
                                 text: qsTr("Configure…")
                                 Accessible.name: qsTr("Configure %1").arg(row.modelData.name)

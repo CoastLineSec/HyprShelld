@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 41;
+constexpr int expectedSnapshotVersion = 42;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -839,7 +839,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 52);
+    QCOMPARE(persisted.size(), 53);
+    QCOMPARE(persisted.value(QStringLiteral("preferredBluetoothAdapter")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
     QCOMPARE(persisted.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
@@ -2219,7 +2220,7 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal());
+    QVERIFY(connectPropertiesSignal(false));
 
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
@@ -2331,7 +2332,7 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal());
+    QVERIFY(connectPropertiesSignal(false));
 
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     QCOMPARE(proxy.revision(), 0ULL);
@@ -2896,7 +2897,8 @@ private:
     }
   }
 
-  bool connectPropertiesSignal(const bool persistedOnly = false) {
+  // Runtime appearance discovery can finish after Config1 is exported. Most tests count durable writes.
+  bool connectPropertiesSignal(const bool persistedOnly = true) {
     const auto owner = bus_.interface()->serviceOwner(busName);
     if (!owner.isValid() || owner.value().isEmpty())
       return false;

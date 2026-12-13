@@ -1,4 +1,5 @@
 #include "config_service.h"
+#include "config/bluetooth_adapter.h"
 #include "config/time_preferences.h"
 #include "lock_login/presentation.h"
 
@@ -124,6 +125,7 @@ ConfigService::ConfigService(ConfigStore store, const ConfigLoadResult &loaded,
 bool ConfigService::dockEnabled() const { return state_.dockEnabled; }
 bool ConfigService::notificationHistoryEnabled() const { return state_.notificationHistoryEnabled; }
 bool ConfigService::batteryWarningsEnabled() const { return state_.batteryWarningsEnabled; }
+QString ConfigService::preferredBluetoothAdapter() const { return state_.preferredBluetoothAdapter; }
 bool ConfigService::hideLockScreenNotifications() const { return state_.hideLockScreenNotifications; }
 bool ConfigService::connectedFrameEnabled() const { return state_.connectedFrameEnabled; }
 uint ConfigService::dockIconSize() const { return state_.dockIconSize; }
@@ -491,6 +493,17 @@ qulonglong ConfigService::SetBatteryWarningsEnabled(bool enabled) {
 
 qulonglong ConfigService::ResetBatteryWarningsEnabled() {
   return SetBatteryWarningsEnabled(true);
+}
+
+qulonglong ConfigService::SetPreferredBluetoothAdapter(const QString &address) {
+  if (!isBluetoothAdapterPreference(address)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidBluetoothAdapter"),
+                QStringLiteral("Choose a valid Bluetooth adapter or Automatic"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.preferredBluetoothAdapter = address;
+  return persistSharedPreferences(std::move(next));
 }
 
 qulonglong ConfigService::SetHideLockScreenNotifications(bool enabled) {
@@ -2124,6 +2137,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("BatteryWarningsEnabled"), state_.batteryWarningsEnabled);
     emit batteryWarningsEnabledChanged(state_.batteryWarningsEnabled);
   }
+  if (state_.preferredBluetoothAdapter != previous.preferredBluetoothAdapter)
+    changed.insert(QStringLiteral("PreferredBluetoothAdapter"), state_.preferredBluetoothAdapter);
   if (state_.hideLockScreenNotifications != previous.hideLockScreenNotifications) {
     changed.insert(QStringLiteral("HideLockScreenNotifications"), state_.hideLockScreenNotifications);
   }

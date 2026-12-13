@@ -26,6 +26,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool DockEnabled READ dockEnabled)
   Q_PROPERTY(bool NotificationHistoryEnabled READ notificationHistoryEnabled)
   Q_PROPERTY(bool BatteryWarningsEnabled READ batteryWarningsEnabled)
+  Q_PROPERTY(QString PreferredBluetoothAdapter READ preferredBluetoothAdapter)
   Q_PROPERTY(bool HideLockScreenNotifications READ hideLockScreenNotifications)
   Q_PROPERTY(bool ConnectedFrameEnabled READ connectedFrameEnabled)
   Q_PROPERTY(uint DockIconSize READ dockIconSize)
@@ -157,6 +158,7 @@ public:
   [[nodiscard]] bool dockEnabled() const;
   [[nodiscard]] bool notificationHistoryEnabled() const;
   [[nodiscard]] bool batteryWarningsEnabled() const;
+  [[nodiscard]] QString preferredBluetoothAdapter() const;
   [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool connectedFrameEnabled() const;
   [[nodiscard]] uint dockIconSize() const;
@@ -284,6 +286,7 @@ public slots:
   qulonglong SetNotificationHistoryEnabled(bool enabled);
   qulonglong ResetNotificationHistoryEnabled();
   qulonglong SetBatteryWarningsEnabled(bool enabled);
+  qulonglong SetPreferredBluetoothAdapter(const QString &address);
   qulonglong ResetBatteryWarningsEnabled();
   qulonglong SetHideLockScreenNotifications(bool enabled);
   qulonglong ResetHideLockScreenNotifications();

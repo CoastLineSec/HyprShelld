@@ -2,6 +2,12 @@
   "formatVersion": 1,
   "revision": "0",
   "components": {
+    "io.github.coastlinesec.hyprshelld.bluetooth": {
+      "packageDigest": "4610ccc1c91478697eac4e24199c9171620b475dce9ad4d5719fcef2422399b7",
+      "enabled": true,
+      "grantedCapabilities": [],
+      "settings": {}
+    },
     "io.github.coastlinesec.hyprshelld.power": {
       "packageDigest": "23098a47b47d1cede7767631b4a7a8d825365b777ea6a09dbb8f7ca7ced1331c",
       "enabled": true,
@@ -74,6 +80,11 @@
     }
   },
   "instances": {
+    "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30": {
+      "componentId": "io.github.coastlinesec.hyprshelld.bluetooth",
+      "enabled": true,
+      "settings": {}
+    },
     "25b684de-52f8-40be-9e46-e78b40e0b69a": {
       "componentId": "io.github.coastlinesec.hyprshelld.power",
       "enabled": true,
@@ -180,6 +191,7 @@
           "end": [
             "80bdbdaf-83a6-4cc6-ac5e-3a145cc311f5",
             "08f2ab65-fbde-4f96-82dd-3af1438559bf",
+            "b375bc8f-95aa-4cc1-ac4f-98cd8d3aee30",
             "04aace8f-d129-44eb-ad36-5114bc1bed9a",
             "6b6f242a-321d-4bb3-84a7-2db8dfe73f03",
             "a4f2826e-57e5-46da-b5f8-76f91a88e7fa",

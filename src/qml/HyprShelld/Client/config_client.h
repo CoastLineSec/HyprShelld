@@ -33,6 +33,8 @@ class ConfigClient final : public QObject {
   Q_PROPERTY(bool notificationHistoryEnabled READ notificationHistoryEnabled NOTIFY notificationHistoryEnabledChanged)
   Q_PROPERTY(bool notificationHistorySupported READ notificationHistorySupported NOTIFY notificationHistorySupportChanged)
   Q_PROPERTY(bool batteryWarningsEnabled READ batteryWarningsEnabled NOTIFY batteryWarningsEnabledChanged)
+  Q_PROPERTY(QString preferredBluetoothAdapter READ preferredBluetoothAdapter NOTIFY preferredBluetoothAdapterChanged)
+  Q_PROPERTY(bool preferredBluetoothAdapterSupported READ preferredBluetoothAdapterSupported NOTIFY preferredBluetoothAdapterSupportChanged)
   Q_PROPERTY(bool batteryWarningsSupported READ batteryWarningsSupported NOTIFY batteryWarningsSupportChanged)
   Q_PROPERTY(bool hideLockScreenNotifications READ hideLockScreenNotifications NOTIFY lockNotificationPrivacyChanged)
   Q_PROPERTY(bool lockNotificationPrivacySupported READ lockNotificationPrivacySupported NOTIFY lockNotificationPrivacyChanged)
@@ -287,6 +289,8 @@ public:
   [[nodiscard]] bool notificationHistoryEnabled() const;
   [[nodiscard]] bool notificationHistorySupported() const;
   [[nodiscard]] bool batteryWarningsEnabled() const;
+  [[nodiscard]] QString preferredBluetoothAdapter() const;
+  [[nodiscard]] bool preferredBluetoothAdapterSupported() const;
   [[nodiscard]] bool batteryWarningsSupported() const;
   [[nodiscard]] bool hideLockScreenNotifications() const;
   [[nodiscard]] bool lockNotificationPrivacySupported() const;
@@ -460,6 +464,7 @@ public:
   Q_INVOKABLE void setNotificationHistoryEnabled(bool enabled);
   Q_INVOKABLE void resetNotificationHistoryEnabled();
   Q_INVOKABLE void setBatteryWarningsEnabled(bool enabled);
+  Q_INVOKABLE void setPreferredBluetoothAdapter(const QString &address);
   Q_INVOKABLE void resetBatteryWarningsEnabled();
   Q_INVOKABLE void setHideLockScreenNotifications(bool enabled);
   Q_INVOKABLE void resetHideLockScreenNotifications();
@@ -573,6 +578,8 @@ signals:
   void notificationHistoryEnabledChanged();
   void notificationHistorySupportChanged();
   void batteryWarningsEnabledChanged();
+  void preferredBluetoothAdapterChanged();
+  void preferredBluetoothAdapterSupportChanged();
   void batteryWarningsSupportChanged();
   void lockNotificationPrivacyChanged();
   void connectedFrameEnabledChanged();
@@ -685,6 +692,8 @@ private:
   bool notificationHistoryEnabled_ = false;
   bool notificationHistorySupported_ = false;
   bool batteryWarningsEnabled_ = true;
+  QString preferredBluetoothAdapter_;
+  bool preferredBluetoothAdapterSupported_ = false;
   bool batteryWarningsSupported_ = false;
   bool hideLockScreenNotifications_ = true;
   bool lockNotificationPrivacySupported_ = false;
