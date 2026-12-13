@@ -129,10 +129,11 @@ PanelWindow { // qmllint disable uncreatable-type
             displaySettings: (root.popoutTrigger as PowerButton)?.displaySettings ?? PowerWidgetSettings.defaults
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             actions: PowerActions { active: panel.enabled }
+            powerProfiles: PowerProfiles { active: panel.enabled }
             Binding {
                 target: root
                 property: "powerPanelHeight"
-                value: Math.min(360 + panel.batterySummaryHeight, Math.max(1, panel.implicitHeight))
+                value: Math.min(360 + panel.batterySummaryHeight + panel.profileSelectorHeight, Math.max(1, panel.implicitHeight))
             }
             Connections {
                 target: root

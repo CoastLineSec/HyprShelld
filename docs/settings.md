@@ -94,6 +94,11 @@ choose among multiple Power widgets. On an upgraded bar, turn on **Enable
 Power widget**. If the bar has no saved placement, choose **Add Power to the
 bar**.
 
+**Power profile** applies to the whole computer, including when the Power
+widget is disabled. Choose **Power Saver**, **Balanced** or **Performance**
+from the modes your machine offers. The bar and frame show the same active
+profile. If the provider refuses a change, the selector shows the reason.
+
 **Confirm power actions** is on by default. Lock takes effect immediately. For
 the other actions, the menu initially focuses **Cancel** so you can back out
 before the action starts. Restart and Shut down check system permissions and

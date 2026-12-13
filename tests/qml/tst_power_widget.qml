@@ -40,10 +40,50 @@ TestCase {
                 id: panel
                 anchors.fill: parent
                 actions: actions
+                powerProfiles: PowerProfilesFixture {}
                 onDismissRequested: window.dismissals++
                 onSettingsRequested: window.settingsRequests++
             }
         }
+    }
+
+    function test_profilesFollowProviderAndStaySeparateFromSleepConfirmation() {
+        const w = createTemporaryObject(fixture, testCase)
+        const provider = w.panel.powerProfiles
+        const selector = findChild(w.panel, "powerProfileSelector")
+        verify(!selector.visible)
+        compare(w.panel.profileSelectorHeight, 0)
+        verify(findChild(w.panel, "powerAction-suspend").enabled)
+        provider.profiles = ["power-saver", "balanced"]
+        provider.activeProfile = "balanced"
+        provider.available = true
+        tryVerify(() => selector.visible && w.panel.profileSelectorHeight > 0)
+        verify(!findChild(selector, "powerProfile_performance"))
+        const saver = findChild(selector, "powerProfile_power-saver")
+        const balanced = findChild(selector, "powerProfile_balanced")
+        verify(balanced.checked && !saver.checked)
+        w.requestActivate()
+        tryCompare(w, "active", true)
+        saver.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(saver, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        compare(Array.from(provider.requests), ["power-saver"])
+        verify(balanced.checked && !saver.checked)
+        compare(w.dismissals, 0)
+        provider.activeProfile = "power-saver"
+        tryVerify(() => saver.checked && !balanced.checked)
+        provider.busy = true
+        verify(!balanced.enabled)
+        compare(findChild(selector, "powerProfileStatus").text, "Changing power profile…")
+        w.panel.choose("suspend")
+        verify(w.panel.confirming && !selector.visible)
+        provider.available = false
+        provider.busy = false
+        provider.available = true
+        verify(w.panel.confirming && !selector.visible)
+        findChild(w.panel, "powerCancel").click()
+        tryVerify(() => !w.panel.confirming && selector.visible)
+        compare(w.controls.requested, "")
     }
 
     function test_powerSupplyReadout_data() {

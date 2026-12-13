@@ -119,6 +119,10 @@ it shows the estimated time remaining. The estimate appears when UPower supplies
 one. On a laptop with multiple batteries, the gauge shows their combined charge.
 On a desktop with only battery-powered accessories, the usual Power icon opens
 the same menu.
+
+Under **Power profile**, select a mode to change how the whole computer balances
+power use and performance. The menu lists the modes your system offers and
+follows changes made in Settings or another power tool.
 [Power preferences](settings.md#choose-what-appears-in-the-power-menu)
 
 ## Check the active network connection

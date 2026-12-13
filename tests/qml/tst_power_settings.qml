@@ -37,6 +37,7 @@ TestCase {
             snapshot: testCase.snapshot()
             order: WidgetOrder.describe(snapshot, catalog)
             hibernateSupported: false
+            powerProfiles: PowerProfilesFixture {}
             writable: true
             busy: false
             errorText: ""
@@ -49,6 +50,44 @@ TestCase {
         write.clear();
         enable.clear();
         add.clear();
+    }
+    function test_systemProfilesWorkWithoutAWidgetAndReflectProviderDecisions() {
+        const view = createTemporaryObject(page, this, {order: null, writable: false, busy: true});
+        write.target = view;
+        enable.target = view;
+        add.target = view;
+        const provider = view.powerProfiles;
+        const status = findChild(view, "powerProfileStatus");
+        verify(status.visible && status.text.includes("unavailable"));
+        provider.profiles = ["power-saver", "balanced", "performance"];
+        provider.activeProfile = "balanced";
+        provider.available = true;
+        const performance = findChild(view, "powerProfile_performance");
+        const balanced = findChild(view, "powerProfile_balanced");
+        verify(performance.enabled && balanced.checked);
+        provider.performanceInhibited = "lap-detected";
+        tryVerify(() => !performance.enabled && balanced.enabled && status.text.includes("lap"));
+        provider.performanceInhibited = "";
+        provider.performanceDegraded = "high-operating-temperature";
+        verify(performance.enabled && status.text.includes("limited") && status.text.includes("hot"));
+        provider.performanceDegraded = "vendor-specific";
+        compare(status.text, "Performance is temporarily limited.");
+        performance.click();
+        compare(Array.from(provider.requests), ["performance"]);
+        verify(balanced.checked && !performance.checked);
+        provider.errorText = "Access denied.";
+        const error = findChild(view, "powerProfileError");
+        tryVerify(() => error.visible && error.text === "Access denied.");
+        provider.activeProfile = "performance";
+        provider.errorText = "";
+        tryVerify(() => performance.checked && !balanced.checked && !error.visible);
+        performance.click();
+        compare(provider.requests.length, 1);
+        provider.profiles = ["balanced"];
+        provider.activeProfile = "balanced";
+        tryVerify(() => !findChild(view, "powerProfile_performance"));
+        verify(findChild(view, "powerProfile_balanced").checked);
+        compare(write.count + enable.count + add.count, 0);
     }
     function test_saveTargetsSelectedInstanceAndWaitsForAcknowledgement() {
         const view = createTemporaryObject(page, this, {instanceId: "second"});

@@ -371,6 +371,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}"
         -I
         "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerProfileSelector.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PowerPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/Bar.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetRegion.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BarWidgetFace.qml"
@@ -4235,3 +4237,10 @@ add_test(NAME power-battery COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-power-battery-test>")
 set_tests_properties(power-battery PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-power-profiles-test power_profiles_test.cpp)
+target_link_libraries(hyprshelld-power-profiles-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME power-profiles COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-power-profiles-test>")
+set_tests_properties(power-profiles PROPERTIES TIMEOUT 30)

@@ -125,6 +125,8 @@ qt_add_qml_module(
         power_actions.h
         power_battery.cpp
         power_battery.h
+        power_profiles.cpp
+        power_profiles.h
         network_metrics_client.cpp
         network_metrics_client.h
         network_sharing_client.cpp
