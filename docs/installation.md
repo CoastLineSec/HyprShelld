@@ -34,8 +34,9 @@ The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 0.4.7 or newer, hyprlock 0.9.6 or newer, hypridle 0.1.8 or newer, and Fontconfig.
 The Power widget uses hyprshutdown 0.1.2 or newer for logout, restart and shutdown.
 Install the optional `upower` package for battery and UPS status in the
-[Power menu](bar.md#open-the-power-menu), battery warnings and the charge-limit
-switch on supported hardware in [Power Settings](settings.md#choose-what-appears-in-the-power-menu).
+[Power menu](bar.md#open-the-power-menu) and battery warnings. It also provides
+per-battery health details and charge limits on supported hardware in
+[Power Settings](settings.md#choose-what-appears-in-the-power-menu).
 For system power profiles, use `power-profiles-daemon` or a provider of its
 D-Bus interface, such as TuneD with `tuned-ppd`. The selector is independent
 of battery reporting and works on desktops as well as laptops.

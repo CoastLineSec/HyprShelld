@@ -40,6 +40,7 @@ TestCase {
             powerProfiles: PowerProfilesFixture {}
             chargeLimits: QtObject {
                 property var batteries: []
+                property var batteryHealth: []
                 property var requests: []
                 function setEnabled(path: string, enabled: bool) {
                     requests = requests.concat([{path, enabled}]);
@@ -68,6 +69,69 @@ TestCase {
         enable.clear();
         add.clear();
     }
+    function test_healthWithoutChargeLimitsAndPartialReadings() {
+        const view = createTemporaryObject(page, this, {order: null, writable: false, locale: Qt.locale("de_DE")});
+        const provider = view.chargeLimits;
+        const first = {path: "/b/BAT0", label: "Internal", fullWh: 46.25, designWh: 60, cycles: 0};
+        const second = {path: "/b/BAT1", label: "Keyboard base", designWh: 24};
+        const field = (name, pack) => findChild(view, "batteryHealth" + name + "-" + pack.path);
+        const heading = findChild(view, "batteryHealthHeading");
+        verify(!heading.visible);
+        provider.batteryHealth = [first, second];
+        verify(heading.visible);
+        verify(!findChild(view, "chargeLimitSwitch-" + first.path));
+        compare(field("Label", first).text, "Internal");
+        compare(field("Label", second).text, "Keyboard base");
+        const full = field("Full", first);
+        const design = field("Design", first);
+        compare(full.Accessible.name, "Full-charge capacity: 46,3 Wh");
+        compare(design.Accessible.name, "Design capacity: 60,0 Wh");
+        compare(field("Cycles", first).Accessible.name, "Charge cycles: 0");
+        verify(field("Cycles", first).visible);
+        compare(field("Full", second).value, "Unavailable");
+        compare(field("Design", second).value, "24,0 Wh");
+        verify(!field("Cycles", second).visible);
+        tryVerify(() => design.x > full.x && design.y === full.y);
+        view.width = 300;
+        tryVerify(() => design.x === full.x && design.y > full.y);
+
+        provider.batteryHealth = [Object.assign({}, first, {fullWh: 0.02}), {path: second.path, label: second.label}];
+        compare(full.value, "<0,1 Wh");
+        verify(field("Unavailable", second).visible && !field("Design", second).visible);
+        provider.batteryHealth = [];
+        verify(!heading.visible && !field("Label", first) && !field("Label", second));
+    }
+
+    function test_chargeLimitNamesTheOnlyEligiblePackInAMultiBatterySystem() {
+        const view = createTemporaryObject(page, this);
+        const provider = view.chargeLimits;
+        const internal = {path: "/b/BAT0", label: "Internal"};
+        const base = {path: "/b/BAT1", label: "Keyboard base"};
+        provider.batteryHealth = [internal, base];
+        provider.batteries = [Object.assign({}, base, {enabled: false, writable: true, busy: false})];
+        const toggle = findChild(view, "chargeLimitSwitch-" + base.path);
+        compare(toggle.Accessible.name, "Charge limit for Keyboard base");
+        provider.batteryHealth = [base];
+        compare(toggle.Accessible.name, "Battery charge limit");
+        provider.batteryHealth = [];
+        compare(toggle.Accessible.name, "Battery charge limit");
+    }
+
+    function test_healthRefreshPreservesChargeLimitFocus() {
+        const view = createTemporaryObject(page, this);
+        const provider = view.chargeLimits;
+        const pack = {path: "/b/BAT0", label: "Internal"};
+        provider.batteries = [Object.assign({}, pack, {enabled: false, writable: true, busy: false})];
+        provider.batteryHealth = [pack];
+        const toggle = findChild(view, "chargeLimitSwitch-" + pack.path);
+        toggle.forceActiveFocus(Qt.TabFocusReason);
+        keyPress(Qt.Key_Space);
+        provider.batteryHealth = [Object.assign({}, pack, {cycles: 32})];
+        verify(toggle.activeFocus && toggle.pressed);
+        keyRelease(Qt.Key_Space);
+        compare(Array.from(provider.requests), [{path: pack.path, enabled: true}]);
+    }
+
     function test_replacingBatteryCancelsItsPendingKeyPress() {
         const view = createTemporaryObject(page, this);
         const limits = view.chargeLimits;

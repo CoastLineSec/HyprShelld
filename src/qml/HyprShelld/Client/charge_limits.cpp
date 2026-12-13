@@ -5,6 +5,8 @@
 #include <QDBusPendingReply>
 #include <QTimer>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace HyprShelld {
@@ -16,6 +18,8 @@ const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 const QStringList fields{"Type", "PowerSupply", "IsPresent", "Model", "ChargeThresholdSupported",
                          "ChargeThresholdEnabled", "ChargeStartThreshold", "ChargeEndThreshold",
                          "ChargeThresholdSettingsSupported"};
+const QMap<QString, QString> healthFields{{"EnergyFull", "fullWh"}, {"EnergyFullDesign", "designWh"},
+                                          {"ChargeCycles", "cycles"}};
 
 bool typedBool(const QVariant &value)
 {
@@ -29,25 +33,49 @@ int threshold(const QVariant &value, const QVariant &mask, uint bit)
     return value.metaType().id() == QMetaType::UInt && value.toUInt() <= 100 ? value.toInt() : -1;
 }
 
-QVariantMap batteryRow(const QString &path, const QVariantMap &values)
+QVariantMap batteryIdentity(const QString &path, const QVariantMap &values)
 {
     const auto type = values.value("Type");
-    const auto enabled = values.value("ChargeThresholdEnabled");
     if (type.metaType().id() != QMetaType::UInt || type.toUInt() != 2
-        || !typedBool(values.value("IsPresent")) || !typedBool(values.value("PowerSupply"))
-        || !typedBool(values.value("ChargeThresholdSupported")) || enabled.metaType().id() != QMetaType::Bool)
+        || !typedBool(values.value("IsPresent")) || !typedBool(values.value("PowerSupply")))
         return {};
 
     auto slot = path.section(u'/', -1);
     if (slot.startsWith("battery_") && slot.size() > 8)
         slot.remove(0, 8);
     const auto model = values.value("Model").toString().simplified();
+    return {{"path", path}, {"label", model.isEmpty() ? ChargeLimits::tr("Battery %1").arg(slot)
+                                                      : ChargeLimits::tr("%1 (%2)").arg(model, slot)}};
+}
+
+QVariantMap chargeRow(QVariantMap identity, const QVariantMap &values)
+{
+    const auto enabled = values.value("ChargeThresholdEnabled");
+    if (identity.isEmpty() || !typedBool(values.value("ChargeThresholdSupported"))
+        || enabled.metaType().id() != QMetaType::Bool)
+        return {};
     const auto mask = values.value("ChargeThresholdSettingsSupported");
-    return {{"path", path}, {"enabled", enabled},
-            {"label", model.isEmpty() ? ChargeLimits::tr("Battery %1").arg(slot)
-                                      : ChargeLimits::tr("%1 (%2)").arg(model, slot)},
-            {"startThreshold", threshold(values.value("ChargeStartThreshold"), mask, 1)},
-            {"endThreshold", threshold(values.value("ChargeEndThreshold"), mask, 2)}};
+    identity.insert("enabled", enabled);
+    identity.insert("startThreshold", threshold(values.value("ChargeStartThreshold"), mask, 1));
+    identity.insert("endThreshold", threshold(values.value("ChargeEndThreshold"), mask, 2));
+    return identity;
+}
+
+QVariantMap healthRow(QVariantMap identity, const QVariantMap &values)
+{
+    if (identity.isEmpty())
+        return {};
+    for (auto field = healthFields.cbegin(); field != healthFields.cend(); ++field) {
+        const auto value = values.value(field.key());
+        if (field.key() == "ChargeCycles") {
+            if (value.metaType().id() == QMetaType::Int && value.toInt() >= 0)
+                identity.insert(field.value(), value);
+        } else if (value.metaType().id() == QMetaType::Double && std::isfinite(value.toDouble())
+                   && value.toDouble() > 0) {
+            identity.insert(field.value(), value);
+        }
+    }
+    return identity;
 }
 
 bool temporaryReadError(const QDBusError &error)
@@ -108,6 +136,7 @@ void ChargeLimits::useOwner(const QString &owner)
     removedWhileEnumerating_.clear();
     devices_.clear();
     emit changed();
+    emit batteryHealthChanged();
     if (!owner.isEmpty())
         enumerate();
 }
@@ -154,8 +183,10 @@ void ChargeLimits::deviceRemoved(const QDBusObjectPath &path, const QDBusMessage
         return;
     if (enumeration_)
         removedWhileEnumerating_.insert(path.path());
-    if (devices_.remove(path.path()))
+    if (devices_.remove(path.path())) {
         emit changed();
+        emit batteryHealthChanged();
+    }
 }
 
 void ChargeLimits::add(const QString &path)
@@ -173,51 +204,84 @@ void ChargeLimits::propertiesChanged(const QString &interface, const QVariantMap
     if (owner_.isEmpty() || message.service() != owner_ || interface != deviceInterface
         || !devices_.contains(message.path()))
         return;
-    for (const auto &field : fields) {
-        if (changedValues.contains(field) || invalidated.contains(field)) {
-            read(message.path());
-            return;
-        }
+    const auto modified = [&](const QString &field) { return changedValues.contains(field) || invalidated.contains(field); };
+    bool healthModified = false;
+    bool healthInvalidated = false;
+    auto &health = devices_[message.path()].health;
+    for (auto field = healthFields.cbegin(); field != healthFields.cend(); ++field) {
+        if (modified(field.key()))
+            healthModified = true;
+        if (invalidated.contains(field.key()) && health.remove(field.value()))
+            healthInvalidated = true;
     }
+    if (std::any_of(fields.cbegin(), fields.cend(), modified))
+        read(message.path());
+    else if (healthModified)
+        read(message.path(), ReadScope::Health);
+    if (healthInvalidated)
+        emit batteryHealthChanged();
 }
 
-void ChargeLimits::read(const QString &path)
+void ChargeLimits::read(const QString &path, ReadScope scope)
 {
     auto &entry = devices_[path];
-    const bool wasWritable = !entry.read && !entry.row.isEmpty() && !entry.write;
-    const auto token = entry.read = ++sequence_;
+    const bool wasWritable = scope == ReadScope::All && !entry.read && !entry.row.isEmpty() && !entry.write;
+    const auto token = entry.healthRead = ++sequence_;
+    if (scope == ReadScope::All)
+        entry.read = token;
     auto call = QDBusMessage::createMethodCall(owner_, path, properties, "GetAll");
     call << deviceInterface;
     auto *watch = new QDBusPendingCallWatcher(bus_.asyncCall(call, 3000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, path, token] {
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch, path, token, scope] {
         watch->deleteLater();
         auto device = devices_.find(path);
-        if (device == devices_.end() || device->read != token)
+        if (device == devices_.end() || (device->read != token && device->healthRead != token))
             return;
         const QDBusPendingReply<QVariantMap> reply = *watch;
-        device->readFailed = reply.isError();
-        if (reply.isError()) {
-            if (temporaryReadError(reply.error())) {
-                QTimer::singleShot(1500, this, [this, path, token] {
-                    const auto d = devices_.constFind(path);
-                    if (d != devices_.cend() && d->read == token)
-                        read(path);
-                });
+        const auto values = reply.isError() ? QVariantMap{} : reply.value();
+        const auto identity = batteryIdentity(path, values);
+        bool healthChanged = false;
+        if (device->healthRead == token) {
+            const auto row = healthRow(identity, values);
+            healthChanged = device->health != row;
+            device->health = row;
+        }
+        if (reply.isError() && temporaryReadError(reply.error())) {
+            QTimer::singleShot(1500, this, [this, path, token, scope] {
+                const auto d = devices_.constFind(path);
+                if (d != devices_.cend() && (scope == ReadScope::All ? d->read : d->healthRead) == token)
+                    read(path, scope);
+            });
+        }
+        if (device->read == token) {
+            device->readFailed = reply.isError();
+            if (!reply.isError()) {
+                device->read = 0;
+                device->row = chargeRow(identity, values);
+                if (device->confirming && !device->row.isEmpty() && device->row.value("enabled") != device->requested)
+                    device->error = tr("The battery reported a different charge limit setting.");
             }
-        } else {
-            device->read = 0;
-            device->row = batteryRow(path, reply.value());
-            if (device->confirming && !device->row.isEmpty() && device->row.value("enabled") != device->requested)
-                device->error = tr("The battery reported a different charge limit setting.");
+            if (device->confirming) {
+                device->confirming = false;
+                device->write = 0;
+            }
+            emit changed();
         }
-        if (device->confirming) {
-            device->confirming = false;
-            device->write = 0;
-        }
-        emit changed();
+        if (healthChanged)
+            emit batteryHealthChanged();
     });
     if (wasWritable)
         emit changed();
+}
+
+QVariantList ChargeLimits::batteryHealth() const
+{
+    QVariantList result;
+    for (const auto &device : devices_) {
+        if (!device.health.isEmpty())
+            result.append(device.health);
+    }
+    return result;
 }
 
 QVariantList ChargeLimits::batteries() const
