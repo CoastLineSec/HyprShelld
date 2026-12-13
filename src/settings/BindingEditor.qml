@@ -587,6 +587,31 @@ Frame {
                     Accessible.name: text
                 }
 
+                ShellComboBox {
+                    objectName: "bindingPlaybackTarget"
+                    Layout.fillWidth: true
+                    implicitHeight: root.minimumTargetSize
+                    visible: root.binding?.actionType === "dispatcher" && root.binding.action === "global"
+                    enabled: root.controlsEnabled
+                    model: [
+                        { label: qsTr("Play or pause"), name: "hyprshelld:media-play-pause" },
+                        { label: qsTr("Play"), name: "hyprshelld:media-play" },
+                        { label: qsTr("Pause"), name: "hyprshelld:media-pause" },
+                        { label: qsTr("Previous track"), name: "hyprshelld:media-previous" },
+                        { label: qsTr("Next track"), name: "hyprshelld:media-next" },
+                        { label: qsTr("Stop"), name: "hyprshelld:media-stop" }
+                    ]
+                    textRole: "label"
+                    currentIndex: model.findIndex(item => item.name === root.binding?.arguments?.name)
+                    displayText: currentIndex < 0 ? qsTr("Choose a playback preset…") : currentText
+                    Accessible.name: qsTr("Playback preset")
+                    Accessible.description: qsTr("Choose a playback action or enter a custom global shortcut in the arguments below.")
+                    onActivated: index => {
+                        if (visible && index >= 0 && index < model.length)
+                            root.modify(candidate => candidate.arguments = { name: model[index].name });
+                    }
+                }
+
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Arguments use the reviewed action schema. Empty actions use {}. Fields are validated again before the desired state is saved.")

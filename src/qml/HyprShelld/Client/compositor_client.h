@@ -60,6 +60,7 @@ class CompositorClient final : public QObject {
     Q_PROPERTY(bool bindingsAvailable READ bindingsAvailable NOTIFY bindingsChanged)
     Q_PROPERTY(bool bindingsProjectionAvailable READ bindingsProjectionAvailable NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList brightnessKeyBindings READ brightnessKeyBindings NOTIFY bindingsChanged)
+    Q_PROPERTY(QVariantList mediaKeyBindings READ mediaKeyBindings NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList defaultBindings READ defaultBindings NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList bindings READ bindings NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList submaps READ submaps NOTIFY bindingsChanged)
@@ -199,6 +200,7 @@ public:
     [[nodiscard]] bool bindingsAvailable() const;
     [[nodiscard]] bool bindingsProjectionAvailable() const;
     [[nodiscard]] QVariantList brightnessKeyBindings() const;
+    [[nodiscard]] QVariantList mediaKeyBindings() const;
     [[nodiscard]] QVariantList defaultBindings() const;
     [[nodiscard]] QVariantList bindings() const;
     [[nodiscard]] QVariantList submaps() const;

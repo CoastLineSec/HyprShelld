@@ -63,8 +63,9 @@ TestCase {
         page.addBrightnessKeys();
         findChild(page, "saveBindingsButton").clicked();
         compare(window.saveSpy.signalArguments[0][0], keys);
+        page.bindings = window.saveSpy.signalArguments[0][0];
+        verify(!page.draftDirty && !page.externalChangeWhileEditing);
         page.bindings = [keys[1]];
-        page.synchronizeProjection(true);
         compare(page.draftBindings.length, 1);
         verify(!page.draftDirty && add.visible);
     }
@@ -85,6 +86,117 @@ TestCase {
         page.addBrightnessKeys();
         compare(page.persistedBindings(page.draftBindings), [existing, keys[1]]);
         verify(!findChild(page, "addBrightnessKeysButton").visible);
+    }
+
+    function configureMedia(page, records, maps) {
+        configure(page, records, maps);
+        const keys = [
+            ["Play", "playPause", "play-pause"], ["Pause", "", "pause"], ["Prev", "previous"],
+            ["Next", "next"], ["Stop", "", "stop"]
+        ].map(([key, action, target]) => Object.assign(
+            binding(page, "hyprshelld.media." + (target || action), "XF86Audio" + key, ""),
+            action ? { actionType: "hyprshelld", action: "hyprshelld.media." + action }
+                   : { action: "global", arguments: { name: "hyprshelld:media-" + target } }));
+        page.bindingActions = page.bindingActions.concat(keys.filter(record => record.actionType === "hyprshelld")
+            .map(record => ({ id: record.action, actionType: record.actionType, runtimeAvailable: true })));
+        page.mediaKeyBindings = keys;
+        return keys;
+    }
+
+    function test_addMediaKeysIsOptInAndDraftOnly() {
+        const window = createTemporaryObject(fixture, this, { width: 423, height: 640 });
+        const page = window.page;
+        const keys = configureMedia(page, [], []);
+        page.brightnessKeyBindings = brightnessKeys(page);
+        const add = findChild(page, "addMediaKeysButton");
+        const brightness = findChild(page, "addBrightnessKeysButton");
+        page.managementState = "unmanaged";
+        verify(!add.visible);
+        page.addMediaKeys();
+        page.managementState = "managed";
+        verify(!page.draftDirty && add.visible && brightness.visible);
+        verify(waitForRendering(page));
+        for (const control of [add, brightness]) {
+            const origin = control.mapToItem(page, 0, 0);
+            verify(origin.x >= 0 && origin.x + control.width <= page.width);
+            verify(control.height >= 44);
+        }
+        mouseClick(add);
+        verify(!add.visible && brightness.visible && page.saveEnabled);
+        verify(waitForRendering(page));
+        const labels = ["Play", "Pause", "Prev", "Next", "Stop"];
+        for (let i = 0; i < labels.length; ++i) {
+            const card = findChild(page, "bindingCard" + i);
+            const cap = findChild(card, "bindingKeycap");
+            compare(cap.text, labels[i]);
+            verify(!cap.truncated);
+            verify(card.Accessible.name.includes(keys[i].key));
+        }
+        page.addMediaKeys();
+        compare(page.persistedBindings(page.draftBindings), keys);
+        compare(window.saveSpy.count, 0);
+        findChild(page, "saveBindingsButton").clicked();
+        compare(window.saveSpy.signalArguments[0][0], keys);
+        page.bindings = window.saveSpy.signalArguments[0][0];
+        verify(!add.visible && !page.draftDirty && !page.externalChangeWhileEditing);
+    }
+
+    function test_addMediaKeysRespectsSavedChoices_data() {
+        return [
+            { tag: "disabled", edit: { key: "xf86audioplay", enabled: false }, claimed: "Play" },
+            { tag: "changed action and key", edit: { id: "hyprshelld.media.stop" }, claimed: "Stop" },
+            { tag: "remapped action", edit: { actionType: "hyprshelld", action: "hyprshelld.media.previous" }, claimed: "Prev" },
+            { tag: "explicit global", edit: { action: "global", arguments: { name: "hyprshelld:media-next" } }, claimed: "Next" },
+            { tag: "remapped global", edit: { action: "global", arguments: { name: "hyprshelld:media-pause" } }, claimed: "Pause" },
+            { tag: "other global", edit: { action: "global", arguments: { name: "another:action" } } },
+            { tag: "modified", edit: { key: "XF86AudioStop", modifiers: ["alt"] } },
+            { tag: "ignore modifiers", edit: { key: "XF86AudioStop", modifiers: ["alt"] }, options: { ignoreMods: true }, claimed: "Stop" },
+            { tag: "submap", edit: { key: "XF86AudioPause", submap: "mode" } },
+            { tag: "universal", edit: { key: "XF86AudioPause", submap: "mode" }, options: { submapUniversal: true }, claimed: "Pause" }
+        ].concat([[171, "Next"], [172, "Play"], [173, "Prev"], [174, "Stop"],
+                  [208, "Play"], [209, "Pause"], [215, "Play"]].map(([code, claimed]) => {
+            const key = "code:" + code;
+            return { tag: key, edit: { key }, claimed };
+        }));
+    }
+
+    function test_addMediaKeysRespectsSavedChoices(data) {
+        const page = createTemporaryObject(fixture, this).page;
+        const existing = Object.assign(binding(page, "my-choice", "F9", ""), data.edit);
+        Object.assign(existing.options, data.options || {});
+        const keys = configureMedia(page, [existing], existing.submap ? [submap("mode")] : []);
+        page.addMediaKeys();
+        compare(page.persistedBindings(page.draftBindings), [existing].concat(keys.filter(
+            record => record.key !== "XF86Audio" + data.claimed)));
+        verify(!findChild(page, "addMediaKeysButton").visible);
+        compare(page.draftIssue, "");
+    }
+
+    function test_editorPlaybackPresetsKeepManualGlobalActionsEditable() {
+        const page = createTemporaryObject(fixture, this).page;
+        const record = Object.assign(binding(page, "my-choice", "F9", ""), {
+            action: "global", arguments: { name: "another:action" }
+        });
+        configureMedia(page, [record], []);
+        page.selectedBindingId = record.id;
+        const editor = findChild(page, "bindingEditor");
+        const preset = findChild(editor, "bindingPlaybackTarget");
+        verify(preset.visible && preset.enabled);
+        compare(preset.currentIndex, -1);
+        verify(!page.draftDirty);
+        const names = ["play-pause", "play", "pause", "previous", "next", "stop"];
+        for (let index = 0; index < names.length; ++index) {
+            preset.activated(index);
+            compare(page.selectedBinding.arguments, { name: "hyprshelld:media-" + names[index] });
+            compare(page.selectedBinding.key, record.key);
+            compare(preset.currentIndex, index);
+            verify(page.saveEnabled);
+        }
+        editor.commitArguments(JSON.stringify(record.arguments));
+        compare(preset.currentIndex, -1);
+        verify(!page.draftDirty);
+        editor.setActionType("hyprshelld");
+        verify(!preset.visible);
     }
 
     function configure(page, records, maps, defaults) {

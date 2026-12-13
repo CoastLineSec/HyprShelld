@@ -18,11 +18,18 @@ Legacy receipt is provenance, not an editable or active configuration file.
 
 ## Managed 65-row baseline
 
-When creating a profile with the reviewed action catalog, HyprShelld also
-seeds two editable records in the user layer, for `XF86MonBrightnessUp` and
-`XF86MonBrightnessDown`. Their global targets are `hyprshelld:brightness-up`
-and `hyprshelld:brightness-down`. The 65 records below are the compiled
-baseline used to reproduce previously staged generations.
+New profiles with the reviewed action catalog start with seven editable
+records in the user layer. The two brightness keys target
+`hyprshelld:brightness-up` and `hyprshelld:brightness-down`. The five
+[media keys](../../docs/keyboard-shortcuts.md#use-the-media-keys) target
+Bard’s shared MPRIS selection. Both sets use ordinary non-repeating
+shortcuts on the unlocked desktop. Existing snapshots keep their exact user
+layer. The 65 records below remain the compiled baseline used to reproduce
+previously staged generations.
+
+First adoption accepts both the original brightness-only set and the current
+seven records for reload. Changes to a saved shortcut set still require a
+new session.
 
 The first managed record is:
 
@@ -138,6 +145,10 @@ Sixteen of the remaining rows have a direct catalog-level semantic destination.
 The renderer accepts typed shell actions with registered global shortcuts and
 reports `renderer.broker-unavailable` for actions without a handler. Display
 brightness uses a five-percent step rounded to the panel's hardware range.
+Play/Pause, Previous and Next use the existing typed actions. Dedicated
+Play, Pause and Stop use the native `global` dispatcher with one `name`
+argument. The stock Play key toggles playback. The separate Play action
+is available for custom assignments.
 
 | Legacy ordinals | Count | Corresponding typed destination |
 | --- | ---: | --- |

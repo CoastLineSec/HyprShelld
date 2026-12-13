@@ -25,6 +25,7 @@ Page {
     property string confirmationState: "idle"
     property var defaultBindings: []
     property var brightnessKeyBindings: []
+    property var mediaKeyBindings: []
     property var bindings: []
     property var submaps: []
     property var bindingActions: []
@@ -75,8 +76,8 @@ Page {
     readonly property string selectedBindingOrigin: root.bindingOrigin(root.selectedBinding)
     readonly property bool selectedBindingCanReset: root.isDefaultBinding(root.selectedBinding) && selectedBindingOrigin !== "default"
     readonly property var visibleBindings: root.filteredBindings()
-    readonly property var missingBrightnessKeys: root.listValue(brightnessKeyBindings).filter(candidate =>
-        !root.draftBindings.some(record => root.brightnessKeyClaimed(record, candidate)))
+    readonly property var missingBrightnessKeys: root.unclaimedKeys(brightnessKeyBindings)
+    readonly property var missingMediaKeys: root.unclaimedKeys(mediaKeyBindings)
     readonly property bool bindingViewFiltered: bindingSearchText.trim().length > 0 || bindingFilterIndex !== 0
 
     function listValue(value) {
@@ -213,6 +214,17 @@ Page {
         return result;
     }
 
+    function keycapLabel(key) {
+        switch (String(key).toLowerCase()) {
+        case "xf86audioplay": return qsTr("Play");
+        case "xf86audiopause": return qsTr("Pause");
+        case "xf86audioprev": return qsTr("Prev");
+        case "xf86audionext": return qsTr("Next");
+        case "xf86audiostop": return qsTr("Stop");
+        default: return key;
+        }
+    }
+
     function filteredBindings() {
         const query = root.bindingSearchText.trim().toLowerCase();
         return root.listValue(root.draftBindings).filter(record => {
@@ -334,25 +346,57 @@ Page {
         return null;
     }
 
-    function brightnessKeyClaimed(record, candidate) {
-        // An expert global action or an evdev keycode can own the same shortcut.
-        const up = candidate.action === "hyprshelld.display.brightnessUp";
-        const globalName = up ? "hyprshelld:brightness-up" : "hyprshelld:brightness-down";
-        if (record.id === candidate.id || (record.actionType === candidate.actionType && record.action === candidate.action)
-            || (record.action === "global" && record.arguments?.name === globalName))
-            return true;
-        const key = String(record.key).toLowerCase();
-        return (!record.submap || record.options?.submapUniversal)
-            && (!root.listValue(record.modifiers).length || record.options?.ignoreMods)
-            && (key === candidate.key.toLowerCase() || key === (up ? "code:233" : "code:232"));
+    function unclaimedKeys(presets) {
+        // Check equivalent global dispatchers and XKB keycodes even for disabled shortcuts.
+        const targets = {
+            "hyprshelld.display.brightnessUp": "hyprshelld:brightness-up",
+            "hyprshelld.display.brightnessDown": "hyprshelld:brightness-down",
+            "hyprshelld.media.playPause": "hyprshelld:media-play-pause",
+            "hyprshelld.media.previous": "hyprshelld:media-previous",
+            "hyprshelld.media.next": "hyprshelld:media-next"
+        };
+        const codes = {
+            XF86MonBrightnessUp: ["code:233"],
+            XF86MonBrightnessDown: ["code:232"],
+            XF86AudioPlay: ["code:172", "code:208", "code:215"],
+            XF86AudioPause: ["code:209"],
+            XF86AudioPrev: ["code:173"],
+            XF86AudioNext: ["code:171"],
+            XF86AudioStop: ["code:174"]
+        };
+        return root.listValue(presets).filter(candidate => {
+            const target = candidate.action === "global" ? candidate.arguments.name : targets[candidate.action];
+            const keys = [candidate.key.toLowerCase()].concat(codes[candidate.key] || []);
+            return !root.draftBindings.some(record => {
+                if (record.id === candidate.id)
+                    return true;
+                if (record.action === "global" ? record.arguments?.name === target
+                        : record.actionType === candidate.actionType && record.action === candidate.action)
+                    return true;
+                return (!record.submap || record.options?.submapUniversal)
+                    && (!root.listValue(record.modifiers).length || record.options?.ignoreMods)
+                    && keys.includes(String(record.key).toLowerCase());
+            });
+        });
     }
 
     function addBrightnessKeys() {
-        const additions = root.missingBrightnessKeys;
+        root.addHardwareKeys(root.missingBrightnessKeys);
+    }
+
+    function addMediaKeys() {
+        root.addHardwareKeys(root.missingMediaKeys);
+    }
+
+    function addHardwareKeys(additions) {
         if (!root.controlsEnabled || !additions.length
             || root.persistedBindings(root.draftBindings).length + additions.length > 2048)
             return;
-        root.draftBindings = root.draftBindings.concat(root.clone(additions));
+        // Match the projected user layer so the saved snapshot acknowledges this draft.
+        const records = root.clone(additions);
+        for (const record of records)
+            record._bindingOrigin = "custom";
+        root.draftBindings = root.draftBindings.concat(records);
     }
 
     function addBinding() {
@@ -1046,14 +1090,32 @@ Page {
                             }
                         }
 
-                        ShellButton {
-                            objectName: "addBrightnessKeysButton"
-                            Layout.alignment: Qt.AlignLeft
-                            text: qsTr("Add brightness keys")
-                            visible: root.controlsEnabled && root.missingBrightnessKeys.length > 0
-                            enabled: root.persistedBindings(root.draftBindings).length + root.missingBrightnessKeys.length <= 2048
-                            Accessible.description: qsTr("Add available display brightness shortcuts to the draft")
-                            onClicked: root.addBrightnessKeys()
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 8
+                            visible: root.controlsEnabled && (root.missingBrightnessKeys.length > 0 || root.missingMediaKeys.length > 0)
+                            readonly property int remaining: 2048 - root.persistedBindings(root.draftBindings).length
+
+                            ShellButton {
+                                objectName: "addBrightnessKeysButton"
+                                implicitHeight: 44
+                                text: qsTr("Add brightness keys")
+                                visible: root.missingBrightnessKeys.length > 0
+                                enabled: root.missingBrightnessKeys.length <= parent.remaining
+                                Accessible.description: qsTr("Add available display brightness shortcuts to the draft")
+                                onClicked: root.addBrightnessKeys()
+                            }
+
+                            ShellButton {
+                                objectName: "addMediaKeysButton"
+                                implicitHeight: 44
+                                text: qsTr("Add media keys")
+                                visible: root.missingMediaKeys.length > 0
+                                enabled: root.missingMediaKeys.length <= parent.remaining
+                                Accessible.description: qsTr("Add unassigned playback shortcuts to the draft. The Play key toggles play and pause.")
+                                onClicked: root.addMediaKeys()
+                            }
                         }
 
                         RowLayout {
@@ -1128,7 +1190,8 @@ Page {
                                         objectName: "bindingCard" + bindingCard.index
                                         activeFocusOnTab: true
                                         Accessible.role: Accessible.Button
-                                        Accessible.name: qsTr("%1, %2 plus %3").arg(bindingCard.modelData.description).arg(root.listValue(bindingCard.modelData.modifiers).join(" plus ")).arg(bindingCard.modelData.key)
+                                        Accessible.name: qsTr("%1, %2").arg(bindingCard.modelData.description)
+                                            .arg(root.listValue(bindingCard.modelData.modifiers).concat(bindingCard.modelData.key).join(qsTr(" plus ")))
                                         Accessible.description: root.bindingOrigin(bindingCard.modelData) === "default" ? qsTr("Shipped default shortcut") : root.bindingOrigin(bindingCard.modelData) === "override" ? qsTr("User override shortcut") : root.bindingOrigin(bindingCard.modelData) === "disabled" ? qsTr("Default shortcut disabled by the user") : qsTr("Custom shortcut")
                                         Accessible.onPressAction: root.selectedBindingId = bindingCard.modelData.id
                                         Keys.onReturnPressed: event => {
@@ -1167,7 +1230,8 @@ Page {
                                                 Label {
                                                     anchors.centerIn: parent
                                                     width: parent.width - 8
-                                                    text: bindingCard.modelData.key
+                                                    objectName: "bindingKeycap"
+                                                    text: root.keycapLabel(bindingCard.modelData.key)
                                                     color: root.palette.buttonText
                                                     font.pixelSize: 10
                                                     font.weight: Font.DemiBold

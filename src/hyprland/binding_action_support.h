@@ -26,6 +26,15 @@ namespace HyprShelld::Hyprland {
     if (actionId == u"hyprshelld.display.brightnessDown") {
         return QStringLiteral("hyprshelld:brightness-down");
     }
+    if (actionId == u"hyprshelld.media.playPause") {
+        return QStringLiteral("hyprshelld:media-play-pause");
+    }
+    if (actionId == u"hyprshelld.media.previous") {
+        return QStringLiteral("hyprshelld:media-previous");
+    }
+    if (actionId == u"hyprshelld.media.next") {
+        return QStringLiteral("hyprshelld:media-next");
+    }
     if (actionId == u"hyprshelld.media.volumeUp") {
         return QStringLiteral("hyprshelld:volume-up");
     }

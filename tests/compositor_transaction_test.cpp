@@ -692,7 +692,7 @@ private slots:
         QVERIFY(snapshot.available);
         QVERIFY(snapshot.writable);
         auto fresh = defaults;
-        fresh.bindings = brightnessKeyBindings();
+        fresh.bindings = initialKeyBindings();
         QCOMPARE(snapshot.desiredState, serializeDesiredState(fresh));
         QCOMPARE(snapshot.revision, quint64(0));
         QCOMPARE(snapshot.catalogDigest, defaults.catalogDigest);
@@ -711,7 +711,14 @@ private slots:
         QVERIFY(!QFileInfo::exists(fixture.paths.stableEntrypointPath()));
     }
 
-    void brightnessKeyRemovalAndRebindingSurviveRestart()
+    void hardwareKeyRemovalAndRebindingSurviveRestart_data()
+    {
+        QTest::addColumn<bool>("legacy");
+        QTest::newRow("edited") << false;
+        QTest::newRow("brightness-only") << true;
+    }
+
+    void hardwareKeyRemovalAndRebindingSurviveRestart()
     {
         StoreFixture fixture;
         auto authority = transaction(fixture.paths);
@@ -719,13 +726,22 @@ private slots:
         QVERIFY2(initialized.success, qPrintable(initialized.errorMessage));
         auto desired = parseDesiredState(initialized.snapshot.desiredState, catalog, actionCatalog);
         QVERIFY(desired);
-        QCOMPARE(desired.value->bindings.size(), 2);
-        QCOMPARE(desired.value->bindings.at(0).key, QStringLiteral("XF86MonBrightnessUp"));
-        QCOMPARE(desired.value->bindings.at(1).key, QStringLiteral("XF86MonBrightnessDown"));
-        desired.value->bindings.removeLast();
-        auto &retained = desired.value->bindings.first();
-        retained.key = QStringLiteral("F24");
-        retained.enabled = false;
+        QFETCH(bool, legacy);
+        auto &bindings = desired.value->bindings;
+        QCOMPARE(bindings, initialKeyBindings());
+        if (legacy) {
+            bindings = brightnessKeyBindings();
+        } else {
+            QCOMPARE(bindings.size(), 7);
+            QCOMPARE(bindings.last().key, QStringLiteral("XF86AudioStop"));
+            bindings.removeLast();
+            QCOMPARE(bindings.last().key, QStringLiteral("XF86AudioNext"));
+            bindings.last().key = QStringLiteral("F23");
+            bindings.last().enabled = false;
+            bindings.removeAt(1);
+            bindings.first().key = QStringLiteral("F24");
+            bindings.first().enabled = false;
+        }
         const auto replaced = authority->replaceSnapshot(0, serializeDesiredState(*desired.value));
         QVERIFY2(replaced.success, qPrintable(replaced.errorMessage));
         authority.reset();
@@ -2972,7 +2988,7 @@ private slots:
         auto authority = transaction(fixture.paths);
         QVERIFY(initializeAppliedDefault(*authority));
         auto reloadOnly = reloadState(0);
-        reloadOnly.bindings = brightnessKeyBindings();
+        reloadOnly.bindings = initialKeyBindings();
         const auto replaced = authority->replaceSnapshot(
             0, serializeDesiredState(reloadOnly)
         );

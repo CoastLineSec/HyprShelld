@@ -3185,6 +3185,7 @@ ApplicationWindow {
                         bindings: CompositorClient.bindings
                         defaultBindings: CompositorClient.defaultBindings
                         brightnessKeyBindings: CompositorClient.brightnessKeyBindings
+                        mediaKeyBindings: CompositorClient.mediaKeyBindings
                         submaps: CompositorClient.submaps
                         bindingActions: CompositorClient.bindingActions
                         bindingsErrorName: CompositorClient.bindingsErrorName
