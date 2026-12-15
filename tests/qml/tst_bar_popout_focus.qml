@@ -51,7 +51,6 @@ TestCase {
                 panel: panelBody
                 focused: true
                 pointerInsidePanelOrBar: hover.hovered
-                interval: 40
                 onDismissRequested: ++dismissals
             }
         }
@@ -68,12 +67,15 @@ TestCase {
         tryCompare(picker.popup, "opened", true);
         const menu = picker.popup.contentItem;
         mouseMove(menu, 20, 14);
-        wait(100);
+        wait(guard.interval + 50);
         verify(guard.pointerInside);
         compare(guard.dismissals, 0);
         mouseClick(menu, 20, 14);
         tryCompare(picker.popup, "visible", false);
-        wait(100);
+        // Qt can restore panel hover on a later frame after the overlay closes.
+        // Check beyond the same handoff delay that the bar and frame use.
+        wait(guard.interval + 50);
+        verify(guard.pointerInside);
         compare(guard.dismissals, 0);
         guard.focused = false;
         tryCompare(guard, "dismissals", 1);
