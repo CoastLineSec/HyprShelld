@@ -414,6 +414,11 @@ uint ConfigClient::nightLightDayTemperature() const {
   return nightLightDayTemperature_;
 }
 bool ConfigClient::nightLightGradual() const { return nightLightGradual_; }
+bool ConfigClient::nightLightRoutineSupported() const {
+  return available_ && nightLightRoutineSupported_;
+}
+uint ConfigClient::nightLightBrightness() const { return nightLightBrightness_; }
+bool ConfigClient::nightLightTwilight() const { return nightLightTwilight_; }
 QStringList ConfigClient::launcherFavoriteDesktopIds() const {
   return launcherFavoriteDesktopIds_;
 }
@@ -479,6 +484,10 @@ QString ConfigClient::nightLightRuntimeState() const {
 uint ConfigClient::nightLightCurrentTemperature() const {
   return nightLightCurrentTemperature_;
 }
+uint ConfigClient::nightLightCurrentBrightness() const {
+  return nightLightCurrentBrightness_;
+}
+QString ConfigClient::nightLightOverride() const { return nightLightOverride_; }
 QString ConfigClient::nightLightNextTransition() const {
   return nightLightNextTransition_;
 }
@@ -1179,6 +1188,50 @@ void ConfigClient::setNightLightSettings(
                 QStringLiteral("night-light"));
 }
 
+bool ConfigClient::nightLightRoutineMutationAllowed() {
+  if (nightLightRoutineSupported())
+    return !busy();
+  setError(QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"),
+           QStringLiteral("Update or reconnect the settings service to use the sunset routine"),
+           QStringLiteral("night-light"));
+  return false;
+}
+
+void ConfigClient::setNightLightDimming(const uint brightness) {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->SetNightLightDimming(brightness),
+                  QStringLiteral("night-light"));
+}
+
+void ConfigClient::setNightLightTwilight(const bool twilight) {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->SetNightLightTwilight(twilight),
+                  QStringLiteral("night-light"));
+}
+
+void ConfigClient::applySunsetRoutine() {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->ApplySunsetRoutine(), QStringLiteral("night-light"));
+}
+
+void ConfigClient::setNightLightOverride(const QString &mode) {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->SetNightLightOverride(mode),
+                  QStringLiteral("night-light"));
+}
+
+void ConfigClient::setNightLightEnabled(const bool enabled) {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->SetNightLightEnabled(enabled),
+                  QStringLiteral("night-light"));
+}
+
+void ConfigClient::setNightLightTemperature(const uint temperature) {
+  if (nightLightRoutineMutationAllowed())
+    beginMutation(interface_->SetNightLightTemperature(temperature),
+                  QStringLiteral("night-light"));
+}
+
 void ConfigClient::resetNightLightSettings() {
   beginMutation(interface_->ResetNightLightSettings(),
                 QStringLiteral("night-light"));
@@ -1836,6 +1889,22 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   const auto appearanceAutomationSupplied =
       completeTupleSupplied(appearanceAutomationProperties);
   const auto nightLightSupplied = completeTupleSupplied(nightLightProperties);
+  // Older Config1 services expose the original Night Light settings only.
+  // The new fields travel with that tuple, except for transient runtime state.
+  const auto dimmingSupplied = completeTupleSupplied(
+      {QStringLiteral("NightLightBrightness"), QStringLiteral("NightLightTwilight")});
+  if (!nightLightSupplied || !dimmingSupplied)
+    return false;
+  const bool nextRoutineSupported =
+      requireComplete ? *dimmingSupplied : nightLightRoutineSupported_;
+  if (*dimmingSupplied != (*nightLightSupplied && nextRoutineSupported))
+    return false;
+  for (const auto &key : {QStringLiteral("NightLightCurrentBrightness"),
+                          QStringLiteral("NightLightOverride")}) {
+    if (requireComplete ? properties.contains(key) != nextRoutineSupported
+                        : properties.contains(key) && !nextRoutineSupported)
+      return false;
+  }
   const auto searchExperienceSupplied =
       completeTupleSupplied(searchExperienceProperties);
   const auto searchFilesystemSupplied =
@@ -1850,7 +1919,6 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
        QStringLiteral("TimeLeadingZero"), QStringLiteral("TimeShowPeriod")});
   const auto typographySupplied = completeTupleSupplied({QStringLiteral("FontFamily"), QStringLiteral("IconTheme")});
   if (!appearanceAutomationSupplied.has_value() ||
-      !nightLightSupplied.has_value() ||
       !searchExperienceSupplied.has_value() ||
       !searchFilesystemSupplied.has_value() ||
       !traySupplied.has_value() ||
@@ -2369,6 +2437,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextNightLightTemperature = nightLightTemperature_;
   auto nextNightLightDayTemperature = nightLightDayTemperature_;
   auto nextNightLightGradual = nightLightGradual_;
+  auto nextNightLightBrightness = nextRoutineSupported
+      ? nightLightBrightness_ : ConfigValues::maximumNightLightBrightness;
+  auto nextNightLightTwilight = nextRoutineSupported && nightLightTwilight_;
   auto nextLauncherFavoriteDesktopIds = launcherFavoriteDesktopIds_;
   auto nextSearchDefaultSurfaceMode = searchDefaultSurfaceMode_;
   auto nextSearchApplicationResultsEnabled = searchApplicationResultsEnabled_;
@@ -2403,6 +2474,10 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   auto nextHyprsunsetAvailable = hyprsunsetAvailable_;
   auto nextNightLightRuntimeState = nightLightRuntimeState_;
   auto nextNightLightCurrentTemperature = nightLightCurrentTemperature_;
+  auto nextNightLightCurrentBrightness =
+      nextRoutineSupported ? nightLightCurrentBrightness_ : 0U;
+  auto nextNightLightOverride =
+      nextRoutineSupported ? nightLightOverride_ : QStringLiteral("auto");
   auto nextNightLightNextTransition = nightLightNextTransition_;
   auto nextNightLightSunrise = nightLightSunrise_;
   auto nextNightLightSunset = nightLightSunset_;
@@ -2625,6 +2700,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       !readUInt(QStringLiteral("NightLightDayTemperature"),
                 nextNightLightDayTemperature) ||
       !readBool(QStringLiteral("NightLightGradual"), nextNightLightGradual) ||
+      !readUInt(QStringLiteral("NightLightBrightness"), nextNightLightBrightness) ||
+      !ConfigValues::isValidNightLightBrightness(nextNightLightBrightness) ||
+      !readBool(QStringLiteral("NightLightTwilight"), nextNightLightTwilight) ||
       !ConfigValues::isValidScheduleMode(nextNightLightScheduleMode) ||
       nextNightLightDarkStartMinute > ConfigValues::maximumScheduleMinute ||
       nextNightLightLightStartMinute > ConfigValues::maximumScheduleMinute ||
@@ -2646,6 +2724,14 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
                   nextNightLightRuntimeState) ||
       !readUInt(QStringLiteral("NightLightCurrentTemperature"),
                 nextNightLightCurrentTemperature) ||
+      !readUInt(QStringLiteral("NightLightCurrentBrightness"),
+                nextNightLightCurrentBrightness) ||
+      (nextNightLightCurrentBrightness != 0 &&
+       !ConfigValues::isValidNightLightBrightness(nextNightLightCurrentBrightness)) ||
+      !readString(QStringLiteral("NightLightOverride"), nextNightLightOverride) ||
+      (nextNightLightOverride != QStringLiteral("auto") &&
+       nextNightLightOverride != QStringLiteral("warm") &&
+       nextNightLightOverride != QStringLiteral("pause")) ||
       !readString(QStringLiteral("NightLightNextTransition"),
                   nextNightLightNextTransition) ||
       !readString(QStringLiteral("NightLightSunrise"), nextNightLightSunrise) ||
@@ -2892,7 +2978,12 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextAppearanceSunrise != appearanceSunrise_ ||
       nextAppearanceSunset != appearanceSunset_ ||
       nextAppearanceAutomationStatus != appearanceAutomationStatus_;
+  const bool routineSupportChanged =
+      nextRoutineSupported != nightLightRoutineSupported_;
   const auto nightLightChanged =
+      (!routineSupportChanged &&
+       (nextNightLightBrightness != nightLightBrightness_ ||
+        nextNightLightTwilight != nightLightTwilight_)) ||
       nextNightLightEnabled != nightLightEnabled_ ||
       nextNightLightAutomatic != nightLightAutomatic_ ||
       nextNightLightScheduleMode != nightLightScheduleMode_ ||
@@ -2943,6 +3034,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
       nextHyprsunsetAvailable != hyprsunsetAvailable_ ||
       nextNightLightRuntimeState != nightLightRuntimeState_ ||
       nextNightLightCurrentTemperature != nightLightCurrentTemperature_ ||
+      nextNightLightCurrentBrightness != nightLightCurrentBrightness_ ||
+      nextNightLightOverride != nightLightOverride_ ||
       nextNightLightNextTransition != nightLightNextTransition_ ||
       nextNightLightSunrise != nightLightSunrise_ ||
       nextNightLightSunset != nightLightSunset_ ||
@@ -3096,6 +3189,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   nightLightTemperature_ = nextNightLightTemperature;
   nightLightDayTemperature_ = nextNightLightDayTemperature;
   nightLightGradual_ = nextNightLightGradual;
+  nightLightRoutineSupported_ = nextRoutineSupported;
+  nightLightBrightness_ = nextNightLightBrightness;
+  nightLightTwilight_ = nextNightLightTwilight;
   launcherFavoriteDesktopIds_ = nextLauncherFavoriteDesktopIds;
   searchDefaultSurfaceMode_ = nextSearchDefaultSurfaceMode;
   searchApplicationResultsEnabled_ = nextSearchApplicationResultsEnabled;
@@ -3130,6 +3226,8 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   hyprsunsetAvailable_ = nextHyprsunsetAvailable;
   nightLightRuntimeState_ = nextNightLightRuntimeState;
   nightLightCurrentTemperature_ = nextNightLightCurrentTemperature;
+  nightLightCurrentBrightness_ = nextNightLightCurrentBrightness;
+  nightLightOverride_ = nextNightLightOverride;
   nightLightNextTransition_ = nextNightLightNextTransition;
   nightLightSunrise_ = nextNightLightSunrise;
   nightLightSunset_ = nextNightLightSunset;
@@ -3210,7 +3308,9 @@ bool ConfigClient::applyProperties(const QVariantMap &properties,
   if (typographyChanged) emit sharedTypographyChanged();
   if (lockLoginChanged) emit lockLoginSettingsChanged();
   if (idleLockChanged) emit idleLockSettingsChanged();
-  if (nightLightChanged) {
+  if (routineSupportChanged)
+    emit nightLightRoutineSupportedChanged();
+  if (nightLightChanged || routineSupportChanged) {
     emit this->nightLightChanged();
   }
   if (launcherFavoritesChanged) {
@@ -3269,6 +3369,7 @@ void ConfigClient::beginMutation(const QDBusPendingCall &call,
             const auto thicknessMutation = operation == QStringLiteral("frame-rail-thickness");
             const auto radiusMutation = operation == QStringLiteral("frame-inner-radius");
             const auto ownerChanged = (operation == QStringLiteral("control-style") ||
+                                       operation == QStringLiteral("night-light") ||
                                        operation == trayOperation ||
                                        radiusMutation || thicknessMutation || connectedFrameMutation ||
                                        dockMutation || dockPinMutation || attachmentMutation || outputMutation || barVisibilityMutation ||
@@ -3347,6 +3448,7 @@ void ConfigClient::setAvailable(bool available) {
   if (dockSupported_) emit dockSupportChanged();
   if (notificationHistorySupported_) emit notificationHistorySupportChanged();
   if (batteryWarningsSupported_) emit batteryWarningsSupportChanged();
+  if (nightLightRoutineSupported_) emit nightLightRoutineSupportedChanged();
   if (preferredBluetoothAdapterSupported_) emit preferredBluetoothAdapterSupportChanged();
   if (lockNotificationPrivacySupported_) emit lockNotificationPrivacyChanged();
   if (connectedFrameSupported_) emit connectedFrameSupportChanged();

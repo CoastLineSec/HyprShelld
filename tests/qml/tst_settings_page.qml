@@ -3328,7 +3328,7 @@ TestCase {
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
             {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
-            {tag: "keyboard-layout", name: "Keyboard Layout"}];
+            {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {

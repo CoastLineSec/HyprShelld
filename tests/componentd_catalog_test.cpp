@@ -88,6 +88,7 @@ private slots:
         const auto bluetoothId = QString::fromLatin1(HyprShelld::Components::bluetoothComponentId);
         const auto systemMonitorId = QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId);
         const auto keyboardLayoutId = QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId);
+        const auto nightLightId = QString::fromLatin1(HyprShelld::Components::nightLightComponentId);
         const auto activeWindowId = QString::fromLatin1(HyprShelld::Components::activeWindowComponentId);
         const auto mediaId = QString::fromLatin1(HyprShelld::Components::mediaComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
@@ -101,7 +102,7 @@ private slots:
             QStringList({activeWindowId, audioId, bluetoothId,
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, notificationsId,
+                         keyboardLayoutId, launcherId, mediaId, microphoneId, networkId, nightLightId, notificationsId,
                          QString::fromLatin1(HyprShelld::Components::powerComponentId),
                          systemMonitorId, trayId, timeId, workspaceId})
         );
@@ -158,7 +159,7 @@ private slots:
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
         for (const auto &id : {activeWindowId, audioId, microphoneId, bluetoothId, keyboardLayoutId,
-                               mediaId, systemMonitorId}) {
+                               mediaId, nightLightId, systemMonitorId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
@@ -192,6 +193,8 @@ private slots:
                                         << QStringLiteral("missing Active Window");
         QTest::newRow("keyboard-layout") << QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId)
                                           << QStringLiteral("missing Keyboard Layout");
+        QTest::newRow("night-light") << QString::fromLatin1(HyprShelld::Components::nightLightComponentId)
+                                      << QStringLiteral("missing Night Light");
         QTest::newRow("system-monitor") << QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId)
                                          << QStringLiteral("missing System Monitor");
         QTest::newRow("media") << QString::fromLatin1(HyprShelld::Components::mediaComponentId)

@@ -77,6 +77,7 @@ Item {
     readonly property bool activeWindowFactorySupported: matchesStatusWidget("active-window")
     readonly property bool mediaFactorySupported: matchesStatusWidget("media")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
+    readonly property bool nightLightFactorySupported: matchesStatusWidget("night-light")
     readonly property bool keyboardFactorySupported: matchesStatusWidget("keyboard-layout")
     readonly property bool systemMonitorFactorySupported: matchesStatusWidget("system-monitor")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
@@ -88,6 +89,7 @@ Item {
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
+                : factory === "night-light" ? NightLightWidgetSettings.valid(root.settings)
                 : factory === "keyboard-layout" ? KeyboardLayoutWidgetSettings.valid(root.settings)
                 : factory === "system-monitor" ? SystemMonitorWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
@@ -163,7 +165,8 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.activeWindowFactorySupported || root.mediaFactorySupported || root.keyboardFactorySupported || root.systemMonitorFactorySupported
+            || root.activeWindowFactorySupported || root.mediaFactorySupported || root.keyboardFactorySupported
+            || root.nightLightFactorySupported || root.systemMonitorFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
@@ -175,6 +178,7 @@ Item {
                 : root.activeWindowFactorySupported ? activeWindowComponent
                 : root.mediaFactorySupported ? mediaComponent
                 : root.powerFactorySupported ? powerComponent
+                : root.nightLightFactorySupported ? nightLightComponent
                 : root.keyboardFactorySupported ? keyboardComponent
                 : root.systemMonitorFactorySupported ? monitorComponent
                 : root.networkFactorySupported ? networkComponent
@@ -252,6 +256,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === powerButton
             onClicked: root.panelRequested(powerButton, BarWidgetPopout.Power)
+        }
+    }
+
+    Component {
+        id: nightLightComponent
+        NightLightButton {
+            id: nightLightButton
+            provider: ConfigClient
+            displaySettings: root.settings
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === nightLightButton
+            onMenuRequested: if (enabled) root.panelRequested(nightLightButton, BarWidgetPopout.NightLight)
         }
     }
 

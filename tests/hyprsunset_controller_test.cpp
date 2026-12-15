@@ -43,6 +43,10 @@ private slots:
   void init();
   void cleanup();
   void ownsAppliesAndRestoresIdentity();
+  void synchronizesBrightnessAndTemperature();
+  void doesNotPublishUnconfirmedDimming();
+  void coalescesBrightnessWhileDisabling();
+  void rejectsOutOfRangeTransforms();
   void followsCurrentScheduleAfterSleepAndTravel();
   void disablingDuringStartupStillRestoresIdentity();
   void respectsAnExternalDaemon();
@@ -87,6 +91,11 @@ exit "${HYPRSUNSET_TEST_PROBE_EXIT:-1}"
 )"));
   QVERIFY(writeScript(daemonPath_, R"(#!/bin/sh
 printf '%s\n' "$*" >> "$HYPRSUNSET_TEST_DAEMON_LOG"
+printf '%s\n' "$XDG_CONFIG_HOME" > "$HYPRSUNSET_TEST_DAEMON_LOG.config"
+config="$XDG_CONFIG_HOME/hypr/hyprsunset.conf"
+if [ ! -f "$config" ] || [ -s "$config" ]; then
+    exit 18
+fi
 if [ "${HYPRSUNSET_TEST_DAEMON_MODE:-run}" = "fail" ]; then
     exit 17
 fi
@@ -101,6 +110,11 @@ delay="${HYPRSUNSET_TEST_CTL_DELAY:-0}"
 if [ "$delay" != "0" ]; then
     sleep "$delay"
 fi
+if [ "$2" = "gamma" ]; then
+    printf '%s\n' "${HYPRSUNSET_TEST_GAMMA_REPLY-ok}"
+else
+    printf 'ok\n'
+fi
 exit "${HYPRSUNSET_TEST_CTL_EXIT:-0}"
 )"));
 
@@ -112,6 +126,7 @@ exit "${HYPRSUNSET_TEST_CTL_EXIT:-0}"
   qputenv("HYPRSUNSET_TEST_DAEMON_MODE", "run");
   qputenv("HYPRSUNSET_TEST_CTL_DELAY", "0");
   qputenv("HYPRSUNSET_TEST_CTL_EXIT", "0");
+  qputenv("HYPRSUNSET_TEST_GAMMA_REPLY", "ok");
 }
 
 void HyprsunsetControllerTest::cleanup() {
@@ -124,6 +139,7 @@ void HyprsunsetControllerTest::cleanup() {
            "HYPRSUNSET_TEST_DAEMON_MODE",
            "HYPRSUNSET_TEST_CTL_DELAY",
            "HYPRSUNSET_TEST_CTL_EXIT",
+           "HYPRSUNSET_TEST_GAMMA_REPLY",
        }) {
     qunsetenv(name);
   }
@@ -165,7 +181,7 @@ void HyprsunsetControllerTest::ownsAppliesAndRestoresIdentity() {
   QVERIFY(controller.ownsDaemon());
   QVERIFY(controller.error().isEmpty());
   QCOMPARE(readLines(daemonLogPath_),
-           QStringList{QStringLiteral("--temperature 6500")});
+           QStringList{QStringLiteral("--identity --gamma 100")});
   QCOMPARE(readLines(commandLogPath_),
            QStringList{QStringLiteral("hyprsunset temperature 4321")});
 
@@ -180,6 +196,137 @@ void HyprsunsetControllerTest::ownsAppliesAndRestoresIdentity() {
   QCOMPARE(commands.last(), QStringLiteral("hyprsunset identity"));
   QVERIFY(stateSpy.count() > 0);
   QVERIFY(temperatureSpy.count() >= 2);
+}
+
+void HyprsunsetControllerTest::synchronizesBrightnessAndTemperature() {
+  using HyprShelld::HyprsunsetController;
+  using State = HyprsunsetController::State;
+  HyprsunsetController controller(options());
+  QSignalSpy gammaSpy(&controller, &HyprsunsetController::currentGammaChanged);
+  const auto apply = [&](int temperature, int gamma) {
+    controller.setTransform(temperature, gamma);
+    controller.setEnabled(true);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+    QCOMPARE(controller.currentTemperature(), temperature);
+    QCOMPARE(controller.currentGamma(), gamma);
+  };
+  QCOMPARE(controller.currentGamma(), 0);
+  apply(4000, 80);
+  const auto config = readLines(daemonLogPath_ + QStringLiteral(".config"));
+  QCOMPARE(config.size(), 1);
+  QVERIFY(
+      QFile::exists(config.first() + QStringLiteral("/hypr/hyprsunset.conf")));
+  apply(4000, 80);
+  apply(4000, 75);
+  apply(6500, 75);
+  apply(6500, 100);
+  apply(4200, 80);
+  controller.setEnabled(false);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Disabled, 3000);
+  QCOMPARE(controller.currentGamma(), 0);
+  QCOMPARE(gammaSpy.count(), 5);
+  QVERIFY(!QFile::exists(config.first()));
+  QCOMPARE(readLines(daemonLogPath_).size(), 1);
+  QCOMPARE(readLines(commandLogPath_),
+           QStringList({QStringLiteral("hyprsunset temperature 4000"),
+                        QStringLiteral("hyprsunset gamma 80"),
+                        QStringLiteral("hyprsunset gamma 75"),
+                        QStringLiteral("hyprsunset identity"),
+                        QStringLiteral("hyprsunset gamma 100"),
+                        QStringLiteral("hyprsunset temperature 4200"),
+                        QStringLiteral("hyprsunset gamma 80"),
+                        QStringLiteral("hyprsunset gamma 100"),
+                        QStringLiteral("hyprsunset identity")}));
+}
+
+void HyprsunsetControllerTest::doesNotPublishUnconfirmedDimming() {
+  using HyprShelld::HyprsunsetController;
+  using State = HyprsunsetController::State;
+  HyprsunsetController controller(options());
+  qputenv("HYPRSUNSET_TEST_GAMMA_REPLY", "Invalid gamma");
+  controller.setTransform(4000, 80);
+  controller.setEnabled(true);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Failed, 3000);
+  QVERIFY(!controller.error().isEmpty());
+  QCOMPARE(controller.currentTemperature(), 0);
+  QCOMPARE(controller.currentGamma(), 0);
+  QCOMPARE(
+      readLines(commandLogPath_).count(QStringLiteral("hyprsunset gamma 80")),
+      3);
+  QCOMPARE(readLines(commandLogPath_)
+               .count(QStringLiteral("hyprsunset temperature 4000")),
+           1);
+
+  qputenv("HYPRSUNSET_TEST_GAMMA_REPLY", "ok");
+  controller.retry();
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+  QCOMPARE(controller.currentTemperature(), 4000);
+  QCOMPARE(controller.currentGamma(), 80);
+
+  // A successful temperature change followed by a rejected gamma command
+  // must not leave the old confirmed pair visible.
+  qputenv("HYPRSUNSET_TEST_GAMMA_REPLY", "Invalid gamma");
+  controller.setTransform(4200, 70);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Failed, 3000);
+  QCOMPARE(controller.currentTemperature(), 0);
+  QCOMPARE(controller.currentGamma(), 0);
+  qputenv("HYPRSUNSET_TEST_GAMMA_REPLY", "ok");
+  controller.retry();
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+  QCOMPARE(controller.currentTemperature(), 4200);
+  QCOMPARE(controller.currentGamma(), 70);
+  QCOMPARE(readLines(commandLogPath_)
+               .count(QStringLiteral("hyprsunset temperature 4200")),
+           1);
+  controller.setEnabled(false);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Disabled, 3000);
+}
+
+void HyprsunsetControllerTest::coalescesBrightnessWhileDisabling() {
+  using HyprShelld::HyprsunsetController;
+  using State = HyprsunsetController::State;
+  HyprsunsetController controller(options());
+  controller.setTransform(4000, 85);
+  controller.setEnabled(true);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+  qputenv("HYPRSUNSET_TEST_CTL_DELAY", "0.15");
+  controller.setTransform(4000, 80);
+  QTRY_COMPARE_WITH_TIMEOUT(readLines(commandLogPath_).size(), 3, 2000);
+  controller.setTransform(4000, 75);
+  controller.setTransform(4000, 85);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+  QCOMPARE(controller.currentGamma(), 85);
+  QCOMPARE(readLines(commandLogPath_).last(),
+           QStringLiteral("hyprsunset gamma 85"));
+
+  controller.setTransform(4100, 65);
+  QTRY_COMPARE_WITH_TIMEOUT(readLines(commandLogPath_).size(), 5, 2000);
+  controller.setEnabled(false);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Disabled, 3000);
+  QCOMPARE(readLines(commandLogPath_).mid(4),
+           QStringList({QStringLiteral("hyprsunset temperature 4100"),
+                        QStringLiteral("hyprsunset gamma 100"),
+                        QStringLiteral("hyprsunset identity")}));
+  QCOMPARE(controller.currentGamma(), 0);
+}
+
+void HyprsunsetControllerTest::rejectsOutOfRangeTransforms() {
+  using HyprShelld::HyprsunsetController;
+  using State = HyprsunsetController::State;
+  HyprsunsetController controller(options());
+  controller.setTransform(4000, 80);
+  controller.setEnabled(true);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Ready, 3000);
+  controller.setTransform(999, 80);
+  controller.setTransform(20001, 80);
+  controller.setTransform(4000, 49);
+  controller.setTransform(4000, 101);
+  QVERIFY(!controller.error().isEmpty());
+  QCOMPARE(controller.desiredTemperature(), 4000);
+  QCOMPARE(controller.currentGamma(), 80);
+  QCOMPARE(readLines(commandLogPath_).size(), 2);
+  controller.setEnabled(false);
+  QTRY_COMPARE_WITH_TIMEOUT(controller.state(), State::Disabled, 3000);
 }
 
 void HyprsunsetControllerTest::followsCurrentScheduleAfterSleepAndTravel() {
@@ -209,7 +356,7 @@ void HyprsunsetControllerTest::followsCurrentScheduleAfterSleepAndTravel() {
   QCOMPARE(readLines(daemonLogPath_).size(), 1);
   QCOMPARE(readLines(commandLogPath_),
            QStringList({QStringLiteral("hyprsunset temperature 4000"),
-                        QStringLiteral("hyprsunset temperature 6500"),
+                        QStringLiteral("hyprsunset identity"),
                         QStringLiteral("hyprsunset temperature 4000")}));
   controller.setEnabled(false);
   QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
@@ -219,7 +366,7 @@ void HyprsunsetControllerTest::followsCurrentScheduleAfterSleepAndTravel() {
 void HyprsunsetControllerTest::respectsAnExternalDaemon() {
   qputenv("HYPRSUNSET_TEST_PROBE_EXIT", "0");
   HyprShelld::HyprsunsetController controller(options());
-  controller.setTemperature(3901);
+  controller.setTransform(3901, 80);
   controller.setEnabled(true);
 
   QTRY_COMPARE_WITH_TIMEOUT(
@@ -239,7 +386,7 @@ void HyprsunsetControllerTest::respectsAnExternalDaemon() {
 void HyprsunsetControllerTest::takesOwnershipAfterExternalDaemonExits() {
   qputenv("HYPRSUNSET_TEST_PROBE_EXIT", "0");
   HyprShelld::HyprsunsetController controller(options());
-  controller.setTemperature(3901);
+  controller.setTransform(3901, 80);
   controller.setEnabled(true);
 
   QTRY_COMPARE_WITH_TIMEOUT(
@@ -251,6 +398,7 @@ void HyprsunsetControllerTest::takesOwnershipAfterExternalDaemonExits() {
       controller.state(), HyprShelld::HyprsunsetController::State::Ready, 3000);
   QVERIFY(controller.ownsDaemon());
   QCOMPARE(controller.currentTemperature(), 3901);
+  QCOMPARE(controller.currentGamma(), 80);
 
   controller.setEnabled(false);
   QTRY_COMPARE_WITH_TIMEOUT(controller.state(),

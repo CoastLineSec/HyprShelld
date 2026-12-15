@@ -662,6 +662,11 @@ ShellRoot {
                 if (section) args.push("--anchor", section);
                 Quickshell.execDetached(args);
             }
+            onNightLightSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.appearance.night-light",
+                    "--anchor", "night-light"]);
+            }
             onInputSettingsRequested: {
                 root.clearPopout();
                 Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.input"]);

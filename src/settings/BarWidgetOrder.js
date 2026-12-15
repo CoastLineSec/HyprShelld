@@ -51,7 +51,7 @@ function describe(snapshot, catalog) {
                 name: copyKind === "Keyboard" && settings?.keyboard ? name + " · " + settings.keyboard : name,
                 factory: factory,
                 deviceOptions: ["audio", "microphone", "bluetooth", "media", "active-window", "keyboard-layout",
-                    "system-monitor", "network", "power"].includes(factory)
+                    "night-light", "system-monitor", "network", "power"].includes(factory)
                     && entry.settingsDefinitions?.length > 0,
                 settings: settings,
                 clockMode: mode,

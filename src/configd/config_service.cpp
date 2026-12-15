@@ -445,6 +445,8 @@ void ConfigService::attachAppearanceRuntime(GeoClueClient *geoClue,
             &ConfigService::reconcileRuntime);
     connect(hyprsunset_, &HyprsunsetController::currentTemperatureChanged, this,
             &ConfigService::reconcileRuntime);
+    connect(hyprsunset_, &HyprsunsetController::currentGammaChanged, this,
+            &ConfigService::reconcileRuntime);
   }
 
   const auto runtimeAvailable = hyprsunset_ && hyprsunset_->available();
@@ -1160,7 +1162,68 @@ qulonglong ConfigService::SetNightLightSettings(
       .nightTemperature = nightTemperature,
       .dayTemperature = dayTemperature,
       .gradual = gradual,
+      .nightBrightness = state_.nightLight.nightBrightness,
+      .twilight = state_.nightLight.twilight,
   });
+}
+
+qulonglong ConfigService::ApplySunsetRoutine() {
+  // Keep the user's clock times and location choice. In particular, applying
+  // the preset must never opt a fixed-time schedule into location discovery.
+  auto settings = state_.nightLight;
+  settings.enabled = true;
+  settings.automatic = true;
+  settings.twilight = true;
+  settings.nightBrightness = 80;
+  settings.nightTemperature = ConfigValues::defaultNightLightTemperature;
+  settings.dayTemperature = ConfigValues::defaultNightLightDayTemperature;
+  return setNightLightSettings(settings, true);
+}
+
+qulonglong ConfigService::SetNightLightEnabled(const bool enabled) {
+  auto settings = state_.nightLight;
+  settings.enabled = enabled;
+  return setNightLightSettings(settings);
+}
+
+qulonglong ConfigService::SetNightLightTemperature(const uint temperature) {
+  auto settings = state_.nightLight;
+  settings.nightTemperature = temperature;
+  settings.dayTemperature = std::max(settings.dayTemperature, temperature);
+  return setNightLightSettings(settings);
+}
+
+qulonglong ConfigService::SetNightLightDimming(const uint brightness) {
+  auto settings = state_.nightLight;
+  settings.nightBrightness = brightness;
+  return setNightLightSettings(settings);
+}
+
+qulonglong ConfigService::SetNightLightTwilight(const bool twilight) {
+  auto settings = state_.nightLight;
+  settings.twilight = twilight;
+  return setNightLightSettings(settings);
+}
+
+qulonglong ConfigService::SetNightLightOverride(const QString &mode) {
+  if (mode != u"auto" && mode != u"warm" && mode != u"pause") {
+    reportError(invalidNightLightError, QStringLiteral("Unknown Night Light override"));
+    return state_.revision;
+  }
+  // Refresh first in case this request crossed a schedule boundary.
+  reconcileRuntime();
+  const auto until = QDateTime::fromString(nightLightNextTransition_, Qt::ISODateWithMs);
+  if (mode != u"auto" && (!state_.nightLight.enabled || !state_.nightLight.automatic ||
+                         !until.isValid() || until <= WallClockTimer::now())) {
+    reportError(invalidNightLightError,
+                QStringLiteral("An enabled schedule with a next change is required"));
+    return state_.revision;
+  }
+  requestedOverride_ = mode;
+  overrideUntil_ = until;
+  overrideStartedDark_ = scheduledNight_;
+  reconcileRuntime();
+  return state_.revision;
 }
 
 qulonglong ConfigService::ResetNightLightSettings() {
@@ -1579,7 +1642,13 @@ qulonglong ConfigService::setAppearanceAutomation(
 }
 
 qulonglong
-ConfigService::setNightLightSettings(const NightLightConfig &nightLight) {
+ConfigService::setNightLightSettings(const NightLightConfig &nightLight,
+                                     const bool linkAppearance) {
+  if (!ConfigValues::isValidNightLightBrightness(nightLight.nightBrightness)) {
+    reportError(invalidNightLightError,
+                QStringLiteral("Night brightness must be between 50 and 100 percent"));
+    return state_.revision;
+  }
   QString message;
   if (!validateSchedule(nightLight.schedule, message) ||
       nightLight.nightTemperature <
@@ -1594,7 +1663,18 @@ ConfigService::setNightLightSettings(const NightLightConfig &nightLight) {
     reportError(invalidNightLightError, message);
     return state_.revision;
   }
-  if (nightLight == state_.nightLight) {
+  auto next = state_;
+  next.nightLight = nightLight;
+  if (linkAppearance) {
+    next.appearanceMode = ConfigValues::automaticAppearanceMode;
+    next.appearanceAutomation.source = ConfigValues::nightLightAppearanceAutomationSource;
+  }
+  if (nightLight == state_.nightLight && next.appearanceMode == state_.appearanceMode &&
+      next.appearanceAutomation == state_.appearanceAutomation) {
+    if (linkAppearance && requestedOverride_ != u"auto") {
+      requestedOverride_ = QStringLiteral("auto");
+      reconcileRuntime();
+    }
     return state_.revision;
   }
   if (state_.revision == std::numeric_limits<quint64>::max()) {
@@ -1603,8 +1683,6 @@ ConfigService::setNightLightSettings(const NightLightConfig &nightLight) {
     return state_.revision;
   }
 
-  auto next = state_;
-  next.nightLight = nightLight;
   next.revision = state_.revision + 1;
   QString error;
   if (!store_.persist(state_, next, legacyWorkspaceSettings_, error)) {
@@ -1612,6 +1690,9 @@ ConfigService::setNightLightSettings(const NightLightConfig &nightLight) {
     return state_.revision;
   }
 
+  if (linkAppearance || nightLight.schedule != state_.nightLight.schedule ||
+      !nightLight.enabled || !nightLight.automatic)
+    requestedOverride_ = QStringLiteral("auto");
   const auto previous = state_;
   state_ = next;
   publishChange(previous);
@@ -1764,6 +1845,8 @@ void ConfigService::reconcileRuntime() {
   const auto previousNightLightRuntimeState = nightLightRuntimeState_;
   const auto previousNightLightCurrentTemperature =
       nightLightCurrentTemperature_;
+  const auto previousBrightness = nightLightCurrentBrightness_;
+  const auto previousOverride = nightLightOverride_;
   const auto previousNightLightNextTransition = nightLightNextTransition_;
   const auto previousNightLightSunrise = nightLightSunrise_;
   const auto previousNightLightSunset = nightLightSunset_;
@@ -1899,34 +1982,42 @@ void ConfigService::reconcileRuntime() {
                           ? dateTimeText(nightLightSchedule.evaluation.sunset)
                           : QString();
 
-  auto targetTemperature = state_.nightLight.nightTemperature;
-  auto filterCanRun = state_.nightLight.enabled;
-  if (state_.nightLight.automatic) {
-    filterCanRun = filterCanRun && nightLightSchedule.evaluation.valid;
+  const auto &settings = state_.nightLight;
+  auto &schedule = nightLightSchedule.evaluation;
+  scheduledNight_ = schedule.isDark;
+  // Overrides affect only the transform, never the theme clock or saved
+  // settings. A missed deadline during suspend or a phase change expires one.
+  if (!settings.enabled || !settings.automatic || !schedule.valid ||
+      now >= overrideUntil_ || scheduledNight_ != overrideStartedDark_)
+    requestedOverride_ = QStringLiteral("auto");
+  nightLightOverride_ = requestedOverride_;
+
+  const bool filterCanRun = settings.enabled && (!settings.automatic || schedule.valid);
+  auto targetTemperature = settings.nightTemperature;
+  auto targetBrightness = 100U;
+  if (nightLightOverride_ == u"pause") {
+    targetTemperature = ConfigValues::defaultNightLightDayTemperature;
+  } else if (nightLightOverride_ == u"warm") {
+    targetBrightness = settings.nightBrightness;
+  } else if (settings.automatic) {
+    if (settings.twilight)
+      schedule.daylightBlend = schedule.twilightDaylight(now);
+    const bool blend = settings.twilight ||
+        (settings.gradual && settings.schedule.mode == ConfigValues::locationScheduleMode);
     targetTemperature = AppearanceSchedule::targetTemperature(
-        nightLightSchedule.evaluation, state_.nightLight.nightTemperature,
-        state_.nightLight.dayTemperature,
-        state_.nightLight.gradual && state_.nightLight.schedule.mode ==
-                                         ConfigValues::locationScheduleMode);
+        schedule, settings.nightTemperature, settings.dayTemperature, blend);
+    targetBrightness = schedule.brightness(now, settings.nightBrightness);
   }
 
   if (hyprsunsetAvailable_) {
-    if (filterCanRun) {
-      const auto gradualSolar =
-          state_.nightLight.automatic && state_.nightLight.gradual &&
-          state_.nightLight.schedule.mode == ConfigValues::locationScheduleMode;
-      const auto currentTemperature = hyprsunset_->currentTemperature();
-      if (gradualSolar && currentTemperature > 0 &&
-          std::abs(static_cast<int>(targetTemperature) - currentTemperature) <
-              25) {
-        targetTemperature = static_cast<uint>(currentTemperature);
-      }
-      hyprsunset_->setTemperature(static_cast<int>(targetTemperature));
-    }
+    if (filterCanRun)
+      hyprsunset_->setTransform(static_cast<int>(targetTemperature),
+                                static_cast<int>(targetBrightness));
     hyprsunset_->setEnabled(filterCanRun);
     nightLightRuntimeState_ = hyprsunsetStateName(hyprsunset_->state());
     nightLightCurrentTemperature_ =
         static_cast<uint>(std::max(0, hyprsunset_->currentTemperature()));
+    nightLightCurrentBrightness_ = static_cast<uint>(hyprsunset_->currentGamma());
   } else {
     if (hyprsunset_) {
       hyprsunset_->setEnabled(false);
@@ -1935,6 +2026,7 @@ void ConfigService::reconcileRuntime() {
                                   ? QStringLiteral("unavailable")
                                   : QStringLiteral("disabled");
     nightLightCurrentTemperature_ = 0;
+    nightLightCurrentBrightness_ = 0;
   }
 
   if (state_.nightLight.automatic &&
@@ -2007,7 +2099,8 @@ void ConfigService::reconcileRuntime() {
       previousEffectiveAppearanceMode, previousScheduledAppearanceMode, previousAppearanceNextTransition,
       previousAppearanceSunrise, previousAppearanceSunset,
       previousAppearanceStatus, previousNightLightRuntimeState,
-      previousNightLightCurrentTemperature, previousNightLightNextTransition,
+      previousNightLightCurrentTemperature, previousBrightness, previousOverride,
+      previousNightLightNextTransition,
       previousNightLightSunrise, previousNightLightSunset,
       previousNightLightStatus);
 
@@ -2027,6 +2120,7 @@ void ConfigService::publishRuntimeChange(
     const QString &previousAppearanceStatus,
     const QString &previousNightLightRuntimeState,
     const uint previousNightLightCurrentTemperature,
+    const uint previousBrightness, const QString &previousOverride,
     const QString &previousNightLightNextTransition,
     const QString &previousNightLightSunrise,
     const QString &previousNightLightSunset,
@@ -2056,6 +2150,9 @@ void ConfigService::publishRuntimeChange(
     changed.insert(QStringLiteral("NightLightCurrentTemperature"),
                    nightLightCurrentTemperature_);
   }
+  if (previousBrightness != nightLightCurrentBrightness_)
+    changed.insert(QStringLiteral("NightLightCurrentBrightness"), nightLightCurrentBrightness_);
+  addString(QStringLiteral("NightLightOverride"), previousOverride, nightLightOverride_);
   addString(QStringLiteral("NightLightNextTransition"),
             previousNightLightNextTransition, nightLightNextTransition_);
   addString(QStringLiteral("NightLightSunrise"), previousNightLightSunrise,
@@ -2282,6 +2379,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
     changed.insert(QStringLiteral("NightLightDayTemperature"),
                    nightLight.dayTemperature);
     changed.insert(QStringLiteral("NightLightGradual"), nightLight.gradual);
+    changed.insert(QStringLiteral("NightLightBrightness"), nightLight.nightBrightness);
+    changed.insert(QStringLiteral("NightLightTwilight"), nightLight.twilight);
   }
   if (state_.launcherFavoriteDesktopIds !=
       previous.launcherFavoriteDesktopIds) {

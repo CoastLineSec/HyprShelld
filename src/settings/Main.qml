@@ -421,13 +421,17 @@ ApplicationWindow {
             return true;
         }
         case "appearance":
-            if (!["", "visuals", "animations", "colors"].includes(anchor))
+            if (!["", "visuals", "animations", "colors", "night-light"].includes(anchor))
                 return false;
             if (anchor === "colors") {
                 root.currentPage = "colors";
                 return true;
             }
             root.currentPage = "appearance";
+            if (anchor === "night-light") {
+                appearancePage.revealNightLight();
+                return true;
+            }
             if (anchor.length > 0
                     && !appearancePage.revealRouteTab(
                         anchor === "visuals" ? 0 : 1)) {
@@ -2696,6 +2700,16 @@ ApplicationWindow {
                     shellAppearanceSunset: ConfigClient.appearanceSunset
                     shellAppearanceAutomationStatus:
                         ConfigClient.appearanceAutomationStatus
+                    nightLightRoutineSupported: ConfigClient.nightLightRoutineSupported
+                    nightLightTwilight: ConfigClient.nightLightTwilight
+                    nightLightBrightness: ConfigClient.nightLightBrightness
+                    nightLightCurrentBrightness: ConfigClient.nightLightCurrentBrightness
+                    nightLightOverride: ConfigClient.nightLightOverride
+                    onSunsetRoutineRequested: ConfigClient.applySunsetRoutine()
+                    onNightLightDimmingRequested: percent => ConfigClient.setNightLightDimming(percent)
+                    onNightLightTwilightRequested: active => ConfigClient.setNightLightTwilight(active)
+                    onNightLightResumeRequested: ConfigClient.setNightLightOverride("auto")
+                    onNightLightResetRequested: ConfigClient.resetNightLightSettings()
                     nightLightEnabled: ConfigClient.nightLightEnabled
                     nightLightAutomatic: ConfigClient.nightLightAutomatic
                     nightLightScheduleMode:

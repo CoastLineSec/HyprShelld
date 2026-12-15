@@ -169,6 +169,17 @@ bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings)
         && settings.value(QStringLiteral("showNumLock")).isBool();
 }
 
+QJsonObject nightLightWidgetDefaults()
+{
+    return {{QStringLiteral("display"), QStringLiteral("icon")}};
+}
+
+bool isValidNightLightWidgetSettings(const QJsonObject &settings)
+{
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 1 && (display == u"icon" || display == u"icon-temperature");
+}
+
 QJsonObject systemMonitorWidgetDefaults()
 {
     return {
@@ -388,6 +399,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
         return activeWindowWidgetDefaults();
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return keyboardLayoutWidgetDefaults();
+    if (componentId == QLatin1StringView(nightLightComponentId))
+        return nightLightWidgetDefaults();
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return systemMonitorWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -407,6 +420,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
         return isValidActiveWindowWidgetSettings(settings);
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return isValidKeyboardLayoutWidgetSettings(settings);
+    if (componentId == QLatin1StringView(nightLightComponentId))
+        return isValidNightLightWidgetSettings(settings);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return isValidSystemMonitorWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))

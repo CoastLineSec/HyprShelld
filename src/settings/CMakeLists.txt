@@ -50,6 +50,7 @@ qt_add_qml_module(
         BarWidgetDialogFooter.qml
         BarWidgetSettingsDialog.qml
         BarKeyboardLayoutSample.qml
+        BarNightLightSample.qml
         BarActiveWindowSample.qml
         BarAudioSample.qml
         BarBluetoothSample.qml

@@ -32,6 +32,11 @@ Page {
     property string shellAppearanceSunrise: ""
     property string shellAppearanceSunset: ""
     property string shellAppearanceAutomationStatus: "desktop"
+    property bool nightLightRoutineSupported: false
+    property bool nightLightTwilight: false
+    property int nightLightBrightness: 100
+    property int nightLightCurrentBrightness: 0
+    property string nightLightOverride: "auto"
     property bool nightLightEnabled: false
     property bool nightLightAutomatic: true
     property string nightLightScheduleMode: "time"
@@ -140,6 +145,11 @@ Page {
         real latitude,
         real longitude
     )
+    signal sunsetRoutineRequested()
+    signal nightLightDimmingRequested(int percent)
+    signal nightLightTwilightRequested(bool active)
+    signal nightLightResumeRequested()
+    signal nightLightResetRequested()
     signal nightLightSettingsRequested(
         bool nightLightEnabled,
         bool automatic,
@@ -163,17 +173,47 @@ Page {
     signal windowSpacingSyncRequested(bool sync)
     signal retrySharedSpacingSyncRequested()
 
+    property bool nightLightRoute: false
+    onVisibleChanged: {
+        if (!visible)
+            nightLightRoute = false;
+    }
+
     function revealRouteTab(index) {
         if (index !== 0 && index !== 1)
             return false;
+        nightLightRoute = false;
         root.appearanceTabIndex = index;
+        revealAppearanceItem(appearanceTabBar);
+        return true;
+    }
+
+    function revealNightLight() {
+        nightLightRoute = true;
+        revealAppearanceItem(nightLightCard);
+    }
+
+    Connections {
+        target: appearanceOptionsScrollView.contentItem as Flickable
+        function onMovementEnded() {
+            const view = appearanceOptionsScrollView.contentItem as Flickable;
+            if (!root.nightLightRoute || !view)
+                return;
+            const y = nightLightCard.mapToItem(view, 0, 0).y;
+            if (y >= view.height || y + nightLightCard.height <= 0)
+                root.nightLightRoute = false;
+        }
+    }
+
+    function revealAppearanceItem(item: Item) {
+        appearanceRouteRevealTimer.section = item;
         appearanceRouteRevealTimer.attemptsRemaining = 12;
         appearanceRouteRevealTimer.restart();
-        return true;
     }
 
     Timer {
         id: appearanceRouteRevealTimer
+        property Item section
 
         property int attemptsRemaining: 0
 
@@ -182,7 +222,7 @@ Page {
         onTriggered: {
             const flickable = appearanceOptionsScrollView.contentItem
                 as Flickable;
-            if (!flickable || appearanceTabBar.height <= 0
+            if (!flickable || !section || section.height <= 0
                     || flickable.height <= 0
                     || flickable.contentHeight <= flickable.height) {
                 attemptsRemaining -= 1;
@@ -190,7 +230,7 @@ Page {
                     stop();
                 return;
             }
-            const visibleY = appearanceTabBar.mapToItem(flickable, 0, 0).y;
+            const visibleY = section.mapToItem(flickable, 0, 0).y;
             const targetY = flickable.contentY + visibleY;
             const maximumY = Math.max(0,
                 flickable.contentHeight - flickable.height);
@@ -2216,7 +2256,9 @@ Page {
             return;
         Qt.callLater(function() {
             const view = appearanceOptionsScrollView.contentItem as Flickable;
-            if (root.statusIsDanger && view)
+            // An asynchronous compositor warning must not undo an explicit
+            // jump to the independent Night Light controls.
+            if (root.statusIsDanger && view && !root.nightLightRoute)
                 view.contentY = 0;
         });
     }
@@ -2232,6 +2274,7 @@ Page {
         spacing: root.compactPreview ? 12 : 20
 
         Item {
+            visible: !root.nightLightRoute
             Layout.fillWidth: true
             Layout.preferredHeight: stickyPreview.implicitHeight
             Layout.minimumHeight: stickyPreview.implicitHeight
@@ -2667,6 +2710,30 @@ Page {
                 }
 
                 NightLightCard {
+                    id: nightLightCard
+                    // Linking the mode inserts the automation controls above
+                    // this card. Keep the current row under the pointer.
+                    property real previousY: -1
+                    onYChanged: {
+                        const view = appearanceOptionsScrollView.contentItem as Flickable;
+                        if (view && previousY > 0 && !view.moving
+                                && view.contentY >= previousY - 1
+                                && view.contentY < previousY + height)
+                            view.contentY += y - previousY;
+                        previousY = y;
+                    }
+                    routineSupported: root.nightLightRoutineSupported
+                    twilight: root.nightLightTwilight
+                    brightness: root.nightLightBrightness
+                    currentBrightness: root.nightLightCurrentBrightness
+                    overrideMode: root.nightLightOverride
+                    followsTheme: root.shellAppearanceMode === "automatic"
+                        && root.shellAppearanceAutomationSource === "night-light"
+                    onSunsetRoutineRequested: root.sunsetRoutineRequested()
+                    onDimmingRequested: percent => root.nightLightDimmingRequested(percent)
+                    onTwilightRequested: active => root.nightLightTwilightRequested(active)
+                    onResumeRequested: root.nightLightResumeRequested()
+                    onResetRequested: root.nightLightResetRequested()
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     nightLightEnabled: root.nightLightEnabled

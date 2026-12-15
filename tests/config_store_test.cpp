@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 42;
+constexpr int currentConfigFormatVersion = 43;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -863,6 +863,81 @@ private slots:
     QVERIFY2(recovered.success, qPrintable(recovered.error));
     QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
     QVERIFY(recovered.state.hideLockScreenNotifications);
+  }
+
+  void version42PreservesNightLightWithoutDimmingOrTimingChanges() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 42);
+    old.insert("revision", "19");
+    auto filter = old.value("nightLight").toObject();
+    filter.insert("enabled", true);
+    filter.insert("nightTemperature", 3600);
+    filter.remove("twilight");
+    filter.remove("nightBrightness");
+    old.insert("nightLight", filter);
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+
+    const auto loaded = store.load();
+    QVERIFY2(loaded.success, qPrintable(loaded.error));
+    auto expected = initial.state;
+    expected.revision = 19;
+    expected.nightLight.enabled = true;
+    expected.nightLight.nightTemperature = 3600;
+    QCOMPARE(loaded.state, expected);
+    QCOMPARE(loaded.state.nightLight.nightBrightness, 100U);
+    QVERIFY(!loaded.state.nightLight.twilight);
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+    const auto upgraded = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(upgraded.value("formatVersion").toInt(), currentConfigFormatVersion);
+    filter.insert("twilight", false);
+    filter.insert("nightBrightness", 100);
+    QCOMPARE(upgraded.value("nightLight").toObject(), filter);
+  }
+
+  void damagedSunsetSettingsUseLastGoodSnapshot() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    ++saved.revision;
+    saved.nightLight.nightBrightness = 50;
+    saved.nightLight.twilight = true;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, saved);
+    const auto bytes = readFile(paths.activeFile);
+    const auto snapshot = QJsonDocument::fromJson(bytes).object();
+    const QList<QPair<QString, QJsonValue>> invalid{
+        {"nightBrightness", QJsonValue::Undefined}, {"nightBrightness", 49},
+        {"nightBrightness", 101}, {"nightBrightness", 85.5},
+        {"nightBrightness", "70"}, {"nightBrightness", true},
+        {"twilight", QJsonValue::Undefined}, {"twilight", 1},
+    };
+    for (const auto &[key, value] : invalid) {
+      auto malformed = snapshot;
+      auto light = malformed.value("nightLight").toObject();
+      light.insert(key, value);
+      malformed.insert("nightLight", light);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(malformed).toJson()));
+      const auto recovered = store.load();
+      QVERIFY2(recovered.success, qPrintable(recovered.error));
+      QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(recovered.state, saved);
+      QCOMPARE(readFile(paths.activeFile), bytes);
+    }
+    auto next = saved;
+    ++next.revision;
+    next.nightLight.nightBrightness = 101;
+    QVERIFY(!store.persist(saved, next, std::nullopt, error));
+    QCOMPARE(readFile(paths.activeFile), bytes);
+    QCOMPARE(readFile(paths.recoveryFile), bytes);
   }
 
   void version41GainsAutomaticBluetoothSelection() {
@@ -2628,6 +2703,8 @@ private slots:
     next.nightLight.nightTemperature = 3600;
     next.nightLight.dayTemperature = 6800;
     next.nightLight.gradual = false;
+    next.nightLight.nightBrightness = 80;
+    next.nightLight.twilight = true;
     next.launcherFavoriteDesktopIds = {
         QStringLiteral("org.example.Missing.desktop"),
         QStringLiteral("org.example.Present.desktop"),
@@ -3137,6 +3214,8 @@ private slots:
         {QStringLiteral("nightTemperature"), 4000},
         {QStringLiteral("dayTemperature"), 6500},
         {QStringLiteral("gradual"), true},
+        {QStringLiteral("nightBrightness"), 100},
+        {QStringLiteral("twilight"), false},
     };
 
     const auto activeBytes = readFile(paths.activeFile);

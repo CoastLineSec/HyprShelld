@@ -156,6 +156,25 @@ If the widget switches to a different window, the menu closes.
 Use the arrow keys and **Enter** to choose an action. **Left** goes back
 from the workspace list. **Escape** dismisses the menu.
 
+## Control Night Light
+
+In **Settings → Components → Bar Widgets**, choose **Add to Bar** for
+**Night Light**. Click its icon to turn filtering and scheduled dimming on
+or off. Right-click or press and hold to see the current temperature, software
+brightness and next change. The slider adjusts the saved night temperature.
+Choose **Night Light settings** to set up a
+[sunset routine](appearance-automation.md#apply-the-sunset-routine).
+
+With an active schedule and an upcoming change, **Warm now** applies the
+night temperature and brightness immediately. **Pause** clears both effects.
+Use **Resume schedule** to end either override early. Overrides expire at the
+next scheduled change or when the service restarts. They leave the saved
+schedule and light/dark mode alone.
+
+Under **Settings → Bar → Widget order**, choose **Configure…** to show just
+the icon or include the applied temperature. On side bars the temperature
+appears below the icon.
+
 ## Switch keyboard layouts
 
 In **Settings → Components → Bar Widgets**, choose **Add to Bar** for

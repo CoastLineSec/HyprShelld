@@ -185,6 +185,7 @@ Control {
                 : modelData.factory === "media" ? instanceMedia
                 : modelData.factory === "active-window" ? instanceActiveWindow
                 : modelData.factory === "keyboard-layout" ? instanceKeyboardLayout
+                : modelData.factory === "night-light" ? instanceNightLight
                 : modelData.factory === "system-monitor" ? instanceSystemMonitor
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
@@ -218,6 +219,14 @@ Control {
             Component {
                 id: instanceKeyboardLayout
                 BarKeyboardLayoutSample {
+                    settings: widget.modelData.settings
+                    edge: root.barEdge
+                }
+            }
+
+            Component {
+                id: instanceNightLight
+                BarNightLightSample {
                     settings: widget.modelData.settings
                     edge: root.barEdge
                 }

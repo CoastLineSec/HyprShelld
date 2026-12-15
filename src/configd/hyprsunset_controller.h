@@ -4,7 +4,10 @@
 #include <QString>
 #include <QtTypes>
 
+#include <memory>
+
 class QProcess;
+class QTemporaryDir;
 class QTimer;
 
 namespace HyprShelld {
@@ -47,6 +50,7 @@ public:
   Q_PROPERTY(QString error READ error NOTIFY errorChanged)
   Q_PROPERTY(int currentTemperature READ currentTemperature NOTIFY
                  currentTemperatureChanged)
+  Q_PROPERTY(int currentGamma READ currentGamma NOTIFY currentGammaChanged)
   Q_PROPERTY(bool ownsDaemon READ ownsDaemon NOTIFY ownsDaemonChanged)
 
   explicit HyprsunsetController(Options options, QObject *parent = nullptr);
@@ -57,12 +61,14 @@ public:
   [[nodiscard]] State state() const;
   [[nodiscard]] QString error() const;
   [[nodiscard]] int currentTemperature() const;
+  [[nodiscard]] int currentGamma() const;
   [[nodiscard]] int desiredTemperature() const;
   [[nodiscard]] bool ownsDaemon() const;
 
 public slots:
   void setEnabled(bool enabled);
   void setTemperature(int temperature);
+  void setTransform(int temperature, int gammaPercent);
   void retry();
 
 signals:
@@ -70,13 +76,14 @@ signals:
   void stateChanged();
   void errorChanged();
   void currentTemperatureChanged();
+  void currentGammaChanged();
   void ownsDaemonChanged();
 
 private:
   enum class CommandKind {
     None,
     Temperature,
-    Identity,
+    Gamma,
   };
 
   [[nodiscard]] bool optionsAreValid() const;
@@ -97,10 +104,11 @@ private:
 
   void setState(State state);
   void setError(const QString &error);
-  void setCurrentTemperature(int temperature);
+  void setCurrentTransform(int temperature, int gammaPercent);
   void setOwnsDaemon(bool ownsDaemon);
 
   Options options_;
+  std::unique_ptr<QTemporaryDir> daemonConfig_;
   QProcess *probeProcess_ = nullptr;
   QProcess *daemonProcess_ = nullptr;
   QProcess *commandProcess_ = nullptr;
@@ -116,11 +124,15 @@ private:
   QString error_;
   int currentTemperature_ = 0;
   int desiredTemperature_ = 6500;
+  int currentGamma_ = 0;
+  int desiredGamma_ = 100;
+  int appliedTemperature_ = 0;
+  int appliedGamma_ = 100;
   int startupAttempts_ = 0;
   int commandAttempts_ = 0;
   quint64 desiredGeneration_ = 0;
   quint64 commandGeneration_ = 0;
-  int commandTemperature_ = 0;
+  int commandValue_ = 0;
   CommandKind commandKind_ = CommandKind::None;
   bool enabled_ = false;
   bool ownsDaemon_ = false;

@@ -3,6 +3,7 @@
 #include "config_store.h"
 #include "time/wall_clock_timer.h"
 
+#include <QDateTime>
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QObject>
@@ -100,6 +101,10 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(uint NightLightTemperature READ nightLightTemperature)
   Q_PROPERTY(uint NightLightDayTemperature READ nightLightDayTemperature)
   Q_PROPERTY(bool NightLightGradual READ nightLightGradual)
+  Q_PROPERTY(uint NightLightBrightness READ nightLightBrightness)
+  Q_PROPERTY(bool NightLightTwilight READ nightLightTwilight)
+  Q_PROPERTY(uint NightLightCurrentBrightness READ nightLightCurrentBrightness)
+  Q_PROPERTY(QString NightLightOverride READ nightLightOverride)
   Q_PROPERTY(
       QStringList LauncherFavoriteDesktopIds READ launcherFavoriteDesktopIds)
   Q_PROPERTY(QString SearchDefaultSurfaceMode READ searchDefaultSurfaceMode)
@@ -232,6 +237,10 @@ public:
   [[nodiscard]] uint nightLightTemperature() const;
   [[nodiscard]] uint nightLightDayTemperature() const;
   [[nodiscard]] bool nightLightGradual() const;
+  [[nodiscard]] uint nightLightBrightness() const { return state_.nightLight.nightBrightness; }
+  [[nodiscard]] bool nightLightTwilight() const { return state_.nightLight.twilight; }
+  [[nodiscard]] uint nightLightCurrentBrightness() const { return nightLightCurrentBrightness_; }
+  [[nodiscard]] QString nightLightOverride() const { return nightLightOverride_; }
   [[nodiscard]] QStringList launcherFavoriteDesktopIds() const;
   [[nodiscard]] QString searchDefaultSurfaceMode() const;
   [[nodiscard]] bool searchApplicationResultsEnabled() const;
@@ -365,6 +374,12 @@ public slots:
                                    double longitude, uint nightTemperature,
                                    uint dayTemperature, bool gradual);
   qulonglong ResetNightLightSettings();
+  qulonglong ApplySunsetRoutine();
+  qulonglong SetNightLightEnabled(bool enabled);
+  qulonglong SetNightLightTemperature(uint temperature);
+  qulonglong SetNightLightDimming(uint brightness);
+  qulonglong SetNightLightTwilight(bool twilight);
+  qulonglong SetNightLightOverride(const QString &mode);
   qulonglong RetryLocation();
   qulonglong
   SetLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
@@ -406,7 +421,8 @@ private:
   qulonglong setPanelEdge(const QString &edge, bool bar, bool framed);
   qulonglong
   setAppearanceAutomation(const AppearanceAutomationConfig &automation);
-  qulonglong setNightLightSettings(const NightLightConfig &nightLight);
+  qulonglong setNightLightSettings(const NightLightConfig &nightLight,
+                                   bool linkAppearance = false);
   qulonglong
   setLauncherFavoriteDesktopIds(const QStringList &favoriteDesktopIds);
   qulonglong setSearchExperience(const SearchExperienceConfig &experience);
@@ -423,6 +439,8 @@ private:
                             const QString &previousAppearanceStatus,
                             const QString &previousNightLightRuntimeState,
                             uint previousNightLightCurrentTemperature,
+                            uint previousBrightness,
+                            const QString &previousOverride,
                             const QString &previousNightLightNextTransition,
                             const QString &previousNightLightSunrise,
                             const QString &previousNightLightSunset,
@@ -455,6 +473,12 @@ private:
   bool hyprsunsetAvailable_ = false;
   QString nightLightRuntimeState_ = QStringLiteral("disabled");
   uint nightLightCurrentTemperature_ = 0;
+  uint nightLightCurrentBrightness_ = 0;
+  QString nightLightOverride_ = QStringLiteral("auto");
+  QString requestedOverride_ = QStringLiteral("auto");
+  QDateTime overrideUntil_;
+  bool overrideStartedDark_ = false;
+  bool scheduledNight_ = false;
   QString nightLightNextTransition_;
   QString nightLightSunrise_;
   QString nightLightSunset_;

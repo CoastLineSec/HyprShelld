@@ -1,7 +1,10 @@
 #include "hyprsunset_controller.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <algorithm>
@@ -14,7 +17,10 @@
 namespace HyprShelld {
 namespace {
 
-constexpr int minimumTemperature = 1;
+constexpr int minimumTemperature = 1000;
+constexpr int maximumTemperature = 20000;
+constexpr int minimumGamma = 50;
+constexpr int normalGamma = 100;
 constexpr int maximumRetryDelayMs = 2000;
 
 int retryDelay(const int baseDelayMs, const int completedAttempts) {
@@ -198,6 +204,8 @@ int HyprsunsetController::currentTemperature() const {
   return currentTemperature_;
 }
 
+int HyprsunsetController::currentGamma() const { return currentGamma_; }
+
 int HyprsunsetController::desiredTemperature() const {
   return desiredTemperature_;
 }
@@ -245,7 +253,7 @@ void HyprsunsetController::setEnabled(const bool enabled) {
   }
 
   if (!ownsDaemon_) {
-    setCurrentTemperature(0);
+    setCurrentTransform(0, 0);
     setState(stoppingProbe ? State::Stopping : State::Disabled);
     return;
   }
@@ -267,27 +275,32 @@ void HyprsunsetController::setEnabled(const bool enabled) {
 }
 
 void HyprsunsetController::setTemperature(const int temperature) {
-  if (temperature < minimumTemperature) {
-    setError(QStringLiteral("Temperature must be a positive integer"));
+  setTransform(temperature, desiredGamma_);
+}
+
+void HyprsunsetController::setTransform(const int temperature,
+                                        const int gammaPercent) {
+  if (temperature < minimumTemperature || temperature > maximumTemperature ||
+      gammaPercent < minimumGamma || gammaPercent > normalGamma) {
+    setError(QStringLiteral(
+        "Night Light temperature or brightness is out of range"));
     return;
   }
 
-  const auto changed = temperature != desiredTemperature_;
-  if (changed) {
-    desiredTemperature_ = temperature;
-    ++desiredGeneration_;
-    commandAttempts_ = 0;
-    commandRetryTimer_->stop();
+  if (temperature == desiredTemperature_ && gammaPercent == desiredGamma_) {
+    return;
   }
-  if (changed) {
-    setError(QString());
+  desiredTemperature_ = temperature;
+  desiredGamma_ = gammaPercent;
+  if (!enabled_) {
+    return;
   }
 
-  if (enabled_ && ownsDaemon_ && daemonProcess_->state() == QProcess::Running &&
-      !stopRequested_ &&
-      (changed || currentTemperature_ != desiredTemperature_ ||
-       state_ != State::Ready) &&
-      state_ != State::Failed && !commandRetryTimer_->isActive()) {
+  ++desiredGeneration_;
+  commandAttempts_ = 0;
+  commandRetryTimer_->stop();
+  if (ownsDaemon_ && daemonProcess_->state() == QProcess::Running &&
+      !stopRequested_ && !daemonSettleTimer_->isActive()) {
     dispatchDesiredCommand();
   }
 }
@@ -318,6 +331,7 @@ bool HyprsunsetController::optionsAreValid() const {
          isExecutable(options_.hyprctlExecutable) &&
          isExecutable(options_.processProbeExecutable) &&
          options_.neutralTemperature >= minimumTemperature &&
+         options_.neutralTemperature <= maximumTemperature &&
          options_.maximumStartupAttempts >= 1 &&
          options_.maximumCommandAttempts >= 1 &&
          options_.retryBaseDelayMs >= 0 && options_.daemonSettleDelayMs >= 0 &&
@@ -379,7 +393,7 @@ void HyprsunsetController::handleProbeFinished(const int exitCode,
   if (exitCode == 0) {
     startupAttempts_ = 0;
     setOwnsDaemon(false);
-    setCurrentTemperature(0);
+    setCurrentTransform(0, 0);
     setError(QString());
     setState(State::ExternalDaemon);
     return;
@@ -412,16 +426,33 @@ void HyprsunsetController::startOwnedDaemon() {
     return;
   }
 
+  // hyprsunset 0.4.0 still schedules profiles when given CLI overrides.
+  // A private empty file wins over both user and system config search paths.
+  auto config = std::make_unique<QTemporaryDir>();
+  if (!config->isValid() ||
+      !QDir(config->path()).mkdir(QStringLiteral("hypr")) ||
+      !QFile(config->filePath(QStringLiteral("hypr/hyprsunset.conf")))
+           .open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+    setError(QStringLiteral("Cannot isolate the Night Light schedule"));
+    setState(State::Failed);
+    return;
+  }
+  daemonConfig_ = std::move(config);
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("XDG_CONFIG_HOME"), daemonConfig_->path());
+  daemonProcess_->setProcessEnvironment(environment);
+
   ++startupAttempts_;
   stopRequested_ = false;
   daemonFailureHandled_ = false;
+  appliedTemperature_ = 0;
+  appliedGamma_ = normalGamma;
   setOwnsDaemon(true);
   setState(State::Starting);
   daemonProcess_->setProgram(options_.hyprsunsetExecutable);
-  daemonProcess_->setArguments({
-      QStringLiteral("--temperature"),
-      QString::number(options_.neutralTemperature),
-  });
+  daemonProcess_->setArguments({QStringLiteral("--identity"),
+                                QStringLiteral("--gamma"),
+                                QString::number(normalGamma)});
   daemonProcess_->start();
 }
 
@@ -449,7 +480,7 @@ void HyprsunsetController::handleDaemonFinished(const int exitCode,
   stopRequested_ = false;
   daemonFailureHandled_ = true;
   setOwnsDaemon(false);
-  setCurrentTemperature(0);
+  setCurrentTransform(0, 0);
 
   if (commandProcess_->state() != QProcess::NotRunning) {
     ++desiredGeneration_;
@@ -476,7 +507,7 @@ void HyprsunsetController::handleDaemonFinished(const int exitCode,
 void HyprsunsetController::scheduleStartupRetry(const QString &message) {
   daemonSettleTimer_->stop();
   setOwnsDaemon(false);
-  setCurrentTemperature(0);
+  setCurrentTransform(0, 0);
   if (!enabled_ || shuttingDown_) {
     setState(State::Disabled);
     return;
@@ -498,22 +529,40 @@ void HyprsunsetController::dispatchDesiredCommand() {
     return;
   }
 
-  commandKind_ = enabled_ ? CommandKind::Temperature : CommandKind::Identity;
+  // IPC changes only one channel per command. Report Ready only once the
+  // latest requested pair has landed. Identity alone does not reset gamma.
+  const auto gamma = enabled_ ? desiredGamma_ : normalGamma;
+  if (enabled_ && appliedTemperature_ == desiredTemperature_ &&
+      appliedGamma_ == gamma) {
+    setCurrentTransform(appliedTemperature_, appliedGamma_);
+    setState(State::Ready);
+    return;
+  }
+
+  QStringList arguments{QStringLiteral("hyprsunset")};
+  if (appliedGamma_ != gamma &&
+      (!enabled_ || appliedTemperature_ == desiredTemperature_)) {
+    commandKind_ = CommandKind::Gamma;
+    commandValue_ = gamma;
+    arguments.append(QStringLiteral("gamma"));
+    arguments.append(QString::number(commandValue_));
+  } else {
+    commandKind_ = CommandKind::Temperature;
+    commandValue_ =
+        enabled_ ? desiredTemperature_ : options_.neutralTemperature;
+    if (commandValue_ == options_.neutralTemperature) {
+      arguments.append(QStringLiteral("identity"));
+    } else {
+      arguments.append(QStringLiteral("temperature"));
+      arguments.append(QString::number(commandValue_));
+    }
+  }
+
   commandGeneration_ = desiredGeneration_;
-  commandTemperature_ = enabled_ ? desiredTemperature_ : 0;
   commandCompletionHandled_ = false;
   commandTimedOut_ = false;
   ++commandAttempts_;
-
-  QStringList arguments{QStringLiteral("hyprsunset")};
-  if (commandKind_ == CommandKind::Temperature) {
-    arguments.append(QStringLiteral("temperature"));
-    arguments.append(QString::number(commandTemperature_));
-    setState(State::Applying);
-  } else {
-    arguments.append(QStringLiteral("identity"));
-    setState(State::Stopping);
-  }
+  setState(enabled_ ? State::Applying : State::Stopping);
 
   commandProcess_->setProgram(options_.hyprctlExecutable);
   commandProcess_->setArguments(arguments);
@@ -529,37 +578,44 @@ void HyprsunsetController::handleCommandFinished(const int exitCode,
   commandCompletionHandled_ = true;
   commandTimeoutTimer_->stop();
 
-  const auto completedKind = commandKind_;
-  const auto completedGeneration = commandGeneration_;
-  const auto completedTemperature = commandTemperature_;
-  commandKind_ = CommandKind::None;
-
-  if (shuttingDown_) {
+  const auto completedKind = std::exchange(commandKind_, CommandKind::None);
+  if (shuttingDown_ || !ownsDaemon_) {
     return;
   }
-  if (completedGeneration != desiredGeneration_) {
+
+  // hyprctl returns zero even when hyprsunset rejects the command.
+  const bool delivered = normalExit && exitCode == 0 && !commandTimedOut_;
+  const bool accepted =
+      delivered && commandProcess_->readAllStandardOutput().trimmed() == "ok";
+  auto &applied =
+      completedKind == CommandKind::Gamma ? appliedGamma_ : appliedTemperature_;
+  // A timeout or interrupted write leaves the actual value unknown. Even if
+  // the user reverted their change in the meantime, resend the intended value.
+  applied = accepted ? commandValue_ : 0;
+  if (commandGeneration_ != desiredGeneration_) {
     QTimer::singleShot(0, this, &HyprsunsetController::dispatchDesiredCommand);
     return;
   }
 
-  if (normalExit && exitCode == 0 && !commandTimedOut_) {
+  if (accepted) {
     commandAttempts_ = 0;
     startupAttempts_ = 0;
     setError(QString());
-    if (completedKind == CommandKind::Temperature && enabled_) {
-      setCurrentTemperature(completedTemperature);
-      setState(State::Ready);
-    } else if (completedKind == CommandKind::Identity && !enabled_) {
-      setCurrentTemperature(0);
+    if (!enabled_ && completedKind == CommandKind::Temperature) {
+      setCurrentTransform(0, 0);
       stopOwnedDaemon();
+    } else {
+      dispatchDesiredCommand();
     }
     return;
   }
 
   const auto message =
       commandTimedOut_ ? QStringLiteral("hyprctl timed out")
-                       : processFailure(QStringLiteral("hyprctl"),
-                                        commandProcess_, exitCode, normalExit);
+      : delivered
+          ? QStringLiteral("hyprsunset did not confirm the display change")
+          : processFailure(QStringLiteral("hyprctl"), commandProcess_, exitCode,
+                           normalExit);
   scheduleCommandRetry(message);
 }
 
@@ -594,6 +650,9 @@ void HyprsunsetController::scheduleCommandRetry(const QString &message) {
   if (!enabled_) {
     stopOwnedDaemon();
   } else {
+    // The other channel may already have changed. The previously reported
+    // pair no longer describes the display until a retry confirms both.
+    setCurrentTransform(0, 0);
     setState(State::Failed);
   }
   setError(message);
@@ -615,7 +674,7 @@ void HyprsunsetController::stopOwnedDaemon() {
 void HyprsunsetController::finishStoppedDaemon() {
   stopRequested_ = false;
   setOwnsDaemon(false);
-  setCurrentTemperature(0);
+  setCurrentTransform(0, 0);
   if (enabled_) {
     beginProbe();
   } else {
@@ -647,17 +706,25 @@ void HyprsunsetController::setError(const QString &error) {
   emit errorChanged();
 }
 
-void HyprsunsetController::setCurrentTemperature(const int temperature) {
-  if (temperature == currentTemperature_) {
-    return;
+void HyprsunsetController::setCurrentTransform(const int temperature,
+                                               const int gammaPercent) {
+  const auto previousTemperature =
+      std::exchange(currentTemperature_, temperature);
+  const auto previousGamma = std::exchange(currentGamma_, gammaPercent);
+  if (temperature != previousTemperature) {
+    emit currentTemperatureChanged();
   }
-  currentTemperature_ = temperature;
-  emit currentTemperatureChanged();
+  if (gammaPercent != previousGamma) {
+    emit currentGammaChanged();
+  }
 }
 
 void HyprsunsetController::setOwnsDaemon(const bool ownsDaemon) {
   if (ownsDaemon == ownsDaemon_) {
     return;
+  }
+  if (!ownsDaemon) {
+    daemonConfig_.reset();
   }
   ownsDaemon_ = ownsDaemon;
   emit ownsDaemonChanged();

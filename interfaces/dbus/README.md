@@ -488,6 +488,41 @@ client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
 
+Snapshot version 43 adds two Night Light preferences. Existing profiles keep
+their schedule, with `NightLightBrightness` set to 100 and `NightLightTwilight`
+set to false. Config1 publishes both with the complete Night Light settings
+and `Revision` after a saved change.
+
+- `SetNightLightDimming(brightness)` sets the overnight software brightness
+  target from 50 to 100 percent. The display dims over the first two hours
+  of the night and recovers during the last hour. A target of 100 disables
+  dimming. Hardware brightness stays independent.
+- `SetNightLightTwilight(twilight)` blends the day and night temperatures
+  for 30 minutes on either side of each solar or fixed time boundary. When
+  disabled, the existing `NightLightGradual` solar preference applies.
+- `SetNightLightEnabled(enabled)` toggles the filter. An automatic schedule
+  can still drive the theme while the filter is off.
+- `SetNightLightTemperature(temperature)` sets the night temperature in
+  kelvin (2500–6000) and raises the day value to match if it was lower.
+- `ApplySunsetRoutine()` enables automatic Night Light, twilight blending,
+  4000 K at night, 6500 K by day and 80 percent night brightness. It also
+  sets automatic appearance to follow Night Light in the same revision.
+  The schedule and location source stay unchanged.
+
+`SetNightLightSettings` preserves both new preferences.
+`ResetNightLightSettings()` resets them along with the other Night Light
+preferences. Clients can detect routine support by checking for both new
+preferences and both runtime properties below in `GetAll`.
+
+`NightLightCurrentBrightness` reports the applied software percentage, with
+0 for unknown. `NightLightOverride` reports `auto`, `warm` or `pause`.
+`SetNightLightOverride(mode)` returns the current revision without saving
+anything. An enabled automatic schedule with a future transition is required
+for `warm` (apply night targets) or `pause` (neutral display). Either ends
+at the next transition, or earlier on a schedule change, disable, restart or
+return to `auto`. Overrides leave the theme schedule unchanged. Runtime
+properties can change independently of `Revision`.
+
 Snapshot version 42 adds `PreferredBluetoothAdapter`. An empty string selects
 Automatic and is the default for new and upgraded profiles. An explicit
 selection stores the local controller's uppercase colon-separated address.
@@ -728,7 +763,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 34. Valid version-1 through version-33
+The current snapshot format is version 43. Valid version-1 through version-42
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing

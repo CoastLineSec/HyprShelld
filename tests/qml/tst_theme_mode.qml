@@ -417,6 +417,73 @@ TestCase {
         window.destroy();
     }
 
+    function test_sunsetRoutineUsesConfirmedSettingsAndKeepsLocationVisible() {
+        const window = createTemporaryObject(appearanceWindowComponent, testCase);
+        verify(window !== null);
+        const page = window.page;
+        page.shellAppearanceServiceAvailable = true;
+        const preset = findChild(page, "nightLightSunsetRoutine");
+        const notice = findChild(page, "nightLightRoutineLocationNotice");
+        const transition = findChild(page, "nightLightTwilightSwitch");
+        const slider = findChild(page, "nightLightDimmingSlider");
+        const current = findChild(page, "nightLightCurrentBrightness");
+        const resume = findChild(page, "nightLightResumeSchedule");
+        const reset = findChild(page, "resetNightLightSettings");
+        let requests = [];
+        page.sunsetRoutineRequested.connect(() => requests.push("apply"));
+        page.nightLightTwilightRequested.connect(active => requests.push(active));
+        page.nightLightDimmingRequested.connect(value => requests.push(value));
+        page.nightLightResumeRequested.connect(() => requests.push("resume"));
+        page.nightLightResetRequested.connect(() => requests.push("reset"));
+        compare(preset.visible, false);
+        page.nightLightRoutineSupported = true;
+        page.nightLightAutomatic = false;
+        page.hyprsunsetAvailable = false;
+        compare(preset.visible, true);
+        compare(preset.enabled, false);
+        compare(notice.visible, false);
+        page.nightLightScheduleMode = "location";
+        page.nightLightLocationSource = "geoclue";
+        page.hyprsunsetAvailable = true;
+        compare(notice.visible, true);
+        compare(preset.enabled, true);
+        preset.clicked();
+        compare(requests, ["apply"]);
+        compare(page.nightLightEnabled, false);
+        compare(slider.visible, false);
+        page.nightLightAutomatic = true;
+        page.nightLightEnabled = true;
+        page.nightLightTwilight = true;
+        page.nightLightBrightness = 80;
+        page.shellAppearanceMode = "automatic";
+        page.shellAppearanceAutomationSource = "night-light";
+        compare(preset.enabled, false);
+        compare(transition.checked, true);
+        compare(findChild(page, "nightLightGradualSwitch").visible, false);
+        compare(slider.visible, true);
+        compare(slider.value, 80);
+        compare(current.visible, false);
+        page.nightLightCurrentBrightness = 92;
+        compare(current.visible, true);
+        verify(current.text.includes("92%"));
+        transition.clicked();
+        compare(transition.checked, true);
+        page.nightLightTwilight = false;
+        compare(findChild(page, "nightLightGradualSwitch").visible, true);
+        waitForRendering(page);
+        verify(slider.enabled);
+        slider.forceActiveFocus();
+        tryCompare(slider, "activeFocus", true);
+        keyClick(Qt.Key_Right);
+        compare(page.nightLightBrightness, 80);
+        compare(resume.visible, false);
+        page.nightLightOverride = "pause";
+        compare(resume.visible, true);
+        resume.clicked();
+        reset.clicked();
+        compare(requests, ["apply", false, 85, "resume", "reset"]);
+    }
+
     function test_themeNightLightIntegrationAvailabilityAndValidation() {
         const window = createTemporaryObject(
             appearanceWindowComponent, testCase

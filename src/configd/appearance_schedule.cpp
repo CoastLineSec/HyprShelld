@@ -222,7 +222,40 @@ struct SolarTimes final {
   return {};
 }
 
+// Ease into both endpoints. Use elapsed time, including across DST changes.
+double smoothStep(double progress) {
+  const double t = std::clamp(progress, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+double elapsedMinutes(const QDateTime &from, const QDateTime &to) {
+  return from.isValid() && to.isValid()
+             ? static_cast<double>(from.msecsTo(to)) / 60000.0
+             : std::numeric_limits<double>::infinity();
+}
+
 } // namespace
+
+double AppearanceSchedule::Evaluation::twilightDaylight(const QDateTime &now) const {
+  if (!valid || !now.isValid())
+    return 1.0;
+  // Mid-blend at sunrise and sunset, fully settled 30 minutes either side.
+  // The nearer edge wins on days or nights shorter than one hour.
+  const double distance = std::min(elapsedMinutes(previousTransition, now),
+                                   elapsedMinutes(now, nextTransition));
+  return smoothStep(0.5 + (isDark ? -distance : distance) / 60.0);
+}
+
+quint32 AppearanceSchedule::Evaluation::brightness(const QDateTime &now,
+                                                    const quint32 night) const {
+  if (!valid || !now.isValid() || !isDark || night >= 100)
+    return 100;
+  // Darken slowly after sunset. Give sunrise a shorter recovery window.
+  // If the two ramps overlap, avoid a jump to the full nighttime reduction.
+  const double depth = smoothStep(std::min(elapsedMinutes(previousTransition, now) / 120.0,
+                                            elapsedMinutes(now, nextTransition) / 60.0));
+  return static_cast<quint32>(std::lround(100.0 - depth * (100 - night)));
+}
 
 AppearanceSchedule::Evaluation
 AppearanceSchedule::evaluateTime(const QDateTime &now,
@@ -260,7 +293,7 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
               return left.at < right.at;
             });
 
-  auto foundCurrent = false;
+  QDateTime previousTransition;
   auto isDark = false;
   QDateTime nextTransition;
   for (const auto &boundary : boundaries) {
@@ -268,8 +301,9 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
       continue;
     }
     if (boundary.at <= localNow) {
+      if (!previousTransition.isValid() || isDark != boundary.darkAfter)
+        previousTransition = boundary.at;
       isDark = boundary.darkAfter;
-      foundCurrent = true;
       continue;
     }
     if (boundary.darkAfter != isDark) {
@@ -277,7 +311,7 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
       break;
     }
   }
-  if (!foundCurrent || !nextTransition.isValid()) {
+  if (!previousTransition.isValid() || !nextTransition.isValid()) {
     return {};
   }
 
@@ -286,6 +320,7 @@ AppearanceSchedule::evaluateTime(const QDateTime &now,
       .isDark = isDark,
       .status = Status::Ready,
       .solarCondition = SolarCondition::NotApplicable,
+      .previousTransition = previousTransition,
       .nextTransition = nextTransition,
       .nextRefresh = nextTransition,
       .sunrise = localBoundary(today, lightStartMinute, timeZone),
@@ -315,13 +350,13 @@ AppearanceSchedule::Evaluation AppearanceSchedule::evaluateLocation(
       std::clamp((elevationDegrees + 6.0) / 9.0, 0.0, 1.0);
 
   auto isDark = false;
+  QDateTime previousTransition;
   auto status = Status::Ready;
   if (times.condition == SolarCondition::Normal) {
     // Solar days need not fit inside the local calendar day. Follow the most
     // recent neighboring sunrise/sunset so midnight itself never changes mode.
     // Elevation supplies the initial state when arriving from a polar period.
     isDark = elevationRadians < civilSunriseAltitude;
-    QDateTime previousTransition;
     for (auto offset = -1; offset <= 1; ++offset) {
       const auto adjacent =
           offset == 0 ? times
@@ -360,6 +395,7 @@ AppearanceSchedule::Evaluation AppearanceSchedule::evaluateLocation(
       .isDark = isDark,
       .status = status,
       .solarCondition = times.condition,
+      .previousTransition = previousTransition,
       .nextTransition = nextTransition,
       .nextRefresh = nextRefresh,
       .sunrise = times.sunrise,

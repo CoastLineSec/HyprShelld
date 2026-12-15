@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "display",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Bar display",
+      "description": "Show the Night Light icon alone or with the current color temperature.",
+      "group": "appearance",
+      "order": 10,
+      "default": "icon",
+      "options": [
+        {"value": "icon", "label": "Icon only"},
+        {"value": "icon-temperature", "label": "Icon and temperature"}
+      ]
+    }
+  ]
+}

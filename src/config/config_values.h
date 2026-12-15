@@ -169,6 +169,14 @@ inline constexpr unsigned int maximumNightTemperature = 6000U;
 inline constexpr unsigned int maximumNightLightTemperature = 10000U;
 inline constexpr unsigned int defaultNightLightTemperature = 4000U;
 inline constexpr unsigned int defaultNightLightDayTemperature = 6500U;
+inline constexpr unsigned int minimumNightLightBrightness = 50U;
+inline constexpr unsigned int maximumNightLightBrightness = 100U;
+
+[[nodiscard]] inline constexpr bool isValidNightLightBrightness(
+    const unsigned int value) {
+  return value >= minimumNightLightBrightness &&
+         value <= maximumNightLightBrightness;
+}
 
 [[nodiscard]] inline bool isValidAppearanceMode(const QString &mode) {
   return mode == automaticAppearanceMode || mode == lightAppearanceMode ||

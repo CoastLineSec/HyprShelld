@@ -260,6 +260,12 @@ TestCase {
     function test_deepSectionsAreRevealedInVisibleWindow_data() {
         return [
             {
+                tag: "night-light",
+                destination: "appearance",
+                anchor: "night-light",
+                scrollName: "appearanceOptionsScrollView"
+            },
+            {
                 tag: "appearance-animations",
                 destination: "appearance",
                 anchor: "animations",
@@ -289,5 +295,26 @@ TestCase {
                   && scroll.contentItem.contentHeight
                      > scroll.contentItem.height);
         tryVerify(() => scroll.contentItem.contentY > 0);
+        if (data.anchor === "night-light") {
+            const card = findChild(application, "nightLightCard");
+            const aligned = () => Math.abs(card.mapToItem(scroll.contentItem, 0, 0).y) <= 1;
+            tryVerify(aligned);
+            const page = findChild(application, "appearancePage");
+            const preview = findChild(page, "appearanceStickyPreview");
+            compare(preview.visible, false);
+            // A compositor status arriving after the first frame must not
+            // scroll the linked control out of view.
+            page.managementState = "conflict";
+            wait(50);
+            verify(aligned());
+            page.shellAppearanceMode = "automatic";
+            page.shellAppearanceAutomationSource = "night-light";
+            waitForRendering(page);
+            tryVerify(aligned);
+            application.currentPage = "power";
+            tryCompare(page, "nightLightRoute", false);
+            application.currentPage = "appearance";
+            tryCompare(preview, "visible", true);
+        }
     }
 }

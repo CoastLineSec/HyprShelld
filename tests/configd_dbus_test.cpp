@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 42;
+constexpr int expectedSnapshotVersion = 43;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -2328,6 +2328,77 @@ private slots:
     QCOMPARE(readFile(recoveryFile_), resetRecovery);
   }
 
+  void sunsetRoutinePersistsOneChangeAndOverridesStayInSession() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal(false));
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.nightLightBrightness(), 100U);
+    QVERIFY(!proxy.nightLightTwilight());
+    auto invalid = proxy.SetNightLightOverride("warm");
+    invalid.waitForFinished();
+    QVERIFY(invalid.isError());
+
+    auto configured = proxy.SetNightLightSettings(false, true, "location", 1200, 360,
+                                                  "manual", true, 34.1, -118.2, 3500, 7000, false);
+    configured.waitForFinished();
+    QCOMPARE(configured.value(), 1ULL);
+    auto routine = proxy.ApplySunsetRoutine();
+    routine.waitForFinished();
+    QCOMPARE(routine.value(), 2ULL);
+    QCOMPARE(proxy.appearanceMode(), QStringLiteral("automatic"));
+    QCOMPARE(proxy.appearanceAutomationSource(), QStringLiteral("night-light"));
+    QCOMPARE(proxy.nightLightScheduleMode(), QStringLiteral("location"));
+    QCOMPARE(proxy.nightLightLatitude(), 34.1);
+    QCOMPARE(proxy.nightLightBrightness(), 80U);
+    QVERIFY(proxy.nightLightEnabled() && proxy.nightLightTwilight());
+    QCOMPARE(proxy.nightLightTemperature(), 4000U);
+    QCOMPARE(proxy.nightLightDayTemperature(), 6500U);
+    QCOMPARE(proxy.appearanceNextTransition(), proxy.nightLightNextTransition());
+    QVERIFY(!proxy.nightLightNextTransition().isEmpty());
+    const auto before = readFile(activeFile_);
+    for (auto reply : {proxy.SetNightLightDimming(49), proxy.SetNightLightDimming(101),
+                       proxy.SetNightLightTemperature(6001), proxy.SetNightLightOverride("invalid")}) {
+      reply.waitForFinished();
+      QVERIFY(reply.isError());
+    }
+    for (const auto &mode : {QStringLiteral("pause"), QStringLiteral("auto"), QStringLiteral("warm")}) {
+      auto temporary = proxy.SetNightLightOverride(mode);
+      temporary.waitForFinished();
+      QCOMPARE(temporary.value(), 2ULL);
+      QCOMPARE(proxy.nightLightOverride(), mode);
+      QCOMPARE(readFile(activeFile_), before);
+    }
+    auto dim = proxy.SetNightLightDimming(75);
+    dim.waitForFinished();
+    QCOMPARE(dim.value(), 3ULL);
+    auto legacy = proxy.SetNightLightSettings(true, true, "time", 1200, 360,
+                                              "manual", false, 0, 0, 3900, 6600, true);
+    legacy.waitForFinished();
+    QCOMPARE(legacy.value(), 4ULL);
+    QCOMPARE(proxy.nightLightOverride(), QStringLiteral("auto"));
+    QCOMPARE(proxy.nightLightBrightness(), 75U);
+    QVERIFY(proxy.nightLightTwilight());
+    auto warm = proxy.SetNightLightOverride("warm");
+    warm.waitForFinished();
+    QCOMPARE(warm.value(), 4ULL);
+    stopService();
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    OrgHyprshelldConfig1Interface restarted(busName, objectPath, bus_);
+    QCOMPARE(restarted.nightLightOverride(), QStringLiteral("auto"));
+    QCOMPARE(restarted.nightLightBrightness(), 75U);
+    QVERIFY(restarted.nightLightTwilight());
+    auto off = restarted.SetNightLightEnabled(false);
+    off.waitForFinished();
+    QCOMPARE(off.value(), 5ULL);
+    QCOMPARE(restarted.appearanceAutomationSource(), QStringLiteral("night-light"));
+    auto reset = restarted.ResetNightLightSettings();
+    reset.waitForFinished();
+    QCOMPARE(reset.value(), 6ULL);
+    QCOMPARE(restarted.nightLightBrightness(), 100U);
+    QVERIFY(!restarted.nightLightTwilight());
+  }
+
   void mutatesAppearanceAutomationAndNightLightAsAtomicTuples() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -2501,7 +2572,9 @@ private slots:
     for (const auto &change : std::as_const(changes_)) {
       if (change.value(QStringLiteral("Revision")).toULongLong() == 2ULL &&
           change.contains(QStringLiteral("NightLightEnabled"))) {
-        QCOMPARE(change.size(), 13);
+        QCOMPARE(change.size(), 15);
+        QCOMPARE(change.value("NightLightBrightness").toUInt(), 100U);
+        QCOMPARE(change.value("NightLightTwilight"), QVariant(false));
         QCOMPARE(change.value(QStringLiteral("NightLightTemperature")).toUInt(),
                  3300U);
         QCOMPARE(change.value(QStringLiteral("NightLightLongitude")).toDouble(),
