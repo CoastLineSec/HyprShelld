@@ -107,6 +107,53 @@ private slots:
         QVERIFY(!Components::normalizeSettingValue(*selected, sources));
     }
 
+    void activeWindowSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::activeWindowComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto instance = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, instance, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::activeWindowWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+
+        for (const auto &definition : schema.settings) {
+            const auto &key = definition.key;
+            for (const auto &option : definition.options) {
+                auto settings = *defaults.value;
+                settings[key] = option.value;
+                QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+            }
+            auto invalid = *defaults.value;
+            invalid[key] = QStringLiteral("unknown");
+            QVERIFY(!Components::normalizeSettings(schema, instance, invalid));
+            QVERIFY(!Components::isValidActiveWindowWidgetSettings(invalid));
+            invalid.remove(key);
+            QVERIFY(!Components::isValidActiveWindowWidgetSettings(invalid));
+        }
+        for (const auto width : {99.0, 100.5, 501.0}) {
+            auto invalid = *defaults.value;
+            invalid[QStringLiteral("maxWidth")] = width;
+            QVERIFY(!Components::normalizeSettings(schema, instance, invalid));
+            QVERIFY(!Components::isValidActiveWindowWidgetSettings(invalid));
+        }
+        for (const int width : {100, 257, 500}) {
+            auto settings = *defaults.value;
+            settings[QStringLiteral("maxWidth")] = width;
+            settings[QStringLiteral("showIcon")] = false;
+            settings[QStringLiteral("showTitle")] = false;
+            QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+            const auto normalized = Components::normalizeSettings(schema, instance, settings);
+            QVERIFY(normalized);
+            QCOMPARE(*normalized.value, settings);
+        }
+        auto unexpected = *defaults.value;
+        unexpected.insert(QStringLiteral("title"), QStringLiteral("Private window title"));
+        QVERIFY(!Components::normalizeSettings(schema, instance, unexpected));
+        QVERIFY(!Components::isValidActiveWindowWidgetSettings(unexpected));
+    }
+
     void mediaWidgetSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::mediaComponentId);
@@ -359,7 +406,9 @@ private slots:
         QVERIFY2(system.ok(), qPrintable(system.error));
         const auto defaults = QJsonDocument::fromJson(defaultsBytes()).object()
                                   .value(QStringLiteral("components")).toObject();
-        QCOMPARE(defaults.keys(), system.catalog->componentIds());
+        auto preconfigured = system.catalog->componentIds();
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
+        QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {
             const auto *entry = system.catalog->find(id);
             QVERIFY2(entry, qPrintable(id));
@@ -1049,11 +1098,11 @@ private slots:
         ) + number + QByteArrayLiteral(",\n        \"showIdentifiers\": true,");
         QVERIFY(bytes.contains(oldSettings));
         bytes.replace(oldSettings, newSettings);
+        const auto id = QString::fromLatin1(Components::workspaceSwitcherId);
+        const auto digest = catalog().entries.value(id).packageDigest.toLatin1();
+        QVERIFY(!digest.isEmpty() && bytes.contains(digest));
         bytes.replace(
-            QByteArrayLiteral(
-                "\"packageDigest\": \""
-            ) + catalog().entries.first().packageDigest.toLatin1()
-                + QByteArrayLiteral("\""),
+            QByteArrayLiteral("\"packageDigest\": \"") + digest + QByteArrayLiteral("\""),
             QByteArrayLiteral(
                 "\"packageDigest\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\""
             )

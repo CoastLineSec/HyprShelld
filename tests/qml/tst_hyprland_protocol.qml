@@ -128,6 +128,61 @@ TestCase {
         );
     }
 
+    function test_activeWindowScopeAndVisibility() {
+        const left = workspace(1, "1", "DP-1", 0, 1);
+        const right = workspace(2, "2", "DP-2", 1, 2);
+        right.lastwindow = "0xc";
+        const a = Object.assign(client("a", 1, "1", 0, 0), {title: "A"});
+        const b = Object.assign(client("b", 2, "2", 1, 1), {title: "B"});
+        const c = Object.assign(client("c", 2, "2", 1, 2), {title: "C"});
+        const monitors = [monitor(0, "DP-1", 1, "1", true), monitor(1, "DP-2", 2, "2", false)];
+        function current(output, scope, showTitle = true) {
+            const state = build([left, right], monitors, [a, b, c]);
+            verify(state.ok);
+            return Projection.activeWindow(state.snapshot, output, scope, showTitle);
+        }
+        compare(current("DP-1", "monitor").title, "A");
+        compare(current("DP-2", "monitor").title, "C");
+        compare(current("DP-2", "global").title, "A");
+        compare(current("DP-2", "global", false).title, "");
+        compare(current("DP-2", "invalid"), null);
+        compare(current("missing", "global"), null);
+        c.hidden = true;
+        compare(current("DP-2", "monitor").title, "B");
+        b.mapped = false;
+        compare(current("DP-2", "monitor"), null);
+        a.visible = false;
+        compare(current("DP-2", "global"), null);
+        a.visible = true;
+        b.mapped = true;
+        b.focusHistoryID = 0;
+        a.focusHistoryID = 1;
+        monitors[0].focused = false;
+        monitors[1].focused = true;
+        compare(current("DP-1", "monitor").title, "A");
+        compare(current("DP-1", "global").title, "B");
+        b.focusHistoryID = 1;
+        compare(current("DP-1", "global"), null);
+    }
+
+    function test_activeWindowUsesVisibleWorkspace() {
+        const hidden = client("d", 2, "writing", 0, 0);
+        const state = twoWorkspaceState([hidden]);
+        verify(state.ok);
+        compare(Projection.activeWindow(state.snapshot, "DP-4", "global", true), null);
+        hidden.pinned = true;
+        const pinned = twoWorkspaceState([hidden]);
+        verify(pinned.ok);
+        compare(Projection.activeWindow(pinned.snapshot, "DP-4", "global", true).title, "Editor");
+        for (const showSpecial of [false, true]) {
+            const addressed = addressedWorkspaceState(showSpecial).snapshot;
+            const visible = addressed.clients[showSpecial ? 2 : 1];
+            visible.active = true;
+            visible.title = "Selected";
+            compare(Projection.activeWindow(addressed, "DP-4", "monitor", true).title, "Selected");
+        }
+    }
+
     function test_statusDialectIsAuthoritativeAndStrict() {
         let result = Protocol.parseStatus(
             '{"configProvider":"lua"}'

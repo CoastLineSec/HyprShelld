@@ -801,7 +801,8 @@ private slots:
 
         auto changedCatalog = catalog();
         changedCatalog.digest = QString(64, QLatin1Char('b'));
-        changedCatalog.entries.first().packageDigest = QString(
+        QVERIFY(changedCatalog.entries.contains(workspaceId));
+        changedCatalog.entries[workspaceId].packageDigest = QString(
             64, QLatin1Char('c')
         );
         service.applyCatalog(changedCatalog);
@@ -812,7 +813,8 @@ private slots:
         auto dormantCandidate = client.snapshot();
         auto dormantComponents = dormantCandidate
                                      .value(QStringLiteral("components")).toMap();
-        const auto dormantId = dormantComponents.constBegin().key();
+        QVERIFY(dormantComponents.contains(workspaceId));
+        const auto &dormantId = workspaceId;
         auto dormantRecord = dormantComponents.value(dormantId).toMap();
         dormantRecord.insert(QStringLiteral("enabled"), false);
         dormantComponents.insert(dormantId, dormantRecord);
@@ -1534,6 +1536,74 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 3ULL, 3000);
             expected.instances[instanceId].settings = QJsonObject::fromVariantMap(settings);
             ++expected.revision;
+            QCOMPARE(ComponentStore(paths).load(live).state, expected);
+        }
+        bus.unregisterService(serviceName);
+        bus.unregisterObject(objectPath);
+    }
+
+    void activeWindowIsOptInAndRetainsSettingsAcrossDisable()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.isConnected());
+        const auto paths = Tests::componentPathsFor(
+            directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE)
+        );
+        const auto live = catalog();
+        const auto id = QString::fromLatin1(Components::activeWindowComponentId);
+        const auto digest = live.entries.value(id).packageDigest;
+        ComponentConfigService service(ComponentStore(paths), bus);
+        const ComponentConfig1Adaptor adaptor(&service);
+        QVERIFY(bus.registerObject(objectPath, &service, QDBusConnection::ExportAdaptors));
+        QVERIFY(bus.registerService(serviceName));
+        service.applyCatalog(live);
+        ComponentConfigClient client(bus, nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
+        const auto initial = ComponentStore(paths).load(live);
+        QVERIFY(initial.available && initial.writable);
+        QVERIFY(!initial.state.components.contains(id));
+
+        client.addComponentToBar(id, digest, {});
+        QTRY_COMPARE_WITH_TIMEOUT(client.revision(), 1ULL, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QVERIFY(client.lastErrorName().isEmpty());
+        const auto placed = ComponentStore(paths).load(live);
+        QVERIFY(placed.available && placed.writable);
+        const auto main = QStringLiteral("main");
+        const auto instanceId = placed.state.bars.value(main).end.last();
+        QVERIFY(Components::isLowercaseUuidV4(instanceId));
+        auto expected = initial.state;
+        expected.components.insert(id, {.packageDigest = digest, .enabled = true});
+        expected.instances.insert(instanceId, {.componentId = id, .enabled = true,
+            .settings = Components::activeWindowWidgetDefaults()});
+        expected.bars[main].end.append(instanceId);
+        ++expected.revision;
+        QCOMPARE(placed.state, expected);
+
+        auto snapshot = client.snapshot();
+        auto instances = snapshot.value(QStringLiteral("instances")).toMap();
+        auto instance = instances.value(instanceId).toMap();
+        auto &settings = expected.instances[instanceId].settings;
+        settings[QStringLiteral("scope")] = QStringLiteral("global");
+        settings[QStringLiteral("showTitle")] = false;
+        settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
+        instance[QStringLiteral("settings")] = settings.toVariantMap();
+        instances[instanceId] = instance;
+        snapshot[QStringLiteral("instances")] = instances;
+        client.replaceSnapshot(snapshot);
+        ++expected.revision;
+        QTRY_COMPARE_WITH_TIMEOUT(client.revision(), expected.revision, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
+        QCOMPARE(ComponentStore(paths).load(live).state, expected);
+
+        for (const bool enabled : {false, true}) {
+            client.setComponentEnabled(id, digest, enabled);
+            expected.components[id].enabled = enabled;
+            ++expected.revision;
+            QTRY_COMPARE_WITH_TIMEOUT(client.revision(), expected.revision, 3000);
+            QTRY_VERIFY_WITH_TIMEOUT(!client.busy(), 3000);
             QCOMPARE(ComponentStore(paths).load(live).state, expected);
         }
         bus.unregisterService(serviceName);

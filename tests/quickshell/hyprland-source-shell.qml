@@ -22,6 +22,7 @@ ShellRoot {
     property bool hungRequest: false
     property bool injectedCycleEvent: false
     property bool legacyStatus: false
+    property string editorTitle: "Editor"
     property bool staleActionChecked: false
     property var eventClient: null
     property var commandsReceived: []
@@ -100,7 +101,7 @@ ShellRoot {
                 fullscreenHandler: "default",
                 class: "org.example.Editor",
                 initialClass: "org.example.Editor",
-                title: "Editor",
+                title: root.editorTitle,
                 focusHistoryID: 0
             },
             {
@@ -353,6 +354,25 @@ ShellRoot {
                     "reconnect query cycle was out of order")) {
                 return;
             }
+            source.trackWindowTitles = true;
+            root.retainedRevision = source.snapshot.revision;
+            root.phase = 5;
+            return;
+        }
+        if (root.phase === 5 && source.actionsAvailable && source.snapshot.revision > root.retainedRevision) {
+            root.editorTitle = "Updated document";
+            root.retainedRevision = source.snapshot.revision;
+            for (let i = 0; i < 40; ++i)
+                root.emitEvent("windowtitlev2>>a,stale event text");
+            root.emitEvent("windowtitle>>a");
+            root.phase = 6;
+            return;
+        }
+        if (root.phase === 6 && source.actionsAvailable && source.snapshot.revision > root.retainedRevision) {
+            if (!root.check(source.snapshot.clients[0].title === root.editorTitle
+                    && source.snapshot.revision === root.retainedRevision + 1,
+                    "title events did not refresh from the authoritative client snapshot"))
+                return;
             console.info("HYPRLAND_SOURCE_PASS");
             Qt.quit();
         }

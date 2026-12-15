@@ -115,14 +115,18 @@ inline Components::ConfigurationCatalog configurationCatalog(
     });
     for (const auto *widget : {Components::audioComponentId, Components::microphoneComponentId,
                                Components::networkComponentId, Components::powerComponentId,
-                               Components::bluetoothComponentId, Components::mediaComponentId}) {
+                               Components::bluetoothComponentId, Components::mediaComponentId,
+                               Components::activeWindowComponentId}) {
         const auto id = QString::fromLatin1(widget);
         const auto path = QDir(QFileInfo(schemaFile).absolutePath())
             .filePath(QStringLiteral("../%1/settings.schema.json").arg(id));
         const auto schema = Components::parseSettingsSchema(QByteArrayView(readBytes(path)));
         Q_ASSERT(schema);
         catalog.entries.insert(id, {
-            .packageDigest = desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
+            // Active Window is installed but has no record until the user adds it.
+            .packageDigest = id == QLatin1StringView(Components::activeWindowComponentId)
+                ? QString(64, QLatin1Char('c'))
+                : desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString(),
             .type = Components::ComponentType::BarWidget,
             .origin = Components::ComponentOrigin::System,
             .settingsSchema = *schema.value,

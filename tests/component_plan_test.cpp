@@ -172,6 +172,9 @@ private slots:
         QTest::newRow("bluetooth") << QString::fromLatin1(bluetoothDefaultInstanceId)
                               << QString::fromLatin1(bluetoothComponentId)
                               << QString::fromLatin1(bluetoothComponentFactory);
+        QTest::newRow("active-window") << QStringLiteral("7ebdee15-4c41-47c1-98b9-becabd4d272d")
+                                        << QString::fromLatin1(activeWindowComponentId)
+                                        << QString::fromLatin1(activeWindowComponentFactory);
         QTest::newRow("media") << QString::fromLatin1(mediaDefaultInstanceId)
                               << QString::fromLatin1(mediaComponentId)
                               << QString::fromLatin1(mediaComponentFactory);
@@ -240,9 +243,16 @@ private slots:
 
         configuration.instances[widget].enabled = true;
         const bool media = component == QLatin1StringView(mediaComponentId);
-        if (media || isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
+        const bool activeWindow = component == QLatin1StringView(activeWindowComponentId);
+        if (activeWindow || media || isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
-            if (media) {
+            if (activeWindow) {
+                settings[QStringLiteral("scope")] = QStringLiteral("global");
+                settings[QStringLiteral("showTitle")] = false;
+                settings[QStringLiteral("showIcon")] = false;
+                settings[QStringLiteral("layout")] = QStringLiteral("horizontal");
+                settings[QStringLiteral("maxWidth")] = 310;
+            } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;
                 settings[QStringLiteral("hideWhenInactive")] = false;
@@ -255,7 +265,7 @@ private slots:
                 settings[QStringLiteral("layout")] = QStringLiteral("stacked");
                 settings[QStringLiteral("stackAlignment")] = QStringLiteral("left");
             }
-            if (!media)
+            if (settings.contains(QStringLiteral("order")))
                 settings[QStringLiteral("order")] = QStringLiteral("value-first");
             configuration.instances[widget].settings = settings;
             const auto styled = buildSurfacePlan(catalog, configuration);

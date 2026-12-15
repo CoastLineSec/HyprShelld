@@ -48,6 +48,7 @@ qt_add_qml_module(
         BarWidgetOrder.js
         BarWidgetOrderCard.qml
         BarWidgetSettingsDialog.qml
+        BarActiveWindowSample.qml
         BarAudioSample.qml
         BarBluetoothSample.qml
         BarDeviceWidgetDialog.qml

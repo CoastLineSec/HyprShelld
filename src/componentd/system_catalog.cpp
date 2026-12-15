@@ -361,6 +361,9 @@ CatalogLoadResult SystemCatalog::load(const QString &rootPath)
             QStringLiteral("System component catalog is missing System Tray"),
         };
     }
+    if (!catalog.entries_.contains(QString::fromLatin1(activeWindowComponentId))) {
+        return {std::nullopt, QStringLiteral("System component catalog is missing Active Window")};
+    }
     if (!catalog.entries_.contains(QString::fromLatin1(mediaComponentId))) {
         return {std::nullopt, QStringLiteral("System component catalog is missing Media Player")};
     }

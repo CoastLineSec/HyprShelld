@@ -390,6 +390,9 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool hasBluetoothWidget: bluetoothWidgets.length > 0
     readonly property bool hasBluetoothReadout: bluetoothWidgets.some(instance =>
         instance.settings.display === "count" || instance.settings.display === "battery")
+    readonly property bool showsWindowTitles: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.active-window"
+            && instance.factory === "active-window" && instance.settings?.showTitle === true))
     readonly property bool hasPowerWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.power"
             && instance.factory === "power"))

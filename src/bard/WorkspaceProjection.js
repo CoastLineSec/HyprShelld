@@ -89,6 +89,45 @@ function outputAvailable(snapshot, outputName) {
         && activeWorkspace.name === monitor.activeWorkspaceName;
 }
 
+// Live focus belongs to one output. Other outputs retain a window only
+// while it still belongs to their visible workspace.
+function activeWindow(snapshot, outputName, scope, showTitle) {
+    const output = monitorForOutput(snapshot, outputName);
+    if (!output || (scope !== "monitor" && scope !== "global"))
+        return null;
+
+    const monitor = scope === "global"
+        ? snapshot.monitors.find(item => item.focused) : output;
+    if (!monitor)
+        return null;
+    const workspace = Protocol.findWorkspace(snapshot, monitor.name, monitor.visibleWorkspaceId);
+    if (!workspace || workspace.name !== monitor.visibleWorkspaceName)
+        return null;
+
+    const candidates = snapshot.clients.filter(client =>
+        client.mapped && !client.hidden && client.visible && client.monitorId === monitor.id
+        && (client.workspaceId === workspace.id || (client.pinned && !workspace.special)));
+    let selected = null;
+    if (monitor.focused) {
+        selected = candidates.find(client => client.active);
+    } else {
+        selected = candidates.find(client => client.address === workspace.lastWindowAddress);
+        if (!selected) {
+            for (const client of candidates) {
+                if (client.focusHistoryId >= 0 && (!selected || client.focusHistoryId < selected.focusHistoryId))
+                    selected = client;
+            }
+        }
+    }
+    if (!selected)
+        return null;
+    return {
+        applicationId: selected.applicationId,
+        initialApplicationId: selected.initialApplicationId,
+        title: showTitle === true ? selected.title : ""
+    };
+}
+
 function clientsForWorkspace(snapshot, workspaceId) {
     if (!snapshot)
         return [];

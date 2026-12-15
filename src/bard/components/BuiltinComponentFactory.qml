@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import HyprShelld.Client
 import HyprShelld.UI
+import "../WorkspaceProjection.js" as WorkspaceProjection
 
 Item {
     id: root
@@ -71,6 +72,7 @@ Item {
             && root.authorityValid && AudioWidgetSettings.valid(root.settings)
     }
     readonly property bool bluetoothFactorySupported: matchesStatusWidget("bluetooth")
+    readonly property bool activeWindowFactorySupported: matchesStatusWidget("active-window")
     readonly property bool mediaFactorySupported: matchesStatusWidget("media")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
@@ -83,6 +85,7 @@ Item {
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
+                : factory === "active-window" ? ActiveWindowWidgetSettings.valid(root.settings)
                 : factory === "media" ? MediaWidgetSettings.valid(root.settings)
                 : factory === "power" ? PowerWidgetSettings.valid(root.settings) : root.hasExactKeys(root.settings, []))
     }
@@ -154,7 +157,7 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.mediaFactorySupported
+            || root.activeWindowFactorySupported || root.mediaFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
@@ -163,6 +166,7 @@ Item {
                 : root.timeFactorySupported ? timeComponent
                 : root.audioFactorySupported || root.microphoneFactorySupported ? audioComponent
                 : root.bluetoothFactorySupported ? bluetoothComponent
+                : root.activeWindowFactorySupported ? activeWindowComponent
                 : root.mediaFactorySupported ? mediaComponent
                 : root.powerFactorySupported ? powerComponent
                 : root.networkFactorySupported ? networkComponent
@@ -181,6 +185,41 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === deviceButton
             onClicked: root.panelRequested(deviceButton, microphone ? BarWidgetPopout.Microphone : BarWidgetPopout.Audio)
+        }
+    }
+
+    Component {
+        id: activeWindowComponent
+        ActiveWindowWidget {
+            id: windowWidget
+
+            readonly property var current: SessionLockState.desktopVisible && root.workspaceSource?.available
+                    && root.workspaceSource.live
+                ? WorkspaceProjection.activeWindow(root.workspaceSource.snapshot, root.outputName,
+                    root.settings.scope, root.settings.showTitle) : null
+            property var entry: resolveEntry()
+            function resolveEntry() {
+                if (!current) return null;
+                for (const appId of [current.applicationId, current.initialApplicationId]) {
+                    if (!appId) continue;
+                    const match = DesktopEntries.byId(appId) || DesktopEntries.heuristicLookup(appId);
+                    if (match) return match;
+                }
+                return null;
+            }
+            Connections {
+                target: DesktopEntries
+                function onApplicationsChanged() {
+                    windowWidget.entry = Qt.binding(windowWidget.resolveEntry);
+                }
+            }
+
+            active: !!current
+            displaySettings: root.settings
+            edge: root.barEdge
+            appName: entry?.name || current?.applicationId || current?.initialApplicationId || ""
+            iconSource: entry?.icon ? Quickshell.iconPath(entry.icon, true) : ""
+            windowTitle: current?.title ?? ""
         }
     }
 

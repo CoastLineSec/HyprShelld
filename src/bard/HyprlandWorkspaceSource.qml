@@ -9,6 +9,11 @@ Scope {
 
     property string requestSocketPath: ""
     property string eventSocketPath: ""
+    property bool trackWindowTitles: false
+    onTrackWindowTitlesChanged: {
+        if (trackWindowTitles) root.refreshNow();
+        else titleRefresh.stop();
+    }
 
     readonly property var snapshot: root._snapshot
     readonly property bool available: root._available
@@ -214,6 +219,14 @@ Scope {
         if (String(line || "").length > 256 * 1024) {
             root._eventGeneration += 1;
             root._queueRefresh(0);
+            return;
+        }
+
+        // Titles can change every frame. Read them from a complete snapshot,
+        // without invalidating a focus or workspace refresh already in flight.
+        if (line.startsWith("windowtitle>>") || line.startsWith("windowtitlev2>>")) {
+            if (root.trackWindowTitles && !titleRefresh.running)
+                titleRefresh.start();
             return;
         }
 
@@ -483,6 +496,12 @@ Scope {
                 root._handleEventFailure(stream, message);
             }
         }
+    }
+
+    Timer {
+        id: titleRefresh
+        interval: 125
+        onTriggered: if (root.trackWindowTitles && root.live) root.refreshNow()
     }
 
     Timer {

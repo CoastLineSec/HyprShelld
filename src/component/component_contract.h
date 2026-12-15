@@ -25,6 +25,8 @@ inline constexpr auto notificationsComponentFactory = "notifications";
 inline constexpr auto systemTrayComponentId =
     "io.github.coastlinesec.hyprshelld.system-tray";
 inline constexpr auto systemTrayComponentFactory = "system-tray";
+inline constexpr auto activeWindowComponentId = "io.github.coastlinesec.hyprshelld.active-window";
+inline constexpr auto activeWindowComponentFactory = "active-window";
 inline constexpr auto mediaComponentId = "io.github.coastlinesec.hyprshelld.media";
 inline constexpr auto mediaComponentFactory = "media";
 inline constexpr auto bluetoothComponentId = "io.github.coastlinesec.hyprshelld.bluetooth";
