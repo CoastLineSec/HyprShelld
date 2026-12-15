@@ -9,6 +9,8 @@ AbstractButton {
 
     property var keyboard: null
     property var displaySettings: KeyboardLayoutWidgetSettings.defaults
+    readonly property string selector: displaySettings.keyboard ?? ""
+    readonly property string deviceName: selector || keyboard?.device || ""
     property string edge: "top"
     property bool selected: false
     property bool switching: false
@@ -31,6 +33,7 @@ AbstractButton {
     readonly property string label: displaySettings.display === "name" && !vertical ? keyboard?.name || code : code
     readonly property string summary: {
         const lines = [keyboard?.name || qsTr("Keyboard layout unavailable")];
+        if (deviceName) lines.push(deviceName);
         if (error && error !== lines[0])
             lines.push(error);
         if (showCaps) lines.push(qsTr("Caps Lock is on"));
@@ -46,7 +49,7 @@ AbstractButton {
     implicitWidth: vertical ? 40 : Math.max(40, face.implicitWidth + 14)
     implicitHeight: vertical ? Math.max(40, face.implicitHeight + 10) : 40
     text: qsTr("Keyboard Layout")
-    Accessible.name: text
+    Accessible.name: selector ? qsTr("Keyboard Layout for %1").arg(selector) : text
     Accessible.description: summary
     Accessible.ignored: !enabled
     onClicked: {

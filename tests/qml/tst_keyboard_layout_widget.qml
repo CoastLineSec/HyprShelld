@@ -16,8 +16,12 @@ TestCase {
             active_layout_index: 0, active_keymap: "English (US)", capsLock: false, numLock: true}, overrides);
     }
 
+    function observation(overrides = {}) {
+        return Protocol.snapshots(JSON.stringify({keyboards: [main({main: false}), main(overrides)]}), [""])[0];
+    }
+
     function state(overrides = {}) {
-        return Protocol.snapshot(JSON.stringify({keyboards: [main({main: false}), main(overrides)]}));
+        return observation(overrides).keyboard;
     }
 
     Component {
@@ -43,6 +47,8 @@ TestCase {
                 id: panel
                 y: 95
                 keyboard: button.keyboard
+                deviceName: button.deviceName
+                error: button.error
                 onLayoutRequested: index => { window.target = index; }
                 onDismissRequested: window.dismissed = true
                 onSettingsRequested: window.settingsOpened = true
@@ -51,36 +57,87 @@ TestCase {
     }
 
     function test_keyboardProtocol() {
-        const device = state();
+        const observed = observation();
+        const device = observed.keyboard;
         compare(device.code, "US");
         compare(device.name, "English (US)");
         compare(device.layouts.map(item => item.label), ["US", "DE", "US · dvorak"]);
         verify(!device.capsLock && device.numLock);
-        compare(Protocol.switchRequest(device, device, 2), "/switchxkblayout main 2");
+        compare(Protocol.switchRequest(observed, observed, 2), "/switchxkblayout main 2");
         for (const index of [0, -1, "1", 1.1, null, 3, "1\nnext"])
-            compare(Protocol.switchRequest(device, device, index), "");
+            compare(Protocol.switchRequest(observed, observed, index), "");
         for (const change of [{name: "replacement"}, {active_layout_index: 1}, {layout: "us,fr,us"}, {variant: ",,intl"}])
-            compare(Protocol.switchRequest(device, state(change), 1), "");
-        const unusual = state({name: "x; all next", capsLock: "false", numLock: 1});
+            compare(Protocol.switchRequest(observed, observation(change), 1), "");
+        const unusual = observation({name: "x; all next", capsLock: "false", numLock: 1});
         compare(Protocol.switchRequest(unusual, unusual, 1), "/switchxkblayout main 1");
-        compare(unusual.capsLock, null);
-        compare(unusual.numLock, null);
+        compare(unusual.keyboard.capsLock, null);
+        compare(unusual.keyboard.numLock, null);
         const legacy = '{"keyboards":[{"main":false,"active_layout_index":none},' + JSON.stringify(main()) + ']}';
         verify(Protocol.completeResponse("j/devices", legacy));
         verify(!Protocol.completeResponse("j/devices", legacy.slice(0, -2)));
         verify(Protocol.completeResponse("/switchxkblayout main 1", "ok"));
         verify(!Protocol.completeResponse("/switchxkblayout main 1", "no device"));
-        compare(Protocol.snapshot(legacy).code, "US");
+        compare(Protocol.snapshots(legacy, [""])[0].keyboard.code, "US");
         for (const rows of [[], [main({main: false})], [main(), main()]])
-            compare(Protocol.snapshot(JSON.stringify({keyboards: rows})), null);
+            compare(Protocol.snapshots(JSON.stringify({keyboards: rows}), [""]), []);
         for (const overrides of [{layout: ""}, {layout: "us,,de"}, {active_layout_index: null},
                 {active_layout_index: -1}, {active_layout_index: 3}, {active_layout_index: "1"}]) {
-            const unknown = state(overrides);
-            compare(unknown.layouts.length, 0);
-            compare(unknown.index, -1);
-            compare(unknown.name, "English (US)");
+            const unknown = observation(overrides);
+            compare(unknown.keyboard.layouts.length, 0);
+            compare(unknown.keyboard.index, -1);
+            compare(unknown.keyboard.name, "English (US)");
             compare(Protocol.switchRequest(unknown, unknown, 1), "");
         }
+    }
+
+    function test_namedKeyboards() {
+        const laptop = main({name: "laptop"});
+        const external = main({name: "studio-keyboard-1", address: "a", main: false,
+            layout: "de,us", active_keymap: "German", capsLock: true, numLock: false});
+        const read = (keyboards, selectors) => Protocol.snapshots(JSON.stringify({keyboards}), selectors);
+        const select = (a, b) => Protocol.switchRequest(a, b, 1, KeyboardLayoutWidgetSettings.validKeyboard);
+        const [primary, studio] = read([laptop, external], ["", external.name, "studio-keyboard"]);
+        compare(primary.keyboard.code, "US");
+        compare(studio.keyboard.code, "DE");
+        verify(studio.keyboard.capsLock && !studio.keyboard.numLock);
+        compare(select(studio, studio), "/switchxkblayout studio-keyboard-1 1");
+        compare(select(primary, studio), "");
+        compare(select(studio, primary), "");
+        compare(read([laptop], [external.name]), []);
+        compare(read([external, external], [external.name]), []);
+        compare(read([external], ["", external.name]), [studio]);
+        compare(read([laptop, main()], ["", external.name]), []);
+        for (const change of [{address: "b"}, {layout: "de,fr"}, {active_layout_index: 1}]) {
+            const next = read([Object.assign({}, external, change)], [external.name])[0];
+            compare(select(studio, next), "");
+        }
+        const longName = "keyboard-" + "x".repeat(200);
+        const long = read([main({name: longName})], [longName])[0];
+        compare(select(long, long), "/switchxkblayout " + longName + " 1");
+        for (const name of ["main", "all", "active", "current", "ALL", "kb all", "a,b", "a;b", "kb\nnext"]) {
+            const alias = read([main({name})], [name])[0];
+            compare(select(alias, alias), "");
+        }
+    }
+
+    function test_offlineTarget() {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        button.displaySettings = {display: "code", keyboard: "studio", showCapsLock: true, showNumLock: true};
+        button.keyboard = state({name: "studio", main: true, capsLock: true});
+        verify(button.showCaps && button.showNum && button.summary.includes("studio"));
+        verify(button.Accessible.name.includes("studio"));
+        button.keyboard = null;
+        button.error = "Keyboard offline";
+        compare(button.label, "—");
+        verify(!button.showCaps && !button.showNum && !button.canCycle);
+        verify(button.summary.includes("studio") && button.summary.includes("offline"));
+        compare(findChild(win.panel, "keyboardLayoutDevice").text, "studio");
+        compare(findChild(win.panel, "keyboardLayoutMessage").text, "Keyboard offline");
+        compare(win.panel.layouts.length, 0);
+        mouseClick(button);
+        compare(win.menus, 1);
+        compare(win.target, -1);
     }
 
     function test_display_data() {

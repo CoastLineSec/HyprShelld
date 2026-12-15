@@ -668,6 +668,16 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                     );
                     if (!normalized) {
                         result.errors += normalized.errors;
+                    } else if (instance.componentId == QLatin1StringView(keyboardLayoutComponentId)
+                               && catalogEntry->origin == ComponentOrigin::System
+                               && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1
+                               && !isValidKeyboardLayoutWidgetSettings(*normalized.value)) {
+                        addError(
+                            result.errors,
+                            path + QStringLiteral(".settings.keyboard"),
+                            QStringLiteral("component-config.invalid-keyboard"),
+                            QStringLiteral("Follow the main keyboard or choose a valid Hyprland keyboard name.")
+                        );
                     } else if (instance.componentId == QLatin1StringView(systemMonitorComponentId)
                                && catalogEntry->origin == ComponentOrigin::System
                                && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1

@@ -7627,6 +7627,7 @@ TestCase {
         const displays = ["code", "name", "icon", "icon-code"];
         page.widgetCatalog = [{id, name: "Keyboard Layout", origin: "system", runtime: {factory: "keyboard-layout"},
             packageDigest: "aa", settingsDefinitions: [
+                {key: "keyboard", type: "string"},
                 {key: "display", type: "enum", options: displays.map(value => ({value, label: value}))},
                 {key: "showCapsLock", type: "boolean"}, {key: "showNumLock", type: "boolean"}
             ]}];
@@ -7641,7 +7642,7 @@ TestCase {
         const open = () => findChild(page, "barConfigureDevice-first").click();
         let submitted = null;
         page.widgetOrderSaveRequested.connect(next => { submitted = next; });
-        compare(defaults, {display: "code", showCapsLock: false, showNumLock: false});
+        compare(defaults, {keyboard: "", display: "code", showCapsLock: false, showNumLock: false});
         compare(sample().displaySettings, defaults);
         compare(sample().edge, data.edge);
         verify(!sample().enabled);
@@ -7682,7 +7683,7 @@ TestCase {
         verify(capsBadge.visible && !numBadge.visible);
         num.click();
         verify(capsBadge.visible && numBadge.visible);
-        const expected = {display: "icon-code", showCapsLock: true, showNumLock: true};
+        const expected = {keyboard: "", display: "icon-code", showCapsLock: true, showNumLock: true};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && save.enabled && reset.enabled);
@@ -7715,6 +7716,107 @@ TestCase {
         compare(sample().displaySettings, defaults);
         page.componentWritable = false;
         verify(!findChild(page, "barConfigureDevice-first").enabled);
+    }
+
+    function test_keyboardLayoutWidgetTargetAndIndependentCopies() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.keyboard-layout";
+        page.widgetCatalog = [{id, name: "Keyboard Layout", origin: "system", runtime: {factory: "keyboard-layout"},
+            packageDigest: "aa", settingsDefinitions: [
+                {key: "keyboard", type: "string"}, {key: "showCapsLock", type: "boolean"}
+            ]}];
+        const previous = {display: "name", showCapsLock: true, showNumLock: false};
+        page.widgetSnapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: previous}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: []}}}}
+        };
+        const laptop = {sessionSelector: "internal", observedKind: "keyboard", activeKeymap: "English (US)"};
+        const usb = {sessionSelector: "usb-keyboard", observedKind: "keyboard", activeKeymap: "German"};
+        page.connectedInputDevices = [laptop, {observedKind: "pointer", sessionSelector: "mouse"},
+            {observedKind: "keyboard", sessionSelector: "all"}, usb];
+        page.keyboardRefreshAvailable = true;
+        let submitted = null;
+        let refreshes = 0;
+        let profiles = 0;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        page.refreshConnectedInputDevicesRequested.connect(() => { ++refreshes; });
+        page.keyboardProfilesRequested.connect(() => { ++profiles; });
+        findChild(page, "barKeyboardProfiles-first").click();
+        compare(profiles, 1);
+        const open = instance => {
+            findChild(page, "barConfigureDevice-" + instance).click();
+            const dialog = findChild(page, "barKeyboardLayoutWidgetDialog");
+            tryCompare(dialog, "opened", true);
+            return dialog;
+        };
+        const dialog = open("first");
+        const picker = findChild(dialog.contentItem, "barKeyboardPicker");
+        const refresh = findChild(dialog.contentItem, "barKeyboardRefresh");
+        const status = findChild(dialog.contentItem, "barKeyboardStatus");
+        const save = findChild(dialog.footer, "saveBarKeyboardLayoutWidget");
+        verify(!findChild(dialog.contentItem, "componentSettingString-keyboard"));
+        compare(refreshes, 1);
+        compare(picker.count, 3);
+        compare(picker.currentText, "Follow main keyboard");
+        verify(!save.enabled);
+        const connected = page.connectedInputDevices;
+        page.connectedInputDevices = [{observedKind: "keyboard", sessionSelector: "main"}];
+        compare(picker.count, 1);
+        verify(status.text.includes("individual selection"));
+        page.connectedInputDevices = connected;
+        picker.activated(2);
+        const expected = Object.assign({}, previous, {keyboard: "usb-keyboard"});
+        compare(dialog.draft, expected);
+        verify(findChild(dialog.contentItem, "barKeyboardPreviewCaption").visible);
+        compare(findChild(dialog.contentItem, "barKeyboardLayoutDraftPreview").displaySettings, expected);
+        verify(status.text.includes("German"));
+        refresh.click();
+        compare(refreshes, 2);
+        page.inputDeviceDiscoveryBusy = true;
+        verify(!picker.enabled && !refresh.enabled);
+        page.connectedInputDevices = null;
+        page.inputDeviceDiscoveryBusy = false;
+        verify(status.text.includes("unavailable"));
+        compare(picker.currentValue, "usb-keyboard");
+        page.connectedInputDevices = [laptop];
+        verify(status.text.includes("Offline"));
+        compare(picker.currentValue, "usb-keyboard");
+        compare(dialog.draft, expected);
+        save.click();
+        compare(submitted.instances.first.settings, expected);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+
+        verify(!findChild(page, "barRemoveKeyboard-first").visible);
+        findChild(page, "barDuplicateKeyboard-first").click();
+        const copy = submitted.layouts.bars.main.regions.start[1];
+        verify(copy && copy !== "first");
+        compare(submitted.instances[copy].settings, expected);
+        page.widgetSnapshot = submitted;
+        open(copy);
+        verify(status.text.includes("Offline"));
+        page.connectedInputDevices = [usb, laptop];
+        compare(picker.currentValue, "usb-keyboard");
+        verify(status.text.includes("German"));
+        picker.activated(2);
+        compare(dialog.draft.keyboard, "internal");
+        picker.activated(0);
+        save.click();
+        compare(submitted.instances[copy].settings, Object.assign({}, previous, {keyboard: ""}));
+        compare(submitted.instances.first.settings, expected);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        findChild(page, "barRemoveKeyboard-" + copy).click();
+        const removal = findChild(page, "barKeyboardRemoval");
+        tryCompare(removal, "opened", true);
+        findChild(removal.footer, "barConfirmKeyboardRemoval").click();
+        compare(submitted.layouts.bars.main.regions.start, ["first"]);
+        compare(submitted.instances.first.settings, expected);
+        verify(!submitted.instances[copy]);
     }
 
     function test_activeWindowWidgetDisplay_data() {

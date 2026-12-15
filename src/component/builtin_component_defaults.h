@@ -34,6 +34,7 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] QJsonObject activeWindowWidgetDefaults();
 [[nodiscard]] bool isValidActiveWindowWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject keyboardLayoutWidgetDefaults();
+[[nodiscard]] bool isValidKeyboardSelector(QStringView selector);
 [[nodiscard]] bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject systemMonitorWidgetDefaults();
 [[nodiscard]] bool isValidSystemMonitorSections(const QJsonObject &settings);

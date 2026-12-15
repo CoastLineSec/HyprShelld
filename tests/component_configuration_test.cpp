@@ -162,6 +162,7 @@ private slots:
         const auto defaults = Components::normalizeSettings(schema, scope, {});
         QVERIFY(defaults);
         QCOMPARE(*defaults.value, Components::keyboardLayoutWidgetDefaults());
+        QCOMPARE(defaults.value->value(QStringLiteral("keyboard")), QJsonValue(QStringLiteral("")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -174,12 +175,17 @@ private slots:
                 };
                 const auto normalized = Components::normalizeSettings(schema, scope, settings);
                 QVERIFY(normalized);
-                QCOMPARE(*normalized.value, settings);
                 QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+                auto current = settings;
+                current.insert(QStringLiteral("keyboard"), QStringLiteral(""));
+                QCOMPARE(*normalized.value, current);
+                QVERIFY(Components::isValidStatusWidgetSettings(id, current));
             }
         }
 
         for (const auto &key : defaults.value->keys()) {
+            if (key == u"keyboard")
+                continue;
             auto invalid = *defaults.value;
             invalid[key] = QStringLiteral("unknown");
             QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
@@ -191,6 +197,45 @@ private slots:
         unexpected.insert(QStringLiteral("layout"), QStringLiteral("de"));
         QVERIFY(!Components::normalizeSettings(schema, scope, unexpected));
         QVERIFY(!Components::isValidKeyboardLayoutWidgetSettings(unexpected));
+    }
+
+    void keyboardLayoutAcceptsOnlyExactDeviceTokens()
+    {
+        const auto live = catalog();
+        auto config = Components::parseComponentConfiguration(defaultsBytes(), live);
+        QVERIFY(config);
+        const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
+        const auto instance = QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6");
+        config.value->components.insert(id, {.packageDigest = live.entries.value(id).packageDigest, .enabled = true});
+        config.value->instances.insert(instance, {.componentId = id, .enabled = true,
+                                                  .settings = Components::keyboardLayoutWidgetDefaults()});
+        config.value->bars[QString::fromLatin1(Components::defaultBarLayoutId)].end.append(instance);
+        auto &settings = config.value->instances[instance].settings;
+        const auto parse = [&] {
+            return Components::parseComponentConfiguration(
+                Components::serializeComponentConfiguration(*config.value), live);
+        };
+        const auto key = QStringLiteral("keyboard");
+        QVERIFY(!Components::isValidKeyboardSelector(QStringView{}));
+        for (const auto &name : {QStringLiteral("at-translated-set-2-keyboard"), QStringLiteral("USB_04:7.2+1"),
+                                QStringLiteral("main-1"), QString(256, QLatin1Char('a'))}) {
+            settings[key] = name;
+            QVERIFY(Components::isValidKeyboardSelector(name));
+            QVERIFY(Components::isValidKeyboardLayoutWidgetSettings(settings));
+            const auto checked = parse();
+            QVERIFY(checked);
+            QCOMPARE(checked.value->instances.value(instance).settings, settings);
+        }
+        for (const auto &value : QJsonArray{
+                 QJsonValue::Null, false, 42, QStringLiteral("all"), QStringLiteral("MAIN"),
+                 QStringLiteral("active"), QStringLiteral("current"), QStringLiteral(" a"),
+                 QStringLiteral("a b"), QStringLiteral("a,b"), QStringLiteral("a;b"),
+                 QStringLiteral("a/b"), QStringLiteral("a\n"), QStringLiteral("a\u200bb"),
+                 QString(257, QLatin1Char('a'))}) {
+            settings[key] = value;
+            QVERIFY(!Components::isValidKeyboardLayoutWidgetSettings(settings));
+            QVERIFY(!parse());
+        }
     }
 
     void systemMonitorSchemaMatchesProtectedPlanSettings()

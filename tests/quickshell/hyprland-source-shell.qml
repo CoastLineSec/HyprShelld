@@ -6,6 +6,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import HyprShelld.UI
 import Quickshell
 import Quickshell.Io
 import "bard"
@@ -25,6 +26,19 @@ ShellRoot {
     property bool capsLock: false
     property string keyboardName: "test-keyboard"
     property int switchCount: 0
+    property bool externalConnected: true
+    property int externalGroup: 0
+    property string externalAddress: "a"
+    property int externalSwitches: 0
+    readonly property KeyboardLayoutButton primary: KeyboardLayoutButton {
+        keyboard: keyboardSource.keyboardFor(selector)
+        error: keyboardSource.errorFor(selector)
+    }
+    readonly property KeyboardLayoutButton external: KeyboardLayoutButton {
+        displaySettings: ({keyboard: "external", display: "code", showNumLock: true, showCapsLock: true})
+        keyboard: keyboardSource.keyboardFor(selector)
+        error: keyboardSource.errorFor(selector)
+    }
     property int confirmed: 0
     property bool failed: false
     property bool hungRequest: false
@@ -132,10 +146,21 @@ ShellRoot {
     }
 
     function responseFor(command) {
-        if (command === "j/devices")
-            return JSON.stringify({keyboards: [{name: keyboardName, main: true,
-                active_layout_index: activeGroup, layout: "us,de", variant: ",",
-                active_keymap: customKeymap ? "Italian" : activeGroup ? "German" : "English (US)", capsLock: capsLock, numLock: true}]});
+        if (command === "j/devices") {
+            const keyboards = [{name: keyboardName, main: true, active_layout_index: activeGroup,
+                layout: "us,de", variant: ",", capsLock: capsLock, numLock: true,
+                active_keymap: customKeymap ? "Italian" : activeGroup ? "German" : "English (US)"}];
+            if (externalConnected)
+                keyboards.push({name: "external", main: false, address: externalAddress,
+                    active_layout_index: externalGroup, layout: "fr,de", variant: ",",
+                    active_keymap: externalGroup ? "German" : "French", capsLock: false, numLock: true});
+            return JSON.stringify({keyboards});
+        }
+        if (command === "/switchxkblayout external 1") {
+            ++externalSwitches;
+            externalGroup = 1;
+            return "ok";
+        }
         if (command === "/switchxkblayout main 1") {
             ++switchCount;
             if (switchCount === 1)
@@ -410,16 +435,16 @@ ShellRoot {
             root.phase = 7;
             return;
         }
-        if (root.phase === 7 && keyboardSource.keyboard) {
-            if (!root.check(keyboardSource.keyboard.code === "US" && root.switchCount === 0, "initial layout"))
+        if (root.phase === 7 && primary.keyboard) {
+            if (!root.check(primary.keyboard.code === "US" && root.switchCount === 0, "initial layout"))
                 return;
-            keyboardSource.select(1);
-            keyboardSource.select(1);
+            keyboardSource.select(1, primary);
+            keyboardSource.select(1, primary);
             root.phase = 8;
             return;
         }
         if (root.phase === 8 && !keyboardSource.switching) {
-            if (!root.check(keyboardSource.keyboard?.code === "DE" && root.switchCount === 1
+            if (!root.check(primary.keyboard?.code === "DE" && root.switchCount === 1
                     && root.confirmed === 1, "switching must read back the selected layout once"))
                 return;
             root.activeGroup = 0;
@@ -427,23 +452,23 @@ ShellRoot {
             root.phase = 9;
             return;
         }
-        if (root.phase === 9 && keyboardSource.keyboard?.code === "US") {
+        if (root.phase === 9 && primary.keyboard?.code === "US") {
             root.keyboardName = "replacement";
-            keyboardSource.select(1);
+            keyboardSource.select(1, primary);
             root.phase = 10;
             return;
         }
         if (root.phase === 10 && !keyboardSource.switching) {
-            if (!root.check(root.switchCount === 1 && keyboardSource.error.length > 0
-                    && keyboardSource.keyboard?.device === "replacement", "stale keyboard accepted"))
+            if (!root.check(root.switchCount === 1 && primary.error.length > 0
+                    && primary.keyboard?.device === "replacement", "stale keyboard accepted"))
                 return;
-            keyboardSource.select(1);
+            keyboardSource.select(1, primary);
             root.phase = 11;
             return;
         }
         if (root.phase === 11 && !keyboardSource.switching) {
-            if (!root.check(root.switchCount === 2 && keyboardSource.error.length > 0
-                    && root.confirmed === 1 && keyboardSource.keyboard?.code === "US",
+            if (!root.check(root.switchCount === 2 && primary.error.length > 0
+                    && root.confirmed === 1 && primary.keyboard?.code === "US",
                     "unconfirmed switch reported as successful"))
                 return;
             root.phase = 12;
@@ -454,15 +479,15 @@ ShellRoot {
             root.phase = 13;
             return;
         }
-        if (root.phase === 13 && keyboardSource.keyboard?.capsLock) {
+        if (root.phase === 13 && primary.keyboard?.capsLock) {
             root.customKeymap = true;
             root.emitEvent("configreloaded>>");
             root.phase = 14;
             return;
         }
-        if (root.phase === 14 && keyboardSource.keyboard?.name === "Italian") {
-            keyboardSource.select(1);
-            if (!root.check(keyboardSource.keyboard.layouts.length === 0 && keyboardSource.keyboard.code === ""
+        if (root.phase === 14 && primary.keyboard?.name === "Italian") {
+            keyboardSource.select(1, primary);
+            if (!root.check(primary.keyboard.layouts.length === 0 && primary.keyboard.code === ""
                     && !keyboardSource.switching && root.switchCount === 2, "custom keymap treated as saved layouts"))
                 return;
             root.customKeymap = false;
@@ -470,18 +495,61 @@ ShellRoot {
             root.phase = 15;
             return;
         }
-        if (root.phase === 15 && keyboardSource.keyboard?.code === "US") {
+        if (root.phase === 15 && primary.keyboard?.code === "US") {
             if (!root.check(root.switchCount === 2, "custom keymap dispatched a switch"))
                 return;
-            keyboardSource.refresh();
+            if (!root.check(external.keyboard?.code === "FR" && external.showNum && !external.showCaps
+                    && primary.keyboard.capsLock, "external keyboard inherited main state"))
+                return;
+            // A same-name replacement between display and preflight is stale.
+            root.externalAddress = "b";
+            keyboardSource.select(1, external);
             root.phase = 16;
             return;
         }
-        if (root.phase === 16) {
-            if (!root.check(!keyboardSource.keyboard && !keyboardSource.request
+        if (root.phase === 16 && !keyboardSource.switching) {
+            if (!root.check(!root.externalSwitches && external.error.length && !primary.error,
+                    "stale external keyboard or unscoped error"))
+                return;
+            keyboardSource.select(1, external);
+            root.phase = 17;
+            return;
+        }
+        if (root.phase === 17 && !keyboardSource.switching) {
+            if (!root.check(root.externalSwitches === 1 && external.keyboard?.code === "DE"
+                    && primary.keyboard?.code === "US" && root.confirmed === 2 && !external.error,
+                    "external switch was not verified independently"))
+                return;
+            root.externalConnected = false;
+            keyboardSource.select(0, external);
+            root.phase = 18;
+            return;
+        }
+        if (root.phase === 18 && !keyboardSource.switching) {
+            keyboardSource.select(1, external);
+            if (!root.check(!external.keyboard && !external.showNum && !external.showCaps && external.error.length
+                    && !keyboardSource.switching && root.switchCount === 2 && !primary.error,
+                    "unplugged target fell back to the main keyboard"))
+                return;
+            root.externalConnected = true;
+            root.externalAddress = "c";
+            root.externalGroup = 0;
+            root.phase = 19;
+            return;
+        }
+        if (root.phase === 19 && external.keyboard?.code === "FR") {
+            if (!root.check(external.showNum && !external.error && root.externalSwitches === 1,
+                    "reconnected target retained stale error or retried a switch"))
+                return;
+            keyboardSource.refresh();
+            root.phase = 20;
+            return;
+        }
+        if (root.phase === 20) {
+            if (!root.check(!primary.keyboard && !external.keyboard && !keyboardSource.request
                     && !keyboardSource.switching, "keyboard state retained after deactivation"))
                 return;
-            keyboardSource.select(1);
+            keyboardSource.select(1, primary);
             if (!root.check(!keyboardSource.request, "inactive source started a request"))
                 return;
             console.info("HYPRLAND_SOURCE_PASS");
@@ -492,9 +560,13 @@ ShellRoot {
     KeyboardLayoutSource {
         id: keyboardSource
         socketPath: root.requestPath
-        active: root.phase >= 7 && root.phase < 16
+        active: root.phase >= 7 && root.phase < 20
+        selectors: ["", "external"]
         monitorLocks: root.phase >= 12
-        onSwitched: ++root.confirmed
+        onSwitched: button => {
+            if (root.check(button === (root.confirmed ? root.external : root.primary), "wrong widget confirmed"))
+                ++root.confirmed;
+        }
     }
 
     HyprlandWorkspaceSource {

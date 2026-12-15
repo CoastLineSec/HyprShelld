@@ -797,6 +797,50 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
+    void keyboardLayoutUpgradePreservesEveryInstance()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
+        const auto first = QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6");
+        const auto second = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 12;
+        previous.components.insert(id, {
+            .packageDigest = QStringLiteral("6be393b1f6283a8d1f2745c5254784974fb1dafa2220270bb4d2ea365cc2c6de"),
+            .enabled = true,
+        });
+        previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = {
+            {QStringLiteral("display"), QStringLiteral("name")},
+            {QStringLiteral("showCapsLock"), true},
+            {QStringLiteral("showNumLock"), false},
+        }});
+        previous.instances.insert(second, {.componentId = id, .enabled = false});
+        previous.bars[mainLayoutId].start.prepend(first);
+        previous.bars[mainLayoutId].end.append(second);
+
+        auto malformed = previous;
+        malformed.instances[second].settings.insert(QStringLiteral("keyboard"), QStringLiteral("usb"));
+        QVERIFY(!store.migrate(malformed, live).changed);
+
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        ++expected.revision;
+        expected.components[id].packageDigest = live.entries.value(id).packageDigest;
+        expected.instances[first].settings.insert(QStringLiteral("keyboard"), QStringLiteral(""));
+        expected.instances[second].settings = Components::keyboardLayoutWidgetDefaults();
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(store.recognizesMigration(previous, expected, live));
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
     void systemMonitorUpgradePreservesPreferences_data()
     {
         QTest::addColumn<QString>("digest");

@@ -6,6 +6,7 @@ FocusScope {
     id: root
 
     property var keyboard: null
+    property string deviceName: keyboard?.device ?? ""
     property bool switching: false
     property string error: ""
     readonly property var layouts: keyboard?.layouts ?? []
@@ -47,6 +48,18 @@ FocusScope {
             font.pixelSize: 15
             font.weight: Font.DemiBold
             color: ShellTheme.onSurface
+        }
+        Text {
+            objectName: "keyboardLayoutDevice"
+            width: parent.width
+            leftPadding: 6
+            visible: text.length > 0
+            text: root.deviceName
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            font.family: ShellTheme.fontFamily
+            font.pixelSize: 12
+            color: ShellTheme.onSurfaceMuted
         }
         Text {
             objectName: "keyboardLockStatus"

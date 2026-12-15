@@ -112,11 +112,20 @@ ShellRoot {
     KeyboardLayoutSource {
         id: keyboardLayouts
         socketPath: Hyprland.requestSocketPath
-        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsKeyboardLayout)
+        active: root.desktopVisible && selectors.length > 0
+        selectors: {
+            const names = [];
+            for (const instance of bars.instances) {
+                const output = instance as BarOutput;
+                if (output?.showsKeyboardLayout)
+                    names.push(...output.keyboardSelectors);
+            }
+            return [...new Set(names)];
+        }
         monitorLocks: (root.popoutOpen && root.popoutKind === BarWidgetPopout.KeyboardLayout)
             || bars.instances.some(output => (output as BarOutput)?.showsLockIndicators)
-        onSwitched: {
-            if (root.popoutKind === BarWidgetPopout.KeyboardLayout)
+        onSwitched: button => {
+            if (root.popoutKind === BarWidgetPopout.KeyboardLayout && root.popoutTrigger === button)
                 root.popoutOpen = false;
         }
     }
@@ -545,7 +554,8 @@ ShellRoot {
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
-        readonly property bool showsKeyboardLayout: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasKeyboardLayout
+        readonly property var keyboardSelectors: barSurface.keyboardSelectors
+        readonly property bool showsKeyboardLayout: barSurface.visible && barSurface.widgetsAvailable && keyboardSelectors.length > 0
         readonly property bool showsLockIndicators: showsKeyboardLayout && barSurface.hasLockIndicators
         readonly property bool showsSystemMonitor: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasSystemMonitor
         readonly property var barGpuDevices: barSurface.barGpuDevices
