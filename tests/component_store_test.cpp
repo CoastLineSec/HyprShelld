@@ -18,6 +18,8 @@ using namespace HyprShelld;
 
 namespace {
 
+enum class MonitorRelease { Initial, Cpu, Gpu, Memory, Storage, Health, Sensors, Applications, Sections };
+
 const QString workspaceId = QString::fromLatin1(
     Components::workspaceSwitcherId
 );
@@ -798,49 +800,40 @@ private slots:
     void systemMonitorUpgradePreservesPreferences_data()
     {
         QTest::addColumn<QString>("digest");
-        QTest::addColumn<bool>("cpuControls");
-        QTest::addColumn<bool>("gpuControls");
-        QTest::addColumn<bool>("memoryControls");
-        QTest::addColumn<bool>("storageControls");
-        QTest::addColumn<bool>("healthControls");
-        QTest::addColumn<bool>("sensorControls");
-        QTest::addColumn<bool>("applicationControls");
+        QTest::addColumn<MonitorRelease>("release");
         QTest::newRow("initial")
             << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49")
-            << false << false << false << false << false << false << false;
+            << MonitorRelease::Initial;
         QTest::newRow("cpu-controls")
             << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
-            << true << false << false << false << false << false << false;
+            << MonitorRelease::Cpu;
         QTest::newRow("gpu-controls")
             << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98")
-            << true << true << false << false << false << false << false;
+            << MonitorRelease::Gpu;
         QTest::newRow("memory-controls")
             << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905")
-            << true << true << true << false << false << false << false;
+            << MonitorRelease::Memory;
         QTest::newRow("storage-controls")
             << QStringLiteral("a6cfa2b4cc1030ebc3163c086d92e20e3f4abe43f81be0669628894d49710ebc")
-            << true << true << true << true << false << false << false;
+            << MonitorRelease::Storage;
         QTest::newRow("health-controls")
             << QStringLiteral("f806302f28d000dd8fb69315d804912673cc92a302b6bd215329c964ed961919")
-            << true << true << true << true << true << false << false;
+            << MonitorRelease::Health;
         QTest::newRow("sensor-controls")
             << QStringLiteral("80e099f7c49a2d36a55a87804d675f6ae0508fc9ba69a9b53a6830d0b8bdc7c9")
-            << true << true << true << true << true << true << false;
+            << MonitorRelease::Sensors;
         QTest::newRow("application-controls")
             << QStringLiteral("cc0185b8a3fe1bd402706251d2ce125b90817e96c7ac65fa8e2d112ada66cd9f")
-            << true << true << true << true << true << true << true;
+            << MonitorRelease::Applications;
+        QTest::newRow("section-controls")
+            << QStringLiteral("c8d3be24c1200ae1210efa9530e541a72e47e9ec5610b24790e8cd2f165145f4")
+            << MonitorRelease::Sections;
     }
 
     void systemMonitorUpgradePreservesPreferences()
     {
         QFETCH(QString, digest);
-        QFETCH(bool, cpuControls);
-        QFETCH(bool, gpuControls);
-        QFETCH(bool, memoryControls);
-        QFETCH(bool, storageControls);
-        QFETCH(bool, healthControls);
-        QFETCH(bool, sensorControls);
-        QFETCH(bool, applicationControls);
+        QFETCH(MonitorRelease, release);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -864,39 +857,47 @@ private slots:
             {QStringLiteral("refresh"), QStringLiteral("5s")},
             {QStringLiteral("showGraphs"), false},
         };
-        if (cpuControls) {
+        if (release >= MonitorRelease::Cpu) {
             legacy.insert(QStringLiteral("showTemperature"), false);
             legacy.insert(QStringLiteral("showFrequency"), true);
             legacy.insert(QStringLiteral("showCores"), false);
             legacy.insert(QStringLiteral("showVirtualMachines"), true);
         }
-        if (gpuControls) {
+        if (release >= MonitorRelease::Gpu) {
             legacy.insert(QStringLiteral("metrics"), QStringLiteral("all"));
             legacy.insert(QStringLiteral("showGpu"), false);
             legacy.insert(QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0"));
         }
-        if (memoryControls)
+        if (release >= MonitorRelease::Memory)
             legacy.insert(QStringLiteral("showMemoryDetails"), false);
-        if (storageControls) {
+        if (release >= MonitorRelease::Storage) {
             legacy.insert(QStringLiteral("showStorage"), false);
             legacy.insert(QStringLiteral("storageDevice"), QStringLiteral("nvme1n1"));
         }
-        if (healthControls) {
+        if (release >= MonitorRelease::Health) {
             legacy.insert(QStringLiteral("showDriveHealth"), false);
             legacy.insert(QStringLiteral("driveWarnings"), false);
             legacy.insert(QStringLiteral("driveTemperature"), QStringLiteral("90"));
         }
-        if (sensorControls) {
+        if (release >= MonitorRelease::Sensors) {
             legacy.insert(QStringLiteral("showSensors"), false);
             legacy.insert(QStringLiteral("sensorTemperature"), QStringLiteral("80"));
             legacy.insert(QStringLiteral("sensorFanMinimum"), QStringLiteral("300"));
             legacy.insert(QStringLiteral("sensorOverrides"),
                           QStringLiteral(R"({"0123456789abcdef0123456789abcdef":{"name":"Pump"}})"));
         }
-        if (applicationControls) {
+        if (release >= MonitorRelease::Applications) {
             legacy.insert(QStringLiteral("showApplications"), false);
             legacy.insert(QStringLiteral("applicationSort"), QStringLiteral("memory"));
             legacy.insert(QStringLiteral("applicationLimit"), QStringLiteral("10"));
+        }
+        if (release >= MonitorRelease::Sections) {
+            legacy.insert(QStringLiteral("showCpu"), false);
+            legacy.insert(QStringLiteral("showMemory"), true);
+            legacy.insert(QStringLiteral("sectionOrder"),
+                          QStringLiteral("gpu,storage,memory,cpu,virtualMachines,sensors,applications"));
+            legacy.insert(QStringLiteral("expandedSections"), QStringLiteral("memory,storage"));
+            QCOMPARE(legacy.size(), 31);
         }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
@@ -912,10 +913,15 @@ private slots:
             malformed.instances[second].settings.insert(key, defaults.value(key));
             QVERIFY(!store.migrate(malformed, live).changed);
         }
+        for (const auto *newDisplay : {"graph", "graph-percent"}) {
+            auto malformed = previous;
+            malformed.instances[second].settings.insert(QStringLiteral("display"), QString::fromLatin1(newDisplay));
+            QVERIFY(!store.migrate(malformed, live).changed);
+        }
         for (const auto *newMetric : {"gpu", "all"}) {
             auto malformed = previous;
             malformed.instances[second].settings.insert(QStringLiteral("metrics"), QString::fromLatin1(newMetric));
-            QCOMPARE(store.migrate(malformed, live).changed, gpuControls);
+            QCOMPARE(store.migrate(malformed, live).changed, release >= MonitorRelease::Gpu);
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
@@ -949,10 +955,17 @@ private slots:
         const auto first = QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3");
         const auto second = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
         auto left = Components::systemMonitorWidgetDefaults();
+        left[QStringLiteral("display")] = QStringLiteral("graph-percent");
+        left[QStringLiteral("graphWidth")] = QStringLiteral("80");
+        left[QStringLiteral("graphHistory")] = QStringLiteral("60");
+        left[QStringLiteral("showGraphs")] = false;
         left[QStringLiteral("showCpu")] = false;
         left[QStringLiteral("sectionOrder")] = QStringLiteral("gpu,storage,memory,cpu,virtualMachines,sensors,applications");
         left[QStringLiteral("expandedSections")] = QStringLiteral("gpu,cpu");
         auto right = Components::systemMonitorWidgetDefaults();
+        right[QStringLiteral("display")] = QStringLiteral("graph");
+        right[QStringLiteral("graphWidth")] = QStringLiteral("32");
+        right[QStringLiteral("graphHistory")] = QStringLiteral("15");
         right[QStringLiteral("showMemory")] = false;
         right[QStringLiteral("sectionOrder")] = QStringLiteral("applications,cpu,memory,storage,sensors,gpu,virtualMachines");
         right[QStringLiteral("expandedSections")] = QStringLiteral("");

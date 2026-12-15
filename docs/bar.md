@@ -167,14 +167,15 @@ Open **Settings → Bar → Widget order → Configure…** beside System Monito
 - **Bar readouts** lets you show CPU, memory, GPU, CPU and memory, or all
   three. Choose the [panel sections](#arrange-system-monitor-sections)
   separately.
-- **Bar display** offers icons alone, percentages or memory used in GiB.
+- **Bar display** offers icons alone, percentages, memory used in GiB or
+  [mini graphs](#show-mini-graphs-on-the-bar).
   With values visible, you can choose which part comes first, emphasize the
   icon or value and stack them with left, center or right alignment. Side bars
   keep the text upright and stack it when space is tight.
 - **Refresh rate** shows every sample by default. You can limit updates to
   once every two or five seconds. The widget waits for the next sample and
   leaves the service’s sampling rate unchanged.
-- Turn off **Show graphs** for a smaller panel with just the readings. You
+- Turn off **Show panel graphs** for a smaller panel with just the readings. You
   can still expand **Logical CPUs** and **Memory details**.
 - **CPU temperature**, **CPU frequency** and **Logical CPUs** are on by
   default. **Virtual machines** is off until you enable it.
@@ -183,6 +184,31 @@ The preview uses example values. On the bar, a dash means a reading is pending
 or unavailable. If the service stops, the panel explains what is missing and
 reconnects automatically. The widget keeps its history in memory and clears it
 on disconnect, when you lock the session or when no bar shows the widget.
+
+### Show mini graphs on the bar
+
+Choose **Graphs only** or **Graphs and percentages** under **Bar display**.
+The graphs follow **Bar readouts** in CPU, memory, GPU order. A dot marks the
+latest sample on the right, or at the bottom on a side bar. A dash means no
+measurement is available. A line at the baseline means measured zero usage.
+
+- **Graph width** sets the length of each graph along the bar. Choose 32,
+  48, 64 or 80 pixels. The default is 48.
+- **Graph history** shows the last 15, 30 or 60 seconds. The default is
+  30 seconds. The panel keeps its one-minute history even if you choose a
+  shorter interval for the bar.
+- With percentages, choose which comes first and which to emphasize. On
+  top and bottom bars, put the two side by side or stack them. Side bars
+  normally stack them and keep the percentage upright. Align the stack
+  left, center or right.
+
+On a crowded bar, graphs shorten to fit. Percentages may move below the
+graph on horizontal bars or beside it on short side bars. The requested
+size and layout return when there is room.
+
+Each widget remembers these choices, even when you switch back to icons.
+**Show panel graphs** only affects the open panel. Both views use the same
+hyprhwmon samples.
 
 ### Arrange System Monitor sections
 
@@ -280,7 +306,7 @@ drives shows its full size and lists the backing drives. A drive without a
 mounted filesystem can still have activity and a capacity reading.
 
 **Storage** is visible by default. Turn off **Show** to hide it for this
-widget. **Show graphs** controls the charts independently. Older collectors
+widget. **Show panel graphs** controls the charts independently. Older collectors
 may omit drive capacities and associations. Use **All drives** to inspect
 unassigned filesystems.
 
@@ -321,7 +347,7 @@ chipset and voltage regulator (VRM) temperatures, along with CPU, case
 or pump speeds. A reading of **0 RPM** means the sensor reported zero.
 Disabled, faulted and unreadable inputs are omitted.
 
-With **Show graphs** enabled, select any reading for its last minute of
+With **Show panel graphs** enabled, select any reading for its last minute of
 history, including the low and peak. Select it again to collapse the graph.
 The widget checks sensors about every two seconds while the panel is open.
 Closing the panel clears the history. A sensor that disappears starts a
@@ -378,7 +404,7 @@ by** sets the starting order. **Applications shown** offers 3, 5, 10 or
 ### Choose a graphics card
 
 **GPU** is enabled by default under **Panel sections**. The panel shows utilization, temperature,
-power in watts and dedicated video memory when available. **Show graphs**
+power in watts and dedicated video memory when available. **Show panel graphs**
 also controls the GPU history. The bar keeps its existing CPU and memory
 layout until you select **GPU only** or **CPU, memory and GPU**.
 

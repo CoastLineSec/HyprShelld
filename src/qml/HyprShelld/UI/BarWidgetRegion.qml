@@ -14,6 +14,14 @@ Item {
     // workspace list can still collapse on a short side bar.
     property real preferredPreviewLength: 0
 
+    // Settings and the live bar must give the same widgets room to contract.
+    function canShrinkWidget(entry) {
+        const factory = entry?.factory;
+        if (factory === "system-monitor")
+            return ["graph", "graph-percent"].includes(entry.settings?.display);
+        return verticalBar ? factory === "workspace-switcher" : ["time", "media", "active-window"].includes(factory);
+    }
+
     // A zero-sized clip can leave old delegate pixels on the software renderer.
     visible: width > 0 && height > 0
     clip: true

@@ -27,10 +27,7 @@ BarWidgetRegion {
     objectName: "barComponentHost"
     widgetModel: instanceModel
     isTray: index => root.instances?.[index]?.factory === "system-tray"
-    canShrink: index => {
-        const factory = root.instances?.[index]?.factory;
-        return root.verticalBar ? factory === "workspace-switcher" : ["time", "media", "active-window"].includes(factory);
-    }
+    canShrink: index => root.canShrinkWidget(root.instances?.[index])
     onInstancesChanged: scheduleLayout()
 
     ScriptModel {

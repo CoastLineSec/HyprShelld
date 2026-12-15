@@ -77,6 +77,7 @@ qt_add_qml_module(
         BluetoothSelection.js
         BluetoothIcon.qml
         BluetoothButton.qml
+        MonitorMiniGraph.qml
         SystemMonitorButton.qml
         LogicalCpuGrid.qml
         MemoryDetails.qml

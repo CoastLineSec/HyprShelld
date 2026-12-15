@@ -162,6 +162,9 @@ private slots:
         const auto defaults = Components::normalizeSettings(schema, scope, {});
         QVERIFY(defaults);
         QCOMPARE(*defaults.value, Components::systemMonitorWidgetDefaults());
+        QCOMPARE(defaults.value->value(QStringLiteral("display")).toString(), QStringLiteral("percent"));
+        QCOMPARE(defaults.value->value(QStringLiteral("graphWidth")).toString(), QStringLiteral("48"));
+        QCOMPARE(defaults.value->value(QStringLiteral("graphHistory")).toString(), QStringLiteral("30"));
         QCOMPARE(defaults.value->value(QStringLiteral("showTemperature")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showFrequency")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showCores")), QJsonValue(true));
@@ -216,6 +219,16 @@ private slots:
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+        }
+        for (const auto &key : {QStringLiteral("graphWidth"), QStringLiteral("graphHistory")}) {
+            const auto value = defaults.value->value(key).toString();
+            for (const auto &bad : {QJsonValue(value.toInt()), QJsonValue(QStringLiteral("0") + value),
+                                    QJsonValue(QStringLiteral("45"))}) {
+                auto invalid = *defaults.value;
+                invalid[key] = bad;
+                QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
+                QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+            }
         }
         for (const auto &limit : {QJsonValue(5), QJsonValue(QStringLiteral("05")), QJsonValue(QStringLiteral("0"))}) {
             auto invalid = *defaults.value;

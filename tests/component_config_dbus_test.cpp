@@ -1550,6 +1550,9 @@ private slots:
             << QJsonObject{{QStringLiteral("scope"), QStringLiteral("global")}, {QStringLiteral("showTitle"), false}};
         QTest::newRow("system-monitor") << QString::fromLatin1(Components::systemMonitorComponentId)
             << QJsonObject{{QStringLiteral("refresh"), QStringLiteral("2s")},
+                           {QStringLiteral("display"), QStringLiteral("graph")},
+                           {QStringLiteral("graphWidth"), QStringLiteral("80")},
+                           {QStringLiteral("graphHistory"), QStringLiteral("60")},
                            {QStringLiteral("layout"), QStringLiteral("stacked")},
                            {QStringLiteral("showGraphs"), false},
                            {QStringLiteral("showCores"), false},

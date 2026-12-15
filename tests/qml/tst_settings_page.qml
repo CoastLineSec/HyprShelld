@@ -7296,7 +7296,8 @@ TestCase {
         const details = ["showTemperature", "showFrequency", "showCores", "showMemoryDetails",
                          "showVirtualMachines", "showGpu", "showStorage"];
         const definitions = [
-            choice("metrics", ["both", "cpu", "memory", "gpu", "all"]), choice("display", ["icon", "percent", "usage"]),
+            choice("metrics", ["both", "cpu", "memory", "gpu", "all"]), choice("display", ["icon", "percent", "usage", "graph", "graph-percent"]),
+            choice("graphWidth", ["32", "48", "64", "80"]), choice("graphHistory", ["15", "30", "60"]),
             choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
             choice("stackAlignment", ["left", "center", "right"]), choice("emphasis", ["equal", "icon", "value"]),
             choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"},
@@ -7349,7 +7350,28 @@ TestCase {
         compare(preview.edge, data.edge);
         compare(preview.monitor, sample().monitor);
         compare(field("stackAlignment").visible, preview.stackedReadout);
+        verify(!field("graphWidth").visible && !field("graphHistory").visible);
+        field("display").activated(3);
+        verify(field("graphWidth").visible && field("graphHistory").visible);
+        for (const key of ["layout", "order", "stackAlignment", "emphasis"])
+            verify(!field(key).visible);
+        compare(preview.graphLength, 48);
+        compare(preview.graphDurationMs, 30000);
+        compare(preview.monitor.samples.length, 61);
+        field("graphWidth").activated(3);
+        field("graphHistory").activated(0);
+        field("display").activated(4);
+        const side = ["left", "right"].includes(data.edge);
+        compare(field("layout").visible, !side);
+        compare(field("stackAlignment").visible, side);
+        compare(field("order").textAt(0), side ? "Graph above value" : "Graph first");
+        compare(field("emphasis").textAt(1), "Larger graph");
+        compare(preview.graphLength, 80);
+        compare(preview.graphDurationMs, 15000);
+        verify(preview.graphMode && preview.showValues && graphs.checked);
+        verify(!sample().graphMode);
         field("display").activated(0);
+        verify(!field("graphWidth").visible && !field("graphHistory").visible);
         for (const key of ["layout", "order", "stackAlignment", "emphasis"])
             verify(!field(key).visible);
         verify(field("metrics").visible && field("refresh").visible && graphs.visible);
@@ -7473,7 +7495,7 @@ TestCase {
         verify(!picker.visible);
         field("metrics").activated(3);
         verify(picker.visible);
-        compare(field("display").count, 2);
+        compare(field("display").count, 4);
         verify(!findChild(dialog.contentItem, "componentSettingString-gpuDevice").visible);
         const firstCard = {id: "0000:03:00.0", name: "Intel Arc"};
         const secondCard = {id: "0000:07:00.0", name: "Intel Arc"};
@@ -7492,11 +7514,11 @@ TestCase {
         compare(dialog.draft.gpuDevice, secondCard.id);
         field("metrics").activated(4);
         compare(preview.displaySettings.metrics, "all");
-        compare(field("display").count, 3);
+        compare(field("display").count, 5);
         field("display").activated(2);
         field("metrics").activated(1);
         verify(!picker.visible);
-        compare(field("display").count, 2);
+        compare(field("display").count, 4);
         compare(field("display").currentIndex, 1);
         field("metrics").activated(2);
         compare(field("display").currentIndex, 2);
@@ -7511,7 +7533,7 @@ TestCase {
         tryVerify(() => scroll.contentHeight > scroll.availableHeight);
         scroll.contentItem.contentY = scroll.contentHeight - scroll.availableHeight;
         tryVerify(() => reset.mapToItem(scroll, 0, reset.height).y <= scroll.height + 1);
-        const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
+        const expected = {metrics: "memory", display: "usage", graphWidth: "80", graphHistory: "15", layout: "stacked", order: "value-first",
             stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
             showTemperature: false, showFrequency: false, showCores: false, showMemoryDetails: false,
             showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id,
@@ -7535,6 +7557,10 @@ TestCase {
         verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {refresh: "invalid"});
         verify(!save.enabled);
+        dialog.draft = Object.assign({}, expected, {graphWidth: "81"});
+        verify(!save.enabled);
+        dialog.draft = Object.assign({}, expected, {graphHistory: "120"});
+        verify(!save.enabled);
         dialog.draft = expected;
         save.click();
         compare(submitted.instances.first.settings, expected);
@@ -7549,6 +7575,19 @@ TestCase {
         compare(dialog.draft, expected);
         for (const key of details)
             compare(toggle(key).checked, expected[key]);
+        field("display").activated(4);
+        compare(field("graphWidth").currentIndex, 3);
+        compare(field("graphHistory").currentIndex, 0);
+        compare(field("order").textAt(1), "Value above graph");
+        verify(!graphs.checked && preview.graphMode);
+        save.click();
+        compare(submitted.instances.second, snapshot.instances.second);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, Object.assign({}, expected, {display: "graph-percent"}));
+        open();
+        tryCompare(dialog, "opened", true);
+        verify(preview.graphMode);
         findChild(dialog.contentItem, "barSystemMonitorReset").click();
         compare(dialog.draft, defaults);
         verify(toggle("showApplications").checked);

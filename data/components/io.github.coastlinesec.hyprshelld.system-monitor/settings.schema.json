@@ -23,14 +23,47 @@
       "scope": "instance",
       "type": "enum",
       "label": "Bar display",
-      "description": "Show icons alone or include values. CPU and GPU usage are shown as percentages.",
+      "description": "Show icons, values or graphs on the bar. CPU and GPU values are percentages.",
       "group": "appearance",
       "order": 20,
       "default": "percent",
       "options": [
         {"value": "icon", "label": "Icons only"},
         {"value": "percent", "label": "Percentages"},
-        {"value": "usage", "label": "Memory used in GiB"}
+        {"value": "usage", "label": "Memory used in GiB"},
+        {"value": "graph", "label": "Graphs only"},
+        {"value": "graph-percent", "label": "Graphs and percentages"}
+      ]
+    },
+    {
+      "key": "graphWidth",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Graph width",
+      "description": "Set the length of each graph along the bar. On side bars this sets the height.",
+      "group": "appearance",
+      "order": 22,
+      "default": "48",
+      "options": [
+        {"value": "32", "label": "32 px"},
+        {"value": "48", "label": "48 px"},
+        {"value": "64", "label": "64 px"},
+        {"value": "80", "label": "80 px"}
+      ]
+    },
+    {
+      "key": "graphHistory",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Graph history",
+      "description": "Choose how much recent activity to show in bar graphs only.",
+      "group": "appearance",
+      "order": 24,
+      "default": "30",
+      "options": [
+        {"value": "15", "label": "15 seconds"},
+        {"value": "30", "label": "30 seconds"},
+        {"value": "60", "label": "60 seconds"}
       ]
     },
     {
@@ -111,7 +144,7 @@
       "key": "showGraphs",
       "scope": "instance",
       "type": "boolean",
-      "label": "Show graphs",
+      "label": "Show panel graphs",
       "description": "Show live performance graphs in the panel.",
       "group": "monitoring",
       "order": 70,

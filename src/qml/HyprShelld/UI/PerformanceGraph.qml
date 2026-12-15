@@ -7,6 +7,7 @@ Canvas {
     id: chart
     required property var samples
     required property string metric
+    property bool compact: false
     property int seriesIndex: -1
     property color accent: ShellTheme.primary
     property color grid: ShellTheme.outline
@@ -17,6 +18,7 @@ Canvas {
     implicitWidth: 200
     Accessible.ignored: true
 
+    onCompactChanged: requestPaint()
     onSamplesChanged: requestPaint()
     onMetricChanged: requestPaint()
     onSeriesIndexChanged: requestPaint()
@@ -29,14 +31,15 @@ Canvas {
     onPaint: {
         const ctx = getContext("2d");
         ctx.reset();
-        const w = width - 8, h = height - 8;
+        const inset = compact ? 2 : 4;
+        const w = width - 2 * inset, h = height - 2 * inset;
         if (w <= 0 || h <= 0 || durationMs <= 0 || maximum <= minimum)
             return;
-        ctx.translate(4, 4);
+        ctx.translate(inset, inset);
         ctx.strokeStyle = grid;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        for (let i = 0; i <= 4; ++i) {
+        for (let i = compact ? 4 : 0; i <= 4; ++i) {
             const y = Math.floor(h * i / 4) + 0.5;
             ctx.moveTo(0, y);
             ctx.lineTo(w, y);
@@ -64,7 +67,7 @@ Canvas {
         if (first < 0)
             return;
         ctx.strokeStyle = accent;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = compact ? 1.5 : 2;
         ctx.lineJoin = "round";
         ctx.stroke();
         ctx.lineTo(last, h);
@@ -77,7 +80,7 @@ Canvas {
         ctx.fill();
         ctx.fillStyle = accent;
         ctx.beginPath();
-        ctx.arc(last, tip, 3, 0, 2 * Math.PI);
+        ctx.arc(last, tip, compact ? 1.8 : 3, 0, 2 * Math.PI);
         ctx.fill();
     }
 }

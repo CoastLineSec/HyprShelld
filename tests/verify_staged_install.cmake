@@ -205,6 +205,7 @@ set(required_files
     "${lib_root}/firewalld/ipsets/hsd_hyprshelld_inet.xml"
     "${lib_root}/firewalld/ipsets/hsd_hyprshelld_inet6.xml"
     "${qml_root}/HyprShelld/UI/ActiveWindowPanel.qml"
+    "${qml_root}/HyprShelld/UI/MonitorMiniGraph.qml"
     "${qml_root}/HyprShelld/UI/SystemMonitorButton.qml"
     "${qml_root}/HyprShelld/UI/LogicalCpuGrid.qml"
     "${qml_root}/HyprShelld/UI/MemoryDetails.qml"

@@ -84,6 +84,142 @@ TestCase {
         verify(button.summary.includes("100%"));
     }
 
+    function test_miniGraphs_data() {
+        const rows = [];
+        ["top", "bottom", "left", "right"].forEach((edge, i) => {
+            for (const display of ["graph", "graph-percent"])
+                rows.push({ tag: edge + "-" + display, edge, display,
+                    graphWidth: ["32", "48", "64", "80"][i], graphHistory: ["15", "30", "60", "15"][i] });
+        });
+        return rows;
+    }
+
+    function test_miniGraphs(data) {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        const plot = kind => findChild(button, "system" + kind + "MiniGraphPlot");
+        const side = ["left", "right"].includes(data.edge);
+        const values = data.display === "graph-percent";
+        verify(!plot("Cpu"));
+        button.edge = data.edge;
+        button.monitor = Object.assign(sample(), {gpus: [
+            {id: "card", name: "GPU", busy: 0, clientActivity: false, samples: [{time: 1000, busy: 0}]}
+        ]});
+        button.displaySettings = options({display: data.display, metrics: "all", graphWidth: data.graphWidth,
+            graphHistory: data.graphHistory, order: "value-first", showGraphs: false});
+        verify(!findChild(win.panel, "cpuGraph").visible);
+        win.panel.visible = false;
+        tryVerify(() => !!plot("Gpu") && plot("Gpu").visible);
+        for (const [kind, metric, value] of [["Cpu", "cpu", 35], ["Memory", "memory", 50], ["Gpu", "busy", 0]]) {
+            const graph = plot(kind);
+            const host = findChild(button, "system" + kind + "MiniGraph");
+            const label = findChild(button, "system" + kind + "FaceValue");
+            compare(graph.metric, metric);
+            compare(graph.rotation, side ? 90 : 0);
+            compare(graph.width, Number(data.graphWidth));
+            compare(graph.durationMs, Number(data.graphHistory) * 1000);
+            compare(host.latest, value);
+            verify(graph.compact && graph.visible);
+            compare(label.visible, values);
+            if (values) {
+                compare(label.text, value + "%");
+                compare(label.rotation, 0);
+                const start = host.mapToItem(button, 0, 0);
+                const end = label.mapToItem(button, label.width, label.height);
+                verify(side ? end.y <= start.y : end.x <= start.x);
+            }
+        }
+        compare(plot("Cpu").accent, ShellTheme.primary);
+        compare(plot("Memory").accent, ShellTheme.companion);
+        compare(plot("Gpu").accent, ShellTheme.secondary);
+        waitForRendering(win.contentItem);
+        const size = side ? button.implicitHeight : button.implicitWidth;
+        button.monitor = sample(2000, 100, 0);
+        compare(plot("Cpu").samples[1].cpu, 100);
+        verify(!plot("Gpu").visible);
+        verify(button.summary.includes("GPU unavailable"));
+        wait(0);
+        compare(side ? button.implicitHeight : button.implicitWidth, size);
+        button.displaySettings = options({display: "percent"});
+        tryVerify(() => !plot("Cpu") && !plot("Memory") && !plot("Gpu"));
+    }
+
+    function test_crowdedBarRecoversPreferredLength_data() {
+        return test_miniGraphs_data();
+    }
+
+    function test_crowdedBarRecoversPreferredLength(data) {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        win.panel.visible = false;
+        button.edge = data.edge;
+        const side = button.vertical;
+        const values = data.display === "graph-percent";
+        const extent = side ? "height" : "width";
+        const preferred = side ? "implicitHeight" : "implicitWidth";
+        button.monitor = Object.assign(sample(1000, 100, 100), {gpus: [
+            {id: "card", name: "GPU", busy: 100, clientActivity: false, samples: [{time: 1000, busy: 100}]}
+        ]});
+        button.displaySettings = options({display: data.display, metrics: "all", graphWidth: "80"});
+        tryVerify(() => button[preferred] >= 240);
+        const original = button[preferred];
+        const graph = kind => findChild(button, "system" + kind + "MiniGraph");
+        const value = kind => findChild(button, "system" + kind + "FaceValue");
+        const inside = item => {
+            const start = item.mapToItem(button, 0, 0);
+            const end = item.mapToItem(button, item.width, item.height);
+            return start.x >= -0.5 && start.y >= -0.5 && end.x <= button.width + 0.5 && end.y <= button.height + 0.5;
+        };
+        for (const length of (side ? [180, 68] : [250, 150])) {
+            button[extent] = length;
+            tryVerify(() => ["Cpu", "Memory", "Gpu"].every(kind => graph(kind)?.visible
+                && inside(graph(kind)) && (!values || (value(kind).visible && inside(value(kind))))));
+            compare(button[preferred], original);
+            verify(graph("Gpu")[extent] >= 12 && graph("Gpu")[extent] < 80);
+            compare(value("Gpu").rotation, 0);
+        }
+        button[extent] = original;
+        tryCompare(graph("Gpu"), extent, 80);
+        compare(button.displaySettings.graphWidth, "80");
+        compare(button.stackedReadout, side && values);
+    }
+
+    function test_miniGraphSourcesAndCadence() {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        const graph = kind => findChild(button, "system" + kind + "MiniGraph");
+        button.displaySettings = options({display: "graph", metrics: "cpu", refresh: "2s", graphHistory: "15"});
+        button.monitor = sample(1000, -1);
+        tryVerify(() => !!graph("Cpu"));
+        verify(!graph("Cpu").measured && graph("Cpu").showPlaceholder);
+        verify(!graph("Memory") && !graph("Gpu"));
+        button.monitor = sample(1500);
+        verify(!graph("Cpu").measured);
+        button.monitor = sample(3000, 0);
+        verify(graph("Cpu").measured);
+        compare(graph("Cpu").latest, 0);
+        compare(findChild(win.panel, "cpuGraph").durationMs, 60000);
+        button.monitor = {available: false, status: "Disconnected"};
+        verify(!graph("Cpu").measured);
+        compare(graph("Cpu").samples.length, 0);
+
+        const first = "0000:01:00.0", second = "0000:02:00.0";
+        button.displaySettings = options({display: "graph-percent", metrics: "gpu", gpuDevice: second});
+        button.monitor = Object.assign(sample(), {gpus: [first, second].map((id, i) => ({
+            id, name: id, busy: 30 + i, clientActivity: false, samples: [{time: 1000, busy: 30 + i}]
+        }))});
+        tryVerify(() => !!graph("Gpu"));
+        compare(graph("Gpu").latest, 31);
+        button.selected = true;
+        button.gpuOverride = first;
+        compare(graph("Gpu").latest, 30);
+        button.selected = false;
+        compare(graph("Gpu").latest, 31);
+        button.monitor = sample(2000);
+        verify(!graph("Gpu").measured && !graph("Gpu").showPlaceholder);
+        compare(findChild(button, "systemGpuFaceValue").text, "—");
+    }
+
     function test_sectionLayout() {
         const win = createTemporaryObject(fixture, null);
         const panel = win.panel;

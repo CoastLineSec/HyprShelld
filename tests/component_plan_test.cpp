@@ -259,7 +259,9 @@ private slots:
                 settings[QStringLiteral("maxWidth")] = 310;
             } else if (systemMonitor) {
                 settings[QStringLiteral("metrics")] = QStringLiteral("memory");
-                settings[QStringLiteral("display")] = QStringLiteral("usage");
+                settings[QStringLiteral("display")] = QStringLiteral("graph-percent");
+                settings[QStringLiteral("graphWidth")] = QStringLiteral("64");
+                settings[QStringLiteral("graphHistory")] = QStringLiteral("15");
                 settings[QStringLiteral("layout")] = QStringLiteral("stacked");
                 settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
                 settings[QStringLiteral("emphasis")] = QStringLiteral("value");

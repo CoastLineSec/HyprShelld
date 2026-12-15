@@ -141,6 +141,8 @@ QJsonObject systemMonitorWidgetDefaults()
     return {
         {QStringLiteral("metrics"), QStringLiteral("both")},
         {QStringLiteral("display"), QStringLiteral("percent")},
+        {QStringLiteral("graphWidth"), QStringLiteral("48")},
+        {QStringLiteral("graphHistory"), QStringLiteral("30")},
         {QStringLiteral("layout"), QStringLiteral("inline")},
         {QStringLiteral("order"), QStringLiteral("icon-first")},
         {QStringLiteral("stackAlignment"), QStringLiteral("center")},
@@ -215,6 +217,8 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
 {
     const auto metrics = settings.value(QStringLiteral("metrics")).toString();
     const auto display = settings.value(QStringLiteral("display")).toString();
+    const auto graphWidth = settings.value(QStringLiteral("graphWidth")).toString();
+    const auto graphHistory = settings.value(QStringLiteral("graphHistory")).toString();
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
     const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
     const auto temperature = settings.value(QStringLiteral("driveTemperature")).toString();
@@ -223,7 +227,7 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto sort = settings.value(QStringLiteral("applicationSort")).toString();
     const auto limit = settings.value(QStringLiteral("applicationLimit")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 31
+    return settings.size() == 33
         && settings.value(QStringLiteral("showCpu")).isBool()
         && settings.value(QStringLiteral("showMemory")).isBool()
         && isValidSystemMonitorSections(settings)
@@ -245,7 +249,10 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
         && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory" || metrics == u"gpu" || metrics == u"all")
         && (device == u"auto" || pciAddress.match(device).hasMatch())
         && settings.value(QStringLiteral("showGpu")).isBool()
-        && (display == u"icon" || display == u"percent" || display == u"usage")
+        && (display == u"icon" || display == u"percent" || display == u"usage"
+            || display == u"graph" || display == u"graph-percent")
+        && (graphWidth == u"32" || graphWidth == u"48" || graphWidth == u"64" || graphWidth == u"80")
+        && (graphHistory == u"15" || graphHistory == u"30" || graphHistory == u"60")
         && hasValidIconLayout(settings) && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
         && (refresh == u"live" || refresh == u"2s" || refresh == u"5s")
         && settings.value(QStringLiteral("showGraphs")).isBool()
