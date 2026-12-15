@@ -111,6 +111,22 @@ ShellRoot {
 
     SystemMonitorClient {
         id: hardware
+        monitorGpus: gpuDevices.length > 0
+        gpuDevices: {
+            const ids = [];
+            if (!active)
+                return ids;
+            for (const instance of bars.instances) {
+                const output = instance as BarOutput;
+                if (output?.showsSystemMonitor)
+                    ids.push(...output.barGpuDevices);
+            }
+            const button = root.popoutTrigger as SystemMonitorButton;
+            if (root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor
+                    && button?.displaySettings?.showGpu === true)
+                ids.push(button.gpuSelection);
+            return ids;
+        }
         monitorVMs: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showVirtualMachines === true
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsSystemMonitor)
@@ -504,6 +520,7 @@ ShellRoot {
         readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsSystemMonitor: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasSystemMonitor
+        readonly property var barGpuDevices: barSurface.barGpuDevices
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget

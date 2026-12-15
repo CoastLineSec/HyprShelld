@@ -3,6 +3,7 @@
 #include "component_contract.h"
 
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <QJsonValue>
@@ -118,6 +119,8 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("showFrequency"), true},
         {QStringLiteral("showCores"), true},
         {QStringLiteral("showVirtualMachines"), false},
+        {QStringLiteral("showGpu"), true},
+        {QStringLiteral("gpuDevice"), QStringLiteral("auto")},
     };
 }
 
@@ -126,7 +129,12 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto metrics = settings.value(QStringLiteral("metrics")).toString();
     const auto display = settings.value(QStringLiteral("display")).toString();
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
-    return settings.size() == 12 && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory")
+    const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
+    static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
+    return settings.size() == 14
+        && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory" || metrics == u"gpu" || metrics == u"all")
+        && (device == u"auto" || pciAddress.match(device).hasMatch())
+        && settings.value(QStringLiteral("showGpu")).isBool()
         && (display == u"icon" || display == u"percent" || display == u"usage")
         && hasValidIconLayout(settings) && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
         && (refresh == u"live" || refresh == u"2s" || refresh == u"5s")

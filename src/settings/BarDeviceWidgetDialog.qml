@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import HyprShelld.Client
 import HyprShelld.UI
 
 BarWidgetSettingsDialog {
@@ -16,6 +17,9 @@ BarWidgetSettingsDialog {
     readonly property bool media: factory === "media"
     readonly property bool windowWidget: factory === "active-window"
     readonly property bool systemMonitor: factory === "system-monitor"
+    readonly property bool choosesGpu: systemMonitor && (draft.showGpu === true || ["gpu", "all"].includes(draft.metrics))
+    readonly property bool hidesMemory: systemMonitor && ["cpu", "gpu"].includes(draft.metrics)
+    property var gpuDevices: []
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
         : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
@@ -38,6 +42,29 @@ BarWidgetSettingsDialog {
     }
     validDraft: valid(draft)
 
+    SystemMonitorClient {
+        active: root.visible && root.choosesGpu
+        monitorGpus: active
+        onReadingChanged: {
+            // Keep the open picker stable while usage samples change.
+            const cards = reading.gpus ?? [];
+            if (cards.length !== root.gpuDevices.length || root.gpuDevices.some((card, index) =>
+                    card.id !== cards[index].id || card.name !== cards[index].name))
+                root.gpuDevices = Array.from(cards, card => ({ id: card.id, name: card.name }));
+        }
+    }
+
+    function gpuOptions() {
+        const options = [{ value: "auto", label: qsTr("Automatic") }];
+        for (const card of gpuDevices) {
+            const duplicate = gpuDevices.some(other => other.id !== card.id && other.name === card.name);
+            options.push({ value: card.id, label: duplicate ? card.id + " · " + card.name : card.name });
+        }
+        if (draft.gpuDevice && !options.some(option => option.value === draft.gpuDevice))
+            options.push({ value: draft.gpuDevice, label: qsTr("%1 (unavailable)").arg(draft.gpuDevice) });
+        return options;
+    }
+
     function valid(values) {
         return systemMonitor ? SystemMonitorWidgetSettings.valid(values)
             : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
@@ -56,6 +83,8 @@ BarWidgetSettingsDialog {
         }
         if (definition.key === "stackAlignment")
             return stackedReadout;
+        if (systemMonitor && definition.key === "gpuDevice")
+            return choosesGpu;
         if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
         if (bluetooth || systemMonitor)
@@ -65,7 +94,9 @@ BarWidgetSettingsDialog {
     }
 
     function displayDefinition(definition) {
-        if (systemMonitor && draft.metrics === "cpu" && definition.key === "display")
+        if (systemMonitor && definition.key === "gpuDevice")
+            return Object.assign({}, definition, { type: "enum", options: gpuOptions() });
+        if (hidesMemory && definition.key === "display")
             return Object.assign({}, definition, { options: Array.from(definition.options).filter(option => option.value !== "usage") });
         if (windowWidget && vertical && definition.key === "showTitle")
             return Object.assign({}, definition, { description: qsTr("Side bars show the app icon. Include the window title when you hover over it.") });
@@ -160,9 +191,8 @@ BarWidgetSettingsDialog {
                         required property var modelData
                         Layout.fillWidth: true
                         definition: root.displayDefinition(modelData)
-                        // Keep the memory unit preference while showing CPU alone.
-                        settingValue: root.systemMonitor && settingKey === "display"
-                            && root.draft.metrics === "cpu" && root.draft.display === "usage"
+                        // Keep the memory unit preference when the bar omits memory.
+                        settingValue: root.hidesMemory && settingKey === "display" && root.draft.display === "usage"
                             ? "percent" : root.draft[settingKey]
                         controlsEnabled: root.editable
                         visible: root.showSetting(definition)

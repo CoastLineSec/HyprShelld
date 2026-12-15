@@ -189,6 +189,62 @@ TestCase {
         verify(!grid.expanded && toggle.visible);
     }
 
+    function test_gpuSelectionAndMissingSensors() {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        const section = findChild(win.panel, "gpuReadouts");
+        const picker = findChild(section, "gpuPicker");
+        const graph = findChild(section, "gpuGraph");
+        const source = findChild(section, "gpuSource");
+        const sensors = findChild(section, "gpuSensors");
+        const memory = findChild(section, "gpuMemory");
+        const value = findChild(button, "systemGpuFaceValue");
+        const arc = {id: "0000:03:00.0", name: "Arc A770", busy: 0, temperature: 42, power: 24.5,
+            clientActivity: true, totalMiB: 16384, usedMiB: 2048, samples: [{time: 1000, busy: 0}]};
+        const other = {id: "0000:04:00.0", name: "Arc A770", busy: 72, totalMiB: 8192,
+            clientActivity: true, samples: [{time: 1000, busy: 72}]};
+        const update = (time, gpus) => button.monitor = Object.assign(sample(time), {gpus});
+        verify(!section.visible);
+        button.displaySettings = options({metrics: "gpu", refresh: "5s"});
+        button.selected = true;
+        update(1100, [arc, other]);
+        tryVerify(() => section.visible && picker.visible && value.visible);
+        compare(value.text, "0%");
+        verify(source.text.includes("visible clients"));
+        verify(sensors.text.includes("42 °C") && sensors.text.includes("W"));
+        verify(memory.text.includes("GiB") && memory.text.includes(" of "));
+        verify(graph.visible && graph.samples[0].busy === 0);
+        verify(picker.textAt(0) !== picker.textAt(1));
+        verify(!button.showCpu && !button.showMemory && button.showGpu);
+        picker.activated(1);
+        compare(button.gpuSelection, other.id);
+        compare(value.text, "72%");
+        compare(graph.samples[0].busy, 72);
+        verify(memory.text.includes("capacity") && !sensors.text);
+        update(1200, [other, arc]);
+        compare(picker.currentIndex, 0);
+        compare(button.gpu.id, other.id);
+        update(1300, [arc]);
+        verify(!graph.visible && !memory.visible && picker.visible);
+        compare(button.gpuText, "—");
+        verify(findChild(section, "gpuName").text.includes(other.id));
+        button.selected = false;
+        compare(button.gpuSelection, "auto");
+        compare(button.gpu.id, arc.id);
+        button.displaySettings = options({metrics: "all", gpuDevice: other.id, showGraphs: false});
+        update(1700, [arc, other]);
+        verify(!graph.visible && button.showCpu && button.showMemory && button.showGpu);
+        compare(value.text, "72%");
+        update(1800, [arc, {id: other.id, name: other.name, busy: -1, power: 0}]);
+        verify(source.visible && source.text.includes("unavailable"));
+        verify(!memory.visible && sensors.text.includes("W"));
+        compare(value.text, "—");
+        button.displaySettings = options({showGpu: false});
+        verify(!section.visible && !value.visible);
+        update(1900, []);
+        verify(button.available && button.cpuText === "35%");
+    }
+
     function test_virtualMachineReadouts() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;
@@ -235,15 +291,16 @@ TestCase {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;
         button.edge = data.edge;
-        button.displaySettings = options({layout: "stacked", order: "value-first",
+        button.displaySettings = options({metrics: "all", layout: "stacked", order: "value-first",
             emphasis: "value", stackAlignment: data.alignment});
         const factor = data.alignment === "left" ? 0 : data.alignment === "right" ? 1 : 0.5;
         const cpu = findChild(button, "systemCpuFaceIcon");
         const ram = findChild(button, "systemMemoryFaceIcon");
+        const gpu = findChild(button, "systemGpuFaceIcon");
         tryVerify(() => button.stackedReadout && button.width > 0 && button.height > 0);
         waitForRendering(win.contentItem);
-        for (const icon of [cpu, ram]) {
-            const value = findChild(button, icon === cpu ? "systemCpuFaceValue" : "systemMemoryFaceValue");
+        for (const icon of [cpu, ram, gpu]) {
+            const value = findChild(button, icon === cpu ? "systemCpuFaceValue" : icon === ram ? "systemMemoryFaceValue" : "systemGpuFaceValue");
             verify(value.y < icon.y);
             verify(value.font.pixelSize > icon.width);
             fuzzyCompare(icon.x + factor * icon.width, value.x + factor * value.width, 0.1);

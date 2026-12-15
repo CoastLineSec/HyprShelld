@@ -7190,13 +7190,14 @@ TestCase {
         const defaults = ShellUI.SystemMonitorWidgetSettings.defaults;
         const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
         const definitions = [
-            choice("metrics", ["both", "cpu", "memory"]), choice("display", ["icon", "percent", "usage"]),
+            choice("metrics", ["both", "cpu", "memory", "gpu", "all"]), choice("display", ["icon", "percent", "usage"]),
             choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
             choice("stackAlignment", ["left", "center", "right"]), choice("emphasis", ["equal", "icon", "value"]),
             choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"},
-            ...["showTemperature", "showFrequency", "showCores", "showVirtualMachines"].map(key => ({
+            ...["showTemperature", "showFrequency", "showCores", "showVirtualMachines", "showGpu"].map(key => ({
                 key, type: "boolean", description: "Show the reading in the System Monitor panel when available."
-            }))
+            })),
+            {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12}
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7223,7 +7224,7 @@ TestCase {
         const field = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
         const graphs = findChild(dialog.contentItem, "componentSettingBoolean-showGraphs");
         const scroll = findChild(dialog.contentItem, "barSystemMonitorWidgetScroll");
-        const details = ["showTemperature", "showFrequency", "showCores", "showVirtualMachines"];
+        const details = ["showTemperature", "showFrequency", "showCores", "showVirtualMachines", "showGpu"];
         const toggle = key => findChild(dialog.contentItem, "componentSettingBoolean-" + key);
         for (const key of details)
             compare(toggle(key).checked, key !== "showVirtualMachines");
@@ -7242,8 +7243,33 @@ TestCase {
             toggle(key).click();
             compare(toggle(key).checked, key === "showVirtualMachines");
         }
+        const picker = field("gpuDevice");
+        verify(!picker.visible);
+        field("metrics").activated(3);
+        verify(picker.visible);
+        compare(field("display").count, 2);
+        verify(!findChild(dialog.contentItem, "componentSettingString-gpuDevice").visible);
+        const firstCard = {id: "0000:03:00.0", name: "Intel Arc"};
+        const secondCard = {id: "0000:07:00.0", name: "Intel Arc"};
+        dialog.gpuDevices = [firstCard, secondCard];
+        compare(picker.count, 3);
+        compare(picker.currentIndex, 0);
+        verify(picker.textAt(1).startsWith(firstCard.id));
+        verify(picker.textAt(2).startsWith(secondCard.id));
+        picker.activated(2);
+        compare(preview.displaySettings.gpuDevice, secondCard.id);
+        dialog.gpuDevices = [secondCard, firstCard];
+        compare(picker.currentIndex, 1);
+        dialog.gpuDevices = [firstCard];
+        compare(picker.currentIndex, 2);
+        verify(picker.displayText.includes("unavailable"));
+        compare(dialog.draft.gpuDevice, secondCard.id);
+        field("metrics").activated(4);
+        compare(preview.displaySettings.metrics, "all");
+        compare(field("display").count, 3);
         field("display").activated(2);
         field("metrics").activated(1);
+        verify(!picker.visible);
         compare(field("display").count, 2);
         compare(field("display").currentIndex, 1);
         field("metrics").activated(2);
@@ -7261,10 +7287,13 @@ TestCase {
         tryVerify(() => reset.mapToItem(scroll, 0, reset.height).y <= scroll.height + 1);
         const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
             stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
-            showTemperature: false, showFrequency: false, showCores: false, showVirtualMachines: true};
+            showTemperature: false, showFrequency: false, showCores: false, showVirtualMachines: true,
+            showGpu: false, gpuDevice: secondCard.id};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
+        dialog.draft = Object.assign({}, expected, {gpuDevice: "card0"});
+        verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {refresh: "invalid"});
         verify(!save.enabled);
         dialog.draft = expected;

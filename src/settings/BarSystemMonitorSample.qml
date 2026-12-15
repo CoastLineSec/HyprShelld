@@ -12,6 +12,7 @@ SystemMonitorButton {
         available: true,
         cpuPercent: 32,
         memoryPercent: 56.25,
+        gpus: [{ id: displaySettings.gpuDevice, name: "GPU", busy: 24 }],
         usedKiB: 9 * 1024 * 1024,
         totalKiB: 16 * 1024 * 1024,
         status: ""

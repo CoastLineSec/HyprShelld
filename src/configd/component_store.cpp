@@ -44,6 +44,8 @@ constexpr auto systemMonitorInitialPackageDigest =
     "df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49";
 constexpr auto systemMonitorCpuPackageDigest =
     "1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e";
+constexpr auto systemMonitorGpuPackageDigest =
+    "17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -517,6 +519,11 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                 continue;
             if (expectsEmptySettings && !instance.settings.isEmpty())
                 return;
+            if (instance.componentId == QLatin1StringView(Components::systemMonitorComponentId)) {
+                const auto metrics = instance.settings.value(QStringLiteral("metrics")).toString();
+                if (metrics == u"gpu" || metrics == u"all")
+                    return;
+            }
             for (const char *setting : newSettings) {
                 if (instance.settings.contains(QLatin1StringView(setting)))
                     return;
@@ -538,7 +545,10 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorInitialPackageDigest,
-                          systemMonitorCpuPackageDigest, {"showTemperature", "showFrequency", "showCores", "showVirtualMachines"});
+                          systemMonitorGpuPackageDigest, {"showTemperature", "showFrequency", "showCores",
+                                                          "showVirtualMachines", "showGpu", "gpuDevice"});
+    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorCpuPackageDigest,
+                          systemMonitorGpuPackageDigest, {"showGpu", "gpuDevice"});
     upgradeWidgetSettings(Components::bluetoothComponentId, bluetoothInitialPackageDigest, bluetoothDisplayPackageDigest);
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);

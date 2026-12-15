@@ -6,14 +6,16 @@
       "scope": "instance",
       "type": "enum",
       "label": "Bar readouts",
-      "description": "Choose which readings to show on the bar. The panel always includes both.",
+      "description": "Choose which readings to show on the bar. The panel always includes CPU and memory.",
       "group": "appearance",
       "order": 10,
       "default": "both",
       "options": [
         {"value": "both", "label": "CPU and memory"},
         {"value": "cpu", "label": "CPU only"},
-        {"value": "memory", "label": "Memory only"}
+        {"value": "memory", "label": "Memory only"},
+        {"value": "gpu", "label": "GPU only"},
+        {"value": "all", "label": "CPU, memory and GPU"}
       ]
     },
     {
@@ -21,7 +23,7 @@
       "scope": "instance",
       "type": "enum",
       "label": "Bar display",
-      "description": "Show icons alone or include values. CPU usage is always a percentage when shown.",
+      "description": "Show icons alone or include values. CPU and GPU usage are shown as percentages.",
       "group": "appearance",
       "order": 20,
       "default": "percent",
@@ -110,7 +112,7 @@
       "scope": "instance",
       "type": "boolean",
       "label": "Show graphs",
-      "description": "Show live CPU and memory graphs in the panel.",
+      "description": "Show live performance graphs in the panel.",
       "group": "monitoring",
       "order": 70,
       "default": true
@@ -154,6 +156,28 @@
       "group": "monitoring",
       "order": 110,
       "default": false
+    },
+    {
+      "key": "showGpu",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "GPU in panel",
+      "description": "Show GPU usage, temperature, video memory and power when available.",
+      "group": "monitoring",
+      "order": 120,
+      "default": true
+    },
+    {
+      "key": "gpuDevice",
+      "scope": "instance",
+      "type": "string",
+      "label": "Graphics device",
+      "description": "Choose which GPU to monitor on the bar and in the panel.",
+      "group": "monitoring",
+      "order": 130,
+      "minimumLength": 4,
+      "maximumLength": 12,
+      "default": "auto"
     }
   ]
 }

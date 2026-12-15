@@ -1,5 +1,6 @@
 #include "system_monitor_client.h"
 
+#include <QRegularExpression>
 #include <utility>
 
 namespace HyprShelld {
@@ -55,6 +56,8 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
         samples_.clear();
         coreSamples_.clear();
         coreIds_.clear();
+        watched_.clear();
+        gpuHistory_.clear();
         current_.clear();
         emit readingChanged();
     });
@@ -73,10 +76,120 @@ void SystemMonitorClient::setMonitorVMs(bool enabled)
     if (enabled == monitorVMs_)
         return;
     monitorVMs_ = enabled;
-    setOptionalModules(enabled ? QStringList { QStringLiteral("vms") } : QStringList {});
+    updateModules();
     current_.remove("vms");
     emit monitorVMsChanged();
     emit readingChanged();
+}
+
+void SystemMonitorClient::updateModules()
+{
+    QStringList modules;
+    if (monitorVMs_)
+        modules.append(QStringLiteral("vms"));
+    if (monitorGpus_)
+        modules.append(QStringLiteral("gpu"));
+    setOptionalModules(modules);
+}
+
+void SystemMonitorClient::setMonitorGpus(bool enabled)
+{
+    if (monitorGpus_ == enabled)
+        return;
+    monitorGpus_ = enabled;
+    current_.remove("gpus");
+    gpuHistory_.clear();
+    updateGpuDemand();
+    updateModules();
+    emit monitorGpusChanged();
+    emit readingChanged();
+}
+
+void SystemMonitorClient::setGpuDevices(const QStringList &devices)
+{
+    if (gpuDevices_ == devices)
+        return;
+    gpuDevices_ = devices;
+    updateGpuDemand();
+    emit gpuDevicesChanged();
+}
+
+void SystemMonitorClient::updateGpuDemand()
+{
+    // Discovery alone (the Settings picker) needs no dynamic GPU sensors.
+    QStringList ids;
+    const auto cards = current_.value("gpus").toList();
+    for (const auto &selection : gpuDevices_) {
+        for (const auto &card : cards) {
+            const auto row = card.toMap();
+            if (selection != u"auto" && row.value("id").toString() != selection)
+                continue;
+            // Earlier daemons can watch only a model, shared by identical boards.
+            const auto key = supports(QStringLiteral("gpuPciBus")) ? "id" : "pciId";
+            ids.append(row.value(key).toString());
+            break;
+        }
+    }
+    ids.removeDuplicates();
+    ids.sort();
+    if (ids != watched_) {
+        watched_ = ids;
+        setGpuIds(ids);
+    }
+}
+
+void SystemMonitorClient::updateGpus(const QJsonArray &rows)
+{
+    static const QRegularExpression bus(QStringLiteral(R"(^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$)"));
+    static const QRegularExpression model(QStringLiteral("^[0-9a-f]{4}:[0-9a-f]{4}$"));
+    QVariantList cards;
+    QMap<QString, QVariantList> next;
+    for (const auto &item : rows) {
+        if (cards.size() >= 32)
+            break;
+        const auto raw = item.toObject();
+        const auto id = raw.value("pciBus").toString().toLower();
+        const auto pci = raw.value("pciId").toString().toLower();
+        if (!bus.match(id).hasMatch() || !model.match(pci).hasMatch() || next.contains(id))
+            continue;
+        auto name = raw.value("displayName").toString().left(96).simplified();
+        if (name.isEmpty())
+            name = QStringLiteral("GPU ") + pci;
+        const auto vendor = raw.value("vendor").toString().left(24);
+        const bool clientActivity = raw.value("busySource").toString() == u"drm-clients";
+        const double busy = percentage(raw.value("busyPercent"));
+        QVariantMap row { { "id", id }, { "pciId", pci }, { "name", name }, { "vendor", vendor },
+            { "busy", busy }, { "clientActivity", clientActivity } };
+        const auto temperature = raw.value("temperature").toDouble();
+        if (temperature > 0 && temperature <= 200)
+            row.insert("temperature", temperature);
+        const auto power = raw.value("powerWatts").toDouble(-1);
+        if (power >= 0 && power <= 10000)
+            row.insert("power", power);
+        const auto total = raw.value("vramTotalMB").toDouble();
+        const auto used = raw.value("vramUsedMB").toDouble(-1);
+        if (total > 0 && total <= 16 * 1024 * 1024) {
+            row.insert("totalMiB", total);
+            if (used >= 0 && used <= total)
+                row.insert("usedMiB", used);
+        }
+
+        // Drop the trace when utilization disappears. Reusing a bus for a
+        // replacement board or changing data sources must start a new line.
+        auto &history = next[id];
+        if (busy >= 0) {
+            const auto previous = gpuHistory_.value(id);
+            if (!previous.isEmpty() && previous.last().toMap().value("pciId") == pci
+                && previous.last().toMap().value("clients").toBool() == clientActivity)
+                history = previous;
+            appendSample(history, time_, { { "busy", busy }, { "pciId", pci }, { "clients", clientActivity } });
+            row.insert("samples", history);
+        }
+        cards.append(row);
+    }
+    gpuHistory_ = std::move(next);
+    current_.insert("gpus", cards);
+    updateGpuDemand();
 }
 
 QVariantMap SystemMonitorClient::reading() const
@@ -89,6 +202,8 @@ QVariantMap SystemMonitorClient::reading() const
         result.insert("coreIds", coreIds_);
         result.insert("coreSamples", coreSamples_);
     }
+    if (monitorGpus_ && !result.contains("gpus") && !supports(QStringLiteral("gpu")))
+        result.insert("gpus", QVariantList {});
     if (monitorVMs_ && !result.contains("vms")) {
         const auto status = supports(QStringLiteral("vms")) ? QStringLiteral("waiting") : QStringLiteral("unsupported");
         result.insert("vms", QVariantMap { { "status", status } });
@@ -146,6 +261,7 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
     if (timestamp <= time_ || timestamp - time_ > 2LL * interval + 3000) {
         samples_.clear();
         coreSamples_.clear();
+        gpuHistory_.clear();
     }
     // The daemon reports zero during CPU counter warm-up. A subsequent
     // zero is a real idle interval, so preserve it in both views.
@@ -164,6 +280,8 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
     if (frequency > 0 && frequency <= 100000)
         current_.insert("frequency", frequency);
     updateCores(processor, usage < 0);
+    if (monitorGpus_ && supports(QStringLiteral("gpu")))
+        updateGpus(state.value("gpus").toArray());
     if (monitorVMs_ && supports(QStringLiteral("vms")) && state.contains("vms"))
         current_.insert("vms", virtualMachines(state.value("vms").toObject()));
     if (available())
