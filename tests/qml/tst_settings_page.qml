@@ -7202,7 +7202,11 @@ TestCase {
             {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12},
             {key: "storageDevice", type: "string", minimumLength: 3, maximumLength: 31},
             {key: "showDriveHealth", type: "boolean"}, {key: "driveWarnings", type: "boolean"},
-            choice("driveTemperature", ["off", "50", "60", "70", "80", "90"])
+            choice("driveTemperature", ["off", "50", "60", "70", "80", "90"]),
+            {key: "showSensors", type: "boolean"},
+            choice("sensorTemperature", ["off", "60", "70", "80", "85", "90", "100"]),
+            choice("sensorFanMinimum", ["off", "1", "300", "500", "800", "1000", "1500"]),
+            {key: "sensorOverrides", type: "string", minimumLength: 2, maximumLength: 4096}
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7292,6 +7296,55 @@ TestCase {
         compare(drivePicker.currentIndex, 2);
         toggle("showStorage").click();
         verify(!drivePicker.visible && !health.visible && !warnings.visible && !temperature.visible);
+        const sensors = toggle("showSensors");
+        const tempLimit = field("sensorTemperature");
+        const fanLimit = field("sensorFanMinimum");
+        const pickerForSensor = findChild(dialog.contentItem, "barSensorPicker");
+        const sensorName = findChild(dialog.contentItem, "barSensorName");
+        const shown = findChild(dialog.contentItem, "barSensorShown");
+        const alerts = findChild(dialog.contentItem, "barSensorWarnings");
+        const resetSensor = findChild(dialog.contentItem, "barSensorReset");
+        verify(!findChild(dialog.contentItem, "componentSettingString-sensorOverrides"));
+        verify(sensors.checked && tempLimit.visible && fanLimit.visible);
+        compare(tempLimit.currentIndex, 0);
+        compare(fanLimit.currentIndex, 0);
+        tempLimit.activated(4);
+        fanLimit.activated(1);
+        const board = {id: "11111111111111111111111111111111", label: "Board", chip: "Example", kind: "temp"};
+        const pump = {id: "22222222222222222222222222222222", label: "fan2", chip: "Example", kind: "fan"};
+        dialog.sensorDevices = [board, pump];
+        compare(pickerForSensor.count, 2);
+        compare(pickerForSensor.textAt(1), "fan2 · Example");
+        pickerForSensor.activated(1);
+        verify(shown.checked && alerts.checked && !resetSensor.enabled);
+        for (const character of "Main pump") {
+            sensorName.insert(sensorName.length, character);
+            sensorName.textEdited();
+        }
+        compare(sensorName.text, "Main pump");
+        shown.click();
+        alerts.click();
+        const sensorPrefs = JSON.stringify({[pump.id]: {name: "Main pump", hidden: true, muted: true}});
+        compare(dialog.draft.sensorOverrides, sensorPrefs);
+        dialog.sensorDevices = [pump, board];
+        compare(pickerForSensor.currentIndex, 0);
+        dialog.sensorDevices = [board];
+        verify(pickerForSensor.displayText.includes("unavailable"));
+        compare(sensorName.text, "Main pump");
+        verify(!shown.checked && !alerts.checked && resetSensor.enabled);
+        pickerForSensor.activated(0);
+        verify(shown.checked && alerts.checked && !resetSensor.enabled);
+        sensorName.insert(0, "<b>Board</b>");
+        sensorName.textEdited();
+        verify(!save.enabled);
+        resetSensor.click();
+        compare(dialog.draft.sensorOverrides, sensorPrefs);
+        compare(sensorName.text, "");
+        sensors.click();
+        verify(!pickerForSensor.visible && !tempLimit.visible && !fanLimit.visible);
+        sensors.click();
+        compare(dialog.draft.sensorOverrides, sensorPrefs);
+        compare(dialog.draft.sensorFanMinimum, "1");
         const picker = field("gpuDevice");
         verify(!picker.visible);
         field("metrics").activated(3);
@@ -7339,7 +7392,8 @@ TestCase {
             showTemperature: false, showFrequency: false, showCores: false, showMemoryDetails: false,
             showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id,
             showStorage: false, storageDevice: firstDrive.name,
-            showDriveHealth: false, driveWarnings: false, driveTemperature: "80"};
+            showDriveHealth: false, driveWarnings: false, driveTemperature: "80",
+            showSensors: true, sensorTemperature: "85", sensorFanMinimum: "1", sensorOverrides: sensorPrefs};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
@@ -7367,6 +7421,10 @@ TestCase {
             compare(toggle(key).checked, expected[key]);
         findChild(dialog.contentItem, "barSystemMonitorReset").click();
         compare(dialog.draft, defaults);
+        verify(toggle("showSensors").checked);
+        compare(field("sensorTemperature").currentIndex, 0);
+        compare(field("sensorFanMinimum").currentIndex, 0);
+        compare(dialog.draft.sensorOverrides, "{}");
         verify(toggle("showDriveHealth").checked && toggle("driveWarnings").checked);
         verify(field("driveTemperature").visible);
         compare(field("driveTemperature").currentIndex, 3);

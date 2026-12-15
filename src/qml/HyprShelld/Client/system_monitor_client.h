@@ -14,6 +14,7 @@ class SystemMonitorClient : public HyprhwmonSource {
     Q_PROPERTY(bool monitorDrives READ monitorDrives WRITE setMonitorDrives NOTIFY monitorDrivesChanged)
     Q_PROPERTY(bool monitorStorage READ monitorStorage WRITE setMonitorStorage NOTIFY monitorStorageChanged)
     Q_PROPERTY(bool monitorDriveHealth READ monitorDriveHealth WRITE setMonitorDriveHealth NOTIFY monitorDriveHealthChanged)
+    Q_PROPERTY(bool monitorSensors READ monitorSensors WRITE setMonitorSensors NOTIFY monitorSensorsChanged)
     Q_PROPERTY(bool monitorVMs READ monitorVMs WRITE setMonitorVMs NOTIFY monitorVMsChanged)
     Q_PROPERTY(bool monitorGpus READ monitorGpus WRITE setMonitorGpus NOTIFY monitorGpusChanged)
     Q_PROPERTY(QStringList gpuDevices READ gpuDevices WRITE setGpuDevices NOTIFY gpuDevicesChanged)
@@ -26,8 +27,10 @@ public:
     void setMonitorDrives(bool enabled);
     bool monitorStorage() const { return monitorStorage_; }
     bool monitorDriveHealth() const { return monitorDriveHealth_; }
+    bool monitorSensors() const { return monitorSensors_; }
     void setMonitorStorage(bool enabled);
     void setMonitorDriveHealth(bool enabled);
+    void setMonitorSensors(bool enabled);
     bool monitorVMs() const { return monitorVMs_; }
     void setMonitorVMs(bool enabled);
     bool monitorGpus() const { return monitorGpus_; }
@@ -41,6 +44,7 @@ signals:
     void monitorDrivesChanged();
     void monitorStorageChanged();
     void monitorDriveHealthChanged();
+    void monitorSensorsChanged();
     void monitorVMsChanged();
     void monitorGpusChanged();
     void gpuDevicesChanged();
@@ -53,7 +57,11 @@ private:
     void updateStorage(const QJsonObject &state);
     void clearDriveHealth();
     void pollDriveHealth(const QString &inventory);
-    void receiveDriveHealth(qint64 id, const QJsonObject &result) override;
+    void receiveReport(qint64 id, const QJsonObject &result) override;
+    void receiveDriveHealth(qint64 id, const QJsonObject &result);
+    void clearSensors();
+    void pollSensors();
+    void receiveSensors(const QJsonObject &result);
     void updateCores(const QJsonObject &cpu, bool warmingUp);
     void updateModules();
     void updateGpus(const QJsonArray &rows);
@@ -61,6 +69,7 @@ private:
     bool monitorDrives_ = false;
     bool monitorStorage_ = false;
     bool monitorDriveHealth_ = false;
+    bool monitorSensors_ = false;
     bool monitorVMs_ = false;
     bool monitorGpus_ = false;
     QStringList gpuDevices_;
@@ -75,8 +84,11 @@ private:
     QVariantMap health_;
     QElapsedTimer lastHealthRequest_;
     QTimer healthTimeout_;
-    qint64 nextHealthId_ = 5;
     qint64 pendingHealthId_ = 0;
+    QTimer sensorTimer_;
+    qint64 pendingSensorId_ = 0;
+    QVariantMap sensors_;
+    QMap<QString, QVariantList> sensorHistory_;
     QVariantList coreIds_;
     QVariantList coreSamples_;
     qint64 time_ = 0;

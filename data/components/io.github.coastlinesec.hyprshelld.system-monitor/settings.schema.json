@@ -252,6 +252,69 @@
         {"value": "90", "label": "90 °C"}
       ],
       "visibleWhen": {"key": "driveWarnings", "equals": true}
+    },
+    {
+      "key": "showSensors",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Hardware sensors",
+      "description": "Show temperatures and fan speeds for available sensors.",
+      "group": "monitoring",
+      "order": 190,
+      "default": true
+    },
+    {
+      "key": "sensorTemperature",
+      "scope": "instance",
+      "type": "enum",
+      "label": "High sensor temperature",
+      "description": "Highlight temperatures at or above this value in the panel.",
+      "group": "monitoring",
+      "order": 200,
+      "default": "off",
+      "options": [
+        {"value": "off", "label": "Off"},
+        {"value": "60", "label": "60 °C"},
+        {"value": "70", "label": "70 °C"},
+        {"value": "80", "label": "80 °C"},
+        {"value": "85", "label": "85 °C"},
+        {"value": "90", "label": "90 °C"},
+        {"value": "100", "label": "100 °C"}
+      ],
+      "visibleWhen": {"key": "showSensors", "equals": true}
+    },
+    {
+      "key": "sensorFanMinimum",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Low fan speed",
+      "description": "Highlight speeds below this value. Some fans stop at idle.",
+      "group": "monitoring",
+      "order": 210,
+      "default": "off",
+      "options": [
+        {"value": "off", "label": "Off"},
+        {"value": "1", "label": "Stopped only"},
+        {"value": "300", "label": "300 RPM"},
+        {"value": "500", "label": "500 RPM"},
+        {"value": "800", "label": "800 RPM"},
+        {"value": "1000", "label": "1000 RPM"},
+        {"value": "1500", "label": "1500 RPM"}
+      ],
+      "visibleWhen": {"key": "showSensors", "equals": true}
+    },
+    {
+      "key": "sensorOverrides",
+      "scope": "instance",
+      "type": "string",
+      "label": "Individual sensors",
+      "description": "Choose names, visibility and warnings for individual sensors.",
+      "group": "monitoring",
+      "order": 220,
+      "minimumLength": 2,
+      "maximumLength": 4096,
+      "default": "{}",
+      "visibleWhen": {"key": "showSensors", "equals": true}
     }
   ]
 }

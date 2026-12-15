@@ -209,6 +209,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/LogicalCpuGrid.qml"
     "${qml_root}/HyprShelld/UI/MemoryDetails.qml"
     "${qml_root}/HyprShelld/UI/DriveHealth.qml"
+    "${qml_root}/HyprShelld/UI/SensorReadouts.qml"
     "${qml_root}/HyprShelld/UI/StorageReadouts.qml"
     "${qml_root}/HyprShelld/UI/GpuReadouts.qml"
     "${qml_root}/HyprShelld/UI/VirtualMachineReadouts.qml"

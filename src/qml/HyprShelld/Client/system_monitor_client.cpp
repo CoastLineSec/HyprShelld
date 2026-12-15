@@ -83,6 +83,13 @@ void SystemMonitorClient::appendSample(QVariantList &history, qint64 timestamp, 
 SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
     : HyprhwmonSource({ QStringLiteral("cpu"), QStringLiteral("memory") }, parent, std::move(socketName))
 {
+    sensorTimer_.setSingleShot(true);
+    connect(&sensorTimer_, &QTimer::timeout, this, [this] {
+        if (pendingSensorId_)
+            receiveSensors({}); // Report timed out. Keep the other metrics live.
+        else
+            pollSensors();
+    });
     healthTimeout_.setSingleShot(true);
     connect(&healthTimeout_, &QTimer::timeout, this, [this] { receiveDriveHealth(pendingHealthId_, {}); });
     connect(this, &HyprhwmonSource::availabilityChanged, this, &SystemMonitorClient::readingChanged);
@@ -95,9 +102,18 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
         gpuHistory_.clear();
         driveHistory_.clear();
         clearDriveHealth();
+        clearSensors();
         current_.clear();
         emit readingChanged();
     });
+}
+
+void SystemMonitorClient::receiveReport(qint64 id, const QJsonObject &result)
+{
+    if (id == pendingSensorId_)
+        receiveSensors(result);
+    else if (id == pendingHealthId_)
+        receiveDriveHealth(id, result);
 }
 
 void SystemMonitorClient::setActive(bool enabled)
@@ -264,6 +280,8 @@ QVariantMap SystemMonitorClient::reading() const
         return { { "available", false }, { "status", status() } };
     QVariantMap result = current_;
     result.insert("samples", samples_);
+    if (!sensors_.isEmpty())
+        result.insert("sensors", sensors_);
     if (!health_.isEmpty())
         result.insert("driveHealth", health_);
     if (!coreIds_.isEmpty()) {
@@ -356,6 +374,8 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
         updateGpus(state.value("gpus").toArray());
     if (monitorDrives_ || monitorStorage_)
         updateStorage(state);
+    if (monitorSensors_ && sensors_.isEmpty())
+        pollSensors();
     if (monitorVMs_ && supports(QStringLiteral("vms")) && state.contains("vms"))
         current_.insert("vms", virtualMachines(state.value("vms").toObject()));
     if (available())

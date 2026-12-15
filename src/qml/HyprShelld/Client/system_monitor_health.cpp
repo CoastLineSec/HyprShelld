@@ -71,10 +71,9 @@ void SystemMonitorClient::pollDriveHealth(const QString &inventory)
     }
     if (health_.isEmpty())
         health_.insert("status", QStringLiteral("waiting"));
-    pendingHealthId_ = nextHealthId_++;
+    pendingHealthId_ = requestReport(Report::CachedDriveHealth);
     lastHealthRequest_.start();
     healthTimeout_.start(5000);
-    requestCachedDriveHealth(pendingHealthId_);
 }
 
 void SystemMonitorClient::receiveDriveHealth(qint64 id, const QJsonObject &result)

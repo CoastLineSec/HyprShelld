@@ -20,6 +20,8 @@ BarWidgetSettingsDialog {
     readonly property bool choosesGpu: systemMonitor && (draft.showGpu === true || ["gpu", "all"].includes(draft.metrics))
     readonly property bool hidesMemory: systemMonitor && ["cpu", "gpu"].includes(draft.metrics)
     readonly property bool choosesStorage: systemMonitor && draft.showStorage === true
+    readonly property bool choosesSensors: systemMonitor && draft.showSensors === true
+    property var sensorDevices: []
     property var gpuDevices: []
     property var storageDevices: []
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
@@ -45,11 +47,20 @@ BarWidgetSettingsDialog {
     validDraft: valid(draft)
 
     SystemMonitorClient {
+        id: hardware
+        monitorSensors: root.visible && root.choosesSensors
         monitorGpus: root.visible && root.choosesGpu
         monitorDrives: root.visible && root.choosesStorage
-        active: monitorGpus || monitorDrives
+        active: monitorGpus || monitorDrives || monitorSensors
         onReadingChanged: {
             // Keep the open picker stable while usage samples change.
+            const channels = Array.from(reading.sensors?.channels ?? []).filter(channel => channel.stable);
+            if (channels.length !== root.sensorDevices.length || root.sensorDevices.some((sensor, index) =>
+                    sensor.id !== channels[index].id || sensor.label !== channels[index].label
+                    || sensor.chip !== channels[index].chip || sensor.kind !== channels[index].kind))
+                root.sensorDevices = channels.map(channel => ({
+                    id: channel.id, label: channel.label, chip: channel.chip, kind: channel.kind
+                }));
             const cards = reading.gpus ?? [];
             if (cards.length !== root.gpuDevices.length || root.gpuDevices.some((card, index) =>
                     card.id !== cards[index].id || card.name !== cards[index].name))
@@ -101,6 +112,8 @@ BarWidgetSettingsDialog {
             return stackedReadout;
         if (systemMonitor && definition.key === "gpuDevice")
             return choosesGpu;
+        if (systemMonitor && (definition.key === "sensorTemperature" || definition.key === "sensorFanMinimum"))
+            return choosesSensors;
         if (systemMonitor && (definition.key === "storageDevice" || definition.key === "showDriveHealth"))
             return choosesStorage;
         if (systemMonitor && definition.key === "driveWarnings")
@@ -210,7 +223,9 @@ BarWidgetSettingsDialog {
 
                 Repeater {
                     model: !root.visible ? [] : root.media || root.windowWidget
-                        ? Array.from(root.definitions).filter(field => field.key !== "maxWidth") : root.definitions
+                        ? Array.from(root.definitions).filter(field => field.key !== "maxWidth")
+                        : root.systemMonitor ? Array.from(root.definitions).filter(field => field.key !== "sensorOverrides")
+                        : root.definitions
                     delegate: SchemaSettingRow {
                         required property var modelData
                         Layout.fillWidth: true
@@ -241,6 +256,138 @@ BarWidgetSettingsDialog {
                         value: root.draft.maxWidth
                         onValueModified: value => root.draft = Object.assign({}, root.draft, {maxWidth: value})
                     }
+                }
+                ColumnLayout {
+                    id: sensors
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.visible && root.choosesSensors
+                    enabled: root.editable
+                    spacing: 6
+                    property string chosen: ""
+                    readonly property var overrides: {
+                        try {
+                            return JSON.parse(root.draft.sensorOverrides ?? "{}") ?? {};
+                        } catch (error) {
+                            return {};
+                        }
+                    }
+                    readonly property var options: {
+                        const items = root.sensorDevices.map(sensor =>
+                            ({ id: sensor.id, label: sensor.label + " · " + sensor.chip }));
+                        // Keep the edited channel selected through unplugging, even before it has a saved name.
+                        const ids = Object.keys(overrides);
+                        if (chosen && !ids.includes(chosen))
+                            ids.push(chosen);
+                        for (const id of ids) {
+                            if (!items.some(item => item.id === id))
+                                items.push({ id, label: qsTr("%1 (unavailable)").arg(overrides[id]?.name || id.slice(0, 8)) });
+                        }
+                        return items;
+                    }
+                    readonly property string selected: chosen || options[0]?.id || ""
+                    readonly property var current: overrides[selected] ?? {}
+                    readonly property string customName: current.name ?? ""
+                    readonly property string status: hardware.reading.sensors?.status ?? ""
+                    onVisibleChanged: if (!visible) chosen = ""
+
+                    function update(values) {
+                        if (!selected)
+                            return;
+                        chosen = selected;
+                        const next = Object.assign({}, overrides);
+                        const entry = Object.assign({}, values);
+                        for (const key of Object.keys(entry)) {
+                            if (!entry[key])
+                                delete entry[key];
+                        }
+                        if (Object.keys(entry).length)
+                            next[selected] = entry;
+                        else
+                            delete next[selected];
+                        root.draft = Object.assign({}, root.draft, { sensorOverrides: JSON.stringify(next) });
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Individual sensors")
+                        textFormat: Text.PlainText
+                        color: root.palette.text
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !root.sensorDevices.length
+                        text: sensors.status === "unsupported" ? qsTr("Update hyprhwmon to view hardware sensors.")
+                            : sensors.status === "waiting" ? qsTr("Looking for hardware sensors…")
+                            : qsTr("No configurable sensors available.")
+                        textFormat: Text.PlainText
+                        color: root.palette.placeholderText
+                        wrapMode: Text.Wrap
+                    }
+                    ShellComboBox {
+                        objectName: "barSensorPicker"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!sensors.selected
+                        Accessible.name: qsTr("Sensor")
+                        model: sensors.options
+                        textRole: "label"
+                        valueRole: "id"
+                        currentIndex: sensors.options.findIndex(item => item.id === sensors.selected)
+                        onActivated: index => sensors.chosen = sensors.options[index].id
+                    }
+                    ShellTextField {
+                        objectName: "barSensorName"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!sensors.selected
+                        placeholderText: qsTr("Display name")
+                        Accessible.name: placeholderText
+                        maximumLength: 48
+                        text: sensors.customName
+                        selectByMouse: true
+                        onActiveFocusChanged: if (activeFocus) sensors.chosen = sensors.selected
+                        onTextEdited: sensors.update(Object.assign({}, sensors.current, { name: text.trim().normalize("NFC") }))
+                    }
+                    SettingsToggleRow {
+                        Layout.fillWidth: true
+                        visible: !!sensors.selected
+                        title: qsTr("Show in panel")
+                        controlObjectName: "barSensorShown"
+                        checked: !sensors.current.hidden
+                        onValueModified: value => sensors.update(Object.assign({}, sensors.current, { hidden: !value }))
+                    }
+                    SettingsToggleRow {
+                        Layout.fillWidth: true
+                        visible: !!sensors.selected
+                        title: qsTr("Sensor warnings")
+                        description: qsTr("Use the warning thresholds above for this sensor.")
+                        controlObjectName: "barSensorWarnings"
+                        checked: !sensors.current.muted
+                        onValueModified: value => sensors.update(Object.assign({}, sensors.current, { muted: !value }))
+                    }
+                    ShellButton {
+                        objectName: "barSensorReset"
+                        visible: !!sensors.selected
+                        text: qsTr("Reset sensor")
+                        enabled: !!sensors.overrides[sensors.selected]
+                        onClicked: sensors.update({})
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.systemMonitor && !root.validDraft && !!root.draft.sensorOverrides
+                        && !root.valid(Object.assign({}, root.defaults, {sensorOverrides: root.draft.sensorOverrides}))
+                    text: (root.draft.sensorOverrides?.length ?? 0) > 4096
+                        ? qsTr("Too many custom sensor settings. Reset a sensor or shorten a name.")
+                        : qsTr("Use a plain sensor name without control characters or angle brackets.")
+                    textFormat: Text.PlainText
+                    color: ShellTheme.errorContainerForeground
+                    wrapMode: Text.Wrap
+                    Accessible.role: Accessible.AlertMessage
                 }
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"

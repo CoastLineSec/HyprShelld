@@ -269,6 +269,71 @@ TestCase {
         verify(!toggle.visible && !toggle.checked && picker.visible);
     }
 
+    function test_hardwareSensors() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        const toggle = findChild(panel, "sensorToggle");
+        const status = findChild(panel, "sensorStatus");
+        const alert = findChild(panel, "sensorAlert");
+        const temp = {id: "a".repeat(32), stable: true, kind: "temp", chip: "board", label: "VRM", value: 85,
+            samples: [{time: 1000, value: -5}, {time: 3000, value: 85}]};
+        const fan = {id: "b".repeat(32), stable: true, kind: "fan", chip: "board", label: "fan2", value: 0,
+            samples: [{time: 1000, value: 1520}, {time: 3000, value: 0}]};
+        function publish(state, channels = []) {
+            button.monitor = Object.assign(sample(3000), {sensors: {status: state, channels}});
+        }
+        publish("waiting");
+        tryCompare(toggle, "visible", true);
+        verify(!toggle.checked && !alert.visible);
+        toggle.click();
+        verify(status.visible && status.text.includes("Checking"));
+        publish("unsupported");
+        verify(status.text.includes("Update hyprhwmon"));
+        publish("unavailable");
+        verify(status.text.includes("unavailable"));
+        publish("available");
+        verify(status.text.includes("No supported"));
+        publish("available", [temp, fan]);
+        verify(!status.visible);
+        compare(findChild(panel, "sensorValue0").text, "85 °C");
+        compare(findChild(panel, "sensorValue1").text, "0 RPM");
+        const section = findChild(panel, "sensorReadouts");
+        compare(section.warnings.length, 0);
+        findChild(panel, "sensorRow0").click();
+        const chart = findChild(panel, "sensorGraph");
+        tryCompare(chart, "visible", true);
+        compare(chart.samples.length, 2);
+        verify(chart.minimum <= -5 && chart.maximum >= 85);
+        verify(findChild(panel, "sensorRange").text.includes("-5"));
+        findChild(panel, "sensorRow1").click();
+        compare(section.selected, fan.id);
+        tryVerify(() => findChild(panel, "sensorGraph")?.maximum >= 1520);
+        publish("available", [temp]);
+        compare(section.selected, "");
+        publish("available", [temp, fan]);
+        toggle.click();
+        button.displaySettings = options({sensorTemperature: "85", sensorFanMinimum: "500"});
+        verify(alert.visible && alert.text.includes("High temperature") && alert.text.includes("Low fan speed"));
+        const overrides = {};
+        overrides[temp.id] = {name: "Power rail", muted: true};
+        overrides[fan.id] = {hidden: true};
+        button.displaySettings = options({sensorOverrides: JSON.stringify(overrides), sensorTemperature: "60",
+            sensorFanMinimum: "1", showGraphs: false});
+        verify(!alert.visible);
+        toggle.click();
+        compare(section.channels.length, 1);
+        compare(findChild(panel, "sensorName0").text, "Power rail");
+        verify(!findChild(panel, "sensorRow0").enabled);
+        publish("available", [fan]);
+        verify(status.visible && status.text.includes("hidden"));
+        publish("available", [Object.assign({}, fan, {stable: false})]);
+        compare(section.channels.length, 1);
+        compare(findChild(panel, "sensorName0").text, "fan2");
+        button.displaySettings = options({showSensors: false});
+        verify(!toggle.visible && !toggle.checked);
+    }
+
     function test_refreshAndRecovery() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;

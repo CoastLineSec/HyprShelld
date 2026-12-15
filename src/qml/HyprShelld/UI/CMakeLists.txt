@@ -81,6 +81,7 @@ qt_add_qml_module(
         LogicalCpuGrid.qml
         MemoryDetails.qml
         DriveHealth.qml
+        SensorReadouts.qml
         StorageReadouts.qml
         GpuReadouts.qml
         VirtualMachineReadouts.qml

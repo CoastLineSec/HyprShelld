@@ -174,6 +174,10 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("showDriveHealth")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("driveWarnings")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("driveTemperature")), QJsonValue(QStringLiteral("70")));
+        QCOMPARE(defaults.value->value(QStringLiteral("showSensors")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("sensorTemperature")), QJsonValue(QStringLiteral("off")));
+        QCOMPARE(defaults.value->value(QStringLiteral("sensorFanMinimum")), QJsonValue(QStringLiteral("off")));
+        QCOMPARE(defaults.value->value(QStringLiteral("sensorOverrides")), QJsonValue(QStringLiteral("{}")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -198,11 +202,31 @@ private slots:
             }
             auto invalid = *defaults.value;
             invalid[key] = definition.type == Components::SettingType::String
-                ? QString(32, QLatin1Char('a')) : QStringLiteral("unknown");
+                ? QString(4097, QLatin1Char('a')) : QStringLiteral("unknown");
             QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+        }
+        auto custom = *defaults.value;
+        const auto overrides = QStringLiteral("sensorOverrides");
+        const auto row = QStringLiteral(R"({"0123456789abcdef0123456789abcdef":%1})");
+        custom[overrides] = row.arg(QStringLiteral(R"({"name":"Chassis fan","hidden":true,"muted":true})"));
+        QVERIFY(Components::normalizeSettings(schema, scope, custom));
+        QVERIFY(Components::isValidSystemMonitorWidgetSettings(custom));
+        for (const auto &invalid : {QStringLiteral("[]"), QStringLiteral("{?}"),
+                                    QStringLiteral(R"({"hwmon0":{"name":"Fan"}})"),
+                                    QStringLiteral(R"({"__proto__":{"hidden":true}})"),
+                                    row.arg(QStringLiteral("true")), row.arg(QStringLiteral("{}")),
+                                    row.arg(QStringLiteral(R"({"extra":false})")),
+                                    row.arg(QStringLiteral(R"({"hidden":1})")),
+                                    row.arg(QStringLiteral(R"({"muted":true,"muted":false})")),
+                                    row.arg(QStringLiteral(R"({"name":"<b>Fan</b>"})")),
+                                    row.arg(QStringLiteral(R"({"name":"\u202eFan"})")),
+                                    row.arg(QStringLiteral(R"({"name":"\n"})")),
+                                    row.arg(QStringLiteral(R"({"name":"%1"})").arg(QString(49, QLatin1Char('a'))))}) {
+            custom[overrides] = invalid;
+            QVERIFY2(!Components::isValidSystemMonitorWidgetSettings(custom), qPrintable(invalid));
         }
         for (const auto &invalid : {QJsonValue(70), QJsonValue(QStringLiteral("71")), QJsonValue(QStringLiteral("070"))}) {
             auto settings = *defaults.value;

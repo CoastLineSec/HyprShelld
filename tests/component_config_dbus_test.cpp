@@ -1562,6 +1562,11 @@ private slots:
                            {QStringLiteral("showDriveHealth"), false},
                            {QStringLiteral("driveWarnings"), false},
                            {QStringLiteral("driveTemperature"), QStringLiteral("80")},
+                           {QStringLiteral("showSensors"), false},
+                           {QStringLiteral("sensorTemperature"), QStringLiteral("85")},
+                           {QStringLiteral("sensorFanMinimum"), QStringLiteral("500")},
+                           {QStringLiteral("sensorOverrides"),
+                            QStringLiteral(R"({"0123456789abcdef0123456789abcdef":{"name":"Pump","muted":true}})")},
                            {QStringLiteral("metrics"), QStringLiteral("gpu")}};
     }
 

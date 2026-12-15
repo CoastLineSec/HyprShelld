@@ -379,6 +379,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LogicalCpuGrid.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MemoryDetails.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/DriveHealth.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SensorReadouts.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/StorageReadouts.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/GpuReadouts.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/VirtualMachineReadouts.qml"
@@ -4246,6 +4247,7 @@ set_tests_properties(audio-client PROPERTIES TIMEOUT 40)
 
 qt_add_executable(hyprshelld-system-monitor-test system_monitor_test.cpp
     "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client/system_monitor_health.cpp"
+    "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client/system_monitor_sensors.cpp"
     "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client/system_monitor_storage.cpp"
     "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client/system_monitor_client.cpp")
 target_link_libraries(hyprshelld-system-monitor-test PRIVATE hyprshelld-hyprhwmon Qt6::Qml Qt6::Test)
