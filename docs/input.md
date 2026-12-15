@@ -15,7 +15,8 @@ and then **Save device settings** from the profile list.
 | Add, edit, or remove one device's overrides | **Hyprland → Per-device Input → Open Device Profiles**, or **Manage device profiles** from diagnostics |
 | Create touchpad actions | **Input → Gestures** |
 | [Keyboard layouts, variants and switching shortcuts](#change-keyboard-layout-or-use-an-xkb-keymap) | **Input → Global → Keyboard layouts…** |
-| [Layouts and shortcuts for one keyboard](#customize-one-keyboard) | **Input → Devices → Manage device profiles → Edit → Keyboard layouts…** |
+| [Select a connected keyboard or reopen an offline profile](#choose-a-keyboard) | **Input → Devices → Manage device profiles → Choose keyboard…** |
+| [Layouts and shortcuts for one keyboard](#customize-one-keyboard) | **Manage device profiles → Choose keyboard… → select a keyboard → Keyboard layouts…** |
 | Custom keymap file, physical tablet area, or other editable input options | **Hyprland → Input & Gestures → Explore category** |
 | Change shortcut chords or keyboard modes | [Shortcuts and submaps](keyboard-shortcuts.md) |
 | Tune workspace-swipe behavior | [Workspaces](workspaces.md) |
@@ -51,10 +52,9 @@ other Input-category options.
 
 Open **Input → Devices** to inspect the latest checked query of the current
 Hyprland session. The observation is a snapshot rather than a live
-connection monitor, so Settings uses **Observed** and **Not observed when last
-checked** instead of claiming that a device is continuously connected or
-offline. Select **Refresh** on this tab to perform another query, or **Manage
-device profiles** to open the separate editable per-device collection.
+connection monitor. This tab uses **Observed** and **Not observed when last
+checked** for that snapshot. Select **Refresh** to check again, or **Manage
+device profiles** to [choose a keyboard](#choose-a-keyboard) and edit its settings.
 
 Addressable devices are grouped as Keyboards, Pointing devices, Touch devices,
 and Tablets. A keyboard can include its reported active keymap as diagnostic
@@ -98,6 +98,34 @@ profiles** from Input's Devices tab. Profiles match exact device names, not
 hardware serial numbers. Check the latest diagnostics before selecting a name,
 especially when identical devices have been reconnected.
 
+### Choose a keyboard
+
+The list uses Hyprland’s keyboard names and categories. It can include
+virtual keyboards and devices such as the power button. Check the name before
+creating a profile, especially if several keyboards look alike.
+
+1. Select **Choose keyboard…**. Settings asks Hyprland for the keyboards in
+   your current session. Check **Last checked** and select **Refresh** after
+   plugging in or unplugging a keyboard.
+2. Under **Connected**, choose a keyboard with **Add profile**. Settings fills
+   in its exact name and category. A new profile starts enabled and inherits
+   global settings. The active keymap in the list is for reference only.
+3. If a profile exists, **Edit** opens it with its current settings, even
+   when the profile is disabled. Returning to an unsaved profile reopens the
+   same draft. **Offline · Saved profiles** lists keyboards absent at the
+   last successful check. You can edit them while they are unplugged.
+4. Choose [keyboard layouts and shortcuts](#customize-one-keyboard) or adjust
+   other overrides. Use **Back to devices → Save device settings** to save
+   the draft. Changes apply at your next sign-in.
+
+**Connected** and **Offline** reflect the last check. They do not indicate
+whether a profile is enabled. If the check fails, the profile list shows
+**Unknown** and keeps your saved settings. A device name already used by a
+different type or affected by conflicting draft edits cannot be added again.
+Review that profile in the device list before continuing.
+
+### Enter a device name manually
+
 1. Select **Add device**, or **Edit** on an existing row.
 2. Enter **Hyprland device selector** using the device's exact session name.
    Replace the new row's `new-device-N` placeholder. Select **Device category**:
@@ -135,9 +163,9 @@ it again starts with the editor's initial value, not the value just removed.
 For example, you can keep the laptop keyboard on the global settings and
 give an external keyboard a different layout order and switching shortcut.
 
-1. Open **Input → Devices → Manage device profiles**. Edit the profile that
-   matches the external keyboard, or add one using its exact device name.
-   Select **Keyboard** as the device category and choose **Keyboard layouts…**.
+1. Open **Input → Devices → Manage device profiles**. Use **Choose keyboard…**
+   to [select the external keyboard](#choose-a-keyboard), then choose
+   **Keyboard layouts…** in its editor.
 2. Turn off **Use global layouts and variants** to customize the list. Use
    **Add layout** to search and preview a layout or variant. You can keep up
    to four. The first is primary. Moving a layout moves its variant with it.

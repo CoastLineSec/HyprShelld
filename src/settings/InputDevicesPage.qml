@@ -16,6 +16,15 @@ Page {
     property bool busy: false
     property string busyOperation: ""
     property var inputDevices: []
+    property bool inputDeviceDiscoveryAvailable: false
+    property bool inputDeviceDiscoveryBusy: false
+    property var connectedInputDevices: []
+    property double inputDevicesObservedAtMs: 0
+    property string inputDeviceInventoryDigest: ""
+    property bool inputDeviceProjectionAvailable: false
+    property var savedInputDevices: []
+    property string inputDeviceProjectionRevisionToken: ""
+    property string inputDeviceProjectionInventoryDigest: ""
     property var allValues: ({})
     property string revisionToken: "0"
     property string loadState: "unavailable"
@@ -46,6 +55,7 @@ Page {
     property string editingDeviceId: ""
 
     signal refreshRequested()
+    signal refreshConnectedInputDevicesRequested()
     signal backRequested()
     signal openDisplaysRequested()
     signal saveRequested(var inputDevices)
@@ -388,6 +398,29 @@ Page {
         root.deviceById(root.editingDeviceId)
     readonly property bool editorActive:
         root.editingDeviceId.length > 0 && root.editingDevice !== null
+    readonly property bool canCheckKeyboards: root.serviceAvailable
+        && !root.inputDeviceDiscoveryBusy && !root.displayTestActive && !root.busy
+    readonly property bool keyboardInventoryReady: root.serviceAvailable
+        && root.inputDeviceDiscoveryAvailable && !root.inputDeviceDiscoveryBusy
+        && root.inputDevicesObservedAtMs > 0 && root.inputDeviceInventoryDigest.length > 0
+        && root.inputDeviceProjectionAvailable && root.inputDevicesProjectionAvailable
+        && root.inputDeviceProjectionInventoryDigest === root.inputDeviceInventoryDigest
+        && root.inputDeviceProjectionRevisionToken === root.revisionToken
+        && root.projectionInitialized && root.synchronizedRevisionToken === root.revisionToken
+        && !root.externalChangeWhileEditing
+    readonly property var connectedKeyboards: root.keyboardInventoryReady
+        ? root.connectedInputDevices.filter(row => row.observedKind === "keyboard") : []
+    readonly property string keyboardStatus: {
+        if (root.inputDeviceDiscoveryBusy)
+            return qsTr("Checking keyboards…");
+        if (!root.keyboardInventoryReady)
+            return qsTr("Connection status unavailable. Refresh to check again.");
+        const count = root.connectedKeyboards.length;
+        const summary = count === 0 ? qsTr("No keyboards connected")
+            : count === 1 ? qsTr("1 keyboard connected") : qsTr("%1 keyboards connected").arg(count);
+        return qsTr("%1 · Last checked %2").arg(summary)
+            .arg(ShellTime.formatTime(new Date(root.inputDevicesObservedAtMs), true));
+    }
     readonly property string editorIssue:
         root.deviceIssue(root.editingDeviceId)
     readonly property bool statusVisible:
@@ -706,7 +739,112 @@ Page {
         return "new-device";
     }
 
+    function keyboardConnection(record) {
+        if (!root.keyboardInventoryReady)
+            return qsTr("Unknown");
+        const saved = root.savedInputDevices.find(row => row.id === record.id);
+        if (saved && saved.selector === record.selector && saved.configuredKind === "keyboard") {
+            if (saved.matchState === "observed")
+                return qsTr("Connected");
+            if (saved.matchState === "not-observed")
+                return qsTr("Offline");
+            if (saved.matchState === "kind-mismatch")
+                return qsTr("Device type differs");
+        }
+        if (root.connectedKeyboards.some(row => row.savedSettingsState === "not-saved"
+                && row.sessionSelector === root.naturalSelectorIdentity(record.selector)))
+            return qsTr("Connected");
+        return qsTr("Unknown");
+    }
+
+    function connectedChoice(row) {
+        const selector = row.sessionSelector;
+        const choice = {
+            key: "chooseConnectedKeyboard-" + selector, selector: selector,
+            id: "", enabled: false, action: "", detail: qsTr("Review the device name in your draft.")
+        };
+        if (row.savedSettingsState === "kind-mismatch") {
+            choice.detail = qsTr("A different device type already uses this name.");
+            return choice;
+        }
+        if (!root.validCanonicalText(selector, root.maximumSelectorLength, false)
+                || root.naturalSelectorIdentity(selector) !== selector) {
+            choice.detail = qsTr("This name cannot be matched to a device profile.");
+            return choice;
+        }
+        // The native projection identifies saved profiles. Check the local
+        // draft separately, since it may contain edits, removals or new rows.
+        const owners = root.draftInputDevices.filter(record =>
+            root.naturalSelectorIdentity(record.selector) === selector);
+        const owner = owners[0];
+        if (owners.length > 1 || (owner && owner.kind !== "keyboard"))
+            return choice;
+        if (row.savedSettingsState === "matched") {
+            const saved = root.savedInputDevices.find(item => item.id === row.savedDeviceId);
+            if (!saved || saved.matchState !== "observed" || owner?.id !== saved.id
+                    || owner.selector !== saved.selector)
+                return choice;
+            choice.detail = owner.enabled ? qsTr("Saved profile") : qsTr("Saved profile · Disabled");
+        } else if (row.savedSettingsState === "not-saved") {
+            if (!owner && root.draftInputDevices.length >= root.maximumDevices) {
+                choice.detail = qsTr("Device profile limit reached.");
+                return choice;
+            }
+            choice.detail = owner ? qsTr("Unsaved profile") : qsTr("No profile");
+        } else {
+            choice.detail = qsTr("Profile status unavailable.");
+            return choice;
+        }
+        if (row.activeKeymap)
+            choice.detail = qsTr("%1 · %2").arg(choice.detail).arg(row.activeKeymap);
+        choice.id = owner?.id ?? "";
+        choice.action = owner ? qsTr("Edit") : qsTr("Add profile");
+        choice.enabled = root.controlsEnabled;
+        return choice;
+    }
+
+    function keyboardChoices() {
+        const choices = root.connectedKeyboards.map(row => root.connectedChoice(row));
+        const connectedCount = choices.length;
+        for (const saved of root.savedInputDevices) {
+            if (saved.configuredKind !== "keyboard"
+                    || (root.keyboardInventoryReady && saved.matchState !== "not-observed"))
+                continue;
+            const record = root.deviceById(saved.id);
+            if (record?.kind !== "keyboard" || record.selector !== saved.selector)
+                continue;
+            choices.push({
+                key: "chooseSavedKeyboard-" + saved.id, selector: saved.selector, id: saved.id,
+                action: qsTr("Edit"), enabled: root.controlsEnabled && !root.inputDeviceDiscoveryBusy,
+                detail: record.enabled ? qsTr("Saved profile") : qsTr("Saved profile · Disabled")
+            });
+        }
+        for (let i = 0; i < choices.length; ++i) {
+            choices[i].heading = i === connectedCount
+                ? (root.keyboardInventoryReady ? qsTr("Offline · Saved profiles") : qsTr("Saved keyboards"))
+                : i === 0 ? qsTr("Connected") : "";
+        }
+        return choices;
+    }
+
+    function selectKeyboard(choice) {
+        if (!keyboardPicker.opened || root.editorActive || !root.controlsEnabled)
+            return;
+        const current = root.keyboardChoices().find(item => item.key === choice.key);
+        if (!current?.enabled || current.id !== choice.id || current.selector !== choice.selector)
+            return;
+        if (current.id)
+            root.openInputDevice(current.id);
+        else
+            root.appendDevice(current.selector, "keyboard");
+        keyboardPicker.accept();
+    }
+
     function addInputDevice() {
+        root.appendDevice(root.nextSelector(), "other");
+    }
+
+    function appendDevice(selector, kind) {
         if (!root.controlsEnabled
                 || root.draftInputDevices.length >= root.maximumDevices)
             return;
@@ -716,8 +854,8 @@ Page {
             return;
         records.push({
             id: id,
-            selector: root.nextSelector(),
-            kind: "other",
+            selector: selector,
+            kind: kind,
             enabled: true,
             overrides: {}
         });
@@ -932,6 +1070,12 @@ Page {
     onSharedErrorNameChanged: root.scheduleProjectionReview()
     onSharedErrorMessageChanged: root.scheduleProjectionReview()
     onApplyStateChanged: root.scheduleProjectionReview()
+    onVisibleChanged: {
+        if (!visible)
+            keyboardPicker.close();
+        else if (root.canCheckKeyboards)
+            root.refreshConnectedInputDevicesRequested();
+    }
     Component.onCompleted: root.scheduleProjectionReview()
 
     background: Rectangle { color: root.palette.window }
@@ -998,7 +1142,7 @@ Page {
 
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Author the complete ordered Hyprland per-device collection with typed 0.56.2 overrides.")
+                            text: qsTr("Choose a keyboard or add a device manually. Changes take effect at your next sign-in.")
                             color: root.palette.placeholderText
                             font.pixelSize: 13
                             wrapMode: Text.Wrap
@@ -1121,6 +1265,29 @@ Page {
                                 onClicked: inputDevicesRecoveryDialog.open()
                             }
                         }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    ShellButton {
+                        objectName: "chooseKeyboardButton"
+                        implicitHeight: root.minimumTargetSize
+                        text: qsTr("Choose keyboard…")
+                        icon.name: "input-keyboard-symbolic"
+                        enabled: root.controlsEnabled && root.projectionInitialized
+                        onClicked: keyboardPicker.open()
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.keyboardStatus
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurfaceMuted
                     }
                 }
 
@@ -1377,14 +1544,24 @@ Page {
 
                                     Label {
                                         Layout.fillWidth: true
-                                        text: root.kindLabel(
-                                            deviceCard.modelData.kind
-                                        ) + " · " + Object.keys(
-                                            deviceCard.modelData.overrides
-                                        ).length + qsTr(" overrides")
+                                        text: {
+                                            const count = Object.keys(deviceCard.modelData.overrides).length;
+                                            const overrides = count === 1 ? qsTr("1 override") : qsTr("%1 overrides").arg(count);
+                                            return qsTr("%1 · %2").arg(root.kindLabel(deviceCard.modelData.kind)).arg(overrides);
+                                        }
                                         color: root.palette.placeholderText
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+
+                                    Label {
+                                        objectName: "keyboardConnectionStatus" + deviceCard.index
+                                        Layout.fillWidth: true
+                                        visible: deviceCard.modelData.kind === "keyboard"
+                                        text: visible ? root.keyboardConnection(deviceCard.modelData) : ""
+                                        color: ShellTheme.onSurfaceMuted
+                                        font.pixelSize: 12
                                         textFormat: Text.PlainText
                                     }
                                 }
@@ -1620,6 +1797,16 @@ Page {
                     root.setInputDeviceOverride(id, key, included, value)
             }
         }
+    }
+
+    KeyboardProfilePicker {
+        id: keyboardPicker
+
+        choices: visible ? root.keyboardChoices() : []
+        status: root.keyboardStatus
+        canRefresh: root.canCheckKeyboards
+        onRefreshRequested: root.refreshConnectedInputDevicesRequested()
+        onSelected: choice => root.selectKeyboard(choice)
     }
 
     KeyboardLayoutsDialog {

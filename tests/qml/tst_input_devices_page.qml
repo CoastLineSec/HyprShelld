@@ -205,6 +205,202 @@ TestCase {
         mouseClick(control);
     }
 
+    function configureKeyboardPicker(page) {
+        const usb = minimalDevice("device.usb", "USB Keyboard", "keyboard");
+        usb.enabled = false;
+        usb.overrides = {kb_layout: "de", repeat_rate: 32};
+        const travel = minimalDevice("device.travel", "travel-board", "keyboard");
+        travel.overrides = {numlock_by_default: true};
+        configure(page, [usb, travel]);
+        page.allValues = globalKeyboardValues();
+        page.inputDevicesObservedAtMs = Date.now();
+        page.inputDeviceInventoryDigest = "a".repeat(64);
+        page.inputDeviceProjectionRevisionToken = page.revisionToken;
+        page.inputDeviceProjectionInventoryDigest = page.inputDeviceInventoryDigest;
+        page.savedInputDevices = [
+            {id: usb.id, selector: usb.selector, matchState: "observed", observedKind: "keyboard",
+                configuredKind: "keyboard", configuredEnabled: false, overrideCount: 2},
+            {id: travel.id, selector: travel.selector, matchState: "not-observed", observedKind: null,
+                configuredKind: "keyboard", configuredEnabled: true, overrideCount: 1}
+        ];
+        page.connectedInputDevices = [
+            {sessionSelector: "USB-Keyboard", observedKind: "keyboard", activeKeymap: "German",
+                savedDeviceId: usb.id, savedSettingsState: "matched",
+                configuredKind: "keyboard", configuredEnabled: false, overrideCount: 2},
+            {sessionSelector: "external-keyboard-2", observedKind: "keyboard", activeKeymap: "French",
+                savedDeviceId: null, savedSettingsState: "not-saved",
+                configuredKind: null, configuredEnabled: null, overrideCount: null},
+            {sessionSelector: "mouse", observedKind: "pointer", activeKeymap: null,
+                savedDeviceId: null, savedSettingsState: "not-saved",
+                configuredKind: null, configuredEnabled: null, overrideCount: null}
+        ];
+        page.inputDeviceProjectionAvailable = true;
+        page.inputDeviceDiscoveryAvailable = true;
+    }
+
+    function openKeyboardPicker(page) {
+        clickControl(page, "chooseKeyboardButton");
+        const dialog = findChild(page, "keyboardProfilePicker");
+        verify(dialog);
+        tryCompare(dialog, "opened", true);
+        waitForPolish(page.Window.window);
+        return dialog;
+    }
+
+    function test_keyboardPickerOpensMatchedAndOfflineProfilesWithoutChanges() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        configureKeyboardPicker(page);
+        compare(findChild(page, "keyboardConnectionStatus0").text, "Connected");
+        compare(findChild(page, "keyboardConnectionStatus1").text, "Offline");
+        compareMinimumTarget(findChild(page, "chooseKeyboardButton"), "Choose keyboard");
+        const picker = openKeyboardPicker(page);
+        verify(!findChild(picker.contentItem, "chooseConnectedKeyboard-mouse"));
+        const matched = findChild(picker.contentItem, "chooseConnectedKeyboard-USB-Keyboard");
+        verify(matched.Accessible.name.includes("USB-Keyboard"));
+        verify(matched.Accessible.name.includes("Disabled"));
+        clickControl(picker.contentItem, "chooseConnectedKeyboard-USB-Keyboard");
+        tryCompare(picker, "visible", false);
+        compare(page.editingDevice, page.inputDevices[0]);
+        compare(page.editingDevice.selector, "USB Keyboard");
+        verify(!page.editingDevice.enabled);
+        clickControl(page, "closeInputDeviceEditorButton");
+        openKeyboardPicker(page);
+        clickControl(picker.contentItem, "chooseSavedKeyboard-device.travel");
+        tryCompare(picker, "visible", false);
+        compare(page.editingDevice, page.inputDevices[1]);
+        verify(!page.draftDirty);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_keyboardPickerReusesUnsavedKeyboardWithoutCopyingActiveKeymap() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        configureKeyboardPicker(page);
+        const picker = openKeyboardPicker(page);
+        clickControl(picker.contentItem, "chooseConnectedKeyboard-external-keyboard-2");
+        tryCompare(picker, "visible", false);
+        const id = page.editingDeviceId;
+        verify(page.validStableId(id));
+        compare(page.editingDevice, minimalDevice(id, "external-keyboard-2", "keyboard"));
+        verify(page.saveEnabled);
+        page.setInputDeviceOverride(id, "repeat_rate", true, 40);
+        clickControl(page, "closeInputDeviceEditorButton");
+        openKeyboardPicker(page);
+        clickControl(picker.contentItem, "chooseConnectedKeyboard-external-keyboard-2");
+        tryCompare(picker, "visible", false);
+        compare(page.editingDeviceId, id);
+        compare(page.editingDevice.overrides, {repeat_rate: 40});
+        compare(page.draftInputDevices.length, 3);
+        compare(page.draftInputDevices.slice(0, 2), page.inputDevices);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_keyboardPickerRefreshAndCancelPreserveDraft() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        configureKeyboardPicker(page);
+        page.setInputDeviceOverride("device.travel", "repeat_rate", true, 40);
+        const before = json(page.draftInputDevices);
+        let requests = 0;
+        page.refreshConnectedInputDevicesRequested.connect(() => ++requests);
+        const picker = openKeyboardPicker(page);
+        compare(requests, 1);
+        clickControl(picker.footer, "refreshKeyboardProfilesButton");
+        compare(requests, 2);
+        page.inputDeviceDiscoveryBusy = true;
+        verify(!findChild(picker.footer, "refreshKeyboardProfilesButton").enabled);
+        page.inputDeviceDiscoveryAvailable = false;
+        page.inputDevicesObservedAtMs = 0;
+        page.connectedInputDevices = [];
+        page.inputDeviceInventoryDigest = "";
+        page.inputDeviceProjectionInventoryDigest = "";
+        page.savedInputDevices = page.savedInputDevices.map(record =>
+            Object.assign({}, record, {matchState: "inventory-unavailable", observedKind: null}));
+        page.inputDeviceDiscoveryBusy = false;
+        clickControl(picker.footer, "cancelKeyboardPickerButton");
+        tryCompare(picker, "visible", false);
+        compare(requests, 2);
+        compare(findChild(page, "keyboardConnectionStatus0").text, "Unknown");
+        compare(findChild(page, "keyboardConnectionStatus1").text, "Unknown");
+        verify(!page.editorActive && page.saveEnabled);
+        compare(json(page.draftInputDevices), before);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_keyboardPickerRejectsStaleSelectionsAndTypeCollisions() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        configureKeyboardPicker(page);
+        const picker = openKeyboardPicker(page);
+        const [existing, fresh] = picker.choices;
+        const original = page.connectedInputDevices;
+        page.inputDeviceDiscoveryBusy = true;
+        picker.selected(fresh);
+        page.inputDeviceDiscoveryBusy = false;
+        page.inputDeviceProjectionInventoryDigest = "b".repeat(64);
+        picker.selected(fresh);
+        page.inputDeviceProjectionInventoryDigest = page.inputDeviceInventoryDigest;
+        page.inputDeviceProjectionRevisionToken = "6";
+        picker.selected(existing);
+        page.inputDeviceProjectionRevisionToken = page.revisionToken;
+        page.connectedInputDevices = [original[0]];
+        picker.selected(fresh);
+        page.connectedInputDevices = [Object.assign({}, original[1], {savedSettingsState: "kind-mismatch"})];
+        verify(!picker.choices[0].enabled);
+        picker.selected(fresh);
+        verify(!page.editorActive && !page.draftDirty && picker.opened);
+        page.connectedInputDevices = original;
+        page.removeInputDevice(existing.id);
+        picker.selected(existing);
+        verify(!page.editorActive && picker.opened);
+        compare(page.draftInputDevices.length, 1);
+        compare(window.saveSpy.count, 0);
+    }
+
+    function test_keyboardPickerRecognizesManualDraftNamesAndConflicts() {
+        const page = createTemporaryObject(pageComponent, this).page;
+        configureKeyboardPicker(page);
+        const manual = minimalDevice("manual", "external keyboard 2", "pointer");
+        page.draftInputDevices = page.draftInputDevices.concat([manual]);
+        const picker = openKeyboardPicker(page);
+        verify(!picker.choices[1].enabled);
+        page.setInputDeviceField(manual.id, "kind", "keyboard");
+        compare(picker.choices[1].id, manual.id);
+        verify(picker.choices[1].enabled);
+        page.draftInputDevices = page.draftInputDevices.concat([
+            minimalDevice("duplicate", "external-keyboard-2", "keyboard")
+        ]);
+        verify(!picker.choices[1].enabled);
+        page.removeInputDevice("duplicate");
+        clickControl(picker.contentItem, "chooseConnectedKeyboard-external-keyboard-2");
+        compare(page.editingDevice.id, manual.id);
+        compare(page.editingDevice.selector, manual.selector);
+        compare(page.draftInputDevices.length, 3);
+    }
+
+    function test_keyboardPickerNavigatesLongListWithoutPointer() {
+        const window = createTemporaryObject(pageComponent, this, {width: 480, height: 480});
+        const page = window.page;
+        configureKeyboardPicker(page);
+        page.connectedInputDevices = Array.from({length: 30}, (_, i) => ({
+            observedKind: "keyboard", sessionSelector: "keyboard-" + i, savedSettingsState: "not-saved"
+        }));
+        const picker = openKeyboardPicker(page);
+        const list = findChild(picker.contentItem, "keyboardProfileList");
+        tryVerify(() => list.activeFocus);
+        keyClick(Qt.Key_End);
+        tryCompare(list, "currentIndex", 30);
+        keyClick(Qt.Key_Up);
+        tryCompare(list, "currentIndex", 29);
+        tryVerify(() => list.contentY > 0 && list.currentItem.y >= list.contentY
+            && list.currentItem.y + list.currentItem.height <= list.contentY + list.height + 1);
+        keyClick(Qt.Key_Return);
+        tryCompare(picker, "visible", false);
+        compare(page.editingDevice.selector, "keyboard-29");
+        compare(window.saveSpy.count, 0);
+    }
+
     function openLayouts(page) {
         clickControl(page, "deviceKeyboardLayouts");
         const dialog = findChild(page, "deviceKeyboardLayoutsDialog");
