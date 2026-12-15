@@ -154,6 +154,41 @@ private slots:
         QVERIFY(!Components::isValidActiveWindowWidgetSettings(unexpected));
     }
 
+    void systemMonitorSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::systemMonitorWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+
+        for (const auto &definition : schema.settings) {
+            const auto &key = definition.key;
+            for (const auto &option : definition.options) {
+                auto settings = *defaults.value;
+                settings[key] = option.value;
+                settings[QStringLiteral("showGraphs")] = false;
+                QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+                const auto normalized = Components::normalizeSettings(schema, scope, settings);
+                QVERIFY(normalized);
+                QCOMPARE(*normalized.value, settings);
+            }
+            auto invalid = *defaults.value;
+            invalid[key] = QStringLiteral("unknown");
+            QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+            invalid.remove(key);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+        }
+        auto unexpected = *defaults.value;
+        unexpected.insert(QStringLiteral("socketPath"), QStringLiteral("/tmp/custom"));
+        QVERIFY(!Components::normalizeSettings(schema, scope, unexpected));
+        QVERIFY(!Components::isValidSystemMonitorWidgetSettings(unexpected));
+    }
+
     void mediaWidgetSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::mediaComponentId);
@@ -408,6 +443,7 @@ private slots:
                                   .value(QStringLiteral("components")).toObject();
         auto preconfigured = system.catalog->componentIds();
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {
             const auto *entry = system.catalog->find(id);

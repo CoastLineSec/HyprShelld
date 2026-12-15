@@ -84,6 +84,8 @@ inline bool createValidCatalog(
         QString::fromLatin1(Components::bluetoothComponentId));
     const auto activeWindowDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::activeWindowComponentId));
+    const auto systemMonitorDestination = QDir(catalogRoot).filePath(
+        QString::fromLatin1(Components::systemMonitorComponentId));
     const auto mediaDestination = QDir(catalogRoot).filePath(
         QString::fromLatin1(Components::mediaComponentId));
     const auto powerDestination = QDir(catalogRoot).filePath(
@@ -101,6 +103,7 @@ inline bool createValidCatalog(
         || !QDir().mkpath(trayDestination)
         || !QDir().mkpath(bluetoothDestination)
         || !QDir().mkpath(activeWindowDestination)
+        || !QDir().mkpath(systemMonitorDestination)
         || !QDir().mkpath(mediaDestination)
         || !QDir().mkpath(powerDestination)
         || !QDir().mkpath(networkDestination)
@@ -156,6 +159,14 @@ inline bool createValidCatalog(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::activeWindowComponentId)
                    + QStringLiteral("/settings.schema.json")),
                activeWindowDestination + QStringLiteral("/settings.schema.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemMonitorComponentId)
+                   + QStringLiteral("/manifest.json")),
+               systemMonitorDestination + QStringLiteral("/manifest.json"), error)
+        && copyFile(
+               QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::systemMonitorComponentId)
+                   + QStringLiteral("/settings.schema.json")),
+               systemMonitorDestination + QStringLiteral("/settings.schema.json"), error)
         && copyFile(
                QDir(sourceCatalogDirectory).filePath(QString::fromLatin1(Components::mediaComponentId)
                    + QStringLiteral("/manifest.json")),

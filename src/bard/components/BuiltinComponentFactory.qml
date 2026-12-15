@@ -13,6 +13,7 @@ Item {
     required property var workspaceSource
     property var media: null
     property var bluetooth: null
+    property var systemMonitor: null
     property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
@@ -74,6 +75,7 @@ Item {
     readonly property bool activeWindowFactorySupported: matchesStatusWidget("active-window")
     readonly property bool mediaFactorySupported: matchesStatusWidget("media")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
+    readonly property bool systemMonitorFactorySupported: matchesStatusWidget("system-monitor")
     readonly property bool networkFactorySupported: matchesStatusWidget("network")
     readonly property bool trayFactorySupported: matchesStatusWidget("system-tray")
     readonly property bool notificationsFactorySupported: matchesStatusWidget("notifications")
@@ -83,6 +85,7 @@ Item {
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
+                : factory === "system-monitor" ? SystemMonitorWidgetSettings.valid(root.settings)
                 : factory === "bluetooth" ? BluetoothWidgetSettings.valid(root.settings)
                 : factory === "active-window" ? ActiveWindowWidgetSettings.valid(root.settings)
                 : factory === "media" ? MediaWidgetSettings.valid(root.settings)
@@ -156,7 +159,7 @@ Item {
         active: root.workspaceFactorySupported
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
-            || root.activeWindowFactorySupported || root.mediaFactorySupported
+            || root.activeWindowFactorySupported || root.mediaFactorySupported || root.systemMonitorFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
@@ -168,6 +171,7 @@ Item {
                 : root.activeWindowFactorySupported ? activeWindowComponent
                 : root.mediaFactorySupported ? mediaComponent
                 : root.powerFactorySupported ? powerComponent
+                : root.systemMonitorFactorySupported ? monitorComponent
                 : root.networkFactorySupported ? networkComponent
                 : root.trayFactorySupported ? trayComponent : notificationsComponent
     }
@@ -243,6 +247,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === powerButton
             onClicked: root.panelRequested(powerButton, BarWidgetPopout.Power)
+        }
+    }
+
+    Component {
+        id: monitorComponent
+        SystemMonitorButton {
+            id: monitorButton
+            displaySettings: root.settings
+            monitor: root.systemMonitor
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === monitorButton
+            onClicked: root.panelRequested(monitorButton, BarWidgetPopout.SystemMonitor)
         }
     }
 

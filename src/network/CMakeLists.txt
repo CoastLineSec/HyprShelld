@@ -31,7 +31,7 @@ qt_add_library(hyprshelld-network-metrics STATIC
     metrics/network_usage_store.cpp metrics/network_usage_store.h)
 set_target_properties(hyprshelld-network-metrics PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-network-metrics PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/metrics")
-target_link_libraries(hyprshelld-network-metrics PUBLIC Qt6::Core Qt6::Network PRIVATE SQLite3::SQLite3)
+target_link_libraries(hyprshelld-network-metrics PUBLIC hyprshelld-hyprhwmon PRIVATE SQLite3::SQLite3)
 qt_add_executable(hyprshelld-network-usage metrics/usage_main.cpp)
 target_link_libraries(hyprshelld-network-usage PRIVATE hyprshelld-network-metrics)
 install(TARGETS hyprshelld-network-usage RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")

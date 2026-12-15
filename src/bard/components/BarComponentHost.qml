@@ -12,6 +12,7 @@ BarWidgetRegion {
     required property var workspaceSource
     property var media: null
     property var bluetooth: null
+    property var systemMonitor: null
     property var network: null
     property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
@@ -49,6 +50,7 @@ BarWidgetRegion {
         workspaceSource: root.workspaceSource
         media: root.media
         bluetooth: root.bluetooth
+        systemMonitor: root.systemMonitor
         network: root.network
         interactive: root.interactive
         keyboardNavigationEnabled:

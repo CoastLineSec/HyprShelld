@@ -31,6 +31,7 @@ ShellRoot {
     property Item bluetoothTrigger
     property Item mediaTrigger
     property Item powerTrigger
+    property Item monitorTrigger
     property Item networkTrigger
     property Item audioTrigger
     property int calendarKind: BarWidgetPopout.NoPanel
@@ -206,7 +207,7 @@ ShellRoot {
                     "an idle player did not release its bar slot"))
                 return;
             const tray = root.findNamed(launcherHost, "systemTrayWidget");
-            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 328,
+            if (!root.check(tray && tray.vertical && tray.implicitHeight === 0 && launcherHost.implicitWidth === 376,
                     "empty tray did not collapse between launcher and audio; region width " + launcherHost.implicitWidth))
                 return;
             const audio = root.findNamed(launcherHost, "audioButton");
@@ -226,6 +227,15 @@ ShellRoot {
             mic.click();
             if (!root.check(root.microphoneTrigger === mic && root.audioTrigger === audio,
                     "microphone click did not use its own anchor"))
+                return;
+            const monitor = root.findNamed(launcherHost, "systemMonitorButton");
+            if (!root.check(monitor && monitor.width === 64 && monitor.height === 40
+                    && monitor.summary.includes("35%") && monitor.summary.includes("61%"),
+                    "system readings did not reach the upright widget"))
+                return;
+            monitor.enabled = true;
+            monitor.click();
+            if (!root.check(root.monitorTrigger === monitor, "system monitor click lost its panel anchor"))
                 return;
             const network = root.findNamed(launcherHost, "networkButton");
             if (!root.check(network && network.width === 64 && network.height === 40
@@ -526,6 +536,7 @@ ShellRoot {
         bluetooth: ({available: true, readoutAdapter: "00:00:00:00:00:01",
             connectedDevices: [{name: "Fixture keyboard"}, {name: "Fixture mouse"}],
             adapters: [{address: "00:00:00:00:00:01", name: "Fixture adapter", powered: true, powerKnown: true}]})
+        systemMonitor: ({available: true, cpuPercent: 35, memoryPercent: 61, usedKiB: 610, totalKiB: 1000})
         network: ({kind: "ethernet", connectionName: "Fixture connection", interfaceName: "eth0", strength: -1})
         instances: [root.launcherActivation(), {
             instanceId: "test-tray",
@@ -554,6 +565,15 @@ ShellRoot {
             factory: "microphone",
             compiledFallback: false,
             settings: {}
+        }, {
+            instanceId: "test-system-monitor",
+            componentId: "io.github.coastlinesec.hyprshelld.system-monitor",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "system-monitor",
+            compiledFallback: false,
+            settings: Object.assign({}, SystemMonitorWidgetSettings.defaults, {metrics: "cpu", display: "icon"})
         }, {
             instanceId: "test-network",
             componentId: "io.github.coastlinesec.hyprshelld.network",
@@ -621,6 +641,8 @@ ShellRoot {
                 root.mediaTrigger = trigger;
             else if (kind === BarWidgetPopout.Power)
                 root.powerTrigger = trigger;
+            else if (kind === BarWidgetPopout.SystemMonitor)
+                root.monitorTrigger = trigger;
             else if (kind === BarWidgetPopout.Network)
                 root.networkTrigger = trigger;
         }

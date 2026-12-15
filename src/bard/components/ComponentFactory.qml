@@ -12,6 +12,7 @@ Item {
     required property var workspaceSource
     property var media: null
     property var bluetooth: null
+    property var systemMonitor: null
     property var network: null
     property bool verticalBar: false
     property string barEdge: verticalBar ? "left" : "top"
@@ -149,6 +150,7 @@ Item {
             workspaceSource: root.workspaceSource
             media: root.media
             bluetooth: root.bluetooth
+            systemMonitor: root.systemMonitor
             network: root.network
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled

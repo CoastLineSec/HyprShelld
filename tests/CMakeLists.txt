@@ -375,6 +375,9 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BrightnessControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemMonitorButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemMonitorPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/PerformanceGraph.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ActiveWindowWidget.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/ActiveWindowPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MediaSession.qml"
@@ -480,6 +483,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarAudioSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarBluetoothSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarActiveWindowSample.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarSystemMonitorSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarMediaSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarDeviceWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarTimeWidgetDialog.qml"
@@ -3034,7 +3038,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4233,6 +4237,11 @@ add_test(NAME audio-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-audio-client-test>")
 set_tests_properties(audio-client PROPERTIES TIMEOUT 40)
+
+qt_add_executable(hyprshelld-system-monitor-test system_monitor_test.cpp
+    "${PROJECT_SOURCE_DIR}/src/qml/HyprShelld/Client/system_monitor_client.cpp")
+target_link_libraries(hyprshelld-system-monitor-test PRIVATE hyprshelld-hyprhwmon Qt6::Qml Qt6::Test)
+add_test(NAME system-monitor COMMAND hyprshelld-system-monitor-test)
 
 qt_add_executable(hyprshelld-network-metrics-test network_metrics_test.cpp)
 target_include_directories(hyprshelld-network-metrics-test PRIVATE "${PROJECT_SOURCE_DIR}/src")

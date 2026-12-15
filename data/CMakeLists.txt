@@ -260,6 +260,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.notifications/manife
 install(FILES "components/io.github.coastlinesec.hyprshelld.active-window/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.active-window/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.active-window")
+install(FILES "components/io.github.coastlinesec.hyprshelld.system-monitor/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.system-monitor/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.system-monitor")
 install(FILES "components/io.github.coastlinesec.hyprshelld.media/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.media/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.media")

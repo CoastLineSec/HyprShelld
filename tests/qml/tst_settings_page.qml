@@ -3327,7 +3327,7 @@ TestCase {
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
-            {tag: "active-window", name: "Active Window"}];
+            {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7175,6 +7175,102 @@ TestCase {
         page.bluetoothSettingsRequested.connect(() => { requested = true; });
         findChild(page, "barBluetoothSettings-radio").click();
         verify(requested);
+    }
+
+    function test_systemMonitorWidgetDisplay_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_systemMonitorWidgetDisplay(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.system-monitor";
+        const defaults = ShellUI.SystemMonitorWidgetSettings.defaults;
+        const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
+        const definitions = [
+            choice("metrics", ["both", "cpu", "memory"]), choice("display", ["icon", "percent", "usage"]),
+            choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
+            choice("stackAlignment", ["left", "center", "right"]), choice("emphasis", ["equal", "icon", "value"]),
+            choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"}
+        ];
+        page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
+            packageDigest: "aa", settingsDefinitions: definitions}];
+        const snapshot = {
+            revision: "18", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}},
+                second: {componentId: id, enabled: true, settings: defaults}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: ["second"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        verify(!sample().enabled && sample().monitor.available);
+        compare(sample().edge, data.edge);
+        compare(sample().displaySettings, defaults);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, ["left", "right"].includes(data.edge));
+
+        open();
+        const dialog = findChild(page, "barSystemMonitorWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barSystemMonitorDraftPreview");
+        const field = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const graphs = findChild(dialog.contentItem, "componentSettingBoolean-showGraphs");
+        const reset = findChild(dialog.contentItem, "barSystemMonitorReset");
+        const save = findChild(dialog.footer, "saveBarSystemMonitorWidget");
+        verify(!preview.enabled && !save.enabled && !reset.enabled && graphs.checked);
+        compare(preview.edge, data.edge);
+        compare(preview.monitor, sample().monitor);
+        compare(field("stackAlignment").visible, preview.stackedReadout);
+        field("display").activated(0);
+        for (const key of ["layout", "order", "stackAlignment", "emphasis"])
+            verify(!field(key).visible);
+        verify(field("metrics").visible && field("refresh").visible && graphs.visible);
+        field("display").activated(2);
+        field("metrics").activated(1);
+        compare(field("display").count, 2);
+        compare(field("display").currentIndex, 1);
+        field("metrics").activated(2);
+        compare(field("display").currentIndex, 2);
+        field("layout").activated(1);
+        verify(preview.stackedReadout && field("stackAlignment").visible);
+        compare(field("order").textAt(1), "Value above icon");
+        field("order").activated(1);
+        field("stackAlignment").activated(2);
+        field("emphasis").activated(2);
+        field("refresh").activated(2);
+        graphs.click();
+        const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
+            stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false};
+        compare(preview.displaySettings, expected);
+        compare(sample().displaySettings, defaults);
+        verify(!submitted && reset.enabled && save.enabled);
+        dialog.draft = Object.assign({}, expected, {refresh: "invalid"});
+        verify(!save.enabled);
+        dialog.draft = expected;
+        save.click();
+        compare(submitted.instances.first.settings, expected);
+        compare(submitted.instances.second, snapshot.instances.second);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.draft, expected);
+        findChild(dialog.contentItem, "barSystemMonitorReset").click();
+        compare(dialog.draft, defaults);
+        save.click();
+        compare(submitted.instances.first.settings, defaults);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, defaults);
+        page.componentWritable = false;
+        verify(!findChild(page, "barConfigureDevice-first").enabled);
     }
 
     function test_activeWindowWidgetDisplay_data() {

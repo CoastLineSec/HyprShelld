@@ -15,15 +15,19 @@ BarWidgetSettingsDialog {
     readonly property bool bluetooth: factory === "bluetooth"
     readonly property bool media: factory === "media"
     readonly property bool windowWidget: factory === "active-window"
-    readonly property string widgetName: windowWidget ? "ActiveWindow" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
-    readonly property var defaults: windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
+    readonly property bool systemMonitor: factory === "system-monitor"
+    readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
+        : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
+    readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
+        : windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
-    readonly property bool stackedReadout: bluetooth
-        ? (preview.item as BluetoothButton)?.stackedReadout ?? false
+    readonly property bool stackedReadout: systemMonitor ? (preview.item as SystemMonitorButton)?.stackedReadout ?? false
+        : bluetooth ? (preview.item as BluetoothButton)?.stackedReadout ?? false
         : (preview.item as AudioButton)?.stackedReadout ?? false
 
     objectName: "bar" + widgetName + "WidgetDialog"
-    title: windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
+    title: systemMonitor ? qsTr("System Monitor widget")
+        : windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
         : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
     saveButtonName: "saveBar" + widgetName + "Widget"
     current: {
@@ -35,7 +39,8 @@ BarWidgetSettingsDialog {
     validDraft: valid(draft)
 
     function valid(values) {
-        return windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
+        return systemMonitor ? SystemMonitorWidgetSettings.valid(values)
+            : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
     }
 
@@ -51,13 +56,17 @@ BarWidgetSettingsDialog {
         }
         if (definition.key === "stackAlignment")
             return stackedReadout;
-        if (bluetooth)
+        if (systemMonitor && ["metrics", "refresh", "showGraphs"].includes(definition.key))
+            return true;
+        if (bluetooth || systemMonitor)
             return definition.key === "display" || draft.display !== "icon";
         const condition = definition.visibleWhen;
         return !condition || draft[condition.key] === condition.equals;
     }
 
     function displayDefinition(definition) {
+        if (systemMonitor && draft.metrics === "cpu" && definition.key === "display")
+            return Object.assign({}, definition, { options: Array.from(definition.options).filter(option => option.value !== "usage") });
         if (windowWidget && vertical && definition.key === "showTitle")
             return Object.assign({}, definition, { description: qsTr("Side bars show the app icon. Include the window title when you hover over it.") });
         if (media && vertical && definition.key === "display")
@@ -82,8 +91,17 @@ BarWidgetSettingsDialog {
             Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
             Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
-            sourceComponent: root.windowWidget ? activeWindowSample : root.media ? mediaSample
+            sourceComponent: root.systemMonitor ? systemMonitorSample
+                : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample
+        }
+        Component {
+            id: systemMonitorSample
+            BarSystemMonitorSample {
+                objectName: "barSystemMonitorDraftPreview"
+                settings: root.draft
+                edge: root.barEdge
+            }
         }
         Component {
             id: activeWindowSample
@@ -141,7 +159,10 @@ BarWidgetSettingsDialog {
                         required property var modelData
                         Layout.fillWidth: true
                         definition: root.displayDefinition(modelData)
-                        settingValue: root.draft[settingKey]
+                        // Keep the memory unit preference while showing CPU alone.
+                        settingValue: root.systemMonitor && settingKey === "display"
+                            && root.draft.metrics === "cpu" && root.draft.display === "usage"
+                            ? "percent" : root.draft[settingKey]
                         controlsEnabled: root.editable
                         visible: root.showSetting(definition)
                         onValueEdited: value => root.draft = Object.assign({}, root.draft, { [settingKey]: value })
@@ -168,7 +189,7 @@ BarWidgetSettingsDialog {
                 }
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"
-                    visible: root.media || root.windowWidget
+                    visible: root.media || root.windowWidget || root.systemMonitor
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

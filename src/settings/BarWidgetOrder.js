@@ -43,7 +43,7 @@ function describe(snapshot, catalog) {
                 id: id,
                 name: name,
                 factory: factory,
-                deviceOptions: ["audio", "microphone", "bluetooth", "media", "active-window", "network", "power"].includes(factory)
+                deviceOptions: ["audio", "microphone", "bluetooth", "media", "active-window", "system-monitor", "network", "power"].includes(factory)
                     && entry.settingsDefinitions?.length > 0,
                 settings: settings,
                 clockMode: mode,

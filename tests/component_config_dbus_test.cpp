@@ -1542,8 +1542,22 @@ private slots:
         bus.unregisterObject(objectPath);
     }
 
-    void activeWindowIsOptInAndRetainsSettingsAcrossDisable()
+    void optInWidgetRetainsSettingsAcrossDisable_data()
     {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QJsonObject>("changes");
+        QTest::newRow("active-window") << QString::fromLatin1(Components::activeWindowComponentId)
+            << QJsonObject{{QStringLiteral("scope"), QStringLiteral("global")}, {QStringLiteral("showTitle"), false}};
+        QTest::newRow("system-monitor") << QString::fromLatin1(Components::systemMonitorComponentId)
+            << QJsonObject{{QStringLiteral("refresh"), QStringLiteral("2s")},
+                           {QStringLiteral("layout"), QStringLiteral("stacked")},
+                           {QStringLiteral("showGraphs"), false}};
+    }
+
+    void optInWidgetRetainsSettingsAcrossDisable()
+    {
+        QFETCH(QString, id);
+        QFETCH(QJsonObject, changes);
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         auto bus = QDBusConnection::sessionBus();
@@ -1552,7 +1566,6 @@ private slots:
             directory.path(), QStringLiteral(HYPRSHELLD_COMPONENT_DEFAULTS_FILE)
         );
         const auto live = catalog();
-        const auto id = QString::fromLatin1(Components::activeWindowComponentId);
         const auto digest = live.entries.value(id).packageDigest;
         ComponentConfigService service(ComponentStore(paths), bus);
         const ComponentConfig1Adaptor adaptor(&service);
@@ -1577,7 +1590,7 @@ private slots:
         auto expected = initial.state;
         expected.components.insert(id, {.packageDigest = digest, .enabled = true});
         expected.instances.insert(instanceId, {.componentId = id, .enabled = true,
-            .settings = Components::activeWindowWidgetDefaults()});
+            .settings = Components::statusWidgetDefaults(id)});
         expected.bars[main].end.append(instanceId);
         ++expected.revision;
         QCOMPARE(placed.state, expected);
@@ -1586,8 +1599,8 @@ private slots:
         auto instances = snapshot.value(QStringLiteral("instances")).toMap();
         auto instance = instances.value(instanceId).toMap();
         auto &settings = expected.instances[instanceId].settings;
-        settings[QStringLiteral("scope")] = QStringLiteral("global");
-        settings[QStringLiteral("showTitle")] = false;
+        for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
+            settings[it.key()] = it.value();
         settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
         instance[QStringLiteral("settings")] = settings.toVariantMap();
         instances[instanceId] = instance;

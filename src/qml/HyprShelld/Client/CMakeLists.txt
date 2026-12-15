@@ -138,6 +138,8 @@ qt_add_qml_module(
         power_battery.h
         power_profiles.cpp
         power_profiles.h
+        system_monitor_client.cpp
+        system_monitor_client.h
         network_metrics_client.cpp
         network_metrics_client.h
         network_sharing_client.cpp
@@ -243,6 +245,7 @@ target_link_libraries(
         hyprshelld-hyprland-core
         hyprshelld-wallpaper-media
     PRIVATE
+        hyprshelld-hyprhwmon
         hyprshelld-network-metrics
         hyprshelld-lock-notify-protocol
         hyprshelld-idle-runtime

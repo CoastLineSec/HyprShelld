@@ -90,6 +90,8 @@ private slots:
                               << QString::fromLatin1(bluetoothComponentFactory);
         QTest::newRow("active-window") << QString::fromLatin1(activeWindowComponentId)
                                         << QString::fromLatin1(activeWindowComponentFactory);
+        QTest::newRow("system-monitor") << QString::fromLatin1(systemMonitorComponentId)
+                                         << QString::fromLatin1(systemMonitorComponentFactory);
         QTest::newRow("media") << QString::fromLatin1(mediaComponentId)
                               << QString::fromLatin1(mediaComponentFactory);
         QTest::newRow("power") << QString::fromLatin1(powerComponentId)

@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.system-monitor",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "System Monitor",
+  "description": "Show live CPU and memory usage and performance graphs with hyprhwmon.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "system-monitor"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}
