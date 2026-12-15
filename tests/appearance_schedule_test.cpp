@@ -28,6 +28,8 @@ class AppearanceScheduleTest final : public QObject {
   Q_OBJECT
 
 private slots:
+  void sunsetRoutine();
+  void twilightWithSolarAndShortNights();
   void timeScheduleWrapsMidnight();
   void timeScheduleHonorsBothBoundaries();
   void timeScheduleRejectsInvalidInputs();
@@ -45,6 +47,58 @@ private slots:
   void locationScheduleRejectsInvalidCoordinates();
   void temperatureProjectionIsNeutralAndDeterministic();
 };
+
+void AppearanceScheduleTest::sunsetRoutine() {
+  using Schedule = HyprShelld::AppearanceSchedule;
+  const QTimeZone zone("America/New_York");
+  const auto sunset = localDateTime(QDate(2026, 12, 15), QTime(20, 0), zone);
+  auto check = [&](int minute, bool dark, unsigned kelvin, unsigned brightness) {
+    const auto now = sunset.addSecs(minute * 60);
+    auto state = Schedule::evaluateTime(now, 1200, 360);
+    QVERIFY(state.valid);
+    QCOMPARE(state.isDark, dark);
+    state.daylightBlend = state.twilightDaylight(now);
+    QCOMPARE(Schedule::targetTemperature(state, 4000, 6500, true), kelvin);
+    QCOMPARE(state.brightness(now, 80), brightness);
+    QCOMPARE(state.brightness(now, 100), 100U);
+  };
+  check(-30, false, 6500, 100);
+  check(0, true, 5250, 100);
+  check(30, true, 4000, 97);
+  check(60, true, 4000, 90);
+  check(120, true, 4000, 80);
+  check(240, true, 4000, 80);
+  check(540, true, 4000, 80);
+  check(570, true, 4000, 90);
+  check(600, false, 5250, 100);
+  check(630, false, 6500, 100);
+  const auto spring = localDateTime(QDate(2026, 3, 8), QTime(1, 30), zone);
+  const auto afterGap = spring.addSecs(3600);
+  QCOMPARE(afterGap.time(), QTime(3, 30));
+  QCOMPARE(Schedule::evaluateTime(afterGap, 90, 360).brightness(afterGap, 80), 90U);
+}
+
+void AppearanceScheduleTest::twilightWithSolarAndShortNights() {
+  using Schedule = HyprShelld::AppearanceSchedule;
+  const auto noon = localDateTime(QDate(2026, 12, 15), QTime(12, 0), QTimeZone::utc());
+  const auto sunset = Schedule::evaluateLocation(noon, 40.7, -74).sunset;
+  QVERIFY(sunset.isValid());
+  for (int offset : {-30, 0, 30, 60, 120}) {
+    const auto now = sunset.addSecs(60 * offset);
+    const auto state = Schedule::evaluateLocation(now, 40.7, -74);
+    QCOMPARE(state.isDark, offset >= 0);
+    QCOMPARE(state.twilightDaylight(now), offset < 0 ? 1.0 : offset == 0 ? 0.5 : 0.0);
+    if (offset == 60)
+      QCOMPARE(state.brightness(now, 80), 90U);
+  }
+  const auto shortNight = Schedule::evaluateTime(noon, 710, 730);
+  QVERIFY(shortNight.brightness(noon, 80) > 95);
+  const auto polar = Schedule::evaluateLocation(noon, 88, 0);
+  QVERIFY(polar.isDark);
+  QCOMPARE(polar.brightness(noon, 80), 80U);
+  QCOMPARE(polar.twilightDaylight(noon), 0.0);
+  QCOMPARE(Schedule::Evaluation{}.brightness(noon, 80), 100U);
+}
 
 void AppearanceScheduleTest::timeScheduleWrapsMidnight() {
   const auto zone = QTimeZone("America/New_York");

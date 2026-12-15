@@ -635,6 +635,12 @@ private slots:
             QStringLiteral("property=NightLightGradual:b:read"),
             QStringLiteral("annotation=property:NightLightGradual:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=NightLightBrightness:u:read"),
+            QStringLiteral("annotation=property:NightLightBrightness:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=NightLightTwilight:b:read"),
+            QStringLiteral("annotation=property:NightLightTwilight:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=LauncherFavoriteDesktopIds:as:read"),
             QStringLiteral("annotation=property:LauncherFavoriteDesktopIds:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
@@ -736,6 +742,12 @@ private slots:
             QStringLiteral(
                 "annotation=property:NightLightCurrentTemperature:org."
                 "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=NightLightCurrentBrightness:u:read"),
+            QStringLiteral("annotation=property:NightLightCurrentBrightness:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=NightLightOverride:s:read"),
+            QStringLiteral("annotation=property:NightLightOverride:org."
+                           "freedesktop.DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=NightLightNextTransition:s:read"),
             QStringLiteral("annotation=property:NightLightNextTransition:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
@@ -944,6 +956,23 @@ private slots:
                 "arg=method:SetNightLightSettings:dayTemperature:u:in"),
             QStringLiteral("arg=method:SetNightLightSettings:gradual:b:in"),
             QStringLiteral("arg=method:SetNightLightSettings:revision:t:out"),
+            QStringLiteral("method=SetNightLightDimming"),
+            QStringLiteral("arg=method:SetNightLightDimming:brightness:u:in"),
+            QStringLiteral("arg=method:SetNightLightDimming:revision:t:out"),
+            QStringLiteral("method=SetNightLightTwilight"),
+            QStringLiteral("arg=method:SetNightLightTwilight:twilight:b:in"),
+            QStringLiteral("arg=method:SetNightLightTwilight:revision:t:out"),
+            QStringLiteral("method=ApplySunsetRoutine"),
+            QStringLiteral("arg=method:ApplySunsetRoutine:revision:t:out"),
+            QStringLiteral("method=SetNightLightOverride"),
+            QStringLiteral("arg=method:SetNightLightOverride:mode:s:in"),
+            QStringLiteral("arg=method:SetNightLightOverride:revision:t:out"),
+            QStringLiteral("method=SetNightLightEnabled"),
+            QStringLiteral("arg=method:SetNightLightEnabled:enabled:b:in"),
+            QStringLiteral("arg=method:SetNightLightEnabled:revision:t:out"),
+            QStringLiteral("method=SetNightLightTemperature"),
+            QStringLiteral("arg=method:SetNightLightTemperature:temperature:u:in"),
+            QStringLiteral("arg=method:SetNightLightTemperature:revision:t:out"),
             QStringLiteral("method=RetryLocation"),
             QStringLiteral("arg=method:RetryLocation:revision:t:out"),
             QStringLiteral("method=ResetNightLightSettings"),

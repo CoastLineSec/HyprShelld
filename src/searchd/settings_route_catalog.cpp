@@ -181,6 +181,8 @@ struct Candidate final {
     return u"animations";
   case SettingsRouteAnchor::AppearanceColors:
     return u"colors";
+  case SettingsRouteAnchor::AppearanceNightLight:
+    return u"night-light";
   case SettingsRouteAnchor::InputGlobal:
     return u"global";
   case SettingsRouteAnchor::InputDevices:
@@ -271,7 +273,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::SearchdWeb;
   case SettingsRouteDestination::Appearance:
     return anchor >= SettingsRouteAnchor::AppearanceVisuals &&
-           anchor <= SettingsRouteAnchor::AppearanceColors;
+           anchor <= SettingsRouteAnchor::AppearanceNightLight;
   case SettingsRouteDestination::Input:
     return anchor >= SettingsRouteAnchor::InputGlobal &&
            anchor <= SettingsRouteAnchor::InputGestures;
@@ -555,6 +557,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Generate light and dark palettes from wallpapers, presets or custom colors.",
       "preferences-desktop-color", {"palette", "colord", "color picker", "companion", "accent", "eyedropper"},
       D::Appearance, A::AppearanceColors);
+  add("settings.appearance.night-light", "night-light", "Night Light",
+      "Set display warmth, sunset dimming and the light and dark schedule.",
+      "weather-clear-night", {"blue light", "hyprsunset", "sunrise", "sunset", "temperature"},
+      D::Appearance, A::AppearanceNightLight);
   add("settings.input.global", "global", "Global Input",
       "Configure global keyboard, pointer, touchpad, touch, and tablet "
       "defaults.",

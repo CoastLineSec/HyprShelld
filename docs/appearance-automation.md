@@ -10,7 +10,7 @@ schedule, or warm the display after dark. These controls work independently:
 | **Color mode** and **Automatic switching** | Which light/dark palette HyprShelld uses, and which image an appearance-following wallpaper selects. |
 | [Colors](colors.md) | The actual colors inside both palettes. |
 | [Wallpaper](wallpaper.md) | Images, display assignments, rotation and transitions. |
-| **Night Light** | Display color temperature through `hyprsunset`. |
+| **Night Light** | Color temperature and software dimming through `hyprsunset`. |
 
 Scheduling does not change compositor blur, opacity, borders or animation
 settings. You can use a dark shell without a warm display, or have both follow
@@ -142,6 +142,43 @@ up to 10000 K. The sliders move in 100 K steps. Night cannot have a higher
 Kelvin value than day; raising night above the current day value also raises
 day to match.
 
+### Apply the sunset routine
+
+Choose **Sunrise & sunset** and a location below, or keep **By time** for a
+fixed schedule. **Apply sunset routine** turns on Night Light and automatic
+scheduling and links **Color mode** to that schedule. It keeps your source,
+coordinates and times. Only **Current location** uses GeoClue. If you saved
+that choice before turning off automatic scheduling, applying the routine
+can request location again.
+
+| When | Display and shell |
+| --- | --- |
+| 30 minutes before sunset | Start warming from 6500 K. |
+| Sunset | Switch to dark mode at 5250 K. Start dimming. |
+| 30 minutes after sunset | Reach 4000 K. |
+| Two hours after sunset | Reach 80% software brightness. |
+| One hour before sunrise | Start restoring brightness. |
+| 30 minutes before sunrise | Start returning to the daytime temperature. |
+| Sunrise | Switch to light mode at full software brightness. |
+| 30 minutes after sunrise | Reach 6500 K. |
+
+For fixed times, **Dark from** replaces sunset and **Light from** replaces
+sunrise. On short nights the curves meet before full dimming. The changes
+use the current time, so waking from sleep catches up with the schedule.
+
+Adjust **Night** and **Day** to change the temperature range. **One-hour
+warmth transition** centers the blend on each change. Turn it off for the
+usual fixed-time switch or solar **Gradual sunset** option. **Night brightness**
+sets a software level from 50% to 100% for all displays. Choose 100% to skip
+dimming. This leaves hardware backlight settings and brightness keys alone.
+Change **Color mode** independently to unlink the theme.
+
+The shell starts its own hyprsunset process with isolated settings. It leaves
+your standalone profile untouched. If another hyprsunset is already running,
+the shell reports it and leaves it in control.
+
+See [Night Light on the bar](bar.md#control-night-light) for temporary overrides.
+
 ### Schedule warming by time
 
 1. Turn on **Automatic schedule** and choose **By time**.
@@ -160,8 +197,9 @@ starts on. Fixed-time scheduling works without a location service.
 1. Turn on **Automatic schedule** and select **Sunrise & sunset**.
 2. Choose **Current location** for GeoClue, or **Manual coordinates** and
    enter both values, then choose **Use coordinates**.
-3. Leave **Gradual sunset** on to blend through twilight, or turn it off for
-   an immediate day/night temperature change.
+3. Choose **One-hour warmth transition** for a fixed blend. With it off,
+   **Gradual sunset** follows solar elevation. Turn both off for an immediate
+   day/night temperature change.
 4. Review **Sunrise**, **Sunset**, **Next change** and the applied filter.
 
 **Gradual sunset** is initially on but only affects solar scheduling. It does
@@ -184,23 +222,21 @@ uses GeoClue.
 ### Stop automatic changes or return to defaults
 
 Choose fixed **Light** or **Dark** to stop automatic mode switching. Turn the
-Night Light switch off to stop display warming. Turning off **Automatic schedule**
-alone does not stop an enabled filter: it makes the night/filter temperature
-continuous.
+Night Light switch off to stop warming and dimming. Turning off **Automatic
+schedule** keeps the enabled filter at its night temperature without dimming.
 
-These cards have no combined reset button. Their starting values are:
+**Reset Night Light** restores the filter and schedule defaults, clears saved
+coordinates and ends any override. Color mode keeps its selected source. If it
+follows Night Light, it now uses the restored times. Initial settings include
 
 - Color mode **Dark**, automatic source **Desktop**, dormant custom **Time**
   schedule 18:00/06:00.
 - Night Light off, **Automatic schedule** on, **By time** at 20:00/06:00,
-  temperatures 4000 K/6500 K, **Gradual sunset** on.
+  temperatures 4000 K/6500 K, **Gradual sunset** on, **One-hour warmth
+  transition** off and **Night brightness** at 100%.
 - Both schedules use manual location with no saved coordinates.
 
-You can restore individual values through their controls. Select the relevant
-automatic or solar method to reveal its fields, and clear a manual location
-through its card. Temperature controls require Night Light to be enabled;
-enabling it applies the filter, so leave it off afterward if you want the initial
-behavior. The compositor's **Reset to defaults** and **Reset colors…** do not
+Temperature controls require Night Light to be enabled. The compositor's **Reset to defaults** and **Reset colors…** do not
 reset these schedules.
 
 ## Location failures

@@ -25,7 +25,8 @@ namespace {
 
 constexpr auto batteryWarningsFormatVersion = 41;
 constexpr auto bluetoothAdapterFormatVersion = 42;
-constexpr auto formatVersion = bluetoothAdapterFormatVersion;
+constexpr auto sunsetRoutineFormatVersion = 43;
+constexpr auto formatVersion = sunsetRoutineFormatVersion;
 constexpr auto trayFormatVersion = 40;
 constexpr auto controlStyleFormatVersion = 39;
 constexpr auto timeFormatSharingFormatVersion = 38;
@@ -324,6 +325,9 @@ QByteArray serialize(
                         static_cast<qint64>(state.nightLight.dayTemperature),
                     },
                     {QStringLiteral("gradual"), state.nightLight.gradual},
+                    {QStringLiteral("nightBrightness"),
+                     static_cast<qint64>(state.nightLight.nightBrightness)},
+                    {QStringLiteral("twilight"), state.nightLight.twilight},
                 });
   QJsonArray launcherFavoriteDesktopIds;
   for (const auto &desktopId : state.launcherFavoriteDesktopIds) {
@@ -725,7 +729,7 @@ ReadResult readSnapshot(const QString &path) {
       version != automaticTimeZoneFormatVersion &&
       version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
       version != trayFormatVersion && version != batteryWarningsFormatVersion &&
-      version != bluetoothAdapterFormatVersion) {
+      version != bluetoothAdapterFormatVersion && version != sunsetRoutineFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -1118,6 +1122,22 @@ ReadResult readSnapshot(const QString &path) {
         static_cast<quint32>(nightTemperatureValue);
     state.nightLight.dayTemperature = static_cast<quint32>(dayTemperatureValue);
     state.nightLight.gradual = gradual.toBool();
+    if (version >= sunsetRoutineFormatVersion) {
+      const auto brightness =
+          nightLight.value(QStringLiteral("nightBrightness")).toInteger(-1);
+      const auto twilight = nightLight.value(QStringLiteral("twilight"));
+      if (brightness < ConfigValues::minimumNightLightBrightness ||
+          brightness > ConfigValues::maximumNightLightBrightness ||
+          !twilight.isBool()) {
+        return {
+            .status = FileStatus::Damaged,
+            .error =
+                QStringLiteral("Invalid Night Light settings in %1").arg(path),
+        };
+      }
+      state.nightLight.nightBrightness = static_cast<quint32>(brightness);
+      state.nightLight.twilight = twilight.toBool();
+    }
   }
 
   if (version >= launcherFavoritesFormatVersion) {
@@ -1382,6 +1402,11 @@ bool ConfigStore::persist(
     const ConfigState &current, const ConfigState &next,
     const std::optional<LegacyWorkspaceSettings> &legacyWorkspaceSettings,
     QString &error) const {
+  if (!ConfigValues::isValidNightLightBrightness(current.nightLight.nightBrightness) ||
+      !ConfigValues::isValidNightLightBrightness(next.nightLight.nightBrightness)) {
+    error = QStringLiteral("Invalid Night Light brightness");
+    return false;
+  }
   if (!ConfigValues::isValidDockIconSize(current.dockIconSize) ||
       !ConfigValues::isValidDockIconSize(next.dockIconSize)) {
     error = QStringLiteral("Invalid dock icon size");

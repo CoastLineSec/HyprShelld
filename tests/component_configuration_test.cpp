@@ -154,6 +154,30 @@ private slots:
         QVERIFY(!Components::isValidActiveWindowWidgetSettings(unexpected));
     }
 
+    void nightLightSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::nightLightComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::nightLightWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+
+        const auto key = QStringLiteral("display");
+        for (const auto &value : QJsonArray{"icon", "icon-temperature", false, "invalid", 42}) {
+            const QJsonObject settings{{key, value}};
+            const auto accepted = value.toString() == u"icon" || value.toString() == u"icon-temperature";
+            QCOMPARE(bool(Components::normalizeSettings(schema, scope, settings)), accepted);
+            QCOMPARE(Components::isValidStatusWidgetSettings(id, settings), accepted);
+        }
+        auto extra = *defaults.value;
+        extra.insert(QStringLiteral("temperature"), 4500);
+        QVERIFY(!Components::normalizeSettings(schema, scope, extra));
+        QVERIFY(!Components::isValidNightLightWidgetSettings(extra));
+    }
+
     void keyboardLayoutSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
@@ -701,6 +725,7 @@ private slots:
         auto preconfigured = system.catalog->componentIds();
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keyboardLayoutComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::nightLightComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {

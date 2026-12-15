@@ -15,6 +15,7 @@ PanelWindow { // qmllint disable uncreatable-type
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
     signal inputSettingsRequested()
+    signal nightLightSettingsRequested()
     signal bluetoothSettingsRequested()
     signal powerSettingsRequested(string instanceId)
     signal networkSettingsRequested(string section)
@@ -31,6 +32,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
+        || popoutKind === BarWidgetPopout.NightLight
         || popoutKind === BarWidgetPopout.KeyboardLayout || popoutKind === BarWidgetPopout.SystemMonitor
         || popoutKind === BarWidgetPopout.Media || popoutKind === BarWidgetPopout.ActiveWindow
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
@@ -74,6 +76,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : microphonePanel ? microphoneContent
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothContent
         : popoutKind === BarWidgetPopout.Power ? powerContent
+        : popoutKind === BarWidgetPopout.NightLight ? nightLightContent
         : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardContent
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
@@ -84,7 +87,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
         : popoutKind === BarWidgetPopout.ActiveWindow ? 264
-        : [BarWidgetPopout.KeyboardLayout, BarWidgetPopout.Power, BarWidgetPopout.Bluetooth].includes(popoutKind) ? 312
+        : [BarWidgetPopout.NightLight, BarWidgetPopout.KeyboardLayout, BarWidgetPopout.Power, BarWidgetPopout.Bluetooth].includes(popoutKind) ? 312
         : popoutKind === BarWidgetPopout.SystemMonitor || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
@@ -93,11 +96,13 @@ PanelWindow { // qmllint disable uncreatable-type
     property int bluetoothPanelHeight: 240
     property int mediaPanelHeight: 266
     property int keyboardPanelHeight: 200
+    property int nightLightPanelHeight: 288
     property int monitorPanelHeight: 310
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
         : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
+        : popoutKind === BarWidgetPopout.NightLight ? nightLightPanelHeight
         : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardPanelHeight
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorPanelHeight
         : popoutKind === BarWidgetPopout.Media ? mediaPanelHeight
@@ -162,6 +167,22 @@ PanelWindow { // qmllint disable uncreatable-type
                 PlaybackMixer { client: PlaybackClient {} }
             }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
+        }
+    }
+
+    Component {
+        id: nightLightContent
+        NightLightPanel {
+            id: panel
+            trigger: root.popoutTrigger as NightLightButton
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            onDismissRequested: root.popoutDismissRequested()
+            onSettingsRequested: if (enabled) root.nightLightSettingsRequested()
+            Binding {
+                target: root
+                property: "nightLightPanelHeight"
+                value: Math.ceil(panel.implicitHeight)
+            }
         }
     }
 

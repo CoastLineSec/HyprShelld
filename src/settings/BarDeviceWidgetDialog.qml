@@ -16,6 +16,7 @@ BarWidgetSettingsDialog {
     readonly property bool bluetooth: factory === "bluetooth"
     readonly property bool media: factory === "media"
     readonly property bool windowWidget: factory === "active-window"
+    readonly property bool nightLight: factory === "night-light"
     readonly property bool keyboardLayout: factory === "keyboard-layout"
     readonly property bool systemMonitor: factory === "system-monitor"
     readonly property bool miniGraphs: systemMonitor && ["graph", "graph-percent"].includes(draft.display)
@@ -31,8 +32,9 @@ BarWidgetSettingsDialog {
     property bool canRefreshKeyboards: false
     signal refreshKeyboardsRequested()
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
-        : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
+        : nightLight ? "NightLight" : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
+        : nightLight ? NightLightWidgetSettings.defaults
         : keyboardLayout ? KeyboardLayoutWidgetSettings.defaults
         : windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
@@ -42,6 +44,7 @@ BarWidgetSettingsDialog {
 
     objectName: "bar" + widgetName + "WidgetDialog"
     title: systemMonitor ? qsTr("System Monitor widget")
+        : nightLight ? qsTr("Night Light widget")
         : keyboardLayout ? qsTr("Keyboard Layout widget")
         : windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
         : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
@@ -103,6 +106,7 @@ BarWidgetSettingsDialog {
 
     function valid(values) {
         return systemMonitor ? SystemMonitorWidgetSettings.valid(values)
+            : nightLight ? NightLightWidgetSettings.valid(values)
             : keyboardLayout ? KeyboardLayoutWidgetSettings.valid(values)
             : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
@@ -157,6 +161,8 @@ BarWidgetSettingsDialog {
             return Object.assign({}, definition, { type: "enum", options: storageOptions() });
         if (hidesMemory && definition.key === "display")
             return Object.assign({}, definition, { options: Array.from(definition.options).filter(option => option.value !== "usage") });
+        if (nightLight && vertical && definition.key === "display")
+            return Object.assign({}, definition, { description: qsTr("Side bars show the temperature below the icon.") });
         if (keyboardLayout && vertical && definition.key === "display")
             return Object.assign({}, definition, { description: qsTr("Side bars shorten full layout names to codes and stack the icon above the code.") });
         if (windowWidget && vertical && definition.key === "showTitle")
@@ -187,11 +193,11 @@ BarWidgetSettingsDialog {
         spacing: 12
 
         Label {
-            objectName: "barKeyboardPreviewCaption"
+            objectName: root.nightLight ? "barNightLightPreviewCaption" : "barKeyboardPreviewCaption"
             Layout.alignment: Qt.AlignHCenter
             Layout.maximumWidth: root.availableWidth
-            visible: root.keyboardLayout
-            text: qsTr("Example using the US layout")
+            visible: root.keyboardLayout || root.nightLight
+            text: root.nightLight ? qsTr("Example at 4000 K") : qsTr("Example using the US layout")
             wrapMode: Text.Wrap
             font.pixelSize: 12
             color: root.palette.placeholderText
@@ -205,6 +211,7 @@ BarWidgetSettingsDialog {
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
             Layout.maximumHeight: root.vertical && root.miniGraphs ? 240 : Number.POSITIVE_INFINITY
             sourceComponent: root.systemMonitor ? systemMonitorSample
+                : root.nightLight ? nightLightSample
                 : root.keyboardLayout ? keyboardLayoutSample
                 : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample
@@ -221,6 +228,14 @@ BarWidgetSettingsDialog {
             id: keyboardLayoutSample
             BarKeyboardLayoutSample {
                 objectName: "barKeyboardLayoutDraftPreview"
+                settings: root.draft
+                edge: root.barEdge
+            }
+        }
+        Component {
+            id: nightLightSample
+            BarNightLightSample {
+                objectName: "barNightLightDraftPreview"
                 settings: root.draft
                 edge: root.barEdge
             }
@@ -538,7 +553,7 @@ BarWidgetSettingsDialog {
                 }
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"
-                    visible: root.media || root.windowWidget || root.keyboardLayout || root.systemMonitor
+                    visible: root.media || root.windowWidget || root.keyboardLayout || root.nightLight || root.systemMonitor
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

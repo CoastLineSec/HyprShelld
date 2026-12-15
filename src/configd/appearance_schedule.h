@@ -26,6 +26,7 @@ public:
     bool isDark = false;
     Status status = Status::Invalid;
     SolarCondition solarCondition = SolarCondition::NotApplicable;
+    QDateTime previousTransition;
     QDateTime nextTransition;
     QDateTime nextRefresh;
     QDateTime sunrise;
@@ -33,6 +34,9 @@ public:
     double solarElevationDegrees = 0.0;
     // Zero is full night temperature and one is full day temperature.
     double daylightBlend = 0.0;
+
+    [[nodiscard]] double twilightDaylight(const QDateTime &now) const;
+    [[nodiscard]] quint32 brightness(const QDateTime &now, quint32 night) const;
   };
 
   [[nodiscard]] static Evaluation evaluateTime(const QDateTime &now,

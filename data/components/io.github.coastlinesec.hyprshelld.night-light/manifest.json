@@ -1,0 +1,25 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.night-light",
+  "version": "0.1.0",
+  "type": "bar-widget",
+  "name": "Night Light",
+  "description": "Toggle Night Light, adjust warmth and check the next scheduled change.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "builtin-v1",
+    "factory": "night-light"
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

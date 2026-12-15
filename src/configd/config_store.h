@@ -54,6 +54,8 @@ struct NightLightConfig final {
   quint32 nightTemperature = ConfigValues::defaultNightLightTemperature;
   quint32 dayTemperature = ConfigValues::defaultNightLightDayTemperature;
   bool gradual = true;
+  quint32 nightBrightness = ConfigValues::maximumNightLightBrightness;
+  bool twilight = false;
 
   friend bool operator==(const NightLightConfig &,
                          const NightLightConfig &) = default;

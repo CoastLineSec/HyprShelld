@@ -424,6 +424,14 @@
     <property name="NightLightGradual" type="b" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
+    <!-- Nighttime software brightness, 50 to 100 percent of the normal output.
+         At 100 no dimming is applied. Twilight selects coordinated ramp timing. -->
+    <property name="NightLightBrightness" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="NightLightTwilight" type="b" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
 
     <!-- Ordered Desktop Entry IDs retained even while an application is absent. -->
     <property name="LauncherFavoriteDesktopIds" type="as" access="read">
@@ -503,6 +511,13 @@
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
     <property name="NightLightCurrentTemperature" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <!-- Current brightness is zero until confirmed. Override is auto, warm or pause. -->
+    <property name="NightLightCurrentBrightness" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+    <property name="NightLightOverride" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
     <property name="NightLightNextTransition" type="s" access="read">
@@ -807,7 +822,8 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
 
-    <!-- The complete Night Light configuration is validated and saved atomically. -->
+    <!-- Validates and saves the temperature and schedule together, retaining
+         the independent NightLightBrightness and NightLightTwilight settings. -->
     <method name="SetNightLightSettings">
       <arg name="enabled" type="b" direction="in"/>
       <arg name="automatic" type="b" direction="in"/>
@@ -821,6 +837,30 @@
       <arg name="nightTemperature" type="u" direction="in"/>
       <arg name="dayTemperature" type="u" direction="in"/>
       <arg name="gradual" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetNightLightDimming">
+      <arg name="brightness" type="u" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetNightLightTwilight">
+      <arg name="twilight" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ApplySunsetRoutine">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <!-- Temporary until the next scheduled change. Does not advance Revision. -->
+    <method name="SetNightLightOverride">
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetNightLightEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="SetNightLightTemperature">
+      <arg name="temperature" type="u" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
     <!-- Deliberately retry a terminal GeoClue failure for a currently needed

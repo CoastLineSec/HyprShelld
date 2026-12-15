@@ -3599,6 +3599,78 @@ private slots:
     QCOMPARE(client.revision(), 4ULL);
   }
 
+  void olderServiceCanStillPublishBasicNightLightSettings() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QDBusInterface properties(busName, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus_);
+    const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
+    QVERIFY(snapshot.isValid());
+    auto previous = snapshot.value();
+    previous.remove(QStringLiteral("NightLightBrightness"));
+    previous.remove(QStringLiteral("NightLightTwilight"));
+    previous.remove(QStringLiteral("NightLightCurrentBrightness"));
+    previous.remove(QStringLiteral("NightLightOverride"));
+    stopService();
+    LegacyTimePropertiesFixture fixture(bus_, previous);
+    QVERIFY(fixture.start());
+    HyprShelld::ConfigClient client(bus_, nullptr);
+    QTRY_VERIFY(client.available());
+    QCOMPARE(client.nightLightTemperature(), 4000U);
+    QVERIFY(!client.nightLightRoutineSupported());
+    client.setNightLightEnabled(true);
+    client.setNightLightTemperature(3900);
+    client.setNightLightDimming(75);
+    client.setNightLightTwilight(true);
+    client.setNightLightOverride(QStringLiteral("pause"));
+    client.applySunsetRoutine();
+    QVERIFY(!client.busy());
+    QCOMPARE(client.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.Unavailable"));
+    QCOMPARE(client.lastErrorOperation(), QStringLiteral("night-light"));
+    QCOMPARE(fixture.unexpectedCalls, 0);
+  }
+
+  void sunsetPreferencesStayInSyncAndSurviveRestart() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient settings(bus_, nullptr);
+    HyprShelld::ConfigClient bar(bus_, nullptr);
+    QTRY_VERIFY(settings.nightLightRoutineSupported() && bar.nightLightRoutineSupported());
+    QCOMPARE(settings.nightLightBrightness(), 100U);
+    QVERIFY(!settings.nightLightTwilight());
+    QCOMPARE(settings.nightLightOverride(), QStringLiteral("auto"));
+
+    settings.setNightLightDimming(80);
+    QTRY_VERIFY(!settings.busy());
+    QTRY_COMPARE(bar.nightLightBrightness(), 80U);
+    bar.setNightLightTwilight(true);
+    QTRY_VERIFY(!bar.busy());
+    QTRY_VERIFY(settings.nightLightTwilight());
+    settings.setNightLightSettings(false, true, QStringLiteral("time"), 1260, 420,
+                                   QStringLiteral("manual"), false, 0, 0, 3800, 6400, true);
+    QTRY_VERIFY(!settings.busy());
+    QTRY_COMPARE(bar.nightLightTemperature(), 3800U);
+    QCOMPARE(bar.nightLightBrightness(), 80U);
+    QVERIFY(bar.nightLightTwilight());
+    const auto revision = bar.revision();
+    bar.setNightLightDimming(49);
+    QTRY_VERIFY(!bar.busy());
+    QCOMPARE(bar.lastErrorOperation(), QStringLiteral("night-light"));
+    QCOMPARE(bar.nightLightBrightness(), 80U);
+    QCOMPARE(bar.revision(), revision);
+
+    stopService();
+    QTRY_VERIFY(!bar.nightLightRoutineSupported() && !settings.nightLightRoutineSupported());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY(bar.nightLightRoutineSupported() && settings.nightLightRoutineSupported());
+    QCOMPARE(bar.revision(), revision);
+    QCOMPARE(bar.nightLightBrightness(), 80U);
+    QVERIFY(bar.nightLightTwilight());
+    bar.resetNightLightSettings();
+    QTRY_VERIFY(!bar.busy());
+    QTRY_COMPARE(settings.nightLightBrightness(), 100U);
+    QVERIFY(!settings.nightLightTwilight());
+  }
+
   void tracksAppearanceAutomationAndNightLightConfiguration() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -3775,6 +3847,8 @@ private slots:
         {QStringLiteral("NightLightRuntimeState"),
          QStringLiteral("test-running")},
         {QStringLiteral("NightLightCurrentTemperature"), 4321U},
+        {QStringLiteral("NightLightCurrentBrightness"), 87U},
+        {QStringLiteral("NightLightOverride"), QStringLiteral("warm")},
         {QStringLiteral("NightLightNextTransition"),
          QStringLiteral("2030-01-02T07:00:00-05:00")},
         {QStringLiteral("NightLightSunrise"),
@@ -3791,6 +3865,8 @@ private slots:
     QCOMPARE(client.hyprsunsetAvailable(), false);
     QCOMPARE(client.nightLightRuntimeState(), QStringLiteral("test-running"));
     QCOMPARE(client.nightLightCurrentTemperature(), 4321U);
+    QCOMPARE(client.nightLightCurrentBrightness(), 87U);
+    QCOMPARE(client.nightLightOverride(), QStringLiteral("warm"));
     QCOMPARE(client.nightLightNextTransition(),
              QStringLiteral("2030-01-02T07:00:00-05:00"));
     QCOMPARE(client.nightLightStatus(), QStringLiteral("test-status"));

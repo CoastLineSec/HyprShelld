@@ -74,6 +74,7 @@ enum class SettingsRouteAnchor : std::uint8_t {
   AppearanceVisuals,
   AppearanceAnimations,
   AppearanceColors,
+  AppearanceNightLight,
   InputGlobal,
   InputDevices,
   InputGestures,

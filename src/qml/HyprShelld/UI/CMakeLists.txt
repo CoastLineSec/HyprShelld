@@ -30,6 +30,7 @@ qt_add_qml_module(
         keyboard_layout_catalog.cpp
         keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
+        night_light_widget_settings.h
         media_widget_settings.h
         media_cover.cpp
         media_cover.h
@@ -83,6 +84,8 @@ qt_add_qml_module(
         MonitorMiniGraph.qml
         KeyboardLayoutButton.qml
         KeyboardLayoutPanel.qml
+        NightLightButton.qml
+        NightLightPanel.qml
         SystemMonitorButton.qml
         LogicalCpuGrid.qml
         MemoryDetails.qml

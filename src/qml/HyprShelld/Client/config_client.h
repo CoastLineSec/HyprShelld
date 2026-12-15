@@ -176,6 +176,12 @@ class ConfigClient final : public QObject {
                  nightLightChanged)
   Q_PROPERTY(
       bool nightLightGradual READ nightLightGradual NOTIFY nightLightChanged)
+  Q_PROPERTY(bool nightLightRoutineSupported READ nightLightRoutineSupported
+                 NOTIFY nightLightRoutineSupportedChanged)
+  Q_PROPERTY(uint nightLightBrightness READ nightLightBrightness NOTIFY
+                 nightLightChanged)
+  Q_PROPERTY(bool nightLightTwilight READ nightLightTwilight NOTIFY
+                 nightLightChanged)
   Q_PROPERTY(QStringList launcherFavoriteDesktopIds READ
                  launcherFavoriteDesktopIds NOTIFY launcherFavoritesChanged)
   Q_PROPERTY(QString searchDefaultSurfaceMode READ searchDefaultSurfaceMode
@@ -233,6 +239,10 @@ class ConfigClient final : public QObject {
                  nightLightRuntimeChanged)
   Q_PROPERTY(uint nightLightCurrentTemperature READ nightLightCurrentTemperature
                  NOTIFY nightLightRuntimeChanged)
+  Q_PROPERTY(uint nightLightCurrentBrightness READ nightLightCurrentBrightness
+                 NOTIFY nightLightRuntimeChanged)
+  Q_PROPERTY(QString nightLightOverride READ nightLightOverride NOTIFY
+                 nightLightRuntimeChanged)
   Q_PROPERTY(QString nightLightNextTransition READ nightLightNextTransition
                  NOTIFY nightLightRuntimeChanged)
   Q_PROPERTY(QString nightLightSunrise READ nightLightSunrise NOTIFY
@@ -400,6 +410,9 @@ public:
   [[nodiscard]] uint nightLightTemperature() const;
   [[nodiscard]] uint nightLightDayTemperature() const;
   [[nodiscard]] bool nightLightGradual() const;
+  [[nodiscard]] bool nightLightRoutineSupported() const;
+  [[nodiscard]] uint nightLightBrightness() const;
+  [[nodiscard]] bool nightLightTwilight() const;
   [[nodiscard]] QStringList launcherFavoriteDesktopIds() const;
   [[nodiscard]] QString searchDefaultSurfaceMode() const;
   [[nodiscard]] bool searchApplicationResultsEnabled() const;
@@ -429,6 +442,8 @@ public:
   [[nodiscard]] bool hyprsunsetAvailable() const;
   [[nodiscard]] QString nightLightRuntimeState() const;
   [[nodiscard]] uint nightLightCurrentTemperature() const;
+  [[nodiscard]] uint nightLightCurrentBrightness() const;
+  [[nodiscard]] QString nightLightOverride() const;
   [[nodiscard]] QString nightLightNextTransition() const;
   [[nodiscard]] QString nightLightSunrise() const;
   [[nodiscard]] QString nightLightSunset() const;
@@ -539,6 +554,12 @@ public:
                         bool hasLocation, double latitude, double longitude,
                         uint nightTemperature, uint dayTemperature,
                         bool gradual);
+  Q_INVOKABLE void setNightLightDimming(uint brightness);
+  Q_INVOKABLE void setNightLightTwilight(bool twilight);
+  Q_INVOKABLE void applySunsetRoutine();
+  Q_INVOKABLE void setNightLightOverride(const QString &mode);
+  Q_INVOKABLE void setNightLightEnabled(bool enabled);
+  Q_INVOKABLE void setNightLightTemperature(uint temperature);
   Q_INVOKABLE void resetNightLightSettings();
   Q_INVOKABLE void retryLocation();
   Q_INVOKABLE void
@@ -626,6 +647,7 @@ signals:
   void appearanceRuntimeChanged();
   void effectiveAppearanceModeChanged();
   void nightLightChanged();
+  void nightLightRoutineSupportedChanged();
   void launcherFavoritesChanged();
   void searchExperienceChanged();
   void searchFilesystemChanged();
@@ -655,6 +677,7 @@ private:
   bool canEditDockPins();
   bool canEditTrayPreferences();
   void beginMutation(const QDBusPendingCall &call, const QString &operation);
+  [[nodiscard]] bool nightLightRoutineMutationAllowed();
   void drainRememberedColors();
   [[nodiscard]] bool sharedPresentationMutationAllowed(const QString &expectedRevision,
                                                        quint64 &revision, const QString &operation);
@@ -785,6 +808,9 @@ private:
   uint nightLightTemperature_ = 0;
   uint nightLightDayTemperature_ = 0;
   bool nightLightGradual_ = true;
+  bool nightLightRoutineSupported_ = false;
+  uint nightLightBrightness_ = 100;
+  bool nightLightTwilight_ = false;
   QStringList launcherFavoriteDesktopIds_;
   QString searchDefaultSurfaceMode_;
   bool searchApplicationResultsEnabled_ = true;
@@ -808,6 +834,8 @@ private:
   bool hyprsunsetAvailable_ = false;
   QString nightLightRuntimeState_;
   uint nightLightCurrentTemperature_ = 0;
+  uint nightLightCurrentBrightness_ = 0;
+  QString nightLightOverride_ = QStringLiteral("auto");
   QString nightLightNextTransition_;
   QString nightLightSunrise_;
   QString nightLightSunset_;

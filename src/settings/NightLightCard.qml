@@ -23,6 +23,19 @@ Frame {
     property int nightTemperature: 3500
     property int dayTemperature: 6500
     property bool gradual: false
+    property bool routineSupported: false
+    property bool twilight: false
+    property int brightness: 100
+    property int currentBrightness: 0
+    property string overrideMode: "auto"
+    property bool followsTheme: false
+    readonly property bool routineApplied: nightLightEnabled && automatic && twilight
+        && followsTheme && brightness === 80 && dayTemperature === 6500 && nightTemperature === 4000
+    signal sunsetRoutineRequested()
+    signal dimmingRequested(int percent)
+    signal twilightRequested(bool active)
+    signal resumeRequested()
+    signal resetRequested()
 
     property string status: ""
     property int currentTemperature: 0
@@ -667,6 +680,188 @@ Frame {
 
         Frame {
             Layout.fillWidth: true
+            visible: root.routineSupported
+            padding: 14
+
+            background: Rectangle {
+                color: ShellTheme.floating
+                radius: 12
+                border.color: ShellTheme.outline
+            }
+
+            contentItem: ColumnLayout {
+                spacing: 10
+                Label {
+                    text: qsTr("Sunset routine")
+                    color: ShellTheme.onSurface
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
+                }
+                Label {
+                    objectName: "nightLightRoutineDescription"
+                    Layout.fillWidth: true
+                    text: root.scheduleMode === "location"
+                        ? qsTr("Warm from 6500 K to 4000 K around sunset. Switch to dark mode at sunset and dim to 80% over two hours. Restore brightness before sunrise and switch to light mode at sunrise.")
+                        : qsTr("Warm from 6500 K to 4000 K around the start of dark mode, then dim to 80% over two hours. Restore brightness before light mode. Choose Sunrise & sunset below to follow the sun.")
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    objectName: "nightLightRoutineLocationNotice"
+                    visible: root.scheduleMode === "location" && root.locationSource === "geoclue"
+                    Layout.fillWidth: true
+                    text: qsTr("This schedule uses automatic location. You can choose manual coordinates or fixed times below.")
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                ShellButton {
+                    objectName: "nightLightSunsetRoutine"
+                    Layout.maximumWidth: parent.width
+                    text: root.routineApplied ? qsTr("Sunset routine applied") : qsTr("Apply sunset routine")
+                    enabled: root.requestAvailable && !root.routineApplied && !root.locationDraftDirty
+                    implicitHeight: root.minimumTargetSize
+                    onClicked: root.sunsetRoutineRequested()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.automatic && root.nightLightEnabled
+                    text: root.followsTheme
+                        ? qsTr("Color mode follows this schedule. Change it separately under Color mode.")
+                        : qsTr("Color mode is set separately. Applying the routine links it to this schedule.")
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.automatic
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 3
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("One-hour warmth transition")
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            color: ShellTheme.onSurface
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Start 30 minutes before each change and finish 30 minutes after.")
+                            font.pixelSize: 12
+                            color: ShellTheme.onSurfaceMuted
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    ShellSwitch {
+                        objectName: "nightLightTwilightSwitch"
+                        implicitHeight: root.minimumTargetSize
+                        enabled: root.requestAvailable
+                        checked: root.twilight
+                        checkable: false
+                        Accessible.name: qsTr("One-hour warmth transition")
+                        Accessible.checked: root.twilight
+                        onClicked: root.twilightRequested(!root.twilight)
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.automatic
+                    spacing: 3
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Night brightness")
+                            color: ShellTheme.onSurface
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            objectName: "nightLightBrightnessValue"
+                            text: qsTr("%1%").arg(Math.round(dimmingSlider.pressed
+                                ? dimmingSlider.value : root.brightness))
+                            color: ShellTheme.onSurface
+                        }
+                    }
+                    ShellSlider {
+                        id: dimmingSlider
+                        objectName: "nightLightDimmingSlider"
+                        Layout.fillWidth: true
+                        implicitHeight: root.minimumTargetSize
+                        enabled: root.requestAvailable
+                        from: 50
+                        to: 100
+                        stepSize: 5
+                        snapMode: Slider.SnapAlways
+                        Accessible.name: qsTr("Night brightness")
+                        Accessible.description: qsTr("100% turns off automatic dimming.")
+                        property int draft: 100
+                        Binding {
+                            target: dimmingSlider
+                            property: "value"
+                            value: root.brightness
+                            when: !dimmingSlider.pressed
+                            restoreMode: Binding.RestoreNone
+                        }
+                        onMoved: {
+                            draft = Math.round(value);
+                            if (!pressed && draft !== root.brightness)
+                                root.dimmingRequested(draft);
+                        }
+                        onPressedChanged: {
+                            if (pressed)
+                                draft = root.brightness;
+                            else if (enabled && draft !== root.brightness)
+                                root.dimmingRequested(draft);
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Dims all displays over two hours and brightens them during the last hour of night. Hardware brightness stays independent. Set 100% to skip dimming.")
+                        color: ShellTheme.onSurfaceMuted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Label {
+                    objectName: "nightLightCurrentBrightness"
+                    Layout.fillWidth: true
+                    visible: root.currentBrightness > 0 && root.nightLightEnabled
+                    text: qsTr("Current software brightness · %1%").arg(root.currentBrightness)
+                    color: ShellTheme.onSurface
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    objectName: "nightLightOverrideStatus"
+                    Layout.fillWidth: true
+                    visible: root.overrideMode !== "auto"
+                    text: root.overrideMode === "warm"
+                        ? qsTr("Night settings until %1").arg(root.displayNextTransition(root.nextTransition))
+                        : qsTr("Filter and dimming paused until %1").arg(root.displayNextTransition(root.nextTransition))
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurface
+                    font.pixelSize: 12
+                }
+                ShellButton {
+                    objectName: "nightLightResumeSchedule"
+                    visible: root.overrideMode !== "auto"
+                    enabled: root.requestAvailable
+                    text: qsTr("Resume schedule")
+                    onClicked: root.resumeRequested()
+                }
+            }
+        }
+
+        Frame {
+            Layout.fillWidth: true
             padding: 14
             enabled: root.settingsAvailable
             opacity: enabled ? 1 : 0.62
@@ -960,9 +1155,9 @@ Frame {
 
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            implicitHeight: Math.max(
-                                64, root.minimumTargetSize
-                            )
+                            padding: 12
+                            implicitHeight: Math.max(64, root.minimumTargetSize,
+                                implicitContentHeight + topPadding + bottomPadding)
                             checkable: false
                             checked: root.scheduleMode
                                 === scheduleModeButton.modelData.value
@@ -1180,9 +1375,9 @@ Frame {
 
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                implicitHeight: Math.max(
-                                    64, root.minimumTargetSize
-                                )
+                                padding: 12
+                                implicitHeight: Math.max(64, root.minimumTargetSize,
+                                    implicitContentHeight + topPadding + bottomPadding)
                                 checkable: false
                                 checked: root.locationSource
                                     === locationSourceButton.modelData.value
@@ -1471,7 +1666,7 @@ Frame {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        visible: root.scheduleMode === "location"
+                        visible: root.scheduleMode === "location" && !root.twilight
                         spacing: 14
 
                         ColumnLayout {
@@ -1711,6 +1906,23 @@ Frame {
                         }
                     }
                 }
+            }
+        }
+        ColumnLayout {
+            visible: root.routineSupported
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Reset turns off the filter and dimming and restores the default times. Color mode keeps its selected source.")
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ShellButton {
+                objectName: "resetNightLightSettings"
+                enabled: root.serviceAvailable && !root.busy && !root.locationDraftDirty
+                text: qsTr("Reset Night Light")
+                onClicked: root.resetRequested()
             }
         }
     }
