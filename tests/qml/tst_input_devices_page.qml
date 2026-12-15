@@ -187,6 +187,134 @@ TestCase {
         compare(page.saveEnabled, true);
     }
 
+    function globalKeyboardValues() {
+        return {
+            "hyprland.input.kb_layout": "us,de",
+            "hyprland.input.kb_variant": "dvorak,",
+            "hyprland.input.kb_options": "caps:escape,grp:ctrl_shift_toggle",
+            "hyprland.input.kb_model": "",
+            "hyprland.input.kb_rules": "",
+            "hyprland.input.kb_file": ""
+        };
+    }
+
+    function clickControl(parent, name) {
+        const control = findChild(parent, name);
+        verify(control && control.visible && control.enabled, name);
+        waitForPolish(control.Window.window);
+        mouseClick(control);
+    }
+
+    function openLayouts(page) {
+        clickControl(page, "deviceKeyboardLayouts");
+        const dialog = findChild(page, "deviceKeyboardLayoutsDialog");
+        verify(dialog);
+        tryCompare(dialog, "opened", true);
+        return dialog;
+    }
+
+    function test_keyboardLayoutsUpdateOnlySelectedDraftAndAcceptNativeReadback() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        const laptop = minimalDevice("device.laptop", "Laptop", "keyboard");
+        const usb = minimalDevice("device.usb", "USB Keyboard", "keyboard");
+        const mouse = minimalDevice("device.mouse", "Mouse", "pointer");
+        laptop.overrides = {kb_layout: "fr", kb_variant: ""};
+        usb.overrides = {repeat_rate: 30};
+        page.allValues = globalKeyboardValues();
+        configure(page, [laptop, usb, mouse]);
+        page.openInputDevice(mouse.id);
+        verify(!findChild(page, "deviceKeyboardLayouts").visible);
+        page.openInputDevice(usb.id);
+        const dialog = openLayouts(page);
+        const body = dialog.contentItem;
+        const shortcut = findChild(body, "layoutShortcut");
+        verify(findChild(body, "inheritDeviceLayouts").checked);
+        verify(findChild(body, "inheritDeviceOptions").checked);
+        verify(!findChild(body, "layoutUp-1").enabled);
+        clickControl(body, "inheritDeviceLayouts");
+        clickControl(body, "layoutUp-1");
+        verify(!shortcut.enabled);
+        clickControl(body, "inheritDeviceOptions");
+        verify(shortcut.enabled);
+        const altShift = shortcut.model.findIndex(item => item.id === "grp:alt_shift_toggle");
+        verify(altShift >= 0);
+        shortcut.activated(altShift);
+        clickControl(dialog.footer, "applyDeviceKeyboardLayouts");
+        tryCompare(dialog, "visible", false);
+        compare(window.saveSpy.count, 0);
+        compare(page.allValues, globalKeyboardValues());
+        compare(page.inputDevices[1].overrides, {repeat_rate: 30});
+        // Native maps return keys alphabetically, irrespective of edit order.
+        const updated = {
+            enabled: true, id: usb.id, kind: "keyboard",
+            overrides: {
+                kb_layout: "de,us",
+                kb_options: "caps:escape,grp:alt_shift_toggle",
+                kb_variant: ",dvorak",
+                repeat_rate: 30
+            },
+            selector: usb.selector
+        };
+        const expected = [laptop, updated, mouse];
+        compare(page.draftInputDevices, expected);
+        clickControl(page, "closeInputDeviceEditorButton");
+        verify(page.saveEnabled);
+        page.submitDraft();
+        compare(window.saveSpy.count, 1);
+        compare(window.saveSpy.signalArguments[0][0], expected);
+        page.inputDevices = expected;
+        page.revisionToken = "8";
+        page.reviewProjection();
+        verify(!page.saveSubmitted && !page.externalChangeWhileEditing && !page.draftDirty);
+        compare(page.synchronizedRevisionToken, "8");
+    }
+
+    function test_keyboardSummaryTracksKeymapAndPartialInheritance() {
+        const page = createTemporaryObject(pageComponent, this).page;
+        const usb = minimalDevice("device.usb", "External", "keyboard");
+        page.allValues = Object.assign(globalKeyboardValues(), {"hyprland.input.kb_file": "/global.xkb"});
+        configure(page, [usb]);
+        page.openInputDevice(usb.id);
+        const summary = findChild(page, "deviceKeyboardSummary");
+        compare(summary.text, "Global keymap file");
+        page.setInputDeviceOverride(usb.id, "kb_file", true, "/device.xkb");
+        compare(summary.text, "Custom keymap file");
+        page.setInputDeviceOverride(usb.id, "kb_file", true, "");
+        page.setInputDeviceOverride(usb.id, "kb_variant", true, "intl,");
+        compare(summary.text, "Global layouts, device variants · Global options");
+    }
+
+    function test_keyboardInheritanceCanBeCancelledOrAppliedWithoutResettingProfile() {
+        const window = createTemporaryObject(pageComponent, this);
+        const page = window.page;
+        const keyboard = minimalDevice("device.usb", "USB Keyboard", "keyboard");
+        keyboard.overrides = {
+            kb_layout: "de,us", kb_variant: ",intl", kb_options: "grp:alt_shift_toggle",
+            numlock_by_default: true, repeat_delay: 350
+        };
+        page.allValues = globalKeyboardValues();
+        configure(page, [keyboard]);
+        page.openInputDevice(keyboard.id);
+        for (const action of ["cancelKeyboardLayouts", "applyDeviceKeyboardLayouts"]) {
+            const dialog = openLayouts(page);
+            for (const name of ["inheritDeviceLayouts", "inheritDeviceOptions"]) {
+                verify(!findChild(dialog.contentItem, name).checked);
+                clickControl(dialog.contentItem, name);
+            }
+            clickControl(dialog.footer, action);
+            tryCompare(dialog, "visible", false);
+            if (action === "cancelKeyboardLayouts") {
+                verify(!page.draftDirty);
+                compare(page.editingDevice, keyboard);
+            }
+        }
+        compare(page.editingDevice.overrides, {numlock_by_default: true, repeat_delay: 350});
+        verify(page.saveEnabled);
+        compare(window.saveSpy.count, 0);
+        compare(page.allValues, globalKeyboardValues());
+    }
+
     function test_externalRevisionConflictPreservesDeviceDraft() {
         const window = createTemporaryObject(pageComponent, this);
         verify(window !== null);
@@ -243,6 +371,12 @@ TestCase {
         page.busyOperation = "input-devices-save";
         page.busy = true;
         verify(page.statusMessage.indexOf("Saving") >= 0);
+        page.inputDevicesAvailable = false;
+        verify(page.statusMessage.includes("Saving"));
+        page.busyOperation = "input-devices-apply";
+        verify(page.statusMessage.includes("Applying"));
+        page.busy = false;
+        verify(page.statusMessage.includes("unavailable"));
     }
 
     name: "InputDevicesPage"

@@ -16,6 +16,7 @@ Page {
     property bool busy: false
     property string busyOperation: ""
     property var inputDevices: []
+    property var allValues: ({})
     property string revisionToken: "0"
     property string loadState: "unavailable"
     property string managementState: "unmanaged"
@@ -433,6 +434,17 @@ Page {
             return qsTr("This compositor configuration is read-only and has been preserved.");
         if (!root.catalogAvailable)
             return qsTr("The trusted Hyprland 0.56.2 catalog is unavailable or does not match the compositor authority. Device changes are disabled.%1").arg(detail);
+        if (root.busy) {
+            if (root.busyOperation === "input-devices-save")
+                return qsTr("Saving the validated per-device collection…");
+            if (root.busyOperation === "compositor-apply"
+                    || root.busyOperation === "input-devices-apply") {
+                return qsTr("Applying and verifying the saved compositor revision…");
+            }
+            if (root.busyOperation === "recover")
+                return qsTr("Restoring and verifying the last working compositor configuration…");
+            return qsTr("Another compositor operation is in progress. Device changes are temporarily locked.");
+        }
         if (!root.inputDevicesAvailable)
             return qsTr("The per-device transaction is unavailable. Existing desired state remains preserved.%1").arg(detail);
         if (!root.inputDevicesProjectionAvailable) {
@@ -446,17 +458,6 @@ Page {
             return qsTr("The exact compositor revision token is unavailable. Device changes are disabled to prevent overwriting another revision.");
         if (root.externalChangeWhileEditing)
             return qsTr("Compositor settings changed outside this draft. Your complete device draft is preserved, but it cannot be saved over the newer revision. Load the current settings to continue.");
-        if (root.busy) {
-            if (root.busyOperation === "input-devices-save")
-                return qsTr("Saving the validated per-device collection…");
-            if (root.busyOperation === "compositor-apply"
-                    || root.busyOperation === "input-devices-apply") {
-                return qsTr("Applying and verifying the saved compositor revision…");
-            }
-            if (root.busyOperation === "recover")
-                return qsTr("Restoring and verifying the last working compositor configuration…");
-            return qsTr("Another compositor operation is in progress. Device changes are temporarily locked.");
-        }
         if (root.sharedMutationBusy)
             return qsTr("A shared compositor setting is changing. Device changes remain locked until that transition is verified.");
         if (root.desiredStaged)
@@ -498,7 +499,17 @@ Page {
     }
 
     function valueEqual(left, right) {
-        return JSON.stringify(left) === JSON.stringify(right);
+        // Native maps can reorder fields on readback. Profile and vector
+        // positions are significant, object key insertion order is not.
+        if (left === right)
+            return true;
+        if (!left || !right || typeof left !== "object" || typeof right !== "object"
+                || Array.isArray(left) !== Array.isArray(right))
+            return false;
+        const keys = Object.keys(left);
+        return keys.length === Object.keys(right).length
+            && keys.every(key => Object.prototype.hasOwnProperty.call(right, key)
+                && root.valueEqual(left[key], right[key]));
     }
 
     function hasExactKeys(record, expected) {
@@ -1589,6 +1600,7 @@ Page {
                     ? Math.min(root.contentTopMargin, 12)
                     : root.contentTopMargin
                 device: root.editingDevice
+                globalKeymapActive: !!root.allValues?.["hyprland.input.kb_file"]
                 overrideDefinitions: root.overrideDefinitions
                 groups: root.overrideGroups
                 invalidOverrideKeys: root.invalidOverrideKeysFor(
@@ -1600,12 +1612,34 @@ Page {
                 compact: root.compactPage
 
                 onCloseRequested: root.closeEditor()
+                onKeyboardLayoutsRequested: deviceLayouts.open()
                 onRemoveRequested: id => root.removeInputDevice(id)
                 onPropertyModified: (id, propertyName, value) =>
                     root.setInputDeviceField(id, propertyName, value)
                 onOverrideModified: (id, key, included, value) =>
                     root.setInputDeviceOverride(id, key, included, value)
             }
+        }
+    }
+
+    KeyboardLayoutsDialog {
+        id: deviceLayouts
+
+        deviceMode: true
+        device: root.editingDevice
+        allValues: root.allValues
+        writable: root.controlsEnabled
+        busy: root.busy || root.sharedMutationBusy
+        onDeviceDraftRequested: (id, overrides) => {
+            if (!root.controlsEnabled || root.editingDevice?.id !== id
+                    || root.editingDevice.kind !== "keyboard" || !root.validateOverrides(overrides)) {
+                deviceLayouts.failure = qsTr("Check this keyboard’s profile and try again.");
+                return;
+            }
+            const records = root.draftInputDevices.slice();
+            records[root.deviceIndex(id)] = Object.assign({}, root.editingDevice, {overrides: overrides});
+            root.draftInputDevices = records;
+            deviceLayouts.accept();
         }
     }
 

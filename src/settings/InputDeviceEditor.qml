@@ -9,6 +9,7 @@ ScrollView {
     id: root
 
     property var device: null
+    property bool globalKeymapActive: false
     property var overrideDefinitions: []
     property var groups: []
     property var invalidOverrideKeys: []
@@ -27,6 +28,7 @@ ScrollView {
     ]
 
     signal closeRequested()
+    signal keyboardLayoutsRequested()
     signal removeRequested(string id)
     signal propertyModified(string id, string propertyName, var value)
     signal overrideModified(
@@ -113,6 +115,41 @@ ScrollView {
             deviceEnabled: !!root.device && root.device.enabled === true
             overrideCount: root.overrideCount()
             compact: root.compact
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.device?.kind === "keyboard"
+            spacing: 12
+
+            ShellButton {
+                objectName: "deviceKeyboardLayouts"
+                implicitHeight: root.minimumTargetSize
+                text: qsTr("Keyboard layouts…")
+                enabled: root.controlsEnabled
+                onClicked: root.keyboardLayoutsRequested()
+            }
+
+            Label {
+                objectName: "deviceKeyboardSummary"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: {
+                    if (root.overrideValue("kb_file"))
+                        return qsTr("Custom keymap file");
+                    if (!root.overrideIncluded("kb_file") && root.globalKeymapActive)
+                        return qsTr("Global keymap file");
+                    const layout = root.overrideIncluded("kb_layout");
+                    const variant = root.overrideIncluded("kb_variant");
+                    const source = layout === variant
+                        ? (layout ? qsTr("Device layouts and variants") : qsTr("Global layouts and variants"))
+                        : (layout ? qsTr("Device layouts, global variants") : qsTr("Global layouts, device variants"));
+                    const options = root.overrideIncluded("kb_options") ? qsTr("Device options") : qsTr("Global options");
+                    return qsTr("%1 · %2").arg(source).arg(options);
+                }
+                color: root.palette.placeholderText
+                wrapMode: Text.Wrap
+            }
         }
 
         Frame {
