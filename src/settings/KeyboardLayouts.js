@@ -13,6 +13,40 @@ function snapshot(values) {
     return result;
 }
 
+// A missing property follows the global setting. An empty property explicitly
+// clears it, including the default variant and the absence of a shortcut.
+function effective(defaults, overrides) {
+    if (!defaults || !overrides)
+        return null;
+    const result = {};
+    for (const key of Object.keys(defaults)) {
+        const value = overrides["kb_" + key] ?? defaults[key];
+        if (typeof value !== "string")
+            return null;
+        result[key] = value;
+    }
+    return result;
+}
+
+function deviceOverrides(original, saved, changes, inheritLayouts, inheritOptions) {
+    const result = Object.assign({}, original);
+    if (inheritLayouts) {
+        delete result.kb_layout;
+        delete result.kb_variant;
+    } else if ((original.kb_layout === undefined && original.kb_variant === undefined)
+               || changes[prefix + "layout"] !== undefined || changes[prefix + "variant"] !== undefined) {
+        // Pin both fields together after an edit, but preserve partial manual
+        // overrides when only the shortcut changes.
+        result.kb_layout = changes[prefix + "layout"] ?? saved.layout;
+        result.kb_variant = changes[prefix + "variant"] ?? saved.variant;
+    }
+    if (inheritOptions)
+        delete result.kb_options;
+    else
+        result.kb_options = changes[prefix + "options"] ?? saved.options;
+    return result;
+}
+
 function readRows(saved, catalog) {
     const codes = saved.layout.split(",");
     const variants = saved.variant.split(",");

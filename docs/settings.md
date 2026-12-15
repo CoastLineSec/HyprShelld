@@ -77,6 +77,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Palette source, role overrides, color picker | **Appearance → Colors** |
 | Global input behavior, gestures, and device diagnostics | **Input** |
 | [Keyboard layouts, variants, preview and switching shortcuts](input.md#change-keyboard-layout-or-use-an-xkb-keymap) | **Input → Global → Keyboard layouts…** |
+| [Layouts, variants and shortcuts for one keyboard](input.md#customize-one-keyboard) | **Input → Devices → Manage device profiles → Edit → Keyboard layouts…** |
 | Output arrangement, scale, orientation | **Displays** |
 | Tiling, focus, groups, resizing | **Windows & Layout** |
 | Workspace behavior and workspace rules | **Workspaces** |

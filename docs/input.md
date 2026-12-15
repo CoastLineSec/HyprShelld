@@ -4,8 +4,9 @@
 
 Use **Input** to adjust typing, pointer movement, touchpads, touch screens,
 tablets, cursor behavior, and touchpad gestures. Global settings and gestures
-share one local draft until you select **Save & apply**. Keyboard layouts have
-their own **Save layouts** action.
+share one local draft until you select **Save & apply**. Global keyboard layouts
+have their own **Save layouts** action. For one keyboard, use **Update draft**
+and then **Save device settings** from the profile list.
 
 | What you want to change | Where to go |
 | --- | --- |
@@ -14,6 +15,7 @@ their own **Save layouts** action.
 | Add, edit, or remove one device's overrides | **Hyprland → Per-device Input → Open Device Profiles**, or **Manage device profiles** from diagnostics |
 | Create touchpad actions | **Input → Gestures** |
 | [Keyboard layouts, variants and switching shortcuts](#change-keyboard-layout-or-use-an-xkb-keymap) | **Input → Global → Keyboard layouts…** |
+| [Layouts and shortcuts for one keyboard](#customize-one-keyboard) | **Input → Devices → Manage device profiles → Edit → Keyboard layouts…** |
 | Custom keymap file, physical tablet area, or other editable input options | **Hyprland → Input & Gestures → Explore category** |
 | Change shortcut chords or keyboard modes | [Shortcuts and submaps](keyboard-shortcuts.md) |
 | Tune workspace-swipe behavior | [Workspaces](workspaces.md) |
@@ -102,7 +104,8 @@ especially when identical devices have been reconnected.
    Keyboard, Pointing device, Touchpad, Touch device, Drawing tablet, Tablet
    tool, Switch, or Other. The category is a label for the saved record, not
    hardware detection.
-3. Check **Override** only beside the fields you want to change, then enter
+3. For a keyboard, you can [choose layouts and shortcuts visually](#customize-one-keyboard).
+   For other changes, check **Override** beside the fields you want, then enter
    their values. Unchecked fields inherit the matching global choice or
    Hyprland default; a checked value is explicit even if it equals a default.
 4. Select **Done** or **Back to devices**, review the ordered list, and choose
@@ -126,6 +129,36 @@ saved exactly; Settings never silently retargets a profile.
 inheritance after saving and signing in again. **Discard draft** restores the
 saved list instead. An unchecked override is removed from the draft: checking
 it again starts with the editor's initial value, not the value just removed.
+
+### Customize one keyboard
+
+For example, you can keep the laptop keyboard on the global settings and
+give an external keyboard a different layout order and switching shortcut.
+
+1. Open **Input → Devices → Manage device profiles**. Edit the profile that
+   matches the external keyboard, or add one using its exact device name.
+   Select **Keyboard** as the device category and choose **Keyboard layouts…**.
+2. Turn off **Use global layouts and variants** to customize the list. Use
+   **Add layout** to search and preview a layout or variant. You can keep up
+   to four. The first is primary. Moving a layout moves its variant with it.
+3. To change just the shortcut, leave global layouts on. Turn off **Use
+   global keyboard options** and choose **Switch layouts with**. **None**
+   disables layout switching shortcuts on this keyboard, even when a global
+   shortcut exists.
+4. Choose **Update draft**, then **Back to devices → Save device settings**.
+   The saved profile takes effect at your next sign-in. **Cancel** closes the
+   layout editor without changing the profile draft.
+
+The two checkboxes work independently. Turn either back on to follow future
+global changes. Hyprland stores the shortcut and other key remaps together.
+Choosing a local shortcut keeps the other remaps in a separate copy. Restoring
+global options replaces that entire copy. Repeat timing, Num Lock and other
+profile settings stay in place.
+
+The [advanced fields](#choose-per-device-overrides) remain available under
+**Keyboard and keymap**. An active custom keymap file or custom rules prevent
+visual editing. If only the layout or variant was overridden manually, the
+other still follows the global value until you edit the list.
 
 ### Choose per-device overrides
 
@@ -326,7 +359,8 @@ draft first.
    shortcuts were configured, leave **Keep existing** selected to retain them.
 5. Select **Save layouts** to validate the combination and apply it. **Cancel**
    discards the layout draft. Other keyboard options and saved device profiles
-   are preserved. A per-device override can still change what you type.
+   are preserved. A [keyboard profile](#customize-one-keyboard) can override
+   the global choices.
 
 Use the [Keyboard Layout widget](bar.md#switch-keyboard-layouts) to switch
 the main keyboard without changing the saved order.

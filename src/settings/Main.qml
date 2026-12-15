@@ -3241,7 +3241,8 @@ ApplicationWindow {
                         inputDevicesProjectionAvailable: CompositorClient.inputDevicesProjectionAvailable
                         busy: CompositorClient.busy
                         busyOperation: CompositorClient.busyOperation
-                        inputDevices: CompositorClient.inputDevices
+                        inputDevices: inputDevicesPage.clone(CompositorClient.inputDevices)
+                        allValues: CompositorClient.allOptionsAvailable ? CompositorClient.allValues : ({})
                         revisionToken: CompositorClient.revisionToken
                         loadState: CompositorClient.loadState
                         managementState: CompositorClient.managementState
