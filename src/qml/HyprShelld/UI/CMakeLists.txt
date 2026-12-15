@@ -79,6 +79,7 @@ qt_add_qml_module(
         BluetoothButton.qml
         SystemMonitorButton.qml
         LogicalCpuGrid.qml
+        MemoryDetails.qml
         GpuReadouts.qml
         VirtualMachineReadouts.qml
         SystemMonitorPanel.qml

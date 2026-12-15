@@ -7189,12 +7189,13 @@ TestCase {
         const id = "io.github.coastlinesec.hyprshelld.system-monitor";
         const defaults = ShellUI.SystemMonitorWidgetSettings.defaults;
         const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
+        const details = ["showTemperature", "showFrequency", "showCores", "showMemoryDetails", "showVirtualMachines", "showGpu"];
         const definitions = [
             choice("metrics", ["both", "cpu", "memory", "gpu", "all"]), choice("display", ["icon", "percent", "usage"]),
             choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
             choice("stackAlignment", ["left", "center", "right"]), choice("emphasis", ["equal", "icon", "value"]),
             choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"},
-            ...["showTemperature", "showFrequency", "showCores", "showVirtualMachines", "showGpu"].map(key => ({
+            ...details.map(key => ({
                 key, type: "boolean", description: "Show the reading in the System Monitor panel when available."
             })),
             {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12}
@@ -7224,7 +7225,6 @@ TestCase {
         const field = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
         const graphs = findChild(dialog.contentItem, "componentSettingBoolean-showGraphs");
         const scroll = findChild(dialog.contentItem, "barSystemMonitorWidgetScroll");
-        const details = ["showTemperature", "showFrequency", "showCores", "showVirtualMachines", "showGpu"];
         const toggle = key => findChild(dialog.contentItem, "componentSettingBoolean-" + key);
         for (const key of details)
             compare(toggle(key).checked, key !== "showVirtualMachines");
@@ -7287,8 +7287,8 @@ TestCase {
         tryVerify(() => reset.mapToItem(scroll, 0, reset.height).y <= scroll.height + 1);
         const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
             stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
-            showTemperature: false, showFrequency: false, showCores: false, showVirtualMachines: true,
-            showGpu: false, gpuDevice: secondCard.id};
+            showTemperature: false, showFrequency: false, showCores: false, showMemoryDetails: false,
+            showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);

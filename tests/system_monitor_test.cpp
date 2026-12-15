@@ -73,6 +73,65 @@ private slots:
         QVERIFY(!client.reading()["available"].toBool());
     }
 
+    void memoryDetails()
+    {
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        peer->write("{\"hyprhwmon\":{\"protocol\":2,\"capabilities\":[\"cpu\",\"memory\",\"subscribe\"]}}\n");
+        QTRY_VERIFY(peer->canReadLine());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        auto tick = [&](int seq, QJsonObject memory) {
+            auto response = QJsonDocument::fromJson(frame(seq, now + seq)).object();
+            auto state = response["result"].toObject();
+            memory.insert("used", 600);
+            memory.insert("total", 800);
+            state.insert("memory", memory);
+            response.insert("result", state);
+            peer->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            QTRY_COMPARE(client.reading()["time"].toLongLong(), now + seq);
+        };
+        auto details = [&] { return client.reading()["memoryDetails"].toMap(); };
+
+        const QJsonObject some { { "avg10", 100 }, { "avg60", 2.25 }, { "avg300", 0.01 } };
+        const QJsonObject full { { "avg10", 0 }, { "avg60", 0 }, { "avg300", 0 } };
+        tick(1, { { "available", 200 }, { "free", 25 }, { "cached", 300 }, { "shared", 150 },
+            { "buffers", 0 }, { "reclaimable", 14 }, { "swaptotal", 1000 }, { "swapfree", 875 },
+            { "pressure", QJsonObject { { "some", some }, { "full", full } } } });
+        QCOMPARE(details()["availableKiB"].toInt(), 200);
+        QCOMPARE(details()["freeKiB"].toInt(), 25);
+        QCOMPARE(details()["cachedKiB"].toInt(), 300);
+        QCOMPARE(details()["sharedKiB"].toInt(), 150);
+        QVERIFY(details().contains("buffersKiB"));
+        QCOMPARE(details()["buffersKiB"].toInt(), 0);
+        QCOMPARE(details()["reclaimableKiB"].toInt(), 14);
+        QCOMPARE(details()["swapTotalKiB"].toInt(), 1000);
+        QCOMPARE(details()["swapUsedKiB"].toInt(), 125);
+        QCOMPARE(details()["swapPercent"].toDouble(), 12.5);
+        QCOMPARE(details()["some"].toList(), QVariantList({ 100.0, 2.25, 0.01 }));
+        QCOMPARE(details()["full"].toList(), QVariantList({ 0.0, 0.0, 0.0 }));
+
+        auto invalid = some;
+        invalid.insert("avg60", 101);
+        tick(2, { { "cached", 801 }, { "free", -1 }, { "buffers", 1.5 }, { "shared", "50" },
+            { "available", 12 }, { "swaptotal", 30 }, { "swapfree", 31 },
+            { "pressure", QJsonObject { { "some", invalid }, { "full", full } } } });
+        QCOMPARE(details().keys(), QStringList { "full" });
+        QCOMPARE(client.reading()["memoryPercent"].toDouble(), 75.0);
+        tick(3, { { "swaptotal", 0 }, { "swapfree", 0 }, { "free", 0 } });
+        QVERIFY(details().contains("swapTotalKiB"));
+        QCOMPARE(details()["swapTotalKiB"].toInt(), 0);
+        QVERIFY(!details().contains("swapPercent"));
+        QVERIFY(!details().contains("full"));
+        tick(4, { { "swaptotal", 40 } });
+        QVERIFY(!client.reading().contains("memoryDetails"));
+        QCOMPARE(client.reading()["samples"].toList().size(), 4);
+    }
+
     void gpuSubscription_data()
     {
         QTest::addColumn<bool>("byBus");

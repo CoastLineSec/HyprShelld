@@ -118,6 +118,7 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("showTemperature"), true},
         {QStringLiteral("showFrequency"), true},
         {QStringLiteral("showCores"), true},
+        {QStringLiteral("showMemoryDetails"), true},
         {QStringLiteral("showVirtualMachines"), false},
         {QStringLiteral("showGpu"), true},
         {QStringLiteral("gpuDevice"), QStringLiteral("auto")},
@@ -131,7 +132,7 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
     const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 14
+    return settings.size() == 15
         && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory" || metrics == u"gpu" || metrics == u"all")
         && (device == u"auto" || pciAddress.match(device).hasMatch())
         && settings.value(QStringLiteral("showGpu")).isBool()
@@ -142,6 +143,7 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
         && settings.value(QStringLiteral("showTemperature")).isBool()
         && settings.value(QStringLiteral("showFrequency")).isBool()
         && settings.value(QStringLiteral("showCores")).isBool()
+        && settings.value(QStringLiteral("showMemoryDetails")).isBool()
         && settings.value(QStringLiteral("showVirtualMachines")).isBool();
 }
 

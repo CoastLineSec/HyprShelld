@@ -13,6 +13,39 @@ double percentage(const QJsonValue &value)
     return n >= 0 && n <= 100 ? n : -1;
 }
 
+QVariantMap memoryDetails(const QJsonObject &memory, qint64 total, qint64 used)
+{
+    QVariantMap details;
+    // These Linux counters overlap. Only used and available partition total RAM.
+    if (memory.value("available").toInteger(-1) == total - used)
+        details.insert("availableKiB", total - used);
+    for (const auto *key : { "free", "cached", "buffers", "shared", "reclaimable" }) {
+        const auto amount = memory.value(key).toInteger(-1);
+        if (amount >= 0 && amount <= total)
+            details.insert(QString::fromLatin1(key) + u"KiB", amount);
+    }
+
+    const auto swap = memory.value("swaptotal").toInteger(-1);
+    const auto free = memory.value("swapfree").toInteger(-1);
+    if (free >= 0 && free <= swap) {
+        details.insert("swapTotalKiB", swap);
+        details.insert("swapUsedKiB", swap - free);
+        if (swap > 0)
+            details.insert("swapPercent", 100.0 * (swap - free) / swap);
+    }
+
+    const auto pressure = memory.value("pressure").toObject();
+    for (const auto *key : { "some", "full" }) {
+        const auto row = pressure.value(key).toObject();
+        const auto shortTerm = percentage(row.value("avg10"));
+        const auto minute = percentage(row.value("avg60"));
+        const auto fiveMinutes = percentage(row.value("avg300"));
+        if (shortTerm >= 0 && minute >= 0 && fiveMinutes >= 0)
+            details.insert(key, QVariantList { shortTerm, minute, fiveMinutes });
+    }
+    return details;
+}
+
 void appendSample(QVariantList &history, qint64 timestamp, QVariantMap sample)
 {
     sample.insert("time", timestamp);
@@ -270,6 +303,9 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
     time_ = timestamp;
     current_ = { { "available", true }, { "time", timestamp }, { "cpuPercent", usage },
         { "memoryPercent", percent }, { "usedKiB", used }, { "totalKiB", total } };
+    const auto details = memoryDetails(memory, total, used);
+    if (!details.isEmpty())
+        current_.insert("memoryDetails", details);
     appendSample(samples_, timestamp, { { "cpu", usage }, { "memory", percent } });
 
     // hyprhwmon reports zero when a temperature or frequency sensor is absent.

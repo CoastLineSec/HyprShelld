@@ -165,6 +165,7 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("showTemperature")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showFrequency")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showCores")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("showMemoryDetails")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showVirtualMachines")), QJsonValue(false));
         QCOMPARE(defaults.value->value(QStringLiteral("showGpu")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("gpuDevice")), QJsonValue(QStringLiteral("auto")));
