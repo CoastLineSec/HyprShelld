@@ -7200,7 +7200,9 @@ TestCase {
                 key, type: "boolean", description: "Show the reading in the System Monitor panel when available."
             })),
             {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12},
-            {key: "storageDevice", type: "string", minimumLength: 3, maximumLength: 31}
+            {key: "storageDevice", type: "string", minimumLength: 3, maximumLength: 31},
+            {key: "showDriveHealth", type: "boolean"}, {key: "driveWarnings", type: "boolean"},
+            choice("driveTemperature", ["off", "50", "60", "70", "80", "90"])
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7246,9 +7248,29 @@ TestCase {
             compare(toggle(key).checked, key === "showVirtualMachines");
         }
         const drivePicker = field("storageDevice");
-        verify(!drivePicker.visible);
+        const health = toggle("showDriveHealth");
+        const warnings = toggle("driveWarnings");
+        const temperature = field("driveTemperature");
+        verify(!drivePicker.visible && !health.visible && !warnings.visible && !temperature.visible);
         toggle("showStorage").click();
         verify(drivePicker.visible && !field("gpuDevice").visible);
+        verify(health.visible && health.checked && warnings.visible && warnings.checked && temperature.visible);
+        compare(temperature.currentIndex, 3);
+        temperature.activated(0);
+        compare(dialog.draft.driveTemperature, "off");
+        verify(warnings.checked && temperature.visible);
+        temperature.activated(4);
+        compare(preview.displaySettings.driveTemperature, "80");
+        health.click();
+        verify(!warnings.visible && !temperature.visible && drivePicker.visible);
+        health.click();
+        verify(warnings.checked && temperature.visible);
+        warnings.click();
+        verify(health.checked && !temperature.visible);
+        warnings.click();
+        compare(temperature.currentIndex, 4);
+        warnings.click();
+        health.click();
         verify(!findChild(dialog.contentItem, "componentSettingString-storageDevice").visible);
         const firstDrive = {name: "nvme0n1", model: "Example SSD"};
         const secondDrive = {name: "sdb"};
@@ -7269,7 +7291,7 @@ TestCase {
         dialog.storageDevices = [firstDrive];
         compare(drivePicker.currentIndex, 2);
         toggle("showStorage").click();
-        verify(!drivePicker.visible);
+        verify(!drivePicker.visible && !health.visible && !warnings.visible && !temperature.visible);
         const picker = field("gpuDevice");
         verify(!picker.visible);
         field("metrics").activated(3);
@@ -7316,11 +7338,14 @@ TestCase {
             stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
             showTemperature: false, showFrequency: false, showCores: false, showMemoryDetails: false,
             showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id,
-            showStorage: false, storageDevice: firstDrive.name};
+            showStorage: false, storageDevice: firstDrive.name,
+            showDriveHealth: false, driveWarnings: false, driveTemperature: "80"};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
         dialog.draft = Object.assign({}, expected, {storageDevice: "nvme0n1p1"});
+        verify(!save.enabled);
+        dialog.draft = Object.assign({}, expected, {driveTemperature: "85"});
         verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {gpuDevice: "card0"});
         verify(!save.enabled);
@@ -7342,6 +7367,9 @@ TestCase {
             compare(toggle(key).checked, expected[key]);
         findChild(dialog.contentItem, "barSystemMonitorReset").click();
         compare(dialog.draft, defaults);
+        verify(toggle("showDriveHealth").checked && toggle("driveWarnings").checked);
+        verify(field("driveTemperature").visible);
+        compare(field("driveTemperature").currentIndex, 3);
         for (const key of details)
             compare(toggle(key).checked, defaults[key]);
         save.click();

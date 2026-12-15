@@ -209,4 +209,12 @@ ColumnLayout {
             }
         }
     }
+    DriveHealth {
+        Layout.fillWidth: true
+        visible: root.trigger?.displaySettings?.showDriveHealth === true && !!root.drive && root.disks.length > 0
+        names: root.all ? root.disks.map(d => d.name) : root.drive ? [root.selection] : []
+        report: root.trigger?.monitor?.driveHealth ?? null
+        preferences: root.trigger?.displaySettings ?? {}
+        now: root.trigger?.monitor?.time ?? 0
+    }
 }

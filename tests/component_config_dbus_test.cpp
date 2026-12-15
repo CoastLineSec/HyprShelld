@@ -1559,6 +1559,9 @@ private slots:
                            {QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0")},
                            {QStringLiteral("showStorage"), false},
                            {QStringLiteral("storageDevice"), QStringLiteral("nvme2n1")},
+                           {QStringLiteral("showDriveHealth"), false},
+                           {QStringLiteral("driveWarnings"), false},
+                           {QStringLiteral("driveTemperature"), QStringLiteral("80")},
                            {QStringLiteral("metrics"), QStringLiteral("gpu")}};
     }
 

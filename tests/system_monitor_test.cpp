@@ -183,7 +183,9 @@ private slots:
         client.setMonitorDrives(false);
         QTRY_VERIFY(peer->canReadLine());
         QCOMPARE(modules(), QJsonArray({ "cpu", "memory", "disk", "diskmounts" }));
+        client.setMonitorDriveHealth(true);
         tick(3, { b, a });
+        QCOMPARE(client.reading()["driveHealth"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QVERIFY(!aggregate().contains("read")); // Legacy zero during warm-up.
         QCOMPARE(report()["mounts"].toList().size(), 1);
         const auto fs = report()["mounts"].toList().first().toMap();
@@ -220,6 +222,92 @@ private slots:
         tick(10, { b });
         QVERIFY(!client.reading().contains("storage"));
         QCOMPARE(client.reading()["samples"].toList().size(), 10);
+    }
+
+    void cachedDriveHealth()
+    {
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setMonitorStorage(true);
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        peer->write("{\"hyprhwmon\":{\"protocol\":2,\"capabilities\":[\"cpu\",\"memory\",\"disk\",\"smartCached\",\"subscribe\"]}}\n");
+        for (int i = 0; i < 3; ++i) {
+            QTRY_VERIFY(peer->canReadLine());
+            peer->readLine();
+        }
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        auto tick = [&](int seq, int generation) {
+            auto response = QJsonDocument::fromJson(frame(seq, now + seq)).object();
+            auto state = response["result"].toObject();
+            QJsonArray rows;
+            if (generation)
+                rows.append(QJsonObject { { "name", "sda" }, { "diskSeq", generation } });
+            state.insert("disk", QJsonObject { { "devices", rows } });
+            response.insert("result", state);
+            peer->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            QTRY_COMPARE(client.reading()["time"].toLongLong(), now + seq);
+        };
+        auto request = [&](int id) {
+            QTRY_VERIFY(peer->canReadLine());
+            const auto message = QJsonDocument::fromJson(peer->readLine()).object();
+            QCOMPARE(message["method"].toString(), QStringLiteral("smartCached"));
+            QCOMPARE(message["id"].toInt(), id);
+            QCOMPARE(message["params"], QJsonValue(QJsonObject {}));
+        };
+        auto reply = [&](int id, const QJsonArray &drives) {
+            const QJsonObject result { { "drives", drives } };
+            const QJsonObject message { { "id", id }, { "result", result } };
+            peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        };
+        auto report = [&] { return client.reading()["driveHealth"].toMap(); };
+        auto rows = [&] { return report()["drives"].toMap(); };
+        tick(1, 1);
+        QVERIFY(!peer->canReadLine() && report().isEmpty());
+        client.setMonitorDriveHealth(true);
+        request(5);
+        tick(2, 1);
+        QVERIFY(!peer->canReadLine());
+        QJsonObject drive { { "device", "/dev/sda" }, { "diskSeq", 1 }, { "source", "udisks" },
+            { "updatedUnix", now / 1000 }, { "healthy", true }, { "tempC", 0 }, { "wearPercent", 0 },
+            { "mediaErrors", 0 }, { "badSectors", -1 }, { "powerOnHours", "bad" }, { "serial", "private" } };
+        reply(5, { drive, QJsonObject { { "device", "/dev/sdb" } } });
+        QTRY_COMPARE(rows().size(), 1);
+        const auto first = rows()["sda"].toMap();
+        QVERIFY(first["healthy"].toBool());
+        QCOMPARE(first["tempC"].toDouble(), 0.0);
+        QVERIFY(first.contains("tempC") && first.contains("wearPercent") && first.contains("mediaErrors"));
+        QVERIFY(!first.contains("serial") && !first.contains("badSectors") && !first.contains("powerOnHours"));
+
+        tick(3, 2);
+        request(6);
+        QVERIFY(rows().isEmpty());
+        tick(4, 3);
+        request(7);
+        reply(6, { drive });
+        tick(5, 3);
+        QCOMPARE(report()["status"].toString(), QStringLiteral("waiting"));
+        reply(7, { drive }); // Wrong generation, even though the request matches.
+        QTRY_COMPARE(report()["status"].toString(), QStringLiteral("available"));
+        QVERIFY(rows()["sda"].toMap().isEmpty());
+
+        client.setMonitorDriveHealth(false);
+        QVERIFY(report().isEmpty());
+        client.setMonitorDriveHealth(true);
+        request(8);
+        peer->write("{\"id\":8,\"error\":\"unavailable\"}\n");
+        QTRY_COMPARE(report()["status"].toString(), QStringLiteral("unavailable"));
+        QVERIFY(client.reading()["available"].toBool());
+        tick(6, 4);
+        request(9);
+        tick(7, 0);
+        reply(9, { drive });
+        tick(8, 0);
+        QVERIFY(!peer->canReadLine() && report().isEmpty());
+        QCOMPARE(client.reading()["samples"].toList().size(), 8);
     }
 
     void gpuSubscription_data()

@@ -209,7 +209,49 @@
       "order": 150,
       "minimumLength": 3,
       "maximumLength": 31,
-      "default": "auto"
+      "default": "auto",
+      "visibleWhen": {"key": "showStorage", "equals": true}
+    },
+    {
+      "key": "showDriveHealth",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Drive health",
+      "description": "Show available health readings, including temperature, wear and power-on hours.",
+      "group": "monitoring",
+      "order": 160,
+      "default": true,
+      "visibleWhen": {"key": "showStorage", "equals": true}
+    },
+    {
+      "key": "driveWarnings",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Health warnings",
+      "description": "Highlight reported drive problems, excessive wear and high temperatures only while the panel is open.",
+      "group": "monitoring",
+      "order": 170,
+      "default": true,
+      "visibleWhen": {"key": "showDriveHealth", "equals": true}
+    },
+    {
+      "key": "driveTemperature",
+      "scope": "instance",
+      "type": "enum",
+      "label": "High temperature warning",
+      "description": "Warn when a drive reaches this temperature. Off keeps other health warnings enabled.",
+      "group": "monitoring",
+      "order": 180,
+      "default": "70",
+      "options": [
+        {"value": "off", "label": "Off"},
+        {"value": "50", "label": "50 °C"},
+        {"value": "60", "label": "60 °C"},
+        {"value": "70", "label": "70 °C"},
+        {"value": "80", "label": "80 °C"},
+        {"value": "90", "label": "90 °C"}
+      ],
+      "visibleWhen": {"key": "driveWarnings", "equals": true}
     }
   ]
 }

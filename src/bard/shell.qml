@@ -129,6 +129,8 @@ ShellRoot {
         }
         monitorStorage: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showStorage === true
+        monitorDriveHealth: monitorStorage
+            && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showDriveHealth === true
         monitorVMs: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showVirtualMachines === true
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsSystemMonitor)

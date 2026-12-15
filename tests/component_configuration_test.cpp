@@ -171,6 +171,9 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("gpuDevice")), QJsonValue(QStringLiteral("auto")));
         QCOMPARE(defaults.value->value(QStringLiteral("showStorage")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("storageDevice")), QJsonValue(QStringLiteral("auto")));
+        QCOMPARE(defaults.value->value(QStringLiteral("showDriveHealth")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("driveWarnings")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("driveTemperature")), QJsonValue(QStringLiteral("70")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -200,6 +203,13 @@ private slots:
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+        }
+        for (const auto &invalid : {QJsonValue(70), QJsonValue(QStringLiteral("71")), QJsonValue(QStringLiteral("070"))}) {
+            auto settings = *defaults.value;
+            settings[QStringLiteral("driveWarnings")] = false;
+            settings[QStringLiteral("driveTemperature")] = invalid;
+            QVERIFY(!Components::normalizeSettings(schema, scope, settings));
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
         }
         auto unexpected = *defaults.value;
         unexpected.insert(QStringLiteral("socketPath"), QStringLiteral("/tmp/custom"));

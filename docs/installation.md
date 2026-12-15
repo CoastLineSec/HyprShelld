@@ -64,6 +64,13 @@ to check drive names, rates and raw capacities. Run `hyprhwmon mounts --json`
 for filesystem space. Newer collectors report `drives` for filesystems they
 can trace to a whole drive. These readings require no SMART permissions.
 
+For [drive health](bar.md#check-drive-health), use a hyprhwmon service
+that advertises `smartCached` and a running UDisks2 service with cached
+SMART data. HyprShelld never asks UDisks2 to start, refresh SMART, change
+drive settings or request authorization. Without a cached reading, the
+drive's activity and filesystem readings remain available. Older collectors
+show an update hint when you expand **Drive health**.
+
 For [GPU readings](bar.md#choose-a-graphics-card), check the installed
 collector with `hyprhwmon gpu --json`. The running user service must also
 support the sensors you want. Use a build with `gpuPciBus` for individual

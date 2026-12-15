@@ -801,14 +801,22 @@ private slots:
         QTest::addColumn<bool>("cpuControls");
         QTest::addColumn<bool>("gpuControls");
         QTest::addColumn<bool>("memoryControls");
+        QTest::addColumn<bool>("storageControls");
         QTest::newRow("initial")
-            << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49") << false << false << false;
+            << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49")
+            << false << false << false << false;
         QTest::newRow("cpu-controls")
-            << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e") << true << false << false;
+            << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
+            << true << false << false << false;
         QTest::newRow("gpu-controls")
-            << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98") << true << true << false;
+            << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98")
+            << true << true << false << false;
         QTest::newRow("memory-controls")
-            << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905") << true << true << true;
+            << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905")
+            << true << true << true << false;
+        QTest::newRow("storage-controls")
+            << QStringLiteral("a6cfa2b4cc1030ebc3163c086d92e20e3f4abe43f81be0669628894d49710ebc")
+            << true << true << true << true;
     }
 
     void systemMonitorUpgradePreservesPreferences()
@@ -817,6 +825,7 @@ private slots:
         QFETCH(bool, cpuControls);
         QFETCH(bool, gpuControls);
         QFETCH(bool, memoryControls);
+        QFETCH(bool, storageControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -853,6 +862,10 @@ private slots:
         }
         if (memoryControls)
             legacy.insert(QStringLiteral("showMemoryDetails"), false);
+        if (storageControls) {
+            legacy.insert(QStringLiteral("showStorage"), false);
+            legacy.insert(QStringLiteral("storageDevice"), QStringLiteral("nvme1n1"));
+        }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
         previous.bars[mainLayoutId].start.prepend(first);

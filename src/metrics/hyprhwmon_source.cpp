@@ -115,6 +115,15 @@ void HyprhwmonSource::setGpuIds(const QStringList &ids)
     socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }
 
+void HyprhwmonSource::requestCachedDriveHealth(qint64 id)
+{
+    if (!greeted_ || !supports(QStringLiteral("smartCached")))
+        return;
+    const QJsonObject request { { "id", id }, { "method", QStringLiteral("smartCached") },
+        { "params", QJsonObject {} } };
+    socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+}
+
 void HyprhwmonSource::sendModules()
 {
     QJsonArray requested = QJsonArray::fromStringList(modules_);
@@ -161,11 +170,18 @@ void HyprhwmonSource::read()
             watchdog_.start(125000); // Another application may have selected a 60 s interval.
             continue;
         }
+        // IDs 1–4 are reserved for subscription and GPU control. Optional
+        // health failures must leave the subscription and its watchdog alone.
+        const auto id = frame.value("id").toInteger();
+        if (id >= 5) {
+            receiveDriveHealth(id, frame.contains("error") ? QJsonObject {} : frame.value("result").toObject());
+            continue;
+        }
         if (frame.contains("error")) {
             retry(tr("hyprhwmon rejected the subscription."));
             return;
         }
-        if (frame.value("id").toInt() != 3)
+        if (id != 3)
             continue;
         const auto state = frame.value("result").toObject();
         const qint64 seq = state.value("seq").toInteger(-1);

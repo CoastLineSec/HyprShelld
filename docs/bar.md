@@ -252,6 +252,35 @@ widget. **Show graphs** controls the charts independently. Older collectors
 may omit drive capacities and associations. Use **All drives** to inspect
 unassigned filesystems.
 
+### Check drive health
+
+In **System Monitor → Storage**, expand **Drive health**. Use the drive
+menu to inspect one drive or choose **All drives** for a separate report
+per drive. Depending on what the drive reports, you can see its SMART
+status, temperature, power-on hours, bad sectors or media errors. NVMe
+drives can also show estimated endurance used and remaining. A drive
+can exceed 100% of its rated endurance and still operate. Multiple NVMe
+namespaces on the same controller can share one set of counters.
+
+The panel checks the [cached report](installation.md#requirements) on
+opening, when the drive list changes and about once a minute while open.
+The update time refers to the drive reading. Reports at least an hour old
+are marked **Last report** and cannot trigger a high temperature warning.
+Missing or unsupported readings give no verdict.
+
+In **Settings → Bar → Widget order**, choose **Configure…** beside
+System Monitor. With **Storage in panel** enabled, each widget has three
+controls.
+
+- **Drive health** is on by default. Turn it off to stop requesting health
+  reports while keeping storage activity and filesystem usage.
+- **Health warnings** is on by default. The panel highlights SMART warnings,
+  bad sectors, media errors, exhausted rated endurance and high temperatures
+  for the selected drives even when details are collapsed. Closing the panel
+  stops these checks. There are no background notifications.
+- **High temperature warning** defaults to **70 °C**. Choose a threshold
+  from 50 to 90 °C in 10 °C steps or **Off** to keep only other warnings.
+
 ### Choose a graphics card
 
 **GPU in panel** is on by default. The panel shows utilization, temperature,
