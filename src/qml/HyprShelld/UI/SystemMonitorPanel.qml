@@ -132,6 +132,12 @@ FocusScope {
                 trigger: root.trigger
                 graphs: root.graphs
             }
+            SensorReadouts {
+                Layout.fillWidth: true
+                visible: root.available && root.trigger.displaySettings.showSensors === true
+                trigger: root.trigger
+                graphs: root.graphs
+            }
             GpuReadouts {
                 Layout.fillWidth: true
                 visible: root.available && root.trigger.displaySettings.showGpu === true

@@ -184,7 +184,9 @@ private slots:
         QTRY_VERIFY(peer->canReadLine());
         QCOMPARE(modules(), QJsonArray({ "cpu", "memory", "disk", "diskmounts" }));
         client.setMonitorDriveHealth(true);
+        client.setMonitorSensors(true);
         tick(3, { b, a });
+        QCOMPARE(client.reading()["sensors"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QCOMPARE(client.reading()["driveHealth"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QVERIFY(!aggregate().contains("read")); // Legacy zero during warm-up.
         QCOMPARE(report()["mounts"].toList().size(), 1);
@@ -222,6 +224,102 @@ private slots:
         tick(10, { b });
         QVERIFY(!client.reading().contains("storage"));
         QCOMPARE(client.reading()["samples"].toList().size(), 10);
+    }
+
+    void boardSensors()
+    {
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        peer->write("{\"hyprhwmon\":{\"protocol\":2,\"capabilities\":[\"cpu\",\"memory\",\"disk\",\"smartCached\",\"boardSensors\",\"sensors\",\"subscribe\"]}}\n");
+        for (int i = 0; i < 3; ++i) {
+            QTRY_VERIFY(peer->canReadLine());
+            peer->readLine();
+        }
+        auto poll = [&](int id, const QString &method) {
+            QTRY_VERIFY(peer->canReadLine());
+            const auto request = QJsonDocument::fromJson(peer->readLine()).object();
+            QCOMPARE(request["method"].toString(), method);
+            QCOMPARE(request["id"].toInt(), id);
+            QCOMPARE(request["params"], QJsonValue(QJsonObject {}));
+        };
+        auto reply = [&](int id, const QJsonArray &chips) {
+            const QJsonObject report { { "id", id }, { "result", QJsonObject { { "chips", chips } } } };
+            peer->write(QJsonDocument(report).toJson(QJsonDocument::Compact) + '\n');
+        };
+        auto sensors = [&] { return client.reading()["sensors"].toMap(); };
+        auto channels = [&] { return sensors()["channels"].toList(); };
+        auto first = [&] { return channels().value(0).toMap(); };
+        peer->write(frame(1, QDateTime::currentMSecsSinceEpoch()));
+        QTRY_VERIFY(client.reading()["available"].toBool());
+        QVERIFY(sensors().isEmpty() && !peer->canReadLine());
+        client.setMonitorSensors(true);
+        poll(5, QStringLiteral("boardSensors"));
+        QCOMPARE(sensors()["status"].toString(), QStringLiteral("waiting"));
+
+        const QString id(32, 'a');
+        QJsonObject temp { { "id", id }, { "label", "VRM" }, { "value", -2.5 } };
+        QJsonObject fan { { "id", QString(32, 'b') }, { "label", "Pump" }, { "value", 0 } };
+        QJsonObject chip { { "name", "board" }, { "hwmon", "hwmon11" }, { "path", "/private" },
+            { "temps", QJsonArray { temp, QJsonObject { { "label", "absent" } } } },
+            { "fans", QJsonArray { fan, QJsonObject { { "label", "bad" }, { "value", -1 } } } },
+            { "voltages", QJsonArray { temp } } };
+        reply(5, { chip });
+        QTRY_COMPARE(channels().size(), 2);
+        QCOMPARE(first()["id"].toString(), id);
+        QVERIFY(first()["stable"].toBool());
+        QCOMPARE(first()["value"].toDouble(), -2.5);
+        const auto second = channels().at(1).toMap();
+        QCOMPARE(second["kind"].toString(), QStringLiteral("fan"));
+        QCOMPARE(second["value"].toInt(), 0);
+        QVERIFY(!first().contains("path") && !first().contains("hwmon") && !first().contains("voltages"));
+
+        poll(6, QStringLiteral("boardSensors"));
+        chip.insert("hwmon", "hwmon2");
+        chip.remove("fans");
+        reply(6, { chip });
+        QTRY_COMPARE(channels().size(), 1);
+        QCOMPARE(first()["samples"].toList().size(), 2);
+        client.setMonitorSensors(false);
+        QVERIFY(sensors().isEmpty());
+        client.setMonitorSensors(true);
+        poll(7, QStringLiteral("boardSensors"));
+        client.setMonitorSensors(false);
+        client.setMonitorSensors(true);
+        poll(8, QStringLiteral("boardSensors"));
+        reply(7, { chip });
+        peer->write(frame(2, QDateTime::currentMSecsSinceEpoch()));
+        QTRY_COMPARE(client.reading()["samples"].toList().size(), 2);
+        QCOMPARE(sensors()["status"].toString(), QStringLiteral("waiting"));
+        reply(8, { chip, chip }); // Duplicate IDs cannot inherit a saved alias.
+        QTRY_COMPARE(channels().size(), 2);
+        QVERIFY(!first()["stable"].toBool() && !channels().last().toMap()["stable"].toBool());
+        QVERIFY(first()["id"] != channels().last().toMap()["id"]);
+        QCOMPARE(first()["samples"].toList().size(), 1);
+
+        // Cached disk requests and sensor failures must remain independent.
+        client.setMonitorStorage(true);
+        client.setMonitorDriveHealth(true);
+        QTRY_VERIFY(peer->canReadLine());
+        peer->readLine(); // setModules
+        auto response = QJsonDocument::fromJson(frame(3, QDateTime::currentMSecsSinceEpoch() + 1)).object();
+        auto state = response["result"].toObject();
+        const QJsonArray disks { QJsonObject { { "name", "sda" } } };
+        state.insert("disk", QJsonObject { { "devices", disks } });
+        response.insert("result", state);
+        peer->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+        poll(9, QStringLiteral("smartCached"));
+        poll(10, QStringLiteral("boardSensors"));
+        peer->write("{\"id\":10,\"error\":\"unavailable\"}\n{\"id\":9,\"result\":{\"drives\":[]}}\n");
+        QTRY_COMPARE(sensors()["status"].toString(), QStringLiteral("unavailable"));
+        QCOMPARE(client.reading()["driveHealth"].toMap()["status"].toString(), QStringLiteral("available"));
+        QVERIFY(channels().isEmpty() && client.reading()["available"].toBool());
+        client.setActive(false);
+        QVERIFY(sensors().isEmpty());
     }
 
     void cachedDriveHealth()

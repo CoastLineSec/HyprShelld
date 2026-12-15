@@ -27,8 +27,9 @@ protected:
     HyprhwmonSource(const QStringList &modules, QObject *parent, QString socketName);
     void setOptionalModules(const QStringList &modules);
     void setGpuIds(const QStringList &ids);
-    void requestCachedDriveHealth(qint64 id);
-    virtual void receiveDriveHealth(qint64, const QJsonObject &) {}
+    enum class Report { CachedDriveHealth, BoardSensors };
+    qint64 requestReport(Report report);
+    virtual void receiveReport(qint64, const QJsonObject &) {}
     bool supports(const QString &module) const { return capabilities_.contains(module); }
     virtual bool consume(qint64 timestamp, int interval, const QJsonObject &state) = 0;
 
@@ -49,6 +50,7 @@ private:
     bool wanted_ = false;
     bool greeted_ = false;
     bool available_ = false;
+    qint64 nextReportId_ = 5;
     qint64 previousSequence_ = -1;
 };
 }

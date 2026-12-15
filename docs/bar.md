@@ -281,6 +281,41 @@ controls.
 - **High temperature warning** defaults to **70 °C**. Choose a threshold
   from 50 to 90 °C in 10 °C steps or **Off** to keep only other warnings.
 
+### Monitor hardware sensors
+
+Open **System Monitor → Hardware sensors** to see the temperatures and
+fan speeds reported by your hardware. The list can include motherboard,
+chipset and voltage regulator (VRM) temperatures, along with CPU, case
+or pump speeds. A reading of **0 RPM** means the sensor reported zero.
+Disabled, faulted and unreadable inputs are omitted.
+
+With **Show graphs** enabled, select any reading for its last minute of
+history, including the low and peak. Select it again to collapse the graph.
+The widget checks sensors about every two seconds while the panel is open.
+Closing the panel clears the history. A sensor that disappears starts a
+fresh graph when it returns.
+
+In **Settings → Bar → Widget order**, choose **Configure…** for System
+Monitor. **Hardware sensors** is on by default. The two warning controls
+start at **Off** because unused inputs can return unusual temperatures
+and some fans stop when idle.
+
+- **High sensor temperature** highlights readings at or above the chosen
+  temperature. **Low fan speed** highlights speeds below the chosen RPM.
+  Choose **Stopped only** to highlight zero RPM.
+- Under **Individual sensors**, choose a channel and enter a **Display name**,
+  turn off **Show in panel** to hide it or turn off **Sensor warnings** for
+  that channel alone. **Reset sensor** removes the selected channel’s changes.
+- Select **Save** to apply the changes. Warnings appear in the panel,
+  including when the sensor list is collapsed. They never change fan speeds.
+
+Driver labels such as `fan2` do not identify what is plugged into a header.
+Use your board documentation to match them. Repeated labels show a short
+identifier. Saved names follow the device location and channel across
+Linux sensor renumbering. A hardware change can create a new entry or reuse
+an existing location. Channels without a unique identity are display-only.
+See [sensor requirements](installation.md#requirements) for missing readings.
+
 ### Choose a graphics card
 
 **GPU in panel** is on by default. The panel shows utilization, temperature,

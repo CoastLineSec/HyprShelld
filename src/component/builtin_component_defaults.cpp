@@ -1,5 +1,6 @@
 #include "builtin_component_defaults.h"
 #include "settings_schema.h"
+#include "strict_json.h"
 #include "component_contract.h"
 
 #include <QJsonArray>
@@ -31,6 +32,35 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
     return integer >= minimum
         && integer <= maximum
         && value.toDouble() == static_cast<double>(integer);
+}
+
+bool validSensorOverrides(const QString &text)
+{
+    if (text == u"{}")
+        return true;
+    if (text.isEmpty() || text.size() > 4096)
+        return false;
+    const auto sensors = parseStrictJsonObject(text.toUtf8(), {.maximumBytes = 4 * 4096, .maximumDepth = 3});
+    if (!sensors)
+        return false;
+    static const QRegularExpression identity(QStringLiteral(R"(\A[0-9a-f]{32}\z)"));
+    static const QRegularExpression unsafe(QStringLiteral(R"([\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>])"));
+    for (auto it = sensors.value->constBegin(); it != sensors.value->constEnd(); ++it) {
+        const auto entry = it.value().toObject();
+        if (!identity.match(it.key()).hasMatch() || entry.isEmpty())
+            return false;
+        for (auto field = entry.constBegin(); field != entry.constEnd(); ++field) {
+            if (field.key() == u"name") {
+                const auto name = field.value().toString();
+                if (name.isEmpty() || name.size() > 48 || name != name.trimmed()
+                    || name != name.normalized(QString::NormalizationForm_C) || unsafe.match(name).hasMatch())
+                    return false;
+            } else if ((field.key() != u"hidden" && field.key() != u"muted") || !field.value().isBool()) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool isStackAlignment(const QJsonValue &value)
@@ -127,6 +157,10 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("showDriveHealth"), true},
         {QStringLiteral("driveWarnings"), true},
         {QStringLiteral("driveTemperature"), QStringLiteral("70")},
+        {QStringLiteral("showSensors"), true},
+        {QStringLiteral("sensorTemperature"), QStringLiteral("off")},
+        {QStringLiteral("sensorFanMinimum"), QStringLiteral("off")},
+        {QStringLiteral("sensorOverrides"), QStringLiteral("{}")},
     };
 }
 
@@ -146,8 +180,16 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
     const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
     const auto temperature = settings.value(QStringLiteral("driveTemperature")).toString();
+    const auto sensorTemp = settings.value(QStringLiteral("sensorTemperature")).toString();
+    const auto fan = settings.value(QStringLiteral("sensorFanMinimum")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 20
+    return settings.size() == 24
+        && settings.value(QStringLiteral("showSensors")).isBool()
+        && (sensorTemp == u"off" || sensorTemp == u"60" || sensorTemp == u"70" || sensorTemp == u"80"
+            || sensorTemp == u"85" || sensorTemp == u"90" || sensorTemp == u"100")
+        && (fan == u"off" || fan == u"1" || fan == u"300" || fan == u"500" || fan == u"800"
+            || fan == u"1000" || fan == u"1500")
+        && validSensorOverrides(settings.value(QStringLiteral("sensorOverrides")).toString())
         && settings.value(QStringLiteral("showStorage")).isBool()
         && isValidStorageSelection(settings.value(QStringLiteral("storageDevice")).toString())
         && settings.value(QStringLiteral("showDriveHealth")).isBool()

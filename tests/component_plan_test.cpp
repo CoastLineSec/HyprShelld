@@ -277,6 +277,11 @@ private slots:
                 settings[QStringLiteral("showDriveHealth")] = false;
                 settings[QStringLiteral("driveWarnings")] = false;
                 settings[QStringLiteral("driveTemperature")] = QStringLiteral("off");
+                settings[QStringLiteral("showSensors")] = false;
+                settings[QStringLiteral("sensorTemperature")] = QStringLiteral("60");
+                settings[QStringLiteral("sensorFanMinimum")] = QStringLiteral("1");
+                settings[QStringLiteral("sensorOverrides")] =
+                    QStringLiteral(R"({"0123456789abcdef0123456789abcdef":{"hidden":true}})");
             } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;

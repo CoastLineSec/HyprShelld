@@ -115,13 +115,16 @@ void HyprhwmonSource::setGpuIds(const QStringList &ids)
     socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }
 
-void HyprhwmonSource::requestCachedDriveHealth(qint64 id)
+qint64 HyprhwmonSource::requestReport(Report report)
 {
-    if (!greeted_ || !supports(QStringLiteral("smartCached")))
-        return;
-    const QJsonObject request { { "id", id }, { "method", QStringLiteral("smartCached") },
+    const auto method = report == Report::BoardSensors ? QStringLiteral("boardSensors") : QStringLiteral("smartCached");
+    if (!greeted_ || !supports(method))
+        return 0;
+    const auto id = nextReportId_++;
+    const QJsonObject request { { "id", id }, { "method", method },
         { "params", QJsonObject {} } };
     socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+    return id;
 }
 
 void HyprhwmonSource::sendModules()
@@ -171,10 +174,10 @@ void HyprhwmonSource::read()
             continue;
         }
         // IDs 1–4 are reserved for subscription and GPU control. Optional
-        // health failures must leave the subscription and its watchdog alone.
+        // report failures must leave the subscription and its watchdog alone.
         const auto id = frame.value("id").toInteger();
         if (id >= 5) {
-            receiveDriveHealth(id, frame.contains("error") ? QJsonObject {} : frame.value("result").toObject());
+            receiveReport(id, frame.contains("error") ? QJsonObject {} : frame.value("result").toObject());
             continue;
         }
         if (frame.contains("error")) {

@@ -71,6 +71,14 @@ drive settings or request authorization. Without a cached reading, the
 drive's activity and filesystem readings remain available. Older collectors
 show an update hint when you expand **Drive health**.
 
+For [board temperatures and fan speeds](bar.md#monitor-hardware-sensors),
+use a running hyprhwmon service that advertises `boardSensors`. The
+panel and its configuration dialog use this request to skip known storage
+sensors. The general `sensors` command can query drives, so the shell
+does not use it as a fallback. Availability depends on the board, kernel
+drivers and readable Linux [hwmon inputs](https://docs.kernel.org/hwmon/sysfs-interface.html).
+Dedicated CPU and GPU temperatures appear in their own sections.
+
 For [GPU readings](bar.md#choose-a-graphics-card), check the installed
 collector with `hyprhwmon gpu --json`. The running user service must also
 support the sensors you want. Use a build with `gpuPciBus` for individual
