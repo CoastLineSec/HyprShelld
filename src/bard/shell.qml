@@ -287,6 +287,7 @@ ShellRoot {
 
     HyprlandWorkspaceSource {
         id: hyprlandWorkspaceSource
+        trackWindowTitles: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsWindowTitles)
 
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
@@ -493,6 +494,7 @@ ShellRoot {
         required property var modelData
         readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
+        readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget

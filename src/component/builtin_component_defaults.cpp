@@ -76,6 +76,33 @@ bool isValidAudioWidgetSettings(const QJsonObject &settings)
         && (unit == QLatin1StringView("percent") || unit == QLatin1StringView("decibels"));
 }
 
+QJsonObject activeWindowWidgetDefaults()
+{
+    return {
+        {QStringLiteral("scope"), QStringLiteral("monitor")},
+        {QStringLiteral("showIcon"), true},
+        {QStringLiteral("showTitle"), true},
+        {QStringLiteral("layout"), QStringLiteral("stacked")},
+        {QStringLiteral("emphasis"), QStringLiteral("title")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("left")},
+        {QStringLiteral("maxWidth"), 240},
+    };
+}
+
+bool isValidActiveWindowWidgetSettings(const QJsonObject &settings)
+{
+    const auto scope = settings.value(QStringLiteral("scope")).toString();
+    const auto layout = settings.value(QStringLiteral("layout")).toString();
+    const auto emphasis = settings.value(QStringLiteral("emphasis")).toString();
+    return settings.size() == 7 && (scope == u"monitor" || scope == u"global")
+        && settings.value(QStringLiteral("showIcon")).isBool()
+        && settings.value(QStringLiteral("showTitle")).isBool()
+        && (layout == u"stacked" || layout == u"horizontal")
+        && (emphasis == u"title" || emphasis == u"app" || emphasis == u"equal")
+        && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
+        && isExactInteger(settings.value(QStringLiteral("maxWidth")), 100, 500);
+}
+
 QJsonObject mediaWidgetDefaults()
 {
     return {
@@ -164,6 +191,8 @@ bool isValidNetworkWidgetSettings(const QJsonObject &settings)
 
 QJsonObject statusWidgetDefaults(QStringView componentId)
 {
+    if (componentId == QLatin1StringView(activeWindowComponentId))
+        return activeWindowWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
         return mediaWidgetDefaults();
     if (componentId == QLatin1StringView(bluetoothComponentId))
@@ -177,6 +206,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 
 bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &settings)
 {
+    if (componentId == QLatin1StringView(activeWindowComponentId))
+        return isValidActiveWindowWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))
         return isValidMediaWidgetSettings(settings);
     if (componentId == QLatin1StringView(bluetoothComponentId))

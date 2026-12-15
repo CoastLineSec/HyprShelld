@@ -196,6 +196,11 @@ ShellRoot {
             }
             // On a thick side bar, all upright buttons span the bar width
             // and keep their original target length along the bar.
+            const windowWidget = root.findNamed(launcherHost, "activeWindowWidget");
+            if (!root.check(windowWidget && !windowWidget.active && windowWidget.implicitWidth === 0
+                    && windowWidget.implicitHeight === 0 && !windowWidget.summary,
+                    "active window did not collapse without focus data"))
+                return;
             const media = root.findNamed(launcherHost, "mediaButton");
             if (!root.check(media && !media.shown && media.implicitHeight === 0,
                     "an idle player did not release its bar slot"))
@@ -567,6 +572,15 @@ ShellRoot {
             factory: "bluetooth",
             compiledFallback: false,
             settings: {}
+        }, {
+            instanceId: "test-active-window",
+            componentId: "io.github.coastlinesec.hyprshelld.active-window",
+            componentType: "bar-widget",
+            packageDigest: "a".repeat(64),
+            runtimeKind: "builtin-v1",
+            factory: "active-window",
+            compiledFallback: false,
+            settings: ActiveWindowWidgetSettings.defaults
         }, {
             instanceId: "test-media",
             componentId: "io.github.coastlinesec.hyprshelld.media",

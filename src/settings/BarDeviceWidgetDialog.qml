@@ -14,16 +14,18 @@ BarWidgetSettingsDialog {
     readonly property bool vertical: FrameGeometry.vertical(barEdge)
     readonly property bool bluetooth: factory === "bluetooth"
     readonly property bool media: factory === "media"
-    readonly property var defaults: media ? MediaWidgetSettings.defaults
+    readonly property bool windowWidget: factory === "active-window"
+    readonly property string widgetName: windowWidget ? "ActiveWindow" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
+    readonly property var defaults: windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
     readonly property bool stackedReadout: bluetooth
         ? (preview.item as BluetoothButton)?.stackedReadout ?? false
         : (preview.item as AudioButton)?.stackedReadout ?? false
 
-    objectName: media ? "barMediaWidgetDialog" : bluetooth ? "barBluetoothWidgetDialog" : "barAudioWidgetDialog"
-    title: media ? qsTr("Media Player widget") : bluetooth ? qsTr("Bluetooth widget")
-        : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
-    saveButtonName: media ? "saveBarMediaWidget" : bluetooth ? "saveBarBluetoothWidget" : "saveBarAudioWidget"
+    objectName: "bar" + widgetName + "WidgetDialog"
+    title: windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
+        : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
+    saveButtonName: "saveBar" + widgetName + "Widget"
     current: {
         if (!savedSettings)
             return null;
@@ -33,11 +35,20 @@ BarWidgetSettingsDialog {
     validDraft: valid(draft)
 
     function valid(values) {
-        return media ? MediaWidgetSettings.valid(values)
+        return windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
     }
 
     function showSetting(definition) {
+        if (windowWidget) {
+            if (vertical)
+                return definition.key === "scope" || definition.key === "showTitle";
+            if (definition.key === "layout")
+                return draft.showTitle === true;
+            if (definition.key === "stackAlignment" || definition.key === "emphasis")
+                return draft.showTitle === true && draft.layout === "stacked";
+            return true;
+        }
         if (definition.key === "stackAlignment")
             return stackedReadout;
         if (bluetooth)
@@ -47,6 +58,8 @@ BarWidgetSettingsDialog {
     }
 
     function displayDefinition(definition) {
+        if (windowWidget && vertical && definition.key === "showTitle")
+            return Object.assign({}, definition, { description: qsTr("Side bars show the app icon. Include the window title when you hover over it.") });
         if (media && vertical && definition.key === "display")
             return Object.assign({}, definition, { description: qsTr("Side bars show only the icon or artwork. This choice applies to horizontal bars.") });
         if (definition.key === "unit" && draft.unit === "decibels")
@@ -69,7 +82,16 @@ BarWidgetSettingsDialog {
             Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
             Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
-            sourceComponent: root.media ? mediaSample : root.bluetooth ? bluetoothSample : audioSample
+            sourceComponent: root.windowWidget ? activeWindowSample : root.media ? mediaSample
+                : root.bluetooth ? bluetoothSample : audioSample
+        }
+        Component {
+            id: activeWindowSample
+            BarActiveWindowSample {
+                objectName: "barActiveWindowDraftPreview"
+                settings: root.draft
+                edge: root.barEdge
+            }
         }
         Component {
             id: mediaSample
@@ -113,7 +135,7 @@ BarWidgetSettingsDialog {
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
 
                 Repeater {
-                    model: !root.visible ? [] : root.media
+                    model: !root.visible ? [] : root.media || root.windowWidget
                         ? Array.from(root.definitions).filter(field => field.key !== "maxWidth") : root.definitions
                     delegate: SchemaSettingRow {
                         required property var modelData
@@ -126,14 +148,14 @@ BarWidgetSettingsDialog {
                     }
                 }
                 Repeater {
-                    model: root.visible && root.media
+                    model: root.visible && (root.media || root.windowWidget)
                         ? Array.from(root.definitions).filter(field => field.key === "maxWidth") : []
                     delegate: SettingsSpinBoxRow {
                         required property var modelData
                         Layout.fillWidth: true
                         visible: !root.vertical && root.draft.display !== "icon"
                         enabled: root.editable
-                        controlObjectName: "barMediaMaxWidth"
+                        controlObjectName: "bar" + root.widgetName + "MaxWidth"
                         title: modelData.label
                         description: modelData.description
                         from: modelData.minimum
@@ -145,8 +167,8 @@ BarWidgetSettingsDialog {
                     }
                 }
                 ShellButton {
-                    objectName: "barMediaReset"
-                    visible: root.media
+                    objectName: "bar" + root.widgetName + "Reset"
+                    visible: root.media || root.windowWidget
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

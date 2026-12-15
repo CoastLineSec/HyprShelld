@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "scope",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Monitor scope",
+      "description": "Follow the last focused window on this monitor or show the globally focused window on every bar.",
+      "group": "appearance",
+      "order": 10,
+      "default": "monitor",
+      "options": [
+        {"value": "monitor", "label": "This monitor"},
+        {"value": "global", "label": "Global"}
+      ]
+    },
+    {
+      "key": "showIcon",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show icon",
+      "description": "Show the application icon next to its name. Side bars always show the icon.",
+      "group": "appearance",
+      "order": 20,
+      "default": true
+    },
+    {
+      "key": "showTitle",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show window title",
+      "description": "Turn this off to keep document names and page titles private on the bar.",
+      "group": "appearance",
+      "order": 30,
+      "default": true
+    },
+    {
+      "key": "layout",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Layout",
+      "description": "Place the application name above the window title or beside it.",
+      "group": "appearance",
+      "order": 40,
+      "default": "stacked",
+      "options": [
+        {"value": "stacked", "label": "Stacked"},
+        {"value": "horizontal", "label": "Horizontal"}
+      ]
+    },
+    {
+      "key": "emphasis",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Emphasis",
+      "description": "Choose which text is larger or give both the same size.",
+      "group": "appearance",
+      "order": 50,
+      "default": "title",
+      "options": [
+        {"value": "title", "label": "Window title"},
+        {"value": "app", "label": "Application name"},
+        {"value": "equal", "label": "Equal"}
+      ]
+    },
+    {
+      "key": "stackAlignment",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Stack alignment",
+      "description": "Align the name and title within the text area.",
+      "group": "appearance",
+      "order": 60,
+      "default": "left",
+      "options": [
+        {"value": "left", "label": "Left"},
+        {"value": "center", "label": "Center"},
+        {"value": "right", "label": "Right"}
+      ]
+    },
+    {
+      "key": "maxWidth",
+      "scope": "instance",
+      "type": "integer",
+      "label": "Maximum width",
+      "description": "Limit the width of the widget on horizontal bars, in pixels.",
+      "group": "appearance",
+      "order": 70,
+      "default": 240,
+      "minimum": 100,
+      "maximum": 500,
+      "step": 1
+    }
+  ]
+}

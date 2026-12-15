@@ -22,7 +22,7 @@ Launcher button opens your preferred [Searchd mode](launcher.md) on that display
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, Media Player, Date & Time, System Tray, Network,
+button, Workspace Switcher, [Active Window](#show-the-active-window), Media Player, Date & Time, System Tray, Network,
 Bluetooth, Audio, Microphone, Notifications or Power. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
@@ -104,6 +104,34 @@ either entry to bring them back together at that position.
 To enable a disabled component, open **Settings → Components → Bar Widgets**.
 A missing or changed package makes its saved bar layout read-only until the
 component is restored or reviewed.
+
+## Show the active window
+
+Open **Settings → Components → Bar Widgets** and choose **Add to Bar** for
+**Active Window**. This optional widget shows the app icon, the app name and
+the current window title. To move it or change its appearance, open
+**Settings → Bar → Widget order** and select **Configure…** beside Active Window.
+
+Use **Monitor scope** to decide which window the widget follows.
+
+- **This monitor** is the default. Each display keeps the last focused window
+  on its visible workspace. For example, a browser on one screen stays on
+  that bar while you work in an editor on the other.
+- **Global** follows the focused window across displays. With the editor
+  focused, every bar showing that widget displays the editor.
+
+The widget collapses when there is no matching visible window.
+Turn off **Show window title** to hide document names and page titles in
+the widget, its tooltip and its screen reader label. The preview in Settings
+uses an example document.
+
+On a horizontal bar, the default **Stacked** layout puts a smaller app name
+above a larger title. Use **Emphasis** to make the app name larger or give
+both lines equal size. **Stack alignment** offers left, center and right.
+Choose **Horizontal** to put both on one line. You can hide the icon and
+set **Maximum width** from 100 to 500 pixels. Hover to read truncated text.
+Side bars keep the icon upright and show the app name and any enabled title
+on hover.
 
 ## Control media playback
 

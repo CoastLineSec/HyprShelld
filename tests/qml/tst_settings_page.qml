@@ -3326,7 +3326,8 @@ TestCase {
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
-        return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"}];
+        return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
+            {tag: "active-window", name: "Active Window"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7174,6 +7175,114 @@ TestCase {
         page.bluetoothSettingsRequested.connect(() => { requested = true; });
         findChild(page, "barBluetoothSettings-radio").click();
         verify(requested);
+    }
+
+    function test_activeWindowWidgetDisplay_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_activeWindowWidgetDisplay(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.active-window";
+        const defaults = ShellUI.ActiveWindowWidgetSettings.defaults;
+        const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
+        const definitions = [
+            choice("scope", ["monitor", "global"]), choice("layout", ["stacked", "horizontal"]),
+            choice("emphasis", ["title", "app", "equal"]), choice("stackAlignment", ["left", "center", "right"]),
+            {key: "showIcon", type: "boolean"}, {key: "showTitle", type: "boolean"},
+            {key: "maxWidth", type: "integer", minimum: 100, maximum: 500, label: "Maximum width", description: "In pixels"}
+        ];
+        page.widgetCatalog = [{id, name: "Active Window", origin: "system", runtime: {factory: "active-window"},
+            packageDigest: "aa", settingsDefinitions: definitions}];
+        const snapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}},
+                second: {componentId: id, enabled: true, settings: defaults}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: ["second"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        const horizontal = data.edge === "top" || data.edge === "bottom";
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        verify(!sample().enabled && sample().appName.length > 0 && sample().windowTitle.length > 0);
+        compare(sample().displaySettings, defaults);
+        compare(sample().edge, data.edge);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, !horizontal);
+
+        open();
+        const dialog = findChild(page, "barActiveWindowWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barActiveWindowDraftPreview");
+        const field = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const title = findChild(dialog.contentItem, "componentSettingBoolean-showTitle");
+        const icon = findChild(dialog.contentItem, "componentSettingBoolean-showIcon");
+        const width = findChild(dialog.contentItem, "barActiveWindowMaxWidth");
+        const reset = findChild(dialog.contentItem, "barActiveWindowReset");
+        const save = findChild(dialog.footer, "saveBarActiveWindowWidget");
+        compare(preview.displaySettings, defaults);
+        verify(!preview.enabled && !save.enabled && !reset.enabled);
+        compare(preview.edge, data.edge);
+        verify(title.visible && title.checked && field("scope").visible);
+        compare(field("scope").currentIndex, 0);
+        for (const control of [field("layout"), field("emphasis"), field("stackAlignment"), width, icon])
+            compare(control.visible, horizontal);
+        field("scope").activated(1);
+        compare(preview.displaySettings.scope, "global");
+        verify(reset.enabled && save.enabled);
+        reset.click();
+        compare(preview.displaySettings, defaults);
+        verify(!save.enabled);
+        field("scope").activated(1);
+        const expected = Object.assign({}, defaults, {scope: "global", showTitle: false});
+        if (horizontal) {
+            field("layout").activated(1);
+            compare(preview.displaySettings.layout, "horizontal");
+            verify(!field("emphasis").visible && !field("stackAlignment").visible);
+            field("layout").activated(0);
+            field("emphasis").activated(1);
+            field("stackAlignment").activated(2);
+            icon.click();
+            compare([width.from, width.to, width.value], [100, 500, 240]);
+            width.value = 100;
+            width.valueModified();
+            tryVerify(() => preview.implicitWidth <= 100);
+            Object.assign(expected, {emphasis: "app", stackAlignment: "right", showIcon: false, maxWidth: 100});
+        }
+        title.click();
+        verify(!field("layout").visible && !field("emphasis").visible && !field("stackAlignment").visible);
+        compare(preview.windowTitle, "");
+        compare(preview.displaySettings, expected);
+        verify(!submitted && save.enabled);
+        compare(sample().displaySettings, defaults);
+        dialog.draft = Object.assign({}, expected, {scope: "invalid"});
+        verify(!save.enabled);
+        dialog.draft = expected;
+        save.click();
+        compare(submitted.instances.first.settings, expected);
+        compare(submitted.instances.second, snapshot.instances.second);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+        compare(sample().windowTitle, "");
+        verify(findChild(page, "barPreviewWidget-second").widget.windowTitle.length > 0);
+
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.draft, expected);
+        compare(field("scope").currentIndex, 1);
+        findChild(dialog.contentItem, "barActiveWindowReset").click();
+        compare(dialog.draft, defaults);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+        page.componentWritable = false;
+        verify(!findChild(page, "barConfigureDevice-first").enabled);
     }
 
     function test_mediaWidgetDisplay_data() {
