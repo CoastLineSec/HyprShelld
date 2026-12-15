@@ -68,6 +68,7 @@ FocusScope {
 
     ScrollView {
         id: scroll
+        objectName: "monitorScroll"
         anchors.fill: parent
         anchors.margins: 14
         contentWidth: availableWidth
@@ -148,6 +149,23 @@ FocusScope {
             VirtualMachineReadouts {
                 Layout.fillWidth: true
                 visible: root.available && root.trigger.displaySettings.showVirtualMachines === true
+                trigger: root.trigger
+            }
+            TopApplications {
+                // Keep the list and confirmation in view while the section
+                // grows. Leave the viewport alone if the user scrolled away.
+                function reveal(): void {
+                    const view = scroll.contentItem as Flickable;
+                    if (!expanded || !view || view.moving || y < view.contentY || y >= view.contentY + view.height)
+                        return;
+                    const bottom = y + height - view.height;
+                    if (bottom > view.contentY)
+                        view.contentY = Math.min(y, bottom);
+                }
+                onHeightChanged: if (expanded) Qt.callLater(reveal)
+
+                Layout.fillWidth: true
+                visible: root.available && root.trigger.displaySettings.showApplications === true
                 trigger: root.trigger
             }
         }

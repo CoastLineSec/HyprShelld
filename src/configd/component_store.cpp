@@ -54,6 +54,8 @@ constexpr auto systemMonitorHealthPackageDigest =
     "f806302f28d000dd8fb69315d804912673cc92a302b6bd215329c964ed961919";
 constexpr auto systemMonitorSensorsPackageDigest =
     "80e099f7c49a2d36a55a87804d675f6ae0508fc9ba69a9b53a6830d0b8bdc7c9";
+constexpr auto systemMonitorApplicationsPackageDigest =
+    "cc0185b8a3fe1bd402706251d2ce125b90817e96c7ac65fa8e2d112ada66cd9f";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -555,35 +557,43 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorInitialPackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showTemperature", "showFrequency", "showCores",
-                                                              "showVirtualMachines", "showGpu", "gpuDevice",
-                                                              "showMemoryDetails", "showStorage", "storageDevice",
-                                                              "showDriveHealth", "driveWarnings", "driveTemperature",
-                                                              "showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showTemperature", "showFrequency", "showCores",
+                                                                   "showVirtualMachines", "showGpu", "gpuDevice",
+                                                                   "showMemoryDetails", "showStorage", "storageDevice",
+                                                                   "showDriveHealth", "driveWarnings", "driveTemperature",
+                                                                   "showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorCpuPackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showGpu", "gpuDevice", "showMemoryDetails",
-                                                              "showStorage", "storageDevice", "showDriveHealth",
-                                                              "driveWarnings", "driveTemperature",
-                                                              "showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showGpu", "gpuDevice", "showMemoryDetails",
+                                                                   "showStorage", "storageDevice", "showDriveHealth",
+                                                                   "driveWarnings", "driveTemperature",
+                                                                   "showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorGpuPackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showMemoryDetails", "showStorage", "storageDevice",
-                                                              "showDriveHealth", "driveWarnings", "driveTemperature",
-                                                              "showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showMemoryDetails", "showStorage", "storageDevice",
+                                                                   "showDriveHealth", "driveWarnings", "driveTemperature",
+                                                                   "showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorMemoryPackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showStorage", "storageDevice", "showDriveHealth",
-                                                              "driveWarnings", "driveTemperature",
-                                                              "showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showStorage", "storageDevice", "showDriveHealth",
+                                                                   "driveWarnings", "driveTemperature",
+                                                                   "showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorStoragePackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showDriveHealth", "driveWarnings", "driveTemperature",
-                                                              "showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showDriveHealth", "driveWarnings", "driveTemperature",
+                                                                   "showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorHealthPackageDigest,
-                          systemMonitorSensorsPackageDigest, {"showSensors", "sensorTemperature",
-                                                              "sensorFanMinimum", "sensorOverrides"});
+                          systemMonitorApplicationsPackageDigest, {"showSensors", "sensorTemperature",
+                                                                   "sensorFanMinimum", "sensorOverrides",
+                                                                   "showApplications", "applicationSort", "applicationLimit"});
+    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorSensorsPackageDigest,
+                          systemMonitorApplicationsPackageDigest, {"showApplications", "applicationSort", "applicationLimit"});
     upgradeWidgetSettings(Components::bluetoothComponentId, bluetoothInitialPackageDigest, bluetoothDisplayPackageDigest);
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);

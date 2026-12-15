@@ -178,6 +178,9 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("sensorTemperature")), QJsonValue(QStringLiteral("off")));
         QCOMPARE(defaults.value->value(QStringLiteral("sensorFanMinimum")), QJsonValue(QStringLiteral("off")));
         QCOMPARE(defaults.value->value(QStringLiteral("sensorOverrides")), QJsonValue(QStringLiteral("{}")));
+        QCOMPARE(defaults.value->value(QStringLiteral("showApplications")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("applicationSort")), QJsonValue(QStringLiteral("cpu")));
+        QCOMPARE(defaults.value->value(QStringLiteral("applicationLimit")), QJsonValue(QStringLiteral("5")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -206,6 +209,13 @@ private slots:
             QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
+        }
+        for (const auto &limit : {QJsonValue(5), QJsonValue(QStringLiteral("05")), QJsonValue(QStringLiteral("0"))}) {
+            auto invalid = *defaults.value;
+            invalid[QStringLiteral("showApplications")] = false;
+            invalid[QStringLiteral("applicationLimit")] = limit;
+            QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
         }
         auto custom = *defaults.value;

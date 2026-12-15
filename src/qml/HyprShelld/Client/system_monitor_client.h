@@ -15,6 +15,7 @@ class SystemMonitorClient : public HyprhwmonSource {
     Q_PROPERTY(bool monitorStorage READ monitorStorage WRITE setMonitorStorage NOTIFY monitorStorageChanged)
     Q_PROPERTY(bool monitorDriveHealth READ monitorDriveHealth WRITE setMonitorDriveHealth NOTIFY monitorDriveHealthChanged)
     Q_PROPERTY(bool monitorSensors READ monitorSensors WRITE setMonitorSensors NOTIFY monitorSensorsChanged)
+    Q_PROPERTY(QList<int> applicationPids READ applicationPids WRITE setApplicationPids NOTIFY applicationPidsChanged)
     Q_PROPERTY(bool monitorVMs READ monitorVMs WRITE setMonitorVMs NOTIFY monitorVMsChanged)
     Q_PROPERTY(bool monitorGpus READ monitorGpus WRITE setMonitorGpus NOTIFY monitorGpusChanged)
     Q_PROPERTY(QStringList gpuDevices READ gpuDevices WRITE setGpuDevices NOTIFY gpuDevicesChanged)
@@ -31,6 +32,8 @@ public:
     void setMonitorStorage(bool enabled);
     void setMonitorDriveHealth(bool enabled);
     void setMonitorSensors(bool enabled);
+    QList<int> applicationPids() const { return applicationPids_; }
+    void setApplicationPids(QList<int> pids);
     bool monitorVMs() const { return monitorVMs_; }
     void setMonitorVMs(bool enabled);
     bool monitorGpus() const { return monitorGpus_; }
@@ -45,6 +48,7 @@ signals:
     void monitorStorageChanged();
     void monitorDriveHealthChanged();
     void monitorSensorsChanged();
+    void applicationPidsChanged();
     void monitorVMsChanged();
     void monitorGpusChanged();
     void gpuDevicesChanged();
@@ -59,6 +63,9 @@ private:
     void pollDriveHealth(const QString &inventory);
     void receiveReport(qint64 id, const QJsonObject &result) override;
     void receiveDriveHealth(qint64 id, const QJsonObject &result);
+    void clearApplications();
+    void pollApplications();
+    void receiveApplications(const QJsonObject &result);
     void clearSensors();
     void pollSensors();
     void receiveSensors(const QJsonObject &result);
@@ -85,6 +92,10 @@ private:
     QElapsedTimer lastHealthRequest_;
     QTimer healthTimeout_;
     qint64 pendingHealthId_ = 0;
+    QList<int> applicationPids_;
+    QTimer applicationTimer_;
+    qint64 pendingApplicationId_ = 0;
+    QVariantMap applications_;
     QTimer sensorTimer_;
     qint64 pendingSensorId_ = 0;
     QVariantMap sensors_;

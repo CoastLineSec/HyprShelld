@@ -151,6 +151,16 @@ Scope {
         return true;
     }
 
+    function closeApplication(targets) {
+        if (!windowActionsAvailable)
+            return;
+        const commands = WorkspaceProtocol.applicationCloseCommands(snapshot, usingLua, targets);
+        for (const command of commands)
+            root.dispatchRequested(command);
+        if (commands.length)
+            root.refreshNow();
+    }
+
     function coveringModeForOutput(outputName) {
         if (!root.available)
             return 0;

@@ -161,6 +161,9 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("sensorTemperature"), QStringLiteral("off")},
         {QStringLiteral("sensorFanMinimum"), QStringLiteral("off")},
         {QStringLiteral("sensorOverrides"), QStringLiteral("{}")},
+        {QStringLiteral("showApplications"), true},
+        {QStringLiteral("applicationSort"), QStringLiteral("cpu")},
+        {QStringLiteral("applicationLimit"), QStringLiteral("5")},
     };
 }
 
@@ -182,8 +185,13 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto temperature = settings.value(QStringLiteral("driveTemperature")).toString();
     const auto sensorTemp = settings.value(QStringLiteral("sensorTemperature")).toString();
     const auto fan = settings.value(QStringLiteral("sensorFanMinimum")).toString();
+    const auto sort = settings.value(QStringLiteral("applicationSort")).toString();
+    const auto limit = settings.value(QStringLiteral("applicationLimit")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 24
+    return settings.size() == 27
+        && settings.value(QStringLiteral("showApplications")).isBool()
+        && (sort == u"cpu" || sort == u"memory")
+        && (limit == u"3" || limit == u"5" || limit == u"10" || limit == u"15")
         && settings.value(QStringLiteral("showSensors")).isBool()
         && (sensorTemp == u"off" || sensorTemp == u"60" || sensorTemp == u"70" || sensorTemp == u"80"
             || sensorTemp == u"85" || sensorTemp == u"90" || sensorTemp == u"100")

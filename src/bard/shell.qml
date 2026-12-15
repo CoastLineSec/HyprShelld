@@ -131,6 +131,13 @@ ShellRoot {
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showStorage === true
         monitorDriveHealth: monitorStorage
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showDriveHealth === true
+        applicationPids: {
+            const button = root.popoutTrigger as SystemMonitorButton;
+            if (!active || !root.popoutOpen || root.popoutKind !== BarWidgetPopout.SystemMonitor
+                    || !button?.applicationsExpanded || button.displaySettings.showApplications !== true)
+                return [];
+            return button.applicationWindows.map(window => window.pid);
+        }
         monitorSensors: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor
             && (root.popoutTrigger as SystemMonitorButton)?.displaySettings?.showSensors === true
         monitorVMs: active && root.popoutOpen && root.popoutKind === BarWidgetPopout.SystemMonitor

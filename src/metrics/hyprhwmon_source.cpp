@@ -115,14 +115,18 @@ void HyprhwmonSource::setGpuIds(const QStringList &ids)
     socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }
 
-qint64 HyprhwmonSource::requestReport(Report report)
+qint64 HyprhwmonSource::requestReport(Report report, const QJsonObject &params)
 {
-    const auto method = report == Report::BoardSensors ? QStringLiteral("boardSensors") : QStringLiteral("smartCached");
+    QString method;
+    switch (report) {
+    case Report::BoardSensors: method = QStringLiteral("boardSensors"); break;
+    case Report::CachedDriveHealth: method = QStringLiteral("smartCached"); break;
+    case Report::ApplicationUsage: method = QStringLiteral("applicationUsage"); break;
+    }
     if (!greeted_ || !supports(method))
         return 0;
     const auto id = nextReportId_++;
-    const QJsonObject request { { "id", id }, { "method", method },
-        { "params", QJsonObject {} } };
+    const QJsonObject request { { "id", id }, { "method", method }, { "params", params } };
     socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
     return id;
 }

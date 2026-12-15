@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import HyprShelld.Client
 import HyprShelld.UI
+import "../HyprlandWorkspaceProtocol.js" as Protocol
 
 Item {
     id: root
@@ -256,6 +257,24 @@ Item {
             id: monitorButton
             displaySettings: root.settings
             monitor: root.systemMonitor
+            applicationSourceReady: enabled && selected && !!root.workspaceSource?.available && !!root.workspaceSource?.live
+            applicationWindows: {
+                if (!applicationSourceReady || !applicationsExpanded || !displaySettings.showApplications)
+                    return [];
+                const windows = Protocol.applicationWindows(root.workspaceSource.snapshot);
+                for (const window of windows) {
+                    const entry = window.appId
+                        ? DesktopEntries.byId(window.appId) || DesktopEntries.heuristicLookup(window.appId) : null;
+                    window.name = entry?.name || window.appId || qsTr("Application %1").arg(window.pid);
+                    window.icon = entry?.icon ? Quickshell.iconPath(entry.icon, true) : "";
+                }
+                return windows;
+            }
+            canCloseApplications: applicationSourceReady && !!root.workspaceSource?.windowActionsAvailable
+            onCloseApplicationRequested: windows => {
+                if (canCloseApplications && applicationsExpanded)
+                    root.workspaceSource.closeApplication(windows);
+            }
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus

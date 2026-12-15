@@ -185,7 +185,9 @@ private slots:
         QCOMPARE(modules(), QJsonArray({ "cpu", "memory", "disk", "diskmounts" }));
         client.setMonitorDriveHealth(true);
         client.setMonitorSensors(true);
+        client.setApplicationPids({ 19 });
         tick(3, { b, a });
+        QCOMPARE(client.reading()["applications"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QCOMPARE(client.reading()["sensors"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QCOMPARE(client.reading()["driveHealth"].toMap()["status"].toString(), QStringLiteral("unsupported"));
         QVERIFY(!aggregate().contains("read")); // Legacy zero during warm-up.
@@ -224,6 +226,87 @@ private slots:
         tick(10, { b });
         QVERIFY(!client.reading().contains("storage"));
         QCOMPARE(client.reading()["samples"].toList().size(), 10);
+    }
+
+    void applicationUsage()
+    {
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        peer->write("{\"hyprhwmon\":{\"protocol\":2,\"capabilities\":[\"cpu\",\"memory\",\"processes\",\"applicationUsage\",\"subscribe\"]}}\n");
+        for (int i = 0; i < 3; ++i) {
+            QTRY_VERIFY(peer->canReadLine());
+            QVERIFY(!peer->readLine().contains("processes"));
+        }
+        peer->write(frame(1, QDateTime::currentMSecsSinceEpoch()));
+        QTRY_VERIFY(client.reading()["available"].toBool());
+        auto report = [&] { return client.reading()["applications"].toMap(); };
+        auto owners = [&] { return report()["owners"].toMap(); };
+        auto request = [&](int id, const QJsonArray &pids) {
+            QTRY_VERIFY(peer->canReadLine());
+            const auto msg = QJsonDocument::fromJson(peer->readLine()).object();
+            QCOMPARE(msg["id"].toInt(), id);
+            QCOMPARE(msg["method"].toString(), QStringLiteral("applicationUsage"));
+            QCOMPARE(msg["params"].toObject()["pids"].toArray(), pids);
+        };
+        auto reply = [&](int id, const QJsonArray &rows) {
+            const QJsonObject report { { "id", id }, { "result", QJsonObject { { "applications", rows } } } };
+            peer->write(QJsonDocument(report).toJson(QJsonDocument::Compact) + '\n');
+        };
+        QVERIFY(!peer->canReadLine() && report().isEmpty());
+        client.setApplicationPids({ 9, 1, -1, 5, 9 });
+        request(5, { 5, 9 });
+        client.setApplicationPids({ 5, 9 });
+        QJsonObject row { { "pid", 5 }, { "startTicks", 123 }, { "processCount", 3 },
+            { "rssKiB", 22500 }, { "cmdline", "private" }, { "user", "private" } };
+        reply(5, { row });
+        QTRY_COMPARE(owners().size(), 1);
+        const auto owner = owners()["5"].toMap();
+        QCOMPARE(owner["start"].toString(), QStringLiteral("123"));
+        QCOMPARE(owner["count"].toInt(), 3);
+        QCOMPARE(owner["rssKiB"].toInt(), 22500);
+        QVERIFY(!owner.contains("cpu") && !owner.contains("cmdline") && !owner.contains("user"));
+        request(6, { 5, 9 });
+        row.insert("cpuPercent", 0);
+        reply(6, { row });
+        QTRY_VERIFY(owners()["5"].toMap().contains("cpu"));
+        QCOMPARE(owners()["5"].toMap()["cpu"].toDouble(), 0.0);
+
+        client.setApplicationPids({ 6 });
+        request(7, { 6 });
+        client.setApplicationPids({ 5, 6 });
+        request(8, { 5, 6 });
+        reply(7, { row });
+        peer->write(frame(2, QDateTime::currentMSecsSinceEpoch()));
+        QTRY_COMPARE(client.reading()["samples"].toList().size(), 2);
+        QCOMPARE(report()["status"].toString(), QStringLiteral("waiting"));
+        reply(8, { row, row });
+        QTRY_COMPARE(report()["status"].toString(), QStringLiteral("unavailable"));
+        client.setApplicationPids({ 9 });
+        request(9, { 9 });
+        reply(9, { row }); // Unrequested PID.
+        QTRY_COMPARE(report()["status"].toString(), QStringLiteral("unavailable"));
+        client.setApplicationPids({ 5 });
+        request(10, { 5 });
+        peer->write("{\"id\":10,\"error\":\"busy\"}\n");
+        QTRY_COMPARE(report()["status"].toString(), QStringLiteral("unavailable"));
+        QVERIFY(client.reading()["available"].toBool());
+        client.setApplicationPids({});
+        request(11, {});
+        reply(11, {});
+        peer->write(frame(3, QDateTime::currentMSecsSinceEpoch() + 1));
+        QTRY_COMPARE(client.reading()["samples"].toList().size(), 3);
+        QVERIFY(report().isEmpty() && !peer->canReadLine());
+        QList<int> many;
+        for (int i = 2; i <= 258; ++i)
+            many.append(i);
+        client.setApplicationPids(many);
+        QCOMPARE(report()["status"].toString(), QStringLiteral("limit"));
+        QVERIFY(!peer->canReadLine());
     }
 
     void boardSensors()

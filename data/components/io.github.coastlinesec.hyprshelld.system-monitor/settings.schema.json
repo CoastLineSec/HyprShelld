@@ -315,6 +315,48 @@
       "maximumLength": 4096,
       "default": "{}",
       "visibleWhen": {"key": "showSensors", "equals": true}
+    },
+    {
+      "key": "showApplications",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Top Applications",
+      "description": "Show CPU and memory use for applications with open windows.",
+      "group": "monitoring",
+      "order": 230,
+      "default": true
+    },
+    {
+      "key": "applicationSort",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Sort applications by",
+      "description": "Choose which resource determines the initial ranking.",
+      "group": "monitoring",
+      "order": 240,
+      "default": "cpu",
+      "options": [
+        {"value": "cpu", "label": "CPU"},
+        {"value": "memory", "label": "Memory"}
+      ],
+      "visibleWhen": {"key": "showApplications", "equals": true}
+    },
+    {
+      "key": "applicationLimit",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Applications shown",
+      "description": "Limit how many applications appear in the panel.",
+      "group": "monitoring",
+      "order": 250,
+      "default": "5",
+      "options": [
+        {"value": "3", "label": "3"},
+        {"value": "5", "label": "5"},
+        {"value": "10", "label": "10"},
+        {"value": "15", "label": "15"}
+      ],
+      "visibleWhen": {"key": "showApplications", "equals": true}
     }
   ]
 }

@@ -7206,7 +7206,10 @@ TestCase {
             {key: "showSensors", type: "boolean"},
             choice("sensorTemperature", ["off", "60", "70", "80", "85", "90", "100"]),
             choice("sensorFanMinimum", ["off", "1", "300", "500", "800", "1000", "1500"]),
-            {key: "sensorOverrides", type: "string", minimumLength: 2, maximumLength: 4096}
+            {key: "sensorOverrides", type: "string", minimumLength: 2, maximumLength: 4096},
+            {key: "showApplications", type: "boolean"},
+            choice("applicationSort", ["cpu", "memory"]),
+            choice("applicationLimit", ["3", "5", "10", "15"])
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7246,6 +7249,23 @@ TestCase {
         for (const key of ["layout", "order", "stackAlignment", "emphasis"])
             verify(!field(key).visible);
         verify(field("metrics").visible && field("refresh").visible && graphs.visible);
+        const applications = toggle("showApplications");
+        const sort = field("applicationSort");
+        const limit = field("applicationLimit");
+        verify(applications.visible && applications.checked && sort.visible && limit.visible);
+        compare(sort.currentIndex, 0);
+        compare(limit.currentIndex, 1);
+        sort.activated(1);
+        limit.activated(2);
+        applications.click();
+        verify(!sort.visible && !limit.visible);
+        compare(dialog.draft.applicationSort, "memory");
+        compare(dialog.draft.applicationLimit, "10");
+        applications.click();
+        verify(sort.visible && limit.visible);
+        compare(sort.currentIndex, 1);
+        compare(limit.currentIndex, 2);
+        applications.click();
         for (const key of details) {
             verify(toggle(key).visible);
             toggle(key).click();
@@ -7393,10 +7413,15 @@ TestCase {
             showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id,
             showStorage: false, storageDevice: firstDrive.name,
             showDriveHealth: false, driveWarnings: false, driveTemperature: "80",
-            showSensors: true, sensorTemperature: "85", sensorFanMinimum: "1", sensorOverrides: sensorPrefs};
+            showSensors: true, sensorTemperature: "85", sensorFanMinimum: "1", sensorOverrides: sensorPrefs,
+            showApplications: false, applicationSort: "memory", applicationLimit: "10"};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
+        dialog.draft = Object.assign({}, expected, {applicationSort: "name"});
+        verify(!save.enabled);
+        dialog.draft = Object.assign({}, expected, {applicationLimit: 5});
+        verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {storageDevice: "nvme0n1p1"});
         verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {driveTemperature: "85"});
@@ -7421,6 +7446,10 @@ TestCase {
             compare(toggle(key).checked, expected[key]);
         findChild(dialog.contentItem, "barSystemMonitorReset").click();
         compare(dialog.draft, defaults);
+        verify(toggle("showApplications").checked);
+        verify(field("applicationSort").visible && field("applicationLimit").visible);
+        compare(field("applicationSort").currentIndex, 0);
+        compare(field("applicationLimit").currentIndex, 1);
         verify(toggle("showSensors").checked);
         compare(field("sensorTemperature").currentIndex, 0);
         compare(field("sensorFanMinimum").currentIndex, 0);

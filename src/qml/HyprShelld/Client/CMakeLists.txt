@@ -140,6 +140,7 @@ qt_add_qml_module(
         power_profiles.h
         system_monitor_health.cpp
         system_monitor_sensors.cpp
+        system_monitor_applications.cpp
         system_monitor_storage.cpp
         system_monitor_client.cpp
         system_monitor_client.h

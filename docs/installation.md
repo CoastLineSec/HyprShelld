@@ -79,6 +79,13 @@ does not use it as a fallback. Availability depends on the board, kernel
 drivers and readable Linux [hwmon inputs](https://docs.kernel.org/hwmon/sysfs-interface.html).
 Dedicated CPU and GPU temperatures appear in their own sections.
 
+For [Top Applications](bar.md#monitor-top-applications), use a running
+hyprhwmon service that supports the protocol 2 `applicationUsage` request.
+If the panel asks for an update, upgrade hyprhwmon and restart its user
+service. Other monitor readings remain available with older versions.
+Only window owner process IDs are sent for measurement. The report
+contains numeric data without window titles or command lines.
+
 For [GPU readings](bar.md#choose-a-graphics-card), check the installed
 collector with `hyprhwmon gpu --json`. The running user service must also
 support the sensors you want. Use a build with `gpuPciBus` for individual
