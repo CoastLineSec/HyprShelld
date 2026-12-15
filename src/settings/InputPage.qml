@@ -73,6 +73,7 @@ Page {
     signal refreshRequested()
     signal refreshConnectedInputDevicesRequested()
     signal manageInputDeviceProfilesRequested()
+    signal keyboardLayoutsRequested()
     signal openDisplaysRequested()
     signal saveRequested(var values, var gestures)
     signal retryApplyRequested()
@@ -1972,13 +1973,23 @@ Page {
                     anchors.fill: parent
                     spacing: 18
 
-                    Label {
-                        text: qsTr("Keyboard")
-                        color: root.palette.text
-                        font.pixelSize: 17
-                        font.weight: Font.DemiBold
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Keyboard")
+                            color: root.palette.text
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
+                        }
+                        ShellButton {
+                            objectName: "inputKeyboardLayouts"
+                            text: qsTr("Keyboard layouts…")
+                            onClicked: root.keyboardLayoutsRequested()
+                        }
                     }
 
                     SettingsSpinBoxRow {

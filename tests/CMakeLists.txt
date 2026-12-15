@@ -526,6 +526,10 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/GestureEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/GestureSummaryList.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/KeyboardLayouts.js"
+        "${PROJECT_SOURCE_DIR}/src/settings/KeyboardLayoutPicker.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/KeyboardLayoutPreview.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/KeyboardLayoutsDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDevicesPane.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDeviceEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDeviceOverrideRow.qml"
@@ -3055,7 +3059,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS keyboard_layout_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

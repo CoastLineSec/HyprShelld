@@ -103,6 +103,10 @@ qt_add_qml_module(
         HyprlandCategoryGraphic.qml
         HyprlandOptionRow.qml
         HyprlandOverviewPage.qml
+        KeyboardLayouts.js
+        KeyboardLayoutsDialog.qml
+        KeyboardLayoutPicker.qml
+        KeyboardLayoutPreview.qml
         KeyboardShortcutsPage.qml
         LauncherSettingsPage.qml
         LockLoginPage.qml

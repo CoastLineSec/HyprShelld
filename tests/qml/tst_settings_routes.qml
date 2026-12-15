@@ -213,6 +213,31 @@ TestCase {
         compare(appearance.externalChangeWhileEditing, true);
     }
 
+    function test_keyboardLayoutsShareTheInputEditor() {
+        const app = createRoute("input", "global");
+        app.visible = true;
+        const input = findChild(app, "inputPage");
+        const catalog = findChild(app, "hyprlandCatalogPage");
+        const editor = findChild(app, "keyboardLayoutsDialog");
+        verify(input && catalog && editor);
+        // Native Qt sequence wrappers must be converted before validation.
+        for (const list of [input.inputOptions, input.inputGestureActions,
+                            input.inputGestures, input.inputGestureCompatibility])
+            verify(Array.isArray(list));
+        findChild(input, "inputKeyboardLayouts").click();
+        tryCompare(editor, "opened", true);
+        verify(!editor.canSave);
+        editor.reject();
+        editor.advancedRequested();
+        compare(app.currentPage, "hyprland");
+        compare(catalog.categoryId, "input");
+        compare(catalog.selectedModule, "input");
+        compare(catalog.searchText, "input:kb_");
+        findChild(catalog, "catalogKeyboardLayouts").click();
+        tryCompare(editor, "opened", true);
+        editor.reject();
+    }
+
     function test_lockLoginRouteRevealsSidebarSelection() {
         const application = createTemporaryObject(mainComponent, this, {
             visible: true, width: 640, height: 480

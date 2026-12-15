@@ -4,7 +4,8 @@
 
 Use **Input** to adjust typing, pointer movement, touchpads, touch screens,
 tablets, cursor behavior, and touchpad gestures. Global settings and gestures
-share one local draft until you select **Save & apply**.
+share one local draft until you select **Save & apply**. Keyboard layouts have
+their own **Save layouts** action.
 
 | What you want to change | Where to go |
 | --- | --- |
@@ -12,7 +13,8 @@ share one local draft until you select **Save & apply**.
 | Inspect connected-device names and saved-profile matches | **Input → Devices**; read-only diagnostics |
 | Add, edit, or remove one device's overrides | **Hyprland → Per-device Input → Open Device Profiles**, or **Manage device profiles** from diagnostics |
 | Create touchpad actions | **Input → Gestures** |
-| XKB layout, keymap file, physical tablet area, or other editable input options | **Hyprland → Input & Gestures → Explore category** |
+| [Keyboard layouts, variants and switching shortcuts](#change-keyboard-layout-or-use-an-xkb-keymap) | **Input → Global → Keyboard layouts…** |
+| Custom keymap file, physical tablet area, or other editable input options | **Hyprland → Input & Gestures → Explore category** |
 | Change shortcut chords or keyboard modes | [Shortcuts and submaps](keyboard-shortcuts.md) |
 | Tune workspace-swipe behavior | [Workspaces](workspaces.md) |
 
@@ -304,10 +306,37 @@ Check finger detection, conflicts, and gesture direction on your own touchpad.
 
 ### Change keyboard layout or use an XKB keymap
 
-To switch among layouts you have already configured, add the
-[Keyboard Layout widget](bar.md#switch-keyboard-layouts) to the bar.
+Open **Input → Global** and select **Keyboard layouts…** in the Keyboard
+card. You can also open the same editor from **Hyprland → Input & Gestures
+→ Explore category**. Save or discard any pending Input or Input & Gestures
+draft first.
 
-Open **Hyprland → Input & Gestures → Explore category** and search for
+1. Choose **Add layout**. Search by language, layout code or variant, such as
+   `de` or `us dvorak`. Select a result to preview it, then choose **Add**.
+   You can keep one to four layouts. Different variants of the same layout
+   can appear together.
+2. Select a row to see its typing keys. Accent-colored symbols use **Shift**.
+   The diagram uses standard PC key positions. Physical key shapes and
+   additional layers such as AltGr can differ.
+3. Use the up and down arrows to reorder layouts. The first layout is primary.
+   The **×** button removes a row. At least one layout must remain.
+4. Choose **Switch layouts with** to assign a keyboard shortcut, or **None**
+   to remove layout switching shortcuts. Some shortcuts temporarily change
+   layouts while a key is held. Check the selected description. If several
+   shortcuts were configured, leave **Keep existing** selected to retain them.
+5. Select **Save layouts** to validate the combination and apply it. **Cancel**
+   discards the layout draft. Other keyboard options and saved device profiles
+   are preserved. A per-device override can still change what you type.
+
+Use the [Keyboard Layout widget](bar.md#switch-keyboard-layouts) to switch
+the main keyboard without changing the saved order.
+
+#### Advanced keyboard settings
+
+A custom keymap file, custom rules or an unrecognized layout can prevent
+visual editing. The editor leaves these values intact. Choose **Advanced
+keyboard settings…** before editing, or open **Hyprland → Input & Gestures
+→ Explore category** and search for
 `input:kb_`. This is the global fallback; a checked per-device keymap or layout
 override still takes precedence.
 
@@ -321,8 +350,7 @@ override still takes precedence.
 | `input:kb_file` | Existing XKB keymap file; empty uses the fields above | Empty |
 
 Each global field accepts up to 4096 characters. Change the related fields
-together, select **Save Category**, and read the apply status. This is text
-entry, not a layout chooser or a keymap recorder. Validation of a text field
+together, select **Save Category**, and read the apply status. Validation of a text field
 does not prove the layout, variant, or file works on your keyboard. A non-empty
 keymap file takes precedence over the ordinary XKB fields; clear it if you
 want those fields to control the layout again.

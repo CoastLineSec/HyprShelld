@@ -21,6 +21,7 @@ ShellRoot {
 
     property int phase: 0
     property int activeGroup: 0
+    property bool customKeymap: false
     property bool capsLock: false
     property string keyboardName: "test-keyboard"
     property int switchCount: 0
@@ -134,7 +135,7 @@ ShellRoot {
         if (command === "j/devices")
             return JSON.stringify({keyboards: [{name: keyboardName, main: true,
                 active_layout_index: activeGroup, layout: "us,de", variant: ",",
-                active_keymap: activeGroup ? "German" : "English (US)", capsLock: capsLock, numLock: true}]});
+                active_keymap: customKeymap ? "Italian" : activeGroup ? "German" : "English (US)", capsLock: capsLock, numLock: true}]});
         if (command === "/switchxkblayout main 1") {
             ++switchCount;
             if (switchCount === 1)
@@ -454,11 +455,29 @@ ShellRoot {
             return;
         }
         if (root.phase === 13 && keyboardSource.keyboard?.capsLock) {
-            keyboardSource.refresh();
+            root.customKeymap = true;
+            root.emitEvent("configreloaded>>");
             root.phase = 14;
             return;
         }
-        if (root.phase === 14) {
+        if (root.phase === 14 && keyboardSource.keyboard?.name === "Italian") {
+            keyboardSource.select(1);
+            if (!root.check(keyboardSource.keyboard.layouts.length === 0 && keyboardSource.keyboard.code === ""
+                    && !keyboardSource.switching && root.switchCount === 2, "custom keymap treated as saved layouts"))
+                return;
+            root.customKeymap = false;
+            root.emitEvent("configreloaded>>");
+            root.phase = 15;
+            return;
+        }
+        if (root.phase === 15 && keyboardSource.keyboard?.code === "US") {
+            if (!root.check(root.switchCount === 2, "custom keymap dispatched a switch"))
+                return;
+            keyboardSource.refresh();
+            root.phase = 16;
+            return;
+        }
+        if (root.phase === 16) {
             if (!root.check(!keyboardSource.keyboard && !keyboardSource.request
                     && !keyboardSource.switching, "keyboard state retained after deactivation"))
                 return;
@@ -473,7 +492,7 @@ ShellRoot {
     KeyboardLayoutSource {
         id: keyboardSource
         socketPath: root.requestPath
-        active: root.phase >= 7 && root.phase < 14
+        active: root.phase >= 7 && root.phase < 16
         monitorLocks: root.phase >= 12
         onSwitched: ++root.confirmed
     }

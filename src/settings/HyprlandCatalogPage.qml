@@ -37,6 +37,7 @@ Page {
     property string searchText: ""
     property string tierFilter: "all"
 
+    signal keyboardLayoutsRequested()
     signal backRequested
     signal saveRequested(var values)
     signal refreshRequested
@@ -48,6 +49,12 @@ Page {
     readonly property var categoryOptions: root.optionsForCategory()
     readonly property var filteredOptions: root.filterOptions()
     readonly property bool draftDirty: projectionInitialized && !root.valuesEqual(draftValues, synchronizedValues)
+    readonly property bool inputDraftPending: {
+        if (projectionCategoryId === "input")
+            return draftDirty || externalChangeWhileEditing;
+        const input = categoryDrafts.input;
+        return !!input && (input.externalChangeWhileEditing || !valuesEqual(input.draftValues, input.synchronizedValues));
+    }
     readonly property bool controlsEnabled: serviceAvailable && writable && allOptionsAvailable && revisionTokenValid && managementState === "managed" && !busy && !externalChangeWhileEditing
     readonly property var savePatch: root.buildSavePatch()
     readonly property int savePatchCount: Object.keys(savePatch).length
@@ -415,6 +422,13 @@ Page {
                 RowLayout {
                     id: moduleRow
                     spacing: 8
+
+                    ShellButton {
+                        objectName: "catalogKeyboardLayouts"
+                        visible: root.categoryId === "input"
+                        text: qsTr("Keyboard layouts…")
+                        onClicked: root.keyboardLayoutsRequested()
+                    }
 
                     ShellButton {
                         text: qsTr("All  %1").arg(root.categoryOptions.length)

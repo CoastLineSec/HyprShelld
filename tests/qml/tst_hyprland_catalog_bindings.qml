@@ -268,10 +268,13 @@ TestCase {
         page.editValue("hyprland.decoration.rounding", 18);
         page.categoryId = "input";
         compare(page.categoryOptions.length, 1);
+        compare(page.inputDraftPending, false);
         compare(page.draftValues["hyprland.input.sensitivity"], 0);
         page.editValue("hyprland.input.sensitivity", 0.5);
         compare(page.savePatch, {"hyprland.input.sensitivity": 0.5});
+        compare(page.inputDraftPending, true);
         page.categoryId = "appearance";
+        compare(page.inputDraftPending, true);
         compare(page.draftValues["hyprland.decoration.rounding"], 18);
         compare(page.draftDirty, true);
         compare(page.savePatch, {"hyprland.decoration.rounding": 18});
