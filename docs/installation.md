@@ -49,8 +49,12 @@ off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
 HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
-The optional hardware-monitoring dependency is `hyprhwmon`. Connecting to a
-network works independently of the monitoring package. To manage hotspots and tunnels, install Python with PyGObject. NetworkManager shared connections use dnsmasq. Native hotspot setup uses iwd, systemd-networkd, iw and nftables. Native WireGuard profile management also uses ACL tools.
+For [System Monitor](bar.md#monitor-cpu-and-memory) and network statistics,
+install the optional `hyprhwmon` package with protocol 2 support and start
+its user service with `systemctl --user start hyprhwmon.service`. Connecting
+to a network works independently of the monitoring package.
+
+To manage hotspots and tunnels, install Python with PyGObject. NetworkManager shared connections use dnsmasq. Native hotspot setup uses iwd, systemd-networkd, iw and nftables. Native WireGuard profile management also uses ACL tools.
 
 For Bluetooth controls, install the optional Arch package `bluez` and start
 `bluetooth.service`. [Bluetooth settings](settings.md#choose-a-bluetooth-adapter)

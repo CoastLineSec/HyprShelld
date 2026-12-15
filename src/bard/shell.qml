@@ -109,6 +109,11 @@ ShellRoot {
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
     }
 
+    SystemMonitorClient {
+        id: hardware
+        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsSystemMonitor)
+    }
+
     NetworkClient {
         id: networkStatus
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsNetwork)
@@ -496,6 +501,7 @@ ShellRoot {
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
+        readonly property bool showsSystemMonitor: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasSystemMonitor
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
         readonly property bool hasTrayWidget: barSurface.hasTrayWidget
         readonly property bool hasNotificationsWidget: barSurface.hasNotificationsWidget
@@ -505,6 +511,7 @@ ShellRoot {
             modelData: output.modelData
             bluetooth: bluetoothStatus
             media: mediaSession
+            systemMonitor: hardware.reading
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
             visibilityMode: connectedFrameEnabled ? "always" : root.standaloneVisibilityMode

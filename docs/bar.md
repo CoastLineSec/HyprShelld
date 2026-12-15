@@ -22,13 +22,13 @@ Launcher button opens your preferred [Searchd mode](launcher.md) on that display
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, [Active Window](#show-the-active-window), Media Player, Date & Time, System Tray, Network,
+button, Workspace Switcher, [Active Window](#show-the-active-window), [System Monitor](#monitor-cpu-and-memory), Media Player, Date & Time, System Tray, Network,
 Bluetooth, Audio, Microphone, Notifications or Power. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The media player, calendar, tray, network, Bluetooth, audio and microphone panels, and notification center close
+gap on a floating bar. The media player, calendar, tray, system monitor, network, Bluetooth, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -153,6 +153,32 @@ If the widget switches to a different window, the menu closes.
 
 Use the arrow keys and **Enter** to choose an action. **Left** goes back
 from the workspace list. **Escape** dismisses the menu.
+
+## Monitor CPU and memory
+
+In **Settings → Components → Bar Widgets**, choose **Add to Bar** for
+**System Monitor**. It uses the optional [hyprhwmon service](installation.md).
+The default view shows CPU and memory percentages. Click the widget to see
+both readings, used and total memory in GiB, and the last minute of activity.
+Both graphs use the same 0–100% scale. The newest reading is on the right.
+
+Open **Settings → Bar → Widget order → Configure…** beside System Monitor.
+
+- **Bar readouts** lets you show CPU, memory or both. The panel always shows
+  both, so you can keep the bar compact.
+- **Bar display** offers icons alone, percentages or memory used in GiB.
+  With values visible, you can choose which part comes first, emphasize the
+  icon or value and stack them with left, center or right alignment. Side bars
+  keep the text upright and stack it when space is tight.
+- **Refresh rate** shows every sample by default. You can limit updates to
+  once every two or five seconds. The widget waits for the next sample and
+  leaves the service’s sampling rate unchanged.
+- Turn off **Show graphs** for a smaller panel with just the readings.
+
+The preview uses example values. On the bar, a dash means a reading is pending
+or unavailable. If the service stops, the panel explains what is missing and
+reconnects automatically. The widget keeps its history in memory and clears it
+on disconnect, when you lock the session or when no bar shows the widget.
 
 ## Control media playback
 

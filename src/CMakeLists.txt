@@ -4,6 +4,11 @@ target_include_directories(hyprshelld-wall-clock PUBLIC "${PROJECT_SOURCE_DIR}/s
 target_link_libraries(hyprshelld-wall-clock PUBLIC Qt6::Core)
 
 add_subdirectory(firewall)
+qt_add_library(hyprshelld-hyprhwmon STATIC metrics/hyprhwmon_source.cpp metrics/hyprhwmon_source.h)
+set_target_properties(hyprshelld-hyprhwmon PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(hyprshelld-hyprhwmon PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-hyprhwmon PUBLIC Qt6::Core Qt6::Network)
+
 add_subdirectory(network)
 add_subdirectory(power)
 add_subdirectory(component)

@@ -33,6 +33,8 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject activeWindowWidgetDefaults();
 [[nodiscard]] bool isValidActiveWindowWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject systemMonitorWidgetDefaults();
+[[nodiscard]] bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject mediaWidgetDefaults();
 [[nodiscard]] bool isValidMediaWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject bluetoothWidgetDefaults();

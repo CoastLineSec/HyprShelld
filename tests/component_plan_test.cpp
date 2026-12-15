@@ -175,6 +175,9 @@ private slots:
         QTest::newRow("active-window") << QStringLiteral("7ebdee15-4c41-47c1-98b9-becabd4d272d")
                                         << QString::fromLatin1(activeWindowComponentId)
                                         << QString::fromLatin1(activeWindowComponentFactory);
+        QTest::newRow("system-monitor") << QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3")
+                                         << QString::fromLatin1(systemMonitorComponentId)
+                                         << QString::fromLatin1(systemMonitorComponentFactory);
         QTest::newRow("media") << QString::fromLatin1(mediaDefaultInstanceId)
                               << QString::fromLatin1(mediaComponentId)
                               << QString::fromLatin1(mediaComponentFactory);
@@ -244,7 +247,9 @@ private slots:
         configuration.instances[widget].enabled = true;
         const bool media = component == QLatin1StringView(mediaComponentId);
         const bool activeWindow = component == QLatin1StringView(activeWindowComponentId);
-        if (activeWindow || media || isAudioWidget(component) || component == QLatin1StringView(bluetoothComponentId)) {
+        const bool systemMonitor = component == QLatin1StringView(systemMonitorComponentId);
+        if (activeWindow || systemMonitor || media || isAudioWidget(component)
+            || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
             if (activeWindow) {
                 settings[QStringLiteral("scope")] = QStringLiteral("global");
@@ -252,6 +257,14 @@ private slots:
                 settings[QStringLiteral("showIcon")] = false;
                 settings[QStringLiteral("layout")] = QStringLiteral("horizontal");
                 settings[QStringLiteral("maxWidth")] = 310;
+            } else if (systemMonitor) {
+                settings[QStringLiteral("metrics")] = QStringLiteral("memory");
+                settings[QStringLiteral("display")] = QStringLiteral("usage");
+                settings[QStringLiteral("layout")] = QStringLiteral("stacked");
+                settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
+                settings[QStringLiteral("emphasis")] = QStringLiteral("value");
+                settings[QStringLiteral("refresh")] = QStringLiteral("5s");
+                settings[QStringLiteral("showGraphs")] = false;
             } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;

@@ -86,6 +86,7 @@ private slots:
         const auto notificationsId = QString::fromLatin1(HyprShelld::Components::notificationsComponentId);
         const auto networkId = QString::fromLatin1(HyprShelld::Components::networkComponentId);
         const auto bluetoothId = QString::fromLatin1(HyprShelld::Components::bluetoothComponentId);
+        const auto systemMonitorId = QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId);
         const auto activeWindowId = QString::fromLatin1(HyprShelld::Components::activeWindowComponentId);
         const auto mediaId = QString::fromLatin1(HyprShelld::Components::mediaComponentId);
         const auto trayId = QString::fromLatin1(HyprShelld::Components::systemTrayComponentId);
@@ -99,7 +100,9 @@ private slots:
             QStringList({activeWindowId, audioId, bluetoothId,
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
-                         launcherId, mediaId, microphoneId, networkId, notificationsId, QString::fromLatin1(HyprShelld::Components::powerComponentId), trayId, timeId, workspaceId})
+                         launcherId, mediaId, microphoneId, networkId, notificationsId,
+                         QString::fromLatin1(HyprShelld::Components::powerComponentId),
+                         systemMonitorId, trayId, timeId, workspaceId})
         );
         QCOMPARE(
             first.catalog->catalogDigest(),
@@ -153,7 +156,7 @@ private slots:
             QLatin1StringView(HyprShelld::Components::systemTrayComponentFactory));
         QVERIFY(tray->settingsSchema.isEmpty());
         QVERIFY(tray->manifest.requestedCapabilities.isEmpty());
-        for (const auto &id : {activeWindowId, audioId, microphoneId, bluetoothId, mediaId}) {
+        for (const auto &id : {activeWindowId, audioId, microphoneId, bluetoothId, mediaId, systemMonitorId}) {
             const auto *entry = first.catalog->find(id);
             QVERIFY(entry);
             QVERIFY(entry->manifest.origin == HyprShelld::Components::ComponentOrigin::System);
@@ -185,6 +188,8 @@ private slots:
                                     << QStringLiteral("missing Bluetooth");
         QTest::newRow("active-window") << QString::fromLatin1(HyprShelld::Components::activeWindowComponentId)
                                         << QStringLiteral("missing Active Window");
+        QTest::newRow("system-monitor") << QString::fromLatin1(HyprShelld::Components::systemMonitorComponentId)
+                                         << QStringLiteral("missing System Monitor");
         QTest::newRow("media") << QString::fromLatin1(HyprShelld::Components::mediaComponentId)
                                     << QStringLiteral("missing Media Player");
         QTest::newRow("power") << QString::fromLatin1(HyprShelld::Components::powerComponentId)

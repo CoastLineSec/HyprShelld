@@ -25,6 +25,7 @@ qt_add_qml_module(
         network_widget_settings.h
         audio_widget_settings.h
         bluetooth_widget_settings.h
+        system_monitor_widget_settings.h
         active_window_widget_settings.h
         media_widget_settings.h
         media_cover.cpp
@@ -76,6 +77,9 @@ qt_add_qml_module(
         BluetoothSelection.js
         BluetoothIcon.qml
         BluetoothButton.qml
+        SystemMonitorButton.qml
+        SystemMonitorPanel.qml
+        PerformanceGraph.qml
         ActiveWindowWidget.qml
         ActiveWindowPanel.qml
         MediaSession.qml

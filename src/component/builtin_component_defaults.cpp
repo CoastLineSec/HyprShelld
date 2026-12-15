@@ -103,6 +103,32 @@ bool isValidActiveWindowWidgetSettings(const QJsonObject &settings)
         && isExactInteger(settings.value(QStringLiteral("maxWidth")), 100, 500);
 }
 
+QJsonObject systemMonitorWidgetDefaults()
+{
+    return {
+        {QStringLiteral("metrics"), QStringLiteral("both")},
+        {QStringLiteral("display"), QStringLiteral("percent")},
+        {QStringLiteral("layout"), QStringLiteral("inline")},
+        {QStringLiteral("order"), QStringLiteral("icon-first")},
+        {QStringLiteral("stackAlignment"), QStringLiteral("center")},
+        {QStringLiteral("emphasis"), QStringLiteral("equal")},
+        {QStringLiteral("refresh"), QStringLiteral("live")},
+        {QStringLiteral("showGraphs"), true},
+    };
+}
+
+bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
+{
+    const auto metrics = settings.value(QStringLiteral("metrics")).toString();
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    const auto refresh = settings.value(QStringLiteral("refresh")).toString();
+    return settings.size() == 8 && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory")
+        && (display == u"icon" || display == u"percent" || display == u"usage")
+        && hasValidIconLayout(settings) && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
+        && (refresh == u"live" || refresh == u"2s" || refresh == u"5s")
+        && settings.value(QStringLiteral("showGraphs")).isBool();
+}
+
 QJsonObject mediaWidgetDefaults()
 {
     return {
@@ -193,6 +219,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return activeWindowWidgetDefaults();
+    if (componentId == QLatin1StringView(systemMonitorComponentId))
+        return systemMonitorWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
         return mediaWidgetDefaults();
     if (componentId == QLatin1StringView(bluetoothComponentId))
@@ -208,6 +236,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return isValidActiveWindowWidgetSettings(settings);
+    if (componentId == QLatin1StringView(systemMonitorComponentId))
+        return isValidSystemMonitorWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))
         return isValidMediaWidgetSettings(settings);
     if (componentId == QLatin1StringView(bluetoothComponentId))

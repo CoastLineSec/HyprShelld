@@ -241,7 +241,8 @@ Page {
                 || (component.origin === "system" && [
                     "io.github.coastlinesec.hyprshelld.bluetooth",
                     "io.github.coastlinesec.hyprshelld.media",
-                    "io.github.coastlinesec.hyprshelld.active-window"
+                    "io.github.coastlinesec.hyprshelld.active-window",
+                    "io.github.coastlinesec.hyprshelld.system-monitor"
                 ].includes(component.id)))
             && component.type === "bar-widget"
             && component.activationSupported !== false

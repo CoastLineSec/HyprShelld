@@ -53,6 +53,7 @@ qt_add_qml_module(
         BarBluetoothSample.qml
         BarDeviceWidgetDialog.qml
         BarMediaSample.qml
+        BarSystemMonitorSample.qml
         BarTimeWidgetDialog.qml
         BarPreview.qml
         BarSettingsPage.qml

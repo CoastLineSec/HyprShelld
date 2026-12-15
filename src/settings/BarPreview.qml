@@ -185,6 +185,7 @@ Control {
                 : modelData.factory === "bluetooth" ? instanceBluetooth
                 : modelData.factory === "media" ? instanceMedia
                 : modelData.factory === "active-window" ? instanceActiveWindow
+                : modelData.factory === "system-monitor" ? instanceSystemMonitor
                 : modelData.factory === "network" ? instanceNetwork : region.factories[modelData.factory] || null
             uprightOnSide: region.verticalBar && builtin !== null
             sourceComponent: builtin || namedWidget
@@ -209,6 +210,14 @@ Control {
             Component {
                 id: instanceActiveWindow
                 BarActiveWindowSample {
+                    settings: widget.modelData.settings
+                    edge: root.barEdge
+                }
+            }
+
+            Component {
+                id: instanceSystemMonitor
+                BarSystemMonitorSample {
                     settings: widget.modelData.settings
                     edge: root.barEdge
                 }
