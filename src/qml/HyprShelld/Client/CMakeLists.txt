@@ -106,6 +106,8 @@ qt_add_qml_module(
         sleep_transition.h
         session_lock_state.cpp
         session_lock_state.h
+        keep_awake.cpp
+        keep_awake.h
         idle_lock_client.cpp
         idle_lock_client.h
         login_client.cpp

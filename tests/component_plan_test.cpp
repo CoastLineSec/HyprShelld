@@ -175,6 +175,9 @@ private slots:
         QTest::newRow("active-window") << QStringLiteral("7ebdee15-4c41-47c1-98b9-becabd4d272d")
                                         << QString::fromLatin1(activeWindowComponentId)
                                         << QString::fromLatin1(activeWindowComponentFactory);
+        QTest::newRow("keep-awake") << QStringLiteral("d66fab60-e980-486c-8401-f82028d35ab8")
+                                      << QString::fromLatin1(keepAwakeComponentId)
+                                      << QString::fromLatin1(keepAwakeComponentFactory);
         QTest::newRow("night-light") << QStringLiteral("9cdade08-81e1-45cd-bbe0-4b77426c0b2f")
                                       << QString::fromLatin1(nightLightComponentId)
                                       << QString::fromLatin1(nightLightComponentFactory);
@@ -255,8 +258,10 @@ private slots:
         const bool activeWindow = component == QLatin1StringView(activeWindowComponentId);
         const bool systemMonitor = component == QLatin1StringView(systemMonitorComponentId);
         const bool keyboardLayout = component == QLatin1StringView(keyboardLayoutComponentId);
+        const bool keepAwake = component == QLatin1StringView(keepAwakeComponentId);
         const bool nightLight = component == QLatin1StringView(nightLightComponentId);
-        if (activeWindow || keyboardLayout || nightLight || systemMonitor || media || isAudioWidget(component)
+        if (activeWindow || keyboardLayout || keepAwake || nightLight || systemMonitor
+            || media || isAudioWidget(component)
             || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
             if (activeWindow) {
@@ -265,6 +270,10 @@ private slots:
                 settings[QStringLiteral("showIcon")] = false;
                 settings[QStringLiteral("layout")] = QStringLiteral("horizontal");
                 settings[QStringLiteral("maxWidth")] = 310;
+            } else if (keepAwake) {
+                settings[QStringLiteral("duration")] = QStringLiteral("120");
+                settings[QStringLiteral("scope")] = QStringLiteral("display");
+                settings[QStringLiteral("display")] = QStringLiteral("icon-remaining");
             } else if (nightLight) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon-temperature");
             } else if (keyboardLayout) {

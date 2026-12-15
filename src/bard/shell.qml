@@ -6,8 +6,10 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Wayland
 import Quickshell.Services.Mpris
 import HyprShelld.Client
 import HyprShelld.UI
@@ -48,6 +50,45 @@ ShellRoot {
         if (!desktopVisible) {
             clearPopout();
             updateBanner();
+        }
+    }
+
+    // Keep the request independent of any one bar's visibility. Auto-hide
+    // and fullscreen unmap bars, which also invalidates a surface inhibitor.
+    Binding {
+        target: KeepAwake
+        property: "permitted"
+        value: root.desktopVisible && root.barScreens.length > 0
+            && bars.instances.some(output => (output as BarOutput)?.hasKeepAwake)
+    }
+    LazyLoader {
+        active: KeepAwake.displayRequested && root.desktopVisible
+        PanelWindow { // qmllint disable uncreatable-type
+            id: idleSurface
+            screen: root.barScreens[0] ?? null
+            color: "transparent"
+            surfaceFormat.opaque: false
+            implicitWidth: 1
+            implicitHeight: 1
+            exclusionMode: ExclusionMode.Ignore
+            anchors { top: true; left: true }
+            mask: Region {}
+            WlrLayershell.layer: WlrLayer.Bottom
+            WlrLayershell.namespace: "hyprshelld:keep-awake"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+            // Hyprland checks visibility when the inhibitor is created.
+            // Wait for the first buffer commit, not just window creation.
+            property bool mapped: false
+            Connections {
+                target: idleSurface.contentItem.Window.window
+                function onFrameSwapped() {
+                    idleSurface.mapped = true;
+                }
+            }
+            IdleInhibitor {
+                window: idleSurface
+                enabled: idleSurface.mapped && KeepAwake.displayRequested && root.desktopVisible
+            }
         }
     }
 
@@ -553,6 +594,7 @@ ShellRoot {
         readonly property bool showsBluetooth: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasBluetoothWidget
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
+        readonly property bool hasKeepAwake: barSurface.hasKeepAwakeWidget
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
         readonly property var keyboardSelectors: barSurface.keyboardSelectors
         readonly property bool showsKeyboardLayout: barSurface.visible && barSurface.widgetsAvailable && keyboardSelectors.length > 0
@@ -661,6 +703,10 @@ ShellRoot {
                 const args = ["hyprshelld-settings", "--route", section ? "settings.network." + section : "settings.network"];
                 if (section) args.push("--anchor", section);
                 Quickshell.execDetached(args);
+            }
+            onBarSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.bar"]);
             }
             onNightLightSettingsRequested: {
                 root.clearPopout();

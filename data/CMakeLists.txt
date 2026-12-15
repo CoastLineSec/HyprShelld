@@ -263,6 +263,9 @@ install(FILES "components/io.github.coastlinesec.hyprshelld.active-window/manife
 install(FILES "components/io.github.coastlinesec.hyprshelld.keyboard-layout/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.keyboard-layout/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.keyboard-layout")
+install(FILES "components/io.github.coastlinesec.hyprshelld.keep-awake/manifest.json"
+              "components/io.github.coastlinesec.hyprshelld.keep-awake/settings.schema.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.keep-awake")
 install(FILES "components/io.github.coastlinesec.hyprshelld.night-light/manifest.json"
               "components/io.github.coastlinesec.hyprshelld.night-light/settings.schema.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.night-light")

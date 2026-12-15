@@ -243,6 +243,7 @@ Page {
                     "io.github.coastlinesec.hyprshelld.media",
                     "io.github.coastlinesec.hyprshelld.active-window",
                     "io.github.coastlinesec.hyprshelld.keyboard-layout",
+                    "io.github.coastlinesec.hyprshelld.keep-awake",
                     "io.github.coastlinesec.hyprshelld.night-light",
                     "io.github.coastlinesec.hyprshelld.system-monitor"
                 ].includes(component.id)))

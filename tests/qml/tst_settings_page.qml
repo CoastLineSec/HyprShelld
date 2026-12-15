@@ -3328,7 +3328,8 @@ TestCase {
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
             {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
-            {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"}];
+            {tag: "keyboard-layout", name: "Keyboard Layout"}, {tag: "night-light", name: "Night Light"},
+            {tag: "keep-awake", name: "Keep Awake"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7094,6 +7095,58 @@ TestCase {
         tryCompare(dialog, "stale", true);
         verify(!save.enabled);
         dialog.close();
+    }
+
+    function test_keepAwakeWidgetEditsDefaultsWithoutStartingATimer() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: "right"});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.keep-awake";
+        const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
+        const definitions = [
+            choice("duration", ["15", "30", "60", "120", "indefinite"]),
+            choice("scope", ["both", "display", "suspend"]),
+            choice("display", ["icon", "icon-remaining"])
+        ];
+        page.widgetCatalog = [{id, name: "Keep Awake", origin: "system", runtime: {factory: "keep-awake"},
+            packageDigest: "aa", settingsDefinitions: definitions}];
+        const snapshot = {
+            revision: "15", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {coffee: {componentId: id, enabled: true, settings: {}}},
+            layouts: {bars: {main: {regions: {start: [], center: [], end: ["coffee"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        const sample = () => findChild(page, "barPreviewWidget-coffee").widget;
+        compare(sample().displaySettings, ShellUI.KeepAwakeWidgetSettings.defaults);
+        verify(!sample().enabled);
+        findChild(page, "barConfigureDevice-coffee").click();
+        const dialog = findChild(page, "barKeepAwakeWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barKeepAwakeDraftPreview");
+        const picker = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
+        const save = findChild(dialog.footer, "saveBarKeepAwakeWidget");
+        compare(preview.edge, "right");
+        verify(!preview.enabled && !save.enabled);
+        picker("duration").activated(4);
+        compare(preview.provider.remainingSeconds, -1);
+        findChild(dialog.contentItem, "barKeepAwakeReset").click();
+        compare(dialog.draft, ShellUI.KeepAwakeWidgetSettings.defaults);
+        picker("duration").activated(0);
+        picker("scope").activated(2);
+        picker("display").activated(1);
+        compare(preview.provider.remainingSeconds, 900);
+        compare(preview.displaySettings, {duration: "15", scope: "suspend", display: "icon-remaining"});
+        compare(sample().displaySettings, ShellUI.KeepAwakeWidgetSettings.defaults);
+        verify(!submitted && save.enabled);
+        save.click();
+        compare(submitted.instances.coffee.settings, preview.displaySettings);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => sample().provider.remainingSeconds === 900);
     }
 
     function test_bluetoothWidgetDisplay_data() {
