@@ -105,18 +105,14 @@ Frame {
                 displayText: currentIndex < 0 ? qsTr("Choose a widget") : currentText
             }
         }
-        footer: DialogButtonBox {
-            ShellButton {
-                text: qsTr("Cancel")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            ShellButton {
-                objectName: "barConfirmCombine"
-                text: qsTr("Combine")
-                enabled: root.writable && chooser.sourceOrder === root.order && picker.currentIndex >= 0
-                highlighted: true
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
+        footer: BarWidgetDialogFooter {
+            cancelName: "barCancelCombine"
+            actionName: "barConfirmCombine"
+            actionText: qsTr("Combine")
+            actionEnabled: root.writable && chooser.sourceOrder === root.order && picker.currentIndex >= 0
+            actionFirst: true
+            onCancelled: chooser.reject()
+            onTriggered: chooser.accept()
         }
         onAccepted: {
             if (root.writable && root.order === sourceOrder && picker.currentIndex >= 0) {
@@ -149,24 +145,21 @@ Frame {
         modal: true
         title: qsTr("Remove System Monitor?")
         closePolicy: Popup.CloseOnEscape
-        onOpened: cancelRemoval.forceActiveFocus(Qt.TabFocusReason)
+        onOpened: removalButtons.focusCancel()
         contentItem: Label {
             id: message
             wrapMode: Text.Wrap
         }
-        footer: DialogButtonBox {
-            ShellButton {
-                id: cancelRemoval
-                objectName: "barCancelMonitorRemoval"
-                text: qsTr("Cancel")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            ShellButton {
-                objectName: "barConfirmMonitorRemoval"
-                text: qsTr("Remove")
-                enabled: root.writable && removal.sourceOrder === root.order
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
+        footer: BarWidgetDialogFooter {
+            id: removalButtons
+            cancelName: "barCancelMonitorRemoval"
+            actionName: "barConfirmMonitorRemoval"
+            actionText: qsTr("Remove")
+            actionEnabled: root.writable && removal.sourceOrder === root.order
+            actionFirst: true
+            highlightAction: false
+            onCancelled: removal.reject()
+            onTriggered: removal.accept()
         }
         onAccepted: {
             if (root.writable && sourceOrder === root.order)

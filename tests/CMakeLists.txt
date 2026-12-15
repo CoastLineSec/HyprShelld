@@ -482,6 +482,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/AppearancePreview.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrder.js"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetOrderCard.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetDialogFooter.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarWidgetSettingsDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PowerSettingsPage.qml"
