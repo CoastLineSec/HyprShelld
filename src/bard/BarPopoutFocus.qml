@@ -1,11 +1,16 @@
 import QtQuick
+import QtQuick.Controls
 
 // Ask for keyboard focus only once per opening. Reacquiring it after a
 // window switch would take the user's next keystroke away from that window.
 Timer {
     required property Item trigger
     required property bool focused
-    required property bool pointerInside
+    required property Item panel
+    required property bool pointerInsidePanelOrBar
+    // Menus in Qt's overlay temporarily take hover away from the layer.
+    // Losing window focus still dismisses the panel while a menu is open.
+    readonly property bool pointerInside: pointerInsidePanelOrBar || !!panel?.Overlay.overlay?.visible
     property bool acquired: false
     readonly property bool needsFocus: trigger !== null && !acquired
     signal dismissRequested()
