@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QStringList>
@@ -24,10 +25,15 @@ signals:
 
 protected:
     HyprhwmonSource(const QStringList &modules, QObject *parent, QString socketName);
+    void setOptionalModules(const QStringList &modules);
+    bool supports(const QString &module) const { return capabilities_.contains(module); }
     virtual bool consume(qint64 timestamp, int interval, const QJsonObject &state) = 0;
 
 private:
     const QStringList modules_;
+    QStringList optionalModules_;
+    QJsonArray capabilities_;
+    void sendModules();
     void open();
     void read();
     void retry(const QString &reason);

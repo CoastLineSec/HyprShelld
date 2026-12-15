@@ -98,8 +98,13 @@ FocusScope {
                 metric: "cpu"
                 title: qsTr("CPU")
                 usage: root.trigger?.cpuText ?? ""
-                detail: root.trigger?.reading?.cpuPercent < 0 ? qsTr("Measuring…") : ""
+                detail: root.trigger?.cpuDetails || (root.trigger?.reading?.cpuPercent < 0 ? qsTr("Measuring…") : "")
                 accent: ShellTheme.primary
+            }
+            LogicalCpuGrid {
+                Layout.fillWidth: true
+                trigger: root.trigger
+                graphs: root.graphs
             }
             Meter {
                 visible: root.available
@@ -115,6 +120,11 @@ FocusScope {
                 Caption { text: qsTr("1 min ago") }
                 Caption { text: qsTr("0–100%"); horizontalAlignment: Text.AlignHCenter }
                 Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
+            }
+            VirtualMachineReadouts {
+                Layout.fillWidth: true
+                visible: root.available && root.trigger.displaySettings.showVirtualMachines === true
+                trigger: root.trigger
             }
         }
     }

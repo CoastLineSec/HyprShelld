@@ -54,6 +54,12 @@ install the optional `hyprhwmon` package with protocol 2 support and start
 its user service with `systemctl --user start hyprhwmon.service`. Connecting
 to a network works independently of the monitoring package.
 
+For the optional [virtual machine breakdown](bar.md#see-how-much-cpu-a-virtual-machine-uses),
+use a hyprhwmon build with the `vms` module. Run `hyprhwmon vms --json`
+to check which libvirt/QEMU scopes the installed binary can read. If the
+command works but the widget still asks for an update, check that the
+running user service has also been updated.
+
 To manage hotspots and tunnels, install Python with PyGObject. NetworkManager shared connections use dnsmasq. Native hotspot setup uses iwd, systemd-networkd, iw and nftables. Native WireGuard profile management also uses ACL tools.
 
 For Bluetooth controls, install the optional Arch package `bluez` and start

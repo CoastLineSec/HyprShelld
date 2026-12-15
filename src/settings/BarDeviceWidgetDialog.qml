@@ -56,7 +56,7 @@ BarWidgetSettingsDialog {
         }
         if (definition.key === "stackAlignment")
             return stackedReadout;
-        if (systemMonitor && ["metrics", "refresh", "showGraphs"].includes(definition.key))
+        if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
         if (bluetooth || systemMonitor)
             return definition.key === "display" || draft.display !== "icon";
@@ -139,6 +139,7 @@ BarWidgetSettingsDialog {
 
         ScrollView {
             id: scroll
+            objectName: "bar" + root.widgetName + "WidgetScroll"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: rows.implicitHeight

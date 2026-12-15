@@ -23,8 +23,20 @@ AbstractButton {
     readonly property string memoryText: percentage(reading?.memoryPercent ?? -1)
     readonly property string used: amount(reading?.usedKiB ?? -1)
     readonly property string total: amount(reading?.totalKiB ?? -1)
+    readonly property string cpuDetails: {
+        if (!available)
+            return "";
+        const parts = [];
+        if (displaySettings.showTemperature !== false && reading.temperature > 0)
+            parts.push(qsTr("%1 °C").arg(reading.temperature.toLocaleString(Qt.locale(), "f", 0)));
+        if (displaySettings.showFrequency !== false && reading.frequency > 0)
+            parts.push(reading.frequency >= 1000
+                ? qsTr("%1 GHz").arg((reading.frequency / 1000).toLocaleString(Qt.locale(), "f", 2))
+                : qsTr("%1 MHz").arg(reading.frequency.toLocaleString(Qt.locale(), "f", 0)));
+        return parts.join(" · ");
+    }
     readonly property string summary: available
-        ? qsTr("CPU %1\nMemory %2 · %3 of %4").arg(cpuText).arg(memoryText).arg(used).arg(total)
+        ? qsTr("CPU %1\nMemory %2 · %3 of %4").arg(cpuDetails ? cpuText + " · " + cpuDetails : cpuText).arg(memoryText).arg(used).arg(total)
         : reading?.status || qsTr("Waiting for hyprhwmon.")
 
     function percentage(value: real): string {
@@ -39,7 +51,7 @@ AbstractButton {
     onRefreshMsChanged: reading = monitor
     onMonitorChanged: {
         if (!monitor?.available || !reading?.available || !refreshMs || monitor.time <= reading.time
-                || monitor.time - reading.time >= refreshMs)
+                || monitor.vms?.status !== reading.vms?.status || monitor.time - reading.time >= refreshMs)
             reading = monitor;
     }
 

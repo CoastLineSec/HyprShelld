@@ -162,11 +162,23 @@ private slots:
         const auto defaults = Components::normalizeSettings(schema, scope, {});
         QVERIFY(defaults);
         QCOMPARE(*defaults.value, Components::systemMonitorWidgetDefaults());
+        QCOMPARE(defaults.value->value(QStringLiteral("showTemperature")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("showFrequency")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("showCores")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("showVirtualMachines")), QJsonValue(false));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
         for (const auto &definition : schema.settings) {
             const auto &key = definition.key;
+            if (definition.type == Components::SettingType::Boolean) {
+                auto settings = *defaults.value;
+                settings[key] = !settings.value(key).toBool();
+                QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+                const auto normalized = Components::normalizeSettings(schema, scope, settings);
+                QVERIFY(normalized);
+                QCOMPARE(*normalized.value, settings);
+            }
             for (const auto &option : definition.options) {
                 auto settings = *defaults.value;
                 settings[key] = option.value;

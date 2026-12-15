@@ -114,6 +114,46 @@
       "group": "monitoring",
       "order": 70,
       "default": true
+    },
+    {
+      "key": "showTemperature",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "CPU temperature",
+      "description": "Show the CPU temperature in °C when a sensor is available.",
+      "group": "monitoring",
+      "order": 80,
+      "default": true
+    },
+    {
+      "key": "showFrequency",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "CPU frequency",
+      "description": "Show the highest current frequency reported across CPU cores.",
+      "group": "monitoring",
+      "order": 90,
+      "default": true
+    },
+    {
+      "key": "showCores",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Logical CPUs",
+      "description": "Expand the CPU section to see usage for each logical CPU.",
+      "group": "monitoring",
+      "order": 100,
+      "default": true
+    },
+    {
+      "key": "showVirtualMachines",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Virtual machines",
+      "description": "Show CPU and memory use by virtual machine when hyprhwmon supports it.",
+      "group": "monitoring",
+      "order": 110,
+      "default": false
     }
   ]
 }

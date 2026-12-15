@@ -265,6 +265,10 @@ private slots:
                 settings[QStringLiteral("emphasis")] = QStringLiteral("value");
                 settings[QStringLiteral("refresh")] = QStringLiteral("5s");
                 settings[QStringLiteral("showGraphs")] = false;
+                settings[QStringLiteral("showTemperature")] = false;
+                settings[QStringLiteral("showFrequency")] = false;
+                settings[QStringLiteral("showCores")] = false;
+                settings[QStringLiteral("showVirtualMachines")] = true;
             } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;
