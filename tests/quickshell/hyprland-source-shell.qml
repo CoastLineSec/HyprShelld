@@ -9,6 +9,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "bard"
+import "bard/HyprlandWorkspaceProtocol.js" as WorkspaceProtocol
+import "bard/WorkspaceProjection.js" as Projection
 
 ShellRoot {
     id: root
@@ -91,6 +93,7 @@ ShellRoot {
         return JSON.stringify([
             {
                 address: "a",
+                stableId: "18000001",
                 workspace: { id: 1, name: "1" },
                 monitor: 0,
                 mapped: true,
@@ -308,7 +311,9 @@ ShellRoot {
         if (root.phase === 2) {
             if (!root.staleActionChecked && !source.actionsAvailable) {
                 const dispatchCount = root.dispatches.length;
+                const target = Projection.activeWindow(source.snapshot, "DP-4", "monitor", false).target;
                 if (!root.check(!source.activateWorkspace("DP-4", -44)
+                        && !source.performWindowAction("DP-4", "monitor", target, "close", null)
                         && root.dispatches.length === dispatchCount,
                         "stale action was dispatched")) {
                     return;
@@ -372,6 +377,19 @@ ShellRoot {
             if (!root.check(source.snapshot.clients[0].title === root.editorTitle
                     && source.snapshot.revision === root.retainedRevision + 1,
                     "title events did not refresh from the authoritative client snapshot"))
+                return;
+            const target = Projection.activeWindow(source.snapshot, "DP-4", "monitor", false).target;
+            const action = (captured, verb, ws) => source.performWindowAction("DP-4", "monitor", captured, verb, ws);
+            const replaced = Object.assign({}, target, {stableId: "18000002"});
+            const count = root.dispatches.length;
+            if (!root.check(!action(replaced, "close", null)
+                    && !action(target, "move", {id: 9})
+                    && !action(target, "maximize", null)
+                    && root.dispatches.length === count, "stale or invalid window command was accepted"))
+                return;
+            if (!root.check(action(target, "close", null) && root.dispatches.length === count + 1
+                    && root.dispatches[count] === WorkspaceProtocol.windowActionDispatch(source.usingLua, target, "close", null),
+                    "window action was not sent to the captured client"))
                 return;
             console.info("HYPRLAND_SOURCE_PASS");
             Qt.quit();

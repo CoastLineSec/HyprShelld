@@ -8,6 +8,9 @@ Item {
     required property var displaySettings
     property string edge: "top"
     property bool active: true
+    property bool selected: false
+    property bool menuAvailable: false
+    signal menuRequested()
     property string appName: ""
     property string windowTitle: ""
     property url iconSource: ""
@@ -37,9 +40,25 @@ Item {
     implicitHeight: active ? 40 : 0
     implicitWidth: !active ? 0 : vertical ? 40
         : Math.min(displaySettings.maxWidth, textOffset + Math.ceil(naturalTextWidth) + 8)
-    Accessible.role: Accessible.StaticText
+    Accessible.role: menuAvailable ? Accessible.Button : Accessible.StaticText
+    Accessible.description: menuAvailable ? qsTr("Right-click for window controls") : ""
+    Accessible.onPressAction: if (root.menuAvailable) root.menuRequested()
+    Keys.onMenuPressed: if (root.menuAvailable) root.menuRequested()
+    Keys.onReturnPressed: if (root.menuAvailable) root.menuRequested()
+    Keys.onSpacePressed: if (root.menuAvailable) root.menuRequested()
     Accessible.name: summary
     Accessible.ignored: !active
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: parent.width
+        height: Math.min(parent.height, 34)
+        radius: ControlMetrics.radius(height)
+        visible: root.selected || (root.menuAvailable && hover.hovered) || root.activeFocus
+        color: ShellTheme.surfaceHover
+        border.width: root.selected || root.activeFocus || ControlMetrics.precise ? 1 : 0
+        border.color: root.activeFocus ? ShellTheme.primary : ShellTheme.outline
+    }
 
     Item {
         id: icon
@@ -132,7 +151,7 @@ Item {
     BarToolTip {
         parent: root
         edge: root.edge
-        visible: root.active && root.enabled && root.visible && hover.hovered
+        visible: root.active && root.enabled && root.visible && !root.selected && hover.hovered
         text: root.summary
     }
 }

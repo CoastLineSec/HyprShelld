@@ -30,11 +30,19 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
-        || popoutKind === BarWidgetPopout.Media
+        || popoutKind === BarWidgetPopout.Media || popoutKind === BarWidgetPopout.ActiveWindow
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
         || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Bluetooth || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
     property Item popoutTrigger
     readonly property Components.DeclarativeComponentFactory pluginTrigger: popoutTrigger as Components.DeclarativeComponentFactory
+    readonly property Components.ActiveWindowComponent windowTrigger: popoutTrigger as Components.ActiveWindowComponent
+    Connections {
+        target: root.windowTrigger
+        function onTargetValidChanged() {
+            if (root.popoutOpen && root.popoutKind === BarWidgetPopout.ActiveWindow && !root.windowTrigger?.targetValid)
+                root.popoutDismissRequested();
+        }
+    }
     readonly property TrayButton trayTrigger: popoutTrigger as TrayButton
     readonly property Components.TimeComponent calendarTrigger: popoutTrigger as Components.TimeComponent
     Connections {
@@ -58,6 +66,7 @@ PanelWindow { // qmllint disable uncreatable-type
         Qt.point(sideMargin, outerMargin), triggerWatcher.transform)
     readonly property real popoutBarEdge: outerMargin + bar.implicitHeight
     readonly property Component panelContent: popoutKind === BarWidgetPopout.Calendar ? calendarContent
+        : popoutKind === BarWidgetPopout.ActiveWindow ? windowContent
         : popoutKind === BarWidgetPopout.Media ? mediaContent
         : popoutKind === BarWidgetPopout.Notifications ? notificationsCenter
         : microphonePanel ? microphoneContent
@@ -70,6 +79,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.UnitConverter ? converterContent
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
+        : popoutKind === BarWidgetPopout.ActiveWindow ? 264
         : (popoutKind === BarWidgetPopout.Power || popoutKind === BarWidgetPopout.Bluetooth) ? 312
         : popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
         : pluginPanel ? 352
@@ -80,6 +90,7 @@ PanelWindow { // qmllint disable uncreatable-type
     property int mediaPanelHeight: 266
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
+        : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
         : popoutKind === BarWidgetPopout.Media ? mediaPanelHeight
         : popoutKind === BarWidgetPopout.Power ? powerPanelHeight
@@ -90,6 +101,23 @@ PanelWindow { // qmllint disable uncreatable-type
             : FrameGeometry.audioPanelHeight(AudioClient.devices.length, AudioClient.deviceError.length > 0))
         : popoutKind === BarWidgetPopout.Tray && trayTrigger ? trayTrigger.panelHeight
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterHeight : FrameGeometry.widgetPanelHeight
+
+    Component {
+        id: windowContent
+        ActiveWindowPanel {
+            appName: root.windowTrigger?.application ?? ""
+            target: root.windowTrigger?.menuTarget ?? null
+            destinations: root.windowTrigger?.destinations ?? []
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+                && !!root.windowTrigger?.targetValid
+            onActionRequested: (action, destination) => {
+                if (enabled)
+                    root.windowTrigger?.perform(action, destination);
+                root.popoutDismissRequested();
+            }
+            onDismissRequested: root.popoutDismissRequested()
+        }
+    }
 
     Component {
         id: areaContent

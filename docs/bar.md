@@ -133,6 +133,27 @@ set **Maximum width** from 100 to 500 pixels. Hover to read truncated text.
 Side bars keep the icon upright and show the app name and any enabled title
 on hover.
 
+### Control the displayed window
+
+Right-click **Active Window** on a bar or frame. The menu acts on the
+window shown by that widget, including when it belongs to another monitor.
+If the widget switches to a different window, the menu closes.
+
+- **Maximize** fills the available work area. **Restore** returns the
+  window to its previous size. These controls require Hyprland or Wayland
+  to identify that exact window.
+- **Float** lets you position the window freely. **Tile** returns it to
+  Hyprland’s tiling layout.
+- **Move to workspace…** lists destinations on the window’s monitor first,
+  followed by those on other monitors. Choose an existing workspace or
+  **New workspace** to use the first free number. You stay on the current
+  workspace.
+- **Close window** asks the app to close just that window. The app may
+  prompt you to save your work.
+
+Use the arrow keys and **Enter** to choose an action. **Left** goes back
+from the workspace list. **Escape** dismisses the menu.
+
 ## Control media playback
 
 Start a song or video in an app that supports MPRIS, the Linux desktop media

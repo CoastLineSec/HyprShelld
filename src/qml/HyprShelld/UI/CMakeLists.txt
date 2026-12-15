@@ -77,6 +77,7 @@ qt_add_qml_module(
         BluetoothIcon.qml
         BluetoothButton.qml
         ActiveWindowWidget.qml
+        ActiveWindowPanel.qml
         MediaSession.qml
         MediaButton.qml
         MediaArtwork.qml
