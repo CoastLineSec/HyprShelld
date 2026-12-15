@@ -316,6 +316,33 @@ Linux sensor renumbering. A hardware change can create a new entry or reuse
 an existing location. Channels without a unique identity are display-only.
 See [sensor requirements](installation.md#requirements) for missing readings.
 
+### Monitor top applications
+
+Open **System Monitor** and expand **Top Applications** to see the five
+busiest applications by CPU usage. Choose **Memory** to rank them by RAM or
+**CPU** to switch back. Collapsing the list restores the saved sort order.
+The panel samples about every two seconds while the list is open. CPU shows
+**—** until two samples are available. A single busy core on a machine with
+eight logical CPUs accounts for about 12.5% of total CPU capacity.
+
+Each row groups open windows across workspaces by application identity.
+The process count includes measurable child processes under your account.
+A process that owns multiple windows counts once. Detached helpers and
+background services without windows may be missing. Memory sums each
+process’s [resident memory](https://docs.kernel.org/filesystems/proc.html).
+Shared pages can count toward more than one process, so adding the rows
+together can overstate actual RAM use.
+
+Choose **Close** and check the application name and window count before
+confirming. Hyprland asks those windows to close. The app may ask you to
+save changes or keep running in the tray. If the window group changes or
+the shell cannot verify its identity, cancel and select the app again.
+
+Under **Settings → Bar → Widget order → Configure…** beside System Monitor,
+use **Top Applications** to show or hide this section. **Sort applications
+by** sets the starting order. **Applications shown** offers 3, 5, 10 or
+15 rows. Each widget keeps its own preferences.
+
 ### Choose a graphics card
 
 **GPU in panel** is on by default. The panel shows utilization, temperature,

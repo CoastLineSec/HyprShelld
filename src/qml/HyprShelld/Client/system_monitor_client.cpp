@@ -83,6 +83,13 @@ void SystemMonitorClient::appendSample(QVariantList &history, qint64 timestamp, 
 SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
     : HyprhwmonSource({ QStringLiteral("cpu"), QStringLiteral("memory") }, parent, std::move(socketName))
 {
+    applicationTimer_.setSingleShot(true);
+    connect(&applicationTimer_, &QTimer::timeout, this, [this] {
+        if (pendingApplicationId_)
+            receiveApplications({});
+        else
+            pollApplications();
+    });
     sensorTimer_.setSingleShot(true);
     connect(&sensorTimer_, &QTimer::timeout, this, [this] {
         if (pendingSensorId_)
@@ -103,6 +110,7 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
         driveHistory_.clear();
         clearDriveHealth();
         clearSensors();
+        clearApplications();
         current_.clear();
         emit readingChanged();
     });
@@ -110,7 +118,9 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
 
 void SystemMonitorClient::receiveReport(qint64 id, const QJsonObject &result)
 {
-    if (id == pendingSensorId_)
+    if (id == pendingApplicationId_)
+        receiveApplications(result);
+    else if (id == pendingSensorId_)
         receiveSensors(result);
     else if (id == pendingHealthId_)
         receiveDriveHealth(id, result);
@@ -280,6 +290,8 @@ QVariantMap SystemMonitorClient::reading() const
         return { { "available", false }, { "status", status() } };
     QVariantMap result = current_;
     result.insert("samples", samples_);
+    if (!applications_.isEmpty())
+        result.insert("applications", applications_);
     if (!sensors_.isEmpty())
         result.insert("sensors", sensors_);
     if (!health_.isEmpty())
@@ -374,6 +386,8 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
         updateGpus(state.value("gpus").toArray());
     if (monitorDrives_ || monitorStorage_)
         updateStorage(state);
+    if (!applicationPids_.isEmpty() && applications_.isEmpty())
+        pollApplications();
     if (monitorSensors_ && sensors_.isEmpty())
         pollSensors();
     if (monitorVMs_ && supports(QStringLiteral("vms")) && state.contains("vms"))

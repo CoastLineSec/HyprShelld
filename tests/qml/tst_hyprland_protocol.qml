@@ -191,6 +191,26 @@ TestCase {
         }
     }
 
+    function test_applicationCloseTargets() {
+        const a = Object.assign(client("ab", 1, "1", 0, 0), {pid: 40, stableId: "a01"});
+        const b = Object.assign(client("cd", 1, "1", 0, 1), {pid: 41, stableId: "a02"});
+        const state = twoWorkspaceState([a, b, Object.assign(client("ef", 1, "1", 0, 2), {pid: -1})]).snapshot;
+        const targets = Protocol.applicationWindows(state);
+        compare(targets.length, 2);
+        verify(!("title" in targets[0]));
+        const close = (rows, lua = false) => Protocol.applicationCloseCommands(state, lua, rows);
+        compare(close(targets), ["closewindow stableid:a01", "closewindow stableid:a02"]);
+        compare(close(targets, true)[0], 'hl.dsp.window.close({ window = "stableid:a01" })');
+        compare(close([targets[0]]), []);
+        compare(close([targets[1], targets[1]]), []);
+        state.clients[0].title = "Another document";
+        compare(close(targets).length, 2);
+        for (const change of [{pid: 42}, {address: "0x11"}, {stableId: ""}, {stableId: "a02;exit"}, {key: "other"}])
+            compare(close([Object.assign({}, targets[0], change), targets[1]]), []);
+        state.clients[1].mapped = false;
+        compare(close(targets), []);
+    }
+
     function test_windowActionTarget() {
         const a = Object.assign(client("ab", 1, "1", 0, 0), {stableId: "1800001a"});
         const state = twoWorkspaceState([a]).snapshot;

@@ -82,6 +82,7 @@ qt_add_qml_module(
         MemoryDetails.qml
         DriveHealth.qml
         SensorReadouts.qml
+        TopApplications.qml
         StorageReadouts.qml
         GpuReadouts.qml
         VirtualMachineReadouts.qml

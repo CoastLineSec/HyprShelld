@@ -334,6 +334,93 @@ TestCase {
         verify(!toggle.visible && !toggle.checked);
     }
 
+    function test_topApplications() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        panel.height = 240;
+        const view = findChild(panel, "monitorScroll").contentItem;
+        const section = findChild(panel, "topApplications");
+        function fullyVisible() {
+            return section.height > 120 && section.y >= view.contentY
+                && section.y + section.height <= view.contentY + view.height + 1;
+        }
+        tryVerify(() => view.contentHeight > view.height);
+        view.contentY = view.contentHeight - view.height;
+        const toggle = findChild(panel, "applicationToggle");
+        const status = findChild(panel, "applicationStatus");
+        button.applicationSourceReady = true;
+        button.canCloseApplications = true;
+        const a = {pid: 10, key: "app:a", name: "Studio", address: "0x11", stableId: "a1"};
+        const b = Object.assign({}, a, {address: "0x12", stableId: "a2"});
+        const c = Object.assign({}, a, {pid: 11, address: "0x13", stableId: "a3"});
+        const d = {pid: 12, key: "app:d", name: "Editor", address: "0x14", stableId: "a4"};
+        function publish(state, owners = {}) {
+            button.monitor = Object.assign(sample(1000), {applications: {status: state, owners}});
+        }
+        const owners = {
+            "10": {start: "123", count: 3, rssKiB: 102400, cpu: 5},
+            "11": {start: "125", count: 1, rssKiB: 28672, cpu: 8},
+            "12": {start: "128", count: 1, rssKiB: 524288, cpu: 2}
+        };
+        verify(toggle.visible && !toggle.checked);
+        toggle.click();
+        verify(button.applicationsExpanded && status.text.includes("No open"));
+        button.applicationWindows = [a, b, c, d];
+        publish("unsupported");
+        verify(status.visible && status.text.includes("Update hyprhwmon"));
+        publish("available", owners);
+        tryVerify(fullyVisible);
+        compare(section.ranked.length, 2);
+        compare(findChild(panel, "applicationName0").text, "Studio");
+        compare(findChild(panel, "applicationProcesses0").text, "4 processes");
+        compare(findChild(panel, "applicationMemory0").text, "128 MiB");
+        compare(section.ranked[0].cpu, 13);
+        findChild(panel, "sortApplicationsMemory").click();
+        compare(findChild(panel, "applicationName0").text, "Editor");
+        findChild(panel, "sortApplicationsCpu").click();
+
+        let requested = [];
+        button.closeApplicationRequested.connect(windows => { requested = windows; });
+        findChild(panel, "applicationClose0").click();
+        const confirm = findChild(panel, "applicationConfirm");
+        const cancel = findChild(panel, "applicationCancel");
+        verify(confirm.visible && confirm.enabled);
+        waitForRendering(win.contentItem);
+        tryVerify(fullyVisible);
+        verify(findChild(panel, "applicationConfirmTitle").text.includes("Studio"));
+        cancel.click();
+        waitForRendering(win.contentItem);
+        tryVerify(fullyVisible);
+        compare(requested.length, 0);
+        findChild(panel, "applicationClose0").click();
+        const changed = Object.assign({}, owners, {"12": Object.assign({}, owners["12"], {cpu: 90})});
+        publish("available", changed);
+        verify(confirm.enabled);
+        compare(section.ranked[0].name, "Editor");
+        confirm.click();
+        compare(requested.map(item => item.stableId), ["a1", "a2", "a3"]);
+        requested = [];
+        findChild(panel, "applicationClose1").click();
+        publish("available", Object.assign({}, changed, {"11": Object.assign({}, owners["11"], {start: "990"})}));
+        verify(!confirm.enabled);
+        cancel.click();
+        publish("available", owners);
+        findChild(panel, "applicationClose0").click();
+        button.applicationWindows = [a, c, d];
+        verify(!confirm.enabled && requested.length === 0);
+        cancel.click();
+        button.applicationWindows = [Object.assign({}, a, {stableId: ""}), c, d];
+        verify(!findChild(panel, "applicationClose0").enabled);
+        toggle.click();
+        verify(!button.applicationsExpanded);
+        button.displaySettings = options({applicationSort: "memory", applicationLimit: "3"});
+        toggle.click();
+        verify(section.byMemory);
+        button.displaySettings = options({showApplications: false});
+        verify(!toggle.visible && !button.applicationsExpanded);
+    }
+
     function test_refreshAndRecovery() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;

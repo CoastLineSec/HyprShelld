@@ -7,6 +7,11 @@ import QtQuick.Shapes
 AbstractButton {
     id: root
     property var monitor: null
+    property var applicationWindows: []
+    property bool applicationSourceReady: false
+    property bool applicationsExpanded: false
+    property bool canCloseApplications: false
+    signal closeApplicationRequested(var windows)
     property var displaySettings: SystemMonitorWidgetSettings.defaults
     property string edge: "top"
     property bool selected: false
@@ -19,7 +24,12 @@ AbstractButton {
     readonly property var cards: reading?.gpus ?? []
     readonly property var gpu: gpuSelection === "auto" ? cards[0] : cards.find(card => card.id === gpuSelection)
     readonly property string gpuText: percentage(gpu?.busy ?? -1)
-    onSelectedChanged: if (!selected) gpuOverride = ""
+    onSelectedChanged: {
+        if (!selected) {
+            gpuOverride = "";
+            applicationsExpanded = false;
+        }
+    }
     onDisplaySettingsChanged: gpuOverride = ""
     readonly property bool showValues: displaySettings.display !== "icon"
     readonly property bool useGiB: displaySettings.display === "usage"

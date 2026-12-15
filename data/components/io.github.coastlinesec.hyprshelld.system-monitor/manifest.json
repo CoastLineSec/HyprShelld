@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "bar-widget",
   "name": "System Monitor",
-  "description": "Monitor CPU, memory, GPU, storage, drive health and hardware sensors with hyprhwmon.",
+  "description": "Monitor CPU, memory, GPU, storage, drive health, hardware sensors and top applications with hyprhwmon.",
   "authors": [
     {
       "name": "CoastLineSec",

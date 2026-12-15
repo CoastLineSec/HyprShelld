@@ -277,6 +277,9 @@ private slots:
                 settings[QStringLiteral("showDriveHealth")] = false;
                 settings[QStringLiteral("driveWarnings")] = false;
                 settings[QStringLiteral("driveTemperature")] = QStringLiteral("off");
+                settings[QStringLiteral("showApplications")] = false;
+                settings[QStringLiteral("applicationSort")] = QStringLiteral("memory");
+                settings[QStringLiteral("applicationLimit")] = QStringLiteral("15");
                 settings[QStringLiteral("showSensors")] = false;
                 settings[QStringLiteral("sensorTemperature")] = QStringLiteral("60");
                 settings[QStringLiteral("sensorFanMinimum")] = QStringLiteral("1");

@@ -803,24 +803,28 @@ private slots:
         QTest::addColumn<bool>("memoryControls");
         QTest::addColumn<bool>("storageControls");
         QTest::addColumn<bool>("healthControls");
+        QTest::addColumn<bool>("sensorControls");
         QTest::newRow("initial")
             << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49")
-            << false << false << false << false << false;
+            << false << false << false << false << false << false;
         QTest::newRow("cpu-controls")
             << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
-            << true << false << false << false << false;
+            << true << false << false << false << false << false;
         QTest::newRow("gpu-controls")
             << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98")
-            << true << true << false << false << false;
+            << true << true << false << false << false << false;
         QTest::newRow("memory-controls")
             << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905")
-            << true << true << true << false << false;
+            << true << true << true << false << false << false;
         QTest::newRow("storage-controls")
             << QStringLiteral("a6cfa2b4cc1030ebc3163c086d92e20e3f4abe43f81be0669628894d49710ebc")
-            << true << true << true << true << false;
+            << true << true << true << true << false << false;
         QTest::newRow("health-controls")
             << QStringLiteral("f806302f28d000dd8fb69315d804912673cc92a302b6bd215329c964ed961919")
-            << true << true << true << true << true;
+            << true << true << true << true << true << false;
+        QTest::newRow("sensor-controls")
+            << QStringLiteral("80e099f7c49a2d36a55a87804d675f6ae0508fc9ba69a9b53a6830d0b8bdc7c9")
+            << true << true << true << true << true << true;
     }
 
     void systemMonitorUpgradePreservesPreferences()
@@ -831,6 +835,7 @@ private slots:
         QFETCH(bool, memoryControls);
         QFETCH(bool, storageControls);
         QFETCH(bool, healthControls);
+        QFETCH(bool, sensorControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -875,6 +880,13 @@ private slots:
             legacy.insert(QStringLiteral("showDriveHealth"), false);
             legacy.insert(QStringLiteral("driveWarnings"), false);
             legacy.insert(QStringLiteral("driveTemperature"), QStringLiteral("90"));
+        }
+        if (sensorControls) {
+            legacy.insert(QStringLiteral("showSensors"), false);
+            legacy.insert(QStringLiteral("sensorTemperature"), QStringLiteral("80"));
+            legacy.insert(QStringLiteral("sensorFanMinimum"), QStringLiteral("300"));
+            legacy.insert(QStringLiteral("sensorOverrides"),
+                          QStringLiteral(R"({"0123456789abcdef0123456789abcdef":{"name":"Pump"}})"));
         }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});

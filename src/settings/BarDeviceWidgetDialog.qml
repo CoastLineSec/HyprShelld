@@ -112,6 +112,8 @@ BarWidgetSettingsDialog {
             return stackedReadout;
         if (systemMonitor && definition.key === "gpuDevice")
             return choosesGpu;
+        if (systemMonitor && (definition.key === "applicationSort" || definition.key === "applicationLimit"))
+            return draft.showApplications === true;
         if (systemMonitor && (definition.key === "sensorTemperature" || definition.key === "sensorFanMinimum"))
             return choosesSensors;
         if (systemMonitor && (definition.key === "storageDevice" || definition.key === "showDriveHealth"))

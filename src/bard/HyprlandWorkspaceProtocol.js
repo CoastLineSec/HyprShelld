@@ -338,6 +338,7 @@ function normalizeClients(rawClients) {
         addresses[address] = true;
         clients.push({
             address: address,
+            pid: isInteger(client.pid) && client.pid > 1 && client.pid <= 2147483647 ? client.pid : 0,
             stableId: validStableId(client.stableId) ? client.stableId : "",
             workspaceId: workspace.id,
             workspaceName: workspace.name,
@@ -875,6 +876,40 @@ function windowDispatch(usingLua, address) {
 // be recycled by the next window allocated at the same address.
 function validStableId(value) {
     return typeof value === "string" && /^[1-9a-f][0-9a-f]{0,15}$/.test(value);
+}
+
+// Application measurements only need owners and window identities. Never use
+// a title or a fuzzy desktop-entry match to decide which windows to close.
+function applicationWindows(snapshot) {
+    const windows = [];
+    for (const client of snapshot?.clients ?? []) {
+        if (!client.mapped || !client.pid)
+            continue;
+        const id = client.initialApplicationId || client.applicationId;
+        windows.push({pid: client.pid, stableId: client.stableId, address: client.address,
+            appId: id, key: id ? "app:" + id : "owner:" + client.pid});
+    }
+    return windows;
+}
+
+function applicationCloseCommands(snapshot, usingLua, targets) {
+    if (!targets?.length)
+        return [];
+    const key = targets[0].key;
+    const current = applicationWindows(snapshot).filter(w => w.key === key);
+    if (current.length !== targets.length)
+        return [];
+    const commands = [];
+    const seen = new Set();
+    for (const target of targets) {
+        if (!validStableId(target.stableId) || seen.has(target.stableId) || target.key !== key
+                || !current.some(w => w.stableId === target.stableId
+                    && w.address === target.address && w.pid === target.pid))
+            return [];
+        seen.add(target.stableId);
+        commands.push(windowActionDispatch(usingLua, target, "close", null));
+    }
+    return commands;
 }
 
 function moveSelector(usingLua, workspace) {
