@@ -1551,7 +1551,9 @@ private slots:
         QTest::newRow("system-monitor") << QString::fromLatin1(Components::systemMonitorComponentId)
             << QJsonObject{{QStringLiteral("refresh"), QStringLiteral("2s")},
                            {QStringLiteral("layout"), QStringLiteral("stacked")},
-                           {QStringLiteral("showGraphs"), false}};
+                           {QStringLiteral("showGraphs"), false},
+                           {QStringLiteral("showCores"), false},
+                           {QStringLiteral("showVirtualMachines"), true}};
     }
 
     void optInWidgetRetainsSettingsAcrossDisable()

@@ -7193,7 +7193,10 @@ TestCase {
             choice("metrics", ["both", "cpu", "memory"]), choice("display", ["icon", "percent", "usage"]),
             choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
             choice("stackAlignment", ["left", "center", "right"]), choice("emphasis", ["equal", "icon", "value"]),
-            choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"}
+            choice("refresh", ["live", "2s", "5s"]), {key: "showGraphs", type: "boolean"},
+            ...["showTemperature", "showFrequency", "showCores", "showVirtualMachines"].map(key => ({
+                key, type: "boolean", description: "Show the reading in the System Monitor panel when available."
+            }))
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7219,6 +7222,11 @@ TestCase {
         const preview = findChild(dialog.contentItem, "barSystemMonitorDraftPreview");
         const field = key => findChild(dialog.contentItem, "componentSettingEnum-" + key);
         const graphs = findChild(dialog.contentItem, "componentSettingBoolean-showGraphs");
+        const scroll = findChild(dialog.contentItem, "barSystemMonitorWidgetScroll");
+        const details = ["showTemperature", "showFrequency", "showCores", "showVirtualMachines"];
+        const toggle = key => findChild(dialog.contentItem, "componentSettingBoolean-" + key);
+        for (const key of details)
+            compare(toggle(key).checked, key !== "showVirtualMachines");
         const reset = findChild(dialog.contentItem, "barSystemMonitorReset");
         const save = findChild(dialog.footer, "saveBarSystemMonitorWidget");
         verify(!preview.enabled && !save.enabled && !reset.enabled && graphs.checked);
@@ -7229,6 +7237,11 @@ TestCase {
         for (const key of ["layout", "order", "stackAlignment", "emphasis"])
             verify(!field(key).visible);
         verify(field("metrics").visible && field("refresh").visible && graphs.visible);
+        for (const key of details) {
+            verify(toggle(key).visible);
+            toggle(key).click();
+            compare(toggle(key).checked, key === "showVirtualMachines");
+        }
         field("display").activated(2);
         field("metrics").activated(1);
         compare(field("display").count, 2);
@@ -7243,8 +7256,12 @@ TestCase {
         field("emphasis").activated(2);
         field("refresh").activated(2);
         graphs.click();
+        tryVerify(() => scroll.contentHeight > scroll.availableHeight);
+        scroll.contentItem.contentY = scroll.contentHeight - scroll.availableHeight;
+        tryVerify(() => reset.mapToItem(scroll, 0, reset.height).y <= scroll.height + 1);
         const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
-            stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false};
+            stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
+            showTemperature: false, showFrequency: false, showCores: false, showVirtualMachines: true};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
@@ -7262,8 +7279,12 @@ TestCase {
         open();
         tryCompare(dialog, "opened", true);
         compare(dialog.draft, expected);
+        for (const key of details)
+            compare(toggle(key).checked, expected[key]);
         findChild(dialog.contentItem, "barSystemMonitorReset").click();
         compare(dialog.draft, defaults);
+        for (const key of details)
+            compare(toggle(key).checked, defaults[key]);
         save.click();
         compare(submitted.instances.first.settings, defaults);
         page.widgetSnapshot = submitted;

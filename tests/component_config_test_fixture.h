@@ -2,6 +2,7 @@
 
 #include "component/component_configuration.h"
 #include "component/component_contract.h"
+#include "component/component_package_bundle.h"
 #include "component/settings_schema.h"
 #include "component_store.h"
 
@@ -126,7 +127,10 @@ inline Components::ConfigurationCatalog configurationCatalog(
             // Opt-in widgets have no digest in the default user layout.
             .packageDigest = desired.contains(id)
                 ? desired.value(id).toObject().value(QStringLiteral("packageDigest")).toString()
-                : QString(64, QLatin1Char('c')),
+                : Components::deriveComponentPackageDigest({
+                    {QStringLiteral("manifest.json"), readBytes(QFileInfo(path).dir().filePath(QStringLiteral("manifest.json")))},
+                    {QStringLiteral("settings.schema.json"), readBytes(path)},
+                }),
             .type = Components::ComponentType::BarWidget,
             .origin = Components::ComponentOrigin::System,
             .settingsSchema = *schema.value,

@@ -114,6 +114,10 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("emphasis"), QStringLiteral("equal")},
         {QStringLiteral("refresh"), QStringLiteral("live")},
         {QStringLiteral("showGraphs"), true},
+        {QStringLiteral("showTemperature"), true},
+        {QStringLiteral("showFrequency"), true},
+        {QStringLiteral("showCores"), true},
+        {QStringLiteral("showVirtualMachines"), false},
     };
 }
 
@@ -122,11 +126,15 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto metrics = settings.value(QStringLiteral("metrics")).toString();
     const auto display = settings.value(QStringLiteral("display")).toString();
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
-    return settings.size() == 8 && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory")
+    return settings.size() == 12 && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory")
         && (display == u"icon" || display == u"percent" || display == u"usage")
         && hasValidIconLayout(settings) && isStackAlignment(settings.value(QStringLiteral("stackAlignment")))
         && (refresh == u"live" || refresh == u"2s" || refresh == u"5s")
-        && settings.value(QStringLiteral("showGraphs")).isBool();
+        && settings.value(QStringLiteral("showGraphs")).isBool()
+        && settings.value(QStringLiteral("showTemperature")).isBool()
+        && settings.value(QStringLiteral("showFrequency")).isBool()
+        && settings.value(QStringLiteral("showCores")).isBool()
+        && settings.value(QStringLiteral("showVirtualMachines")).isBool();
 }
 
 QJsonObject mediaWidgetDefaults()

@@ -173,12 +173,51 @@ Open **Settings → Bar → Widget order → Configure…** beside System Monito
 - **Refresh rate** shows every sample by default. You can limit updates to
   once every two or five seconds. The widget waits for the next sample and
   leaves the service’s sampling rate unchanged.
-- Turn off **Show graphs** for a smaller panel with just the readings.
+- Turn off **Show graphs** for a smaller panel with just the readings. You
+  can still expand the list of logical CPUs.
+- **CPU temperature**, **CPU frequency** and **Logical CPUs** are on by
+  default. **Virtual machines** is off until you enable it.
 
 The preview uses example values. On the bar, a dash means a reading is pending
 or unavailable. If the service stops, the panel explains what is missing and
 reconnects automatically. The widget keeps its history in memory and clears it
 on disconnect, when you lock the session or when no bar shows the widget.
+
+### Inspect individual CPUs
+
+The CPU heading and tooltip show the temperature in °C and the highest
+current CPU frequency reported by hyprhwmon. Each reading disappears if its
+sensor is unavailable. Frequency is shown in MHz below 1 GHz.
+
+Select **Logical CPUs** in the panel to expand the individual readings.
+Each row corresponds to one logical CPU, so a processor with simultaneous
+multithreading can have several rows per physical core. Use the arrows to
+page through groups of six. Select **Logical CPUs** again to collapse them.
+If the service has no individual readings, the panel keeps the CPU total
+and omits this control.
+
+### See how much CPU a virtual machine uses
+
+Enable **Virtual machines** in the widget’s configuration and open the
+panel. This requires a hyprhwmon daemon with the optional `vms` capability.
+HyprShelld requests VM details only while that panel is open.
+
+The bar and main graph keep showing the whole computer. The additional
+section estimates the host share excluding the listed VMs and shows each
+VM’s share of total CPU capacity, including emulator overhead. Where
+available, a second percentage measures how busy its virtual CPU threads
+are relative to their own capacity. Those threads already count toward
+the total.
+
+For example, two vCPUs on a four-CPU machine can be idle. If both spend
+half the interval running, they use about 25% of the whole machine before
+emulator overhead. The RAM figure is what the host charges to the VM,
+including overhead. The guest’s own memory meter may differ.
+
+Hyprhwmon recognizes readable libvirt/QEMU scopes in the cgroup v2
+`machine.slice` hierarchy. Other workloads remain in the host estimate.
+A dash means the counters are unavailable or still warming up. The host
+cannot infer utilization of a fully passed-through GPU from these counters.
 
 ## Control media playback
 

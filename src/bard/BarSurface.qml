@@ -170,7 +170,7 @@ PanelWindow { // qmllint disable uncreatable-type
             Binding {
                 target: root
                 property: "monitorPanelHeight"
-                value: Math.min(400, Math.max(1, panel.implicitHeight))
+                value: Math.min(560, Math.max(1, panel.implicitHeight))
             }
         }
     }

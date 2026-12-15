@@ -56,6 +56,7 @@ void HyprhwmonSource::setDemand(bool enabled)
         watchdog_.stop();
         retry_.stop();
         socket_.abort(); // Closing the connection releases this consumer's module demand.
+        capabilities_ = {};
         greeted_ = false;
         previousSequence_ = -1;
         setStatus(false, { });
@@ -87,11 +88,32 @@ void HyprhwmonSource::retry(const QString &reason)
         return;
     retry_.start();
     watchdog_.stop();
+    capabilities_ = {};
     greeted_ = false;
     previousSequence_ = -1;
     socket_.abort();
     setStatus(false, reason);
     emit interrupted();
+}
+
+void HyprhwmonSource::setOptionalModules(const QStringList &modules)
+{
+    if (optionalModules_ == modules)
+        return;
+    optionalModules_ = modules;
+    if (greeted_)
+        sendModules();
+}
+
+void HyprhwmonSource::sendModules()
+{
+    QJsonArray requested = QJsonArray::fromStringList(modules_);
+    for (const auto &name : optionalModules_) {
+        if (supports(name))
+            requested.append(name);
+    }
+    const auto modules = QJsonDocument(requested).toJson(QJsonDocument::Compact);
+    socket_.write("{\"id\":1,\"method\":\"setModules\",\"params\":{\"modules\":" + modules + "}}\n");
 }
 
 void HyprhwmonSource::read()
@@ -121,11 +143,11 @@ void HyprhwmonSource::read()
                     return;
                 }
             }
+            capabilities_ = caps;
             greeted_ = true;
-            const auto modules = QJsonDocument(QJsonArray::fromStringList(modules_)).toJson(QJsonDocument::Compact);
-            socket_.write("{\"id\":1,\"method\":\"setModules\",\"params\":{\"modules\":" + modules
-                + "}}\n{\"id\":2,\"method\":\"acquire\",\"params\":{}}\n"
-                  "{\"id\":3,\"method\":\"subscribe\",\"params\":{}}\n");
+            sendModules();
+            socket_.write("{\"id\":2,\"method\":\"acquire\",\"params\":{}}\n"
+                          "{\"id\":3,\"method\":\"subscribe\",\"params\":{}}\n");
             watchdog_.start(125000); // Another application may have selected a 60 s interval.
             continue;
         }

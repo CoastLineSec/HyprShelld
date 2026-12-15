@@ -120,6 +120,109 @@ TestCase {
         verify(!panel.available && !panel.graphs);
     }
 
+    function processor(time = 1000) {
+        return Object.assign(sample(time), {
+            temperature: 53.1, frequency: 4321, coreIds: [0, 1, 2, 3, 4, 5, 7, 9],
+            coreUsage: [0, 23, 45, 87, 65, 22, 100, 43],
+            coreSamples: [
+                {time: time - 500, cores: [10, 40, 66, 23, 35, 65, 12, 45]},
+                {time, cores: [0, 23, 45, 87, 65, 22, 100, 43]}
+            ]
+        });
+    }
+
+    function test_sensorsAndDisclosure() {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        const panel = win.panel;
+        const grid = findChild(panel, "logicalCpus");
+        const toggle = findChild(grid, "coreToggle");
+        verify(!toggle.visible && !button.cpuDetails);
+        button.monitor = processor();
+        tryCompare(toggle, "visible", true);
+        verify(button.summary.includes("53 °C") && button.summary.includes("GHz"));
+        verify(!grid.expanded && !findChild(grid, "logicalCpuGraph0"));
+        const collapsed = panel.implicitHeight;
+        toggle.click();
+        tryVerify(() => panel.implicitHeight > collapsed);
+        verify(grid.expanded);
+        compare(grid.pages, 2);
+        const first = findChild(grid, "logicalCpuValue0");
+        const chart = findChild(grid, "logicalCpuGraph0");
+        compare(first.text, "0%");
+        compare(chart.seriesIndex, 0);
+        compare(chart.samples[0].cores[0], 10);
+        verify(chart.visible && !findChild(grid, "logicalCpuGraph6"));
+        waitForRendering(win.contentItem);
+        const previous = findChild(grid, "previousCorePage");
+        const next = findChild(grid, "nextCorePage");
+        verify(!previous.enabled && next.enabled);
+        next.click();
+        compare(grid.page, 1);
+        verify(previous.enabled && !next.enabled);
+        compare(findChild(grid, "logicalCpuLabel0").text, "CPU 7");
+        compare(findChild(grid, "logicalCpuValue0").text, "100%");
+        compare(findChild(grid, "logicalCpuGraph1").seriesIndex, 7);
+        button.monitor = Object.assign(processor(2000), {frequency: 850, temperature: 0});
+        compare(button.cpuDetails, "850 MHz");
+        compare(grid.page, 1);
+        previous.click();
+        compare(grid.page, 0);
+        button.displaySettings = options({showGraphs: false, showFrequency: false});
+        verify(!button.cpuDetails && !findChild(grid, "logicalCpuGraph0").visible);
+        verify(findChild(grid, "logicalCpuValue0").visible);
+        button.monitor = processor(3000);
+        compare(button.cpuDetails, "53 °C");
+        button.displaySettings = options({showTemperature: false, showCores: false});
+        verify(!toggle.visible && !grid.expanded);
+        verify(!button.cpuDetails.includes("°C") && button.cpuDetails.includes("GHz"));
+        button.displaySettings = options({});
+        verify(!grid.expanded);
+        toggle.click();
+        verify(grid.expanded);
+        toggle.click();
+        verify(!grid.expanded);
+        toggle.click();
+        button.monitor = sample(4000);
+        verify(!toggle.visible && !grid.expanded && !button.cpuDetails);
+        button.monitor = processor(5000);
+        verify(!grid.expanded && toggle.visible);
+    }
+
+    function test_virtualMachineReadouts() {
+        const win = createTemporaryObject(fixture, null);
+        const button = win.button;
+        const panel = win.panel;
+        const section = findChild(panel, "virtualMachines");
+        const status = findChild(section, "vmStatus");
+        const vm = {name: "Linux", cpuPercent: 20, vcpus: 4, vcpuPercent: 40, memoryBytes: 3221225472};
+        const report = {status: "available", guests: [vm], hostCpuPercent: 15};
+        const update = vms => button.monitor = Object.assign(processor(), {vms});
+        verify(!section.visible);
+        button.displaySettings = options({showVirtualMachines: true, refresh: "5s"});
+        verify(section.visible && status.text.includes("Waiting"));
+        update({status: "unsupported"});
+        verify(status.text.includes("Update hyprhwmon") && button.available);
+        update({status: "unavailable"});
+        verify(status.text.includes("No readable"));
+        update({status: "available", guests: []});
+        verify(status.text.includes("No running"));
+        update(report);
+        compare(findChild(section, "vmHost").usage, 15);
+        compare(findChild(section, "vmShare0").usage, 20);
+        compare(findChild(section, "vmShare0").title, "Linux");
+        const detail = findChild(section, "vmDetail0");
+        verify(detail.text.includes("4 vCPUs") && detail.text.includes("40%") && detail.text.includes("GiB"));
+        compare(button.cpuText, "35%");
+        update({status: "available", guests: [{name: "Other", cpuPercent: -1, vcpus: 0, memoryBytes: -1}]});
+        compare(detail.text, "RAM unavailable");
+        compare(findChild(section, "vmShare0").usage, -1);
+        button.displaySettings = options({});
+        verify(!section.visible);
+        button.monitor = {available: false};
+        verify(!section.visible && !button.available);
+    }
+
     function test_alignment_data() {
         const rows = [];
         for (const edge of ["top", "bottom", "left", "right"])

@@ -7,6 +7,7 @@ Canvas {
     id: chart
     required property var samples
     required property string metric
+    property int seriesIndex: -1
     property color accent: ShellTheme.primary
     property color grid: ShellTheme.outline
     property int durationMs: 60000
@@ -16,6 +17,7 @@ Canvas {
 
     onSamplesChanged: requestPaint()
     onMetricChanged: requestPaint()
+    onSeriesIndexChanged: requestPaint()
     onAccentChanged: requestPaint()
     onGridChanged: requestPaint()
     onDurationMsChanged: requestPaint()
@@ -42,7 +44,7 @@ Canvas {
         let first = -1, last = 0, tip = 0;
         ctx.beginPath();
         for (const row of samples) {
-            const value = row[metric];
+            const value = seriesIndex < 0 ? row[metric] : row[metric]?.[seriesIndex];
             const x = w * (1 - (end - row.time) / durationMs);
             if (x < 0 || value < 0 || value > 100 || !Number.isFinite(value))
                 continue;

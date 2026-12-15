@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -39,6 +40,10 @@ constexpr auto networkManagementPackageDigest =
     "d0eea73e6bb6f329a55d2724810703d1d4bdc18ee90f1dfb4f768c49ec65ab3e";
 constexpr auto networkMetricsPackageDigest =
     "fca9e78a30e6e228427e454ee12c6b74edbe95950a0f80fdc80a12faaf6a09af";
+constexpr auto systemMonitorInitialPackageDigest =
+    "df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49";
+constexpr auto systemMonitorCpuPackageDigest =
+    "1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -491,7 +496,8 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     }
     // Validate every instance before upgrading the component, including disabled ones.
     const auto upgradeWidgetSettings = [&](const char *id, const char *oldDigest, const char *newDigest,
-                                           const char *newSetting = nullptr, QLatin1StringView emptySettingsDigest = {}) {
+                                           std::initializer_list<const char *> newSettings = {},
+                                           QLatin1StringView emptySettingsDigest = {}) {
         auto desired = next.components.find(QString::fromLatin1(id));
         const auto entry = catalog.entries.constFind(QString::fromLatin1(id));
         if (current.revision == std::numeric_limits<quint64>::max()
@@ -504,13 +510,17 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
             || entry->runtimeKind != Components::RuntimeKind::BuiltinV1 || !entry->activationSupported
             || !entry->requestedCapabilities.isEmpty())
             return;
-        const bool expectsEmptySettings = !newSetting || desired->packageDigest == emptySettingsDigest;
+        const bool expectsEmptySettings = newSettings.size() == 0 || desired->packageDigest == emptySettingsDigest;
         auto migrated = next.instances;
         for (auto &instance : migrated) {
             if (instance.componentId != QLatin1StringView(id))
                 continue;
-            if (expectsEmptySettings ? !instance.settings.isEmpty() : instance.settings.contains(QLatin1StringView(newSetting)))
+            if (expectsEmptySettings && !instance.settings.isEmpty())
                 return;
+            for (const char *setting : newSettings) {
+                if (instance.settings.contains(QLatin1StringView(setting)))
+                    return;
+            }
             const auto settings = Components::normalizeSettings(
                 entry->settingsSchema, Components::SettingScope::Instance, instance.settings);
             if (!settings)
@@ -522,11 +532,13 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
         next.revision = current.revision + 1;
     };
     upgradeWidgetSettings(Components::audioComponentId, audioDisplayPackageDigest, audioAlignmentPackageDigest,
-                          "stackAlignment", QLatin1StringView(audioInitialPackageDigest));
+                          {"stackAlignment"}, QLatin1StringView(audioInitialPackageDigest));
     upgradeWidgetSettings(Components::microphoneComponentId, microphoneDisplayPackageDigest, microphoneAlignmentPackageDigest,
-                          "stackAlignment", QLatin1StringView(microphoneInitialPackageDigest));
+                          {"stackAlignment"}, QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
-                          "showHibernate");
+                          {"showHibernate"});
+    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorInitialPackageDigest,
+                          systemMonitorCpuPackageDigest, {"showTemperature", "showFrequency", "showCores", "showVirtualMachines"});
     upgradeWidgetSettings(Components::bluetoothComponentId, bluetoothInitialPackageDigest, bluetoothDisplayPackageDigest);
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);

@@ -78,6 +78,8 @@ qt_add_qml_module(
         BluetoothIcon.qml
         BluetoothButton.qml
         SystemMonitorButton.qml
+        LogicalCpuGrid.qml
+        VirtualMachineReadouts.qml
         SystemMonitorPanel.qml
         PerformanceGraph.qml
         ActiveWindowWidget.qml

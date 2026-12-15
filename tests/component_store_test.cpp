@@ -795,6 +795,61 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
+    void systemMonitorUpgradeKeepsExistingChoicesAndVmMonitoringOptIn()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
+        const auto first = QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3");
+        const auto second = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
+        auto previous = protectedDefaultConfiguration();
+        previous.revision = 12;
+        previous.components.insert(id, {
+            .packageDigest = QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49"),
+            .enabled = true,
+        });
+        const QJsonObject legacy {
+            {QStringLiteral("metrics"), QStringLiteral("memory")},
+            {QStringLiteral("display"), QStringLiteral("usage")},
+            {QStringLiteral("layout"), QStringLiteral("stacked")},
+            {QStringLiteral("order"), QStringLiteral("value-first")},
+            {QStringLiteral("stackAlignment"), QStringLiteral("right")},
+            {QStringLiteral("emphasis"), QStringLiteral("value")},
+            {QStringLiteral("refresh"), QStringLiteral("5s")},
+            {QStringLiteral("showGraphs"), false},
+        };
+        previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
+        previous.instances.insert(second, {.componentId = id, .enabled = false});
+        previous.bars[mainLayoutId].start.prepend(first);
+        previous.bars[mainLayoutId].end.append(second);
+
+        // New controls must never come from a package that did not define them.
+        for (const auto *key : {"showTemperature", "showFrequency", "showCores", "showVirtualMachines"}) {
+            auto malformed = previous;
+            malformed.instances[second].settings.insert(QString::fromLatin1(key), true);
+            QVERIFY(!store.migrate(malformed, live).changed);
+        }
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        ++expected.revision;
+        expected.components[id].packageDigest = live.entries.value(id).packageDigest;
+        expected.instances[second].settings = Components::systemMonitorWidgetDefaults();
+        for (const auto &key : expected.instances[second].settings.keys()) {
+            if (!legacy.contains(key))
+                expected.instances[first].settings.insert(key, expected.instances[second].settings.value(key));
+        }
+        const auto loaded = store.load(live);
+        QVERIFY2(loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QVERIFY(store.recognizesMigration(previous, expected, live));
+        QCOMPARE(store.load(live).state, expected);
+        QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
     void powerUpgradePreservesPlacementsAndPreferences()
     {
         QTemporaryDir directory;
