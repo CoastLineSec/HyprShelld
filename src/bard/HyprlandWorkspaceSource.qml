@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import "HyprlandWorkspaceProtocol.js" as WorkspaceProtocol
+import "WorkspaceProjection.js" as Projection
 
 Scope {
     id: root
@@ -29,6 +30,12 @@ Scope {
         && !root._refreshQueued
         && !refreshTimer.running
         && !retryTimer.running
+
+    // Structural events block actions immediately. A title-only refresh
+    // leaves the displayed target intact, even when a tab updates rapidly.
+    property int _snapshotGeneration: -1
+    readonly property bool windowActionsAvailable: available && live && !lastError
+        && _snapshotGeneration === _eventGeneration
 
     signal dispatchRequested(string command)
     signal dockLayersChanged(bool closing)
@@ -124,6 +131,23 @@ Scope {
         if (command.length === 0)
             return false;
         root.dispatchRequested(command);
+        return true;
+    }
+
+    function performWindowAction(outputName, scope, target, action, choice) {
+        if (!root.windowActionsAvailable)
+            return false;
+        const current = Projection.activeWindow(root.snapshot, outputName, scope, false)?.target;
+        if (!Projection.sameWindowTarget(current, target))
+            return false;
+
+        const destination = action === "move"
+            ? Projection.windowDestination(root.snapshot, current, choice) : null;
+        const command = WorkspaceProtocol.windowActionDispatch(root.usingLua, current, action, destination);
+        if (!command)
+            return false;
+        root.dispatchRequested(command);
+        root.refreshNow();
         return true;
     }
 
@@ -392,6 +416,7 @@ Scope {
             configProvider: status.configProvider,
             usingLua: status.usingLua
         });
+        root._snapshotGeneration = root._cycleEventGeneration;
         root._urgentAddresses = result.urgentAddresses;
         root._cycleActive = false;
         root._available = true;

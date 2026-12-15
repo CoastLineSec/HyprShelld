@@ -96,8 +96,11 @@ function activeWindow(snapshot, outputName, scope, showTitle) {
     if (!output || (scope !== "monitor" && scope !== "global"))
         return null;
 
+    // Crossing onto a bar can move the focused monitor without changing
+    // the active window. Keep both targets stable under the pointer.
+    const active = snapshot.clients.find(client => client.active);
     const monitor = scope === "global"
-        ? snapshot.monitors.find(item => item.focused) : output;
+        ? snapshot.monitors.find(item => item.id === active?.monitorId) : output;
     if (!monitor)
         return null;
     const workspace = Protocol.findWorkspace(snapshot, monitor.name, monitor.visibleWorkspaceId);
@@ -107,10 +110,8 @@ function activeWindow(snapshot, outputName, scope, showTitle) {
     const candidates = snapshot.clients.filter(client =>
         client.mapped && !client.hidden && client.visible && client.monitorId === monitor.id
         && (client.workspaceId === workspace.id || (client.pinned && !workspace.special)));
-    let selected = null;
-    if (monitor.focused) {
-        selected = candidates.find(client => client.active);
-    } else {
+    let selected = candidates.find(client => client.active);
+    if (!selected && scope === "monitor") {
         selected = candidates.find(client => client.address === workspace.lastWindowAddress);
         if (!selected) {
             for (const client of candidates) {
@@ -122,10 +123,66 @@ function activeWindow(snapshot, outputName, scope, showTitle) {
     if (!selected)
         return null;
     return {
+        target: {
+            address: selected.address,
+            stableId: selected.stableId,
+            monitorId: selected.monitorId,
+            workspaceId: selected.workspaceId,
+            floating: selected.floating,
+            fullscreenMode: selected.fullscreenMode,
+            usingLua: snapshot.usingLua,
+            scope: scope
+        },
         applicationId: selected.applicationId,
         initialApplicationId: selected.initialApplicationId,
         title: showTitle === true ? selected.title : ""
     };
+}
+
+// Preserve the menu the user opened across title-only updates. Never let a
+// changed mode turn a pending Maximize click into Restore, or Float into Tile.
+function sameWindowTarget(current, target) {
+    return !!current && !!target && Protocol.validStableId(current.stableId)
+        && current.scope === target.scope && current.usingLua === target.usingLua
+        && current.stableId === target.stableId && current.address === target.address
+        && current.monitorId === target.monitorId && current.workspaceId === target.workspaceId
+        && current.fullscreenMode === target.fullscreenMode && current.floating === target.floating;
+}
+
+function windowDestinations(snapshot, target) {
+    if (!snapshot || !target)
+        return [];
+    const others = snapshot.workspaces.filter(ws => ws.id !== target.workspaceId
+        && Protocol.moveSelector(snapshot.usingLua, ws));
+    others.sort((a, b) => Number(a.monitorId !== target.monitorId)
+        - Number(b.monitorId !== target.monitorId) || compareWorkspaces(a, b));
+    const result = others.map(ws => {
+        const name = displayName(ws);
+        const address = ws.address || (ws.id > 0 ? String(ws.id) : "");
+        // A numbered and a named workspace may have identical display names.
+        let label = address && address !== name ? address + " · " + name : name;
+        if (snapshot.monitors.length > 1)
+            label += " · " + ws.monitorName;
+        return {id: ws.id, name: ws.name, address: ws.address, monitorId: ws.monitorId, label};
+    });
+
+    // A fresh desktop can have only one workspace. Offer the lowest unused
+    // positive number so Move is useful there too.
+    const used = new Set(snapshot.workspaces.map(ws => ws.id));
+    let next = 1;
+    while (used.has(next))
+        ++next;
+    result.push({id: next, name: String(next), address: "", create: true,
+        label: qsTr("New workspace %1").arg(next)});
+    return result;
+}
+
+function windowDestination(snapshot, target, choice) {
+    if (!choice)
+        return null;
+    return windowDestinations(snapshot, target).find(ws => ws.id === choice.id
+        && ws.name === choice.name && ws.address === choice.address
+        && ws.monitorId === choice.monitorId && ws.create === choice.create) ?? null;
 }
 
 function clientsForWorkspace(snapshot, workspaceId) {

@@ -338,6 +338,7 @@ function normalizeClients(rawClients) {
         addresses[address] = true;
         clients.push({
             address: address,
+            stableId: validStableId(client.stableId) ? client.stableId : "",
             workspaceId: workspace.id,
             workspaceName: workspace.name,
             monitorId: client.monitor,
@@ -823,7 +824,7 @@ function luaString(value) {
         .replace(/\t/g, "\\t") + "\"";
 }
 
-function workspaceDispatch(usingLua, workspace) {
+function workspaceSelector(workspace) {
     if (!workspace || workspaceKey(workspace.id) === null)
         return "";
 
@@ -844,6 +845,13 @@ function workspaceDispatch(usingLua, workspace) {
             : "name:" + workspace.name;
     }
 
+    return selector;
+}
+
+function workspaceDispatch(usingLua, workspace) {
+    const selector = workspaceSelector(workspace);
+    if (!selector)
+        return "";
     if (usingLua) {
         return "hl.dsp.focus({ workspace = "
             + luaString(selector) + " })";
@@ -861,4 +869,60 @@ function windowDispatch(usingLua, address) {
             + luaString(selector) + " })";
     }
     return "focuswindow " + selector;
+}
+
+// Unlike an address, a compositor window ID survives title changes and cannot
+// be recycled by the next window allocated at the same address.
+function validStableId(value) {
+    return typeof value === "string" && /^[1-9a-f][0-9a-f]{0,15}$/.test(value);
+}
+
+function moveSelector(usingLua, workspace) {
+    if (!workspace || workspace.special)
+        return "";
+    const selector = workspaceSelector(workspace);
+    // The legacy dispatcher uses commas to separate selectors.
+    if (!selector || (!usingLua && /[,;]/.test(selector)))
+        return "";
+    return selector;
+}
+
+function windowActionDispatch(usingLua, client, action, destination) {
+    if (!client || !validStableId(client.stableId))
+        return "";
+    const selector = "stableid:" + client.stableId;
+    const target = "window = " + luaString(selector);
+    switch (action) {
+    case "maximize":
+    case "restore": {
+        // Legacy fullscreen dispatchers operate on focus only.
+        if (!usingLua || (action === "maximize") !== (client.fullscreenMode === 0))
+            return "";
+        const mode = client.fullscreenMode === 2 ? "fullscreen" : "maximized";
+        const op = action === "maximize" ? "set" : "unset";
+        return "hl.dsp.window.fullscreen({ " + target + ", mode = " + luaString(mode)
+            + ", action = " + luaString(op) + " })";
+    }
+    case "float":
+    case "tile": {
+        const floating = action === "float";
+        if (client.floating === floating)
+            return "";
+        return usingLua
+            ? "hl.dsp.window.float({ " + target + ", action = " + luaString(floating ? "enable" : "disable") + " })"
+            : (floating ? "setfloating " : "settiled ") + selector;
+    }
+    case "move": {
+        const workspace = moveSelector(usingLua, destination);
+        if (!workspace || destination.id === client.workspaceId)
+            return "";
+        return usingLua
+            ? "hl.dsp.window.move({ " + target + ", workspace = " + luaString(workspace) + ", follow = false })"
+            : "movetoworkspacesilent " + workspace + "," + selector;
+    }
+    case "close":
+        return usingLua ? "hl.dsp.window.close({ " + target + " })" : "closewindow " + selector;
+    default:
+        return "";
+    }
 }

@@ -28,6 +28,7 @@ install(
         components/ComponentFactory.qml
         components/DeclarativeComponentFactory.qml
         components/LauncherButtonComponent.qml
+        components/ActiveWindowComponent.qml
         components/TimeComponent.qml
         components/WorkspaceSwitcherComponent.qml
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/bard/components"

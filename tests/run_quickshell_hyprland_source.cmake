@@ -49,6 +49,7 @@ foreach(source_file
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml
         HyprlandEventStream.qml
+        WorkspaceProjection.js
         HyprlandWorkspaceProtocol.js)
     configure_file(
         "${BARD_SOURCE_DIR}/${source_file}"

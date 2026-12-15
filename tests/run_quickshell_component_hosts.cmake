@@ -51,6 +51,7 @@ foreach(source_file
         BuiltinComponentFactory.qml
         DeclarativeComponentFactory.qml
         LauncherButtonComponent.qml
+        ActiveWindowComponent.qml
         TimeComponent.qml
         WorkspaceSwitcherComponent.qml)
     configure_file(

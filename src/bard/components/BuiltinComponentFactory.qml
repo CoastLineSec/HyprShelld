@@ -4,7 +4,6 @@ import QtQuick
 import Quickshell
 import HyprShelld.Client
 import HyprShelld.UI
-import "../WorkspaceProjection.js" as WorkspaceProjection
 
 Item {
     id: root
@@ -190,36 +189,16 @@ Item {
 
     Component {
         id: activeWindowComponent
-        ActiveWindowWidget {
+        ActiveWindowComponent {
             id: windowWidget
-
-            readonly property var current: SessionLockState.desktopVisible && root.workspaceSource?.available
-                    && root.workspaceSource.live
-                ? WorkspaceProjection.activeWindow(root.workspaceSource.snapshot, root.outputName,
-                    root.settings.scope, root.settings.showTitle) : null
-            property var entry: resolveEntry()
-            function resolveEntry() {
-                if (!current) return null;
-                for (const appId of [current.applicationId, current.initialApplicationId]) {
-                    if (!appId) continue;
-                    const match = DesktopEntries.byId(appId) || DesktopEntries.heuristicLookup(appId);
-                    if (match) return match;
-                }
-                return null;
-            }
-            Connections {
-                target: DesktopEntries
-                function onApplicationsChanged() {
-                    windowWidget.entry = Qt.binding(windowWidget.resolveEntry);
-                }
-            }
-
-            active: !!current
+            workspaceSource: root.workspaceSource
+            outputName: root.outputName
             displaySettings: root.settings
             edge: root.barEdge
-            appName: entry?.name || current?.applicationId || current?.initialApplicationId || ""
-            iconSource: entry?.icon ? Quickshell.iconPath(entry.icon, true) : ""
-            windowTitle: current?.title ?? ""
+            enabled: root.interactive && SessionLockState.desktopVisible
+            activeFocusOnTab: root.keyboardNavigationEnabled && menuAvailable
+            selected: root.selectedTrigger === windowWidget
+            onPanelRequested: root.panelRequested(windowWidget, BarWidgetPopout.ActiveWindow)
         }
     }
 

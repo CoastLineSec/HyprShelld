@@ -147,6 +147,14 @@ TestCase {
         compare(current("DP-2", "global", false).title, "");
         compare(current("DP-2", "invalid"), null);
         compare(current("missing", "global"), null);
+        // The pointer entered DP-2's bar while the editor on DP-1 kept focus.
+        monitors[0].focused = false;
+        monitors[1].focused = true;
+        compare(current("DP-2", "monitor").title, "C");
+        compare(current("DP-2", "global").title, "A");
+        compare(current("DP-1", "global").title, "A");
+        monitors[0].focused = true;
+        monitors[1].focused = false;
         c.hidden = true;
         compare(current("DP-2", "monitor").title, "B");
         b.mapped = false;
@@ -181,6 +189,82 @@ TestCase {
             visible.title = "Selected";
             compare(Projection.activeWindow(addressed, "DP-4", "monitor", true).title, "Selected");
         }
+    }
+
+    function test_windowActionTarget() {
+        const a = Object.assign(client("ab", 1, "1", 0, 0), {stableId: "1800001a"});
+        const state = twoWorkspaceState([a]).snapshot;
+        state.usingLua = true;
+        const get = () => Projection.activeWindow(state, "DP-4", "monitor", true).target;
+        const target = get();
+        compare(target.stableId, "1800001a");
+        verify(!("title" in target));
+        state.clients[0].title = "Another tab";
+        verify(Projection.sameWindowTarget(get(), target));
+        for (const change of [{stableId: "1800001b"}, {address: "0xb"}, {workspaceId: 2},
+                {monitorId: 1}, {floating: true}, {fullscreenMode: 1}, {usingLua: false}, {scope: "global"}]) {
+            verify(!Projection.sameWindowTarget(get(), Object.assign({}, target, change)));
+        }
+        for (const invalid of ["", "0", "0x42", "a;killactive", "f".repeat(17), "2\n", 42, null]) {
+            const bad = Object.assign({}, target, {stableId: invalid});
+            verify(!Projection.sameWindowTarget(bad, bad));
+            compare(Protocol.windowActionDispatch(true, bad, "close"), "");
+        }
+        state.clients[0].hidden = true;
+        compare(Projection.activeWindow(state, "DP-4", "monitor", true), null);
+    }
+
+    function test_windowCommandsAreExplicitAndIdempotent() {
+        const target = {stableId: "1800001a", workspaceId: 1, floating: false, fullscreenMode: 0};
+        const run = (lua, action, other) => Protocol.windowActionDispatch(lua, target, action, other);
+        compare(run(true, "maximize"),
+            'hl.dsp.window.fullscreen({ window = "stableid:1800001a", mode = "maximized", action = "set" })');
+        compare(run(true, "restore"), "");
+        compare(run(false, "maximize"), "");
+        target.fullscreenMode = 1;
+        compare(run(true, "restore"),
+            'hl.dsp.window.fullscreen({ window = "stableid:1800001a", mode = "maximized", action = "unset" })');
+        compare(run(false, "restore"), "");
+        compare(run(true, "maximize"), "");
+        target.fullscreenMode = 2;
+        verify(run(true, "restore").includes('mode = "fullscreen"'));
+        compare(run(true, "float"), 'hl.dsp.window.float({ window = "stableid:1800001a", action = "enable" })');
+        compare(run(false, "float"), "setfloating stableid:1800001a");
+        compare(run(true, "tile"), "");
+        target.floating = true;
+        compare(run(true, "tile"), 'hl.dsp.window.float({ window = "stableid:1800001a", action = "disable" })');
+        compare(run(false, "tile"), "settiled stableid:1800001a");
+        compare(run(true, "float"), "");
+        compare(run(false, "close"), "closewindow stableid:1800001a");
+        compare(run(true, "close"), 'hl.dsp.window.close({ window = "stableid:1800001a" })');
+        compare(run(true, "kill"), "");
+        compare(run(false, "move", {id: 1}), "");
+        compare(run(true, "move", {id: 2}),
+            'hl.dsp.window.move({ window = "stableid:1800001a", workspace = "2", follow = false })');
+        compare(run(false, "move", {id: -44, name: "écriture"}),
+            "movetoworkspacesilent name:écriture,stableid:1800001a");
+        compare(run(false, "move", {id: -44, name: "bad,address:0xa"}), "");
+        compare(run(true, "move", {id: -44, name: 'say "hello"'}),
+            'hl.dsp.window.move({ window = "stableid:1800001a", workspace = "name:say \\"hello\\"", follow = false })');
+        compare(run(true, "move", {id: 4, special: true}), "");
+    }
+
+    function test_windowMoveRevalidatesWorkspace() {
+        const state = addressedWorkspaceState(false).snapshot;
+        state.usingLua = true;
+        const target = {workspaceId: 7, monitorId: 0};
+        const list = Projection.windowDestinations(state, target);
+        compare(list.map(row => row.id), ["name:writing", 1]);
+        verify(list[1].create);
+        compare(Protocol.moveSelector(true, list[0]), "name:writing");
+        compare(Projection.windowDestination(state, target, list[0]).id, "name:writing");
+        state.workspaces[1].name = "Reassigned";
+        compare(Projection.windowDestination(state, target, list[0]), null);
+        state.workspaces.push({id: 1, monitorId: 1, monitorName: "DP-1", name: "1"});
+        compare(Projection.windowDestination(state, target, list[1]), null);
+        compare(Projection.windowDestinations(state, target).map(row => row.id), ["name:writing", 1, 2]);
+        state.workspaces = state.workspaces.slice(0, 1);
+        compare(Projection.windowDestinations(state, target).map(row => row.id), [1]);
     }
 
     function test_statusDialectIsAuthoritativeAndStrict() {
