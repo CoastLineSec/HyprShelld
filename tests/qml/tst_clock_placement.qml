@@ -105,8 +105,70 @@ TestCase {
         }
     }
 
+    Component {
+        id: widgetEditor
+        Settings.BarWidgetSettingsDialog {
+            definitions: [{key: "mode"}]
+            savedSettings: ({mode: "compact"})
+            current: savedSettings
+            writable: true
+            busy: false
+            errorText: ""
+            saveButtonName: "saveTestWidget"
+        }
+    }
+
+    function footerButton(dialog, id, label) {
+        const button = findChild(dialog.footer, id);
+        verify(button && button.visible);
+        compare(button.Accessible.role, Accessible.Button);
+        compare(button.Accessible.name, label);
+        verify(!button.Accessible.ignored);
+        return button;
+    }
+
+    function test_widgetEditorFooter() {
+        const window = createTemporaryObject(orderWindow, null);
+        window.requestActivate();
+        tryCompare(window, "active", true);
+        const dialog = createTemporaryObject(widgetEditor, window.contentItem);
+        let requests = [];
+        dialog.settingsRequested.connect(settings => requests.push(settings));
+        dialog.edit("example");
+        tryCompare(dialog, "opened", true);
+        const cancel = footerButton(dialog, "barCancelWidgetSettings", "Cancel");
+        const save = footerButton(dialog, "saveTestWidget", "Save");
+        verify(cancel.x < save.x);
+        verify(!save.enabled);
+        dialog.draft = {mode: "wide"};
+        verify(save.enabled);
+        cancel.forceActiveFocus(Qt.TabFocusReason);
+        tryCompare(cancel, "activeFocus", true);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "visible", false);
+        compare(requests.length, 0);
+
+        dialog.edit("example");
+        tryCompare(dialog, "opened", true);
+        verify(!save.enabled);
+        dialog.draft = {mode: "wide"};
+        cancel.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Tab);
+        tryCompare(save, "activeFocus", true);
+        keyClick(Qt.Key_Enter);
+        compare(requests, [{mode: "wide"}]);
+        verify(dialog.opened);
+        dialog.busy = true;
+        verify(!save.enabled);
+        compare(save.Accessible.name, "Saving…");
+        dialog.savedSettings = requests[0];
+        tryCompare(dialog, "visible", false);
+    }
+
     function test_monitorRemovalConfirmation() {
         const window = createTemporaryObject(orderWindow, null);
+        window.requestActivate();
+        tryCompare(window, "active", true);
         const card = window.card;
         const snapshot = monitors();
         card.order = monitorOrder(snapshot);
@@ -124,12 +186,15 @@ TestCase {
         button().click();
         const dialog = findChild(card, "barMonitorRemoval");
         tryCompare(dialog, "opened", true);
-        const confirm = findChild(dialog.footer, "barConfirmMonitorRemoval");
+        const confirm = footerButton(dialog, "barConfirmMonitorRemoval", "Remove");
+        const cancel = footerButton(dialog, "barCancelMonitorRemoval", "Cancel");
+        verify(confirm.x < cancel.x);
+        tryCompare(cancel, "activeFocus", true);
         verify(dialog.contentItem.text.includes("Center, position 1"));
         card.writable = false;
         verify(!confirm.enabled);
         card.writable = true;
-        findChild(dialog.footer, "barCancelMonitorRemoval").click();
+        keyClick(Qt.Key_Return);
         tryCompare(dialog, "visible", false);
         compare(removed, "");
         button().click();
@@ -140,7 +205,10 @@ TestCase {
         compare(removed, "");
         button().click();
         tryCompare(dialog, "opened", true);
-        confirm.click();
+        tryCompare(cancel, "activeFocus", true);
+        keyClick(Qt.Key_Tab);
+        tryCompare(confirm, "activeFocus", true);
+        keyClick(Qt.Key_Space);
         compare(removed, "first");
     }
 

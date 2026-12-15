@@ -68,22 +68,15 @@ ShellDialog {
     height: Math.min(implicitHeight, parent ? parent.height - 16 : implicitHeight)
     closePolicy: Popup.CloseOnEscape
 
-    footer: DialogButtonBox {
-        ShellButton {
-            text: qsTr("Cancel")
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            onClicked: root.close()
-        }
-        ShellButton {
-            objectName: root.saveButtonName
-            text: root.busy && root.saveAttempted ? qsTr("Saving…") : qsTr("Save")
-            DialogButtonBox.buttonRole: DialogButtonBox.ApplyRole
-            highlighted: true
-            enabled: root.editable && root.validDraft && !root.same(root.current, root.draft)
-            onClicked: {
-                root.saveAttempted = true;
-                root.settingsRequested(root.draft);
-            }
+    footer: BarWidgetDialogFooter {
+        cancelName: "barCancelWidgetSettings"
+        actionName: root.saveButtonName
+        actionText: root.busy && root.saveAttempted ? qsTr("Saving…") : qsTr("Save")
+        actionEnabled: root.editable && root.validDraft && !root.same(root.current, root.draft)
+        onCancelled: root.reject()
+        onTriggered: {
+            root.saveAttempted = true;
+            root.settingsRequested(root.draft);
         }
     }
 }
