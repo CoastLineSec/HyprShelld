@@ -85,30 +85,22 @@ ColumnLayout {
         }
     }
 
-    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
-    RowLayout {
-        Layout.fillWidth: true
-        Caption {
-            Layout.fillWidth: false
-            text: qsTr("Storage")
-            color: ShellTheme.onSurface
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Heading
-        }
-        Caption {
-            objectName: "driveCapacity"
-            horizontalAlignment: Text.AlignRight
-            text: root.drive?.sizeBytes > 0 ? qsTr("%1 capacity").arg(root.amount(root.drive.sizeBytes))
-                : root.all && root.disks.length ? root.disks.length === 1 ? qsTr("1 drive") : qsTr("%1 drives").arg(root.disks.length) : ""
-        }
+    MonitorSectionHeader {
+        id: header
+        objectName: "storageToggle"
+        trigger: root.trigger
+        section: "storage"
+        text: qsTr("Storage")
+        detailName: "driveCapacity"
+        detail: root.drive?.sizeBytes > 0 ? qsTr("%1 capacity").arg(root.amount(root.drive.sizeBytes))
+            : root.all && root.disks.length ? root.disks.length === 1 ? qsTr("1 drive") : qsTr("%1 drives").arg(root.disks.length) : ""
     }
     ShellComboBox {
         id: picker
         objectName: "storagePicker"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        visible: root.disks.length > 0
+        visible: header.checked && root.disks.length > 0
         Accessible.name: qsTr("Drive for this panel")
         model: root.options
         textRole: "label"
@@ -119,7 +111,7 @@ ColumnLayout {
     }
     Caption {
         objectName: "driveStatus"
-        visible: text.length > 0
+        visible: header.checked && text.length > 0
         text: !root.storage ? qsTr("Waiting for storage readings…")
             : !root.storage.diskSupported ? qsTr("Drive activity unavailable.")
             : !root.all && !root.drive ? qsTr("Selected drive %1 is unavailable.").arg(root.selection)
@@ -128,14 +120,14 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        visible: !!root.drive && root.disks.length > 0
+        visible: header.checked && !!root.drive && root.disks.length > 0
         spacing: 16
         Rate { title: qsTr("Read"); metric: "read"; accent: ShellTheme.primary }
         Rate { title: qsTr("Write"); metric: "write"; accent: ShellTheme.companion }
     }
     RowLayout {
         Layout.fillWidth: true
-        visible: root.history.length > 0
+        visible: header.checked && root.history.length > 0
         Caption { text: qsTr("Last minute") }
         Caption {
             horizontalAlignment: Text.AlignRight
@@ -144,7 +136,7 @@ ColumnLayout {
     }
     Caption {
         objectName: "filesystemSummary"
-        visible: !!root.storage && (root.all || !!root.drive) && !toggle.checked
+        visible: header.checked && !!root.storage && (root.all || !!root.drive) && !toggle.checked
         text: root.mainMount ? qsTr("%1 · %2 available").arg(root.mainMount.path).arg(root.amount(root.mainMount.available))
             : !root.storage?.mountsSupported ? qsTr("Filesystem readings unavailable.")
             : !root.all && root.mounts.length ? qsTr("No filesystems linked to this drive. Check All drives.")
@@ -156,7 +148,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.preferredHeight: 32
-        visible: root.filesystems.length > 0
+        visible: header.checked && root.filesystems.length > 0
         onVisibleChanged: if (!visible) checked = false
         checkable: true
         text: qsTr("Mounted filesystems (%1)").arg(root.filesystems.length) + (checked ? "  ▴" : "  ▾")
@@ -212,6 +204,7 @@ ColumnLayout {
     DriveHealth {
         Layout.fillWidth: true
         visible: root.trigger?.displaySettings?.showDriveHealth === true && !!root.drive && root.disks.length > 0
+        showDetails: header.checked
         names: root.all ? root.disks.map(d => d.name) : root.drive ? [root.selection] : []
         report: root.trigger?.monitor?.driveHealth ?? null
         preferences: root.trigger?.displaySettings ?? {}

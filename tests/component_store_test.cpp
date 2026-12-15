@@ -804,27 +804,31 @@ private slots:
         QTest::addColumn<bool>("storageControls");
         QTest::addColumn<bool>("healthControls");
         QTest::addColumn<bool>("sensorControls");
+        QTest::addColumn<bool>("applicationControls");
         QTest::newRow("initial")
             << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49")
-            << false << false << false << false << false << false;
+            << false << false << false << false << false << false << false;
         QTest::newRow("cpu-controls")
             << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
-            << true << false << false << false << false << false;
+            << true << false << false << false << false << false << false;
         QTest::newRow("gpu-controls")
             << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98")
-            << true << true << false << false << false << false;
+            << true << true << false << false << false << false << false;
         QTest::newRow("memory-controls")
             << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905")
-            << true << true << true << false << false << false;
+            << true << true << true << false << false << false << false;
         QTest::newRow("storage-controls")
             << QStringLiteral("a6cfa2b4cc1030ebc3163c086d92e20e3f4abe43f81be0669628894d49710ebc")
-            << true << true << true << true << false << false;
+            << true << true << true << true << false << false << false;
         QTest::newRow("health-controls")
             << QStringLiteral("f806302f28d000dd8fb69315d804912673cc92a302b6bd215329c964ed961919")
-            << true << true << true << true << true << false;
+            << true << true << true << true << true << false << false;
         QTest::newRow("sensor-controls")
             << QStringLiteral("80e099f7c49a2d36a55a87804d675f6ae0508fc9ba69a9b53a6830d0b8bdc7c9")
-            << true << true << true << true << true << true;
+            << true << true << true << true << true << true << false;
+        QTest::newRow("application-controls")
+            << QStringLiteral("cc0185b8a3fe1bd402706251d2ce125b90817e96c7ac65fa8e2d112ada66cd9f")
+            << true << true << true << true << true << true << true;
     }
 
     void systemMonitorUpgradePreservesPreferences()
@@ -836,6 +840,7 @@ private slots:
         QFETCH(bool, storageControls);
         QFETCH(bool, healthControls);
         QFETCH(bool, sensorControls);
+        QFETCH(bool, applicationControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -888,6 +893,11 @@ private slots:
             legacy.insert(QStringLiteral("sensorOverrides"),
                           QStringLiteral(R"({"0123456789abcdef0123456789abcdef":{"name":"Pump"}})"));
         }
+        if (applicationControls) {
+            legacy.insert(QStringLiteral("showApplications"), false);
+            legacy.insert(QStringLiteral("applicationSort"), QStringLiteral("memory"));
+            legacy.insert(QStringLiteral("applicationLimit"), QStringLiteral("10"));
+        }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
         previous.bars[mainLayoutId].start.prepend(first);
@@ -924,6 +934,48 @@ private slots:
         QVERIFY(store.recognizesMigration(previous, expected, live));
         QCOMPARE(store.load(live).state, expected);
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
+    }
+
+    void systemMonitorLayoutsPersistAndResetIndependently()
+    {
+        QTemporaryDir directory;
+        const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
+        const auto live = catalog();
+        ComponentStore store(paths);
+        const auto initial = store.load(live);
+        QVERIFY(initial.available && initial.writable);
+
+        const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
+        const auto first = QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3");
+        const auto second = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
+        auto left = Components::systemMonitorWidgetDefaults();
+        left[QStringLiteral("showCpu")] = false;
+        left[QStringLiteral("sectionOrder")] = QStringLiteral("gpu,storage,memory,cpu,virtualMachines,sensors,applications");
+        left[QStringLiteral("expandedSections")] = QStringLiteral("gpu,cpu");
+        auto right = Components::systemMonitorWidgetDefaults();
+        right[QStringLiteral("showMemory")] = false;
+        right[QStringLiteral("sectionOrder")] = QStringLiteral("applications,cpu,memory,storage,sensors,gpu,virtualMachines");
+        right[QStringLiteral("expandedSections")] = QStringLiteral("");
+
+        auto custom = initial.state;
+        ++custom.revision;
+        custom.components.insert(id, {.packageDigest = live.entries.value(id).packageDigest, .enabled = true});
+        custom.instances.insert(first, {.componentId = id, .enabled = true, .settings = left});
+        custom.instances.insert(second, {.componentId = id, .enabled = true, .settings = right});
+        custom.bars[mainLayoutId].start.prepend(first);
+        custom.bars[mainLayoutId].end.append(second);
+        QString error;
+        QVERIFY2(store.persist(initial.state, custom, error), qPrintable(error));
+        QCOMPARE(ComponentStore(paths).load(live).state, custom);
+
+        auto reset = custom;
+        ++reset.revision;
+        reset.instances[first].settings = Components::systemMonitorWidgetDefaults();
+        QVERIFY2(store.persist(custom, reset, error), qPrintable(error));
+        const auto reloaded = ComponentStore(paths).load(live);
+        QVERIFY2(reloaded.writable, qPrintable(reloaded.error));
+        QCOMPARE(reloaded.state, reset);
+        QCOMPARE(reloaded.state.instances.value(second).settings, right);
     }
 
     void powerUpgradePreservesPlacementsAndPreferences()

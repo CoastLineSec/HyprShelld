@@ -6,7 +6,7 @@
       "scope": "instance",
       "type": "enum",
       "label": "Bar readouts",
-      "description": "Choose which readings to show on the bar. The panel always includes CPU and memory.",
+      "description": "Choose the readings to show on the bar independently of the panel.",
       "group": "appearance",
       "order": 10,
       "default": "both",
@@ -357,6 +357,50 @@
         {"value": "15", "label": "15"}
       ],
       "visibleWhen": {"key": "showApplications", "equals": true}
+    },
+    {
+      "key": "showCpu",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "CPU in panel",
+      "description": "Show the CPU section in this widget’s panel.",
+      "group": "monitoring",
+      "order": 260,
+      "default": true
+    },
+    {
+      "key": "showMemory",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Memory in panel",
+      "description": "Show the memory section in this widget’s panel.",
+      "group": "monitoring",
+      "order": 270,
+      "default": true
+    },
+    {
+      "key": "sectionOrder",
+      "scope": "instance",
+      "type": "string",
+      "label": "Section order",
+      "description": "Arrange the sections in this widget’s panel.",
+      "group": "monitoring",
+      "order": 280,
+      "minimumLength": 59,
+      "maximumLength": 59,
+      "default": "cpu,memory,storage,sensors,gpu,virtualMachines,applications"
+    },
+    {
+      "key": "expandedSections",
+      "scope": "instance",
+      "type": "string",
+      "label": "Expanded sections",
+      "description": "Choose which sections start expanded when you open the panel.",
+      "group": "monitoring",
+      "order": 290,
+      "minimumLength": 0,
+      "maximumLength": 59,
+      "default": "cpu,memory,storage,gpu,virtualMachines"
     }
   ]
 }

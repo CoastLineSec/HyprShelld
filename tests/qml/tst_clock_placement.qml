@@ -1,4 +1,7 @@
+import QtQuick
+import QtQuick.Window
 import QtTest
+import "../../src/settings" as Settings
 import HyprShelld.UI
 import "../../src/settings/BarWidgetOrder.js" as WidgetOrder
 
@@ -39,6 +42,107 @@ TestCase {
     }
 
     function describe(snapshot) { return WidgetOrder.describe(snapshot, catalog()); }
+
+    readonly property string monitor: "io.github.coastlinesec.hyprshelld.system-monitor"
+
+    function monitors() {
+        const snapshot = fixture({});
+        snapshot.components[monitor] = {enabled: true, packageDigest: "monitor"};
+        snapshot.instances.first = {componentId: monitor, enabled: true,
+            settings: {sectionOrder: "gpu,cpu,memory,storage,sensors,virtualMachines,applications",
+                showCpu: false, expandedSections: "gpu,applications"}};
+        snapshot.layouts.bars.main.regions.center.unshift("first");
+        return snapshot;
+    }
+
+    function monitorOrder(snapshot) {
+        const entries = catalog();
+        entries.push({id: monitor, name: "System Monitor", origin: "system", packageDigest: "monitor",
+                      runtime: {factory: "system-monitor"}, settingsDefinitions: [{key: "showCpu"}]});
+        return WidgetOrder.describe(snapshot, entries);
+    }
+
+    function test_monitorPlacements() {
+        const snapshot = monitors();
+        const order = monitorOrder(snapshot);
+        compare(WidgetOrder.removeMonitor(snapshot, order, "first"), null);
+        compare(WidgetOrder.duplicateMonitor(snapshot, order, "first", timeId), null);
+        compare(WidgetOrder.duplicateMonitor(snapshot, order, "first", "invalid"), null);
+        compare(WidgetOrder.duplicateMonitor(snapshot, order, timeId, dateId), null);
+        const copy = WidgetOrder.duplicateMonitor(snapshot, order, "first", dateId);
+        compare(copy.layouts.bars.main.regions.center, ["first", dateId, "other", timeId]);
+        compare(copy.instances[dateId], snapshot.instances.first);
+        copy.instances[dateId].settings.expandedSections = "";
+        compare(copy.instances.first.settings.expandedSections, "gpu,applications");
+        compare(WidgetOrder.removeMonitor(copy, monitorOrder(copy), dateId), snapshot);
+        const placed = monitorOrder(copy);
+        copy.revision = "8";
+        compare(WidgetOrder.removeMonitor(copy, placed, "first"), null);
+        copy.components.other.packageDigest = "changed";
+        compare(WidgetOrder.removeMonitor(copy, monitorOrder(copy), "first"), null);
+        compare(WidgetOrder.duplicateMonitor(copy, monitorOrder(copy), "first", TimeWidgetSettings.newInstanceId()), null);
+        snapshot.components[monitor].enabled = false;
+        compare(WidgetOrder.duplicateMonitor(snapshot, monitorOrder(snapshot), "first", dateId), null);
+        snapshot.components[monitor].enabled = true;
+        for (let i = Object.keys(snapshot.instances).length; i < 512; ++i)
+            snapshot.instances["extra" + i] = snapshot.instances.other;
+        compare(WidgetOrder.duplicateMonitor(snapshot, monitorOrder(snapshot), "first", dateId), null);
+    }
+
+    Component {
+        id: orderWindow
+        Window {
+            visible: true
+            width: 360
+            height: 760
+            property alias card: card
+            Settings.BarWidgetOrderCard {
+                id: card
+                width: parent.width
+                writable: true
+                order: null
+            }
+        }
+    }
+
+    function test_monitorRemovalConfirmation() {
+        const window = createTemporaryObject(orderWindow, null);
+        const card = window.card;
+        const snapshot = monitors();
+        card.order = monitorOrder(snapshot);
+        let duplicate = "";
+        let removed = "";
+        card.duplicateMonitorRequested.connect(id => { duplicate = id; });
+        card.removeMonitorRequested.connect(id => { removed = id; });
+        const button = () => findChild(card, "barRemoveMonitor-first");
+        verify(!button().visible);
+        findChild(card, "barDuplicateMonitor-first").click();
+        compare(duplicate, "first");
+        const copy = WidgetOrder.duplicateMonitor(snapshot, card.order, duplicate, dateId);
+        card.order = monitorOrder(copy);
+        tryVerify(() => button()?.visible);
+        button().click();
+        const dialog = findChild(card, "barMonitorRemoval");
+        tryCompare(dialog, "opened", true);
+        const confirm = findChild(dialog.footer, "barConfirmMonitorRemoval");
+        verify(dialog.contentItem.text.includes("Center, position 1"));
+        card.writable = false;
+        verify(!confirm.enabled);
+        card.writable = true;
+        findChild(dialog.footer, "barCancelMonitorRemoval").click();
+        tryCompare(dialog, "visible", false);
+        compare(removed, "");
+        button().click();
+        tryCompare(dialog, "opened", true);
+        copy.revision = "8";
+        card.order = monitorOrder(copy);
+        tryCompare(dialog, "visible", false);
+        compare(removed, "");
+        button().click();
+        tryCompare(dialog, "opened", true);
+        confirm.click();
+        compare(removed, "first");
+    }
 
     function test_splitAndRecombine_data() {
         const rows = [];

@@ -32,50 +32,30 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: 1
-        color: ShellTheme.outline
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 8
-        Caption {
-            Layout.fillWidth: false
-            text: qsTr("GPU")
-            Accessible.role: Accessible.Heading
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
+    MonitorSectionHeader {
+        id: header
+        objectName: "gpuToggle"
+        trigger: root.trigger
+        section: "gpu"
+        text: qsTr("GPU")
+        detailName: "gpuSensors"
+        detail: {
+            const values = [];
+            if (root.card?.temperature > 0)
+                values.push(qsTr("%1 °C").arg(root.card.temperature.toLocaleString(Qt.locale(), "f", 0)));
+            if (root.card?.power >= 0)
+                values.push(qsTr("%1 W").arg(root.card.power.toLocaleString(Qt.locale(), "f", 1)));
+            return values.join(" · ");
         }
-        Caption {
-            objectName: "gpuSensors"
-            text: {
-                const values = [];
-                if (root.card?.temperature > 0)
-                    values.push(qsTr("%1 °C").arg(root.card.temperature.toLocaleString(Qt.locale(), "f", 0)));
-                if (root.card?.power >= 0)
-                    values.push(qsTr("%1 W").arg(root.card.power.toLocaleString(Qt.locale(), "f", 1)));
-                return values.join(" · ");
-            }
-        }
-        Caption {
-            objectName: "gpuUtilization"
-            Layout.fillWidth: false
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-            font.features: ({"tnum": 1})
-            color: ShellTheme.onSurface
-            text: root.trigger?.gpuText ?? ""
-            Accessible.name: qsTr("GPU utilization %1").arg(text)
-        }
+        valueName: "gpuUtilization"
+        value: root.trigger?.gpuText ?? ""
     }
     ShellComboBox {
         id: picker
         objectName: "gpuPicker"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        visible: root.cards.length > 1 || (!root.card && root.cards.length > 0)
+        visible: header.checked && (root.cards.length > 1 || (!root.card && root.cards.length > 0))
         Accessible.name: qsTr("GPU for this panel")
         textRole: "label"
         valueRole: "id"
@@ -86,28 +66,28 @@ ColumnLayout {
     }
     Caption {
         objectName: "gpuName"
-        visible: !picker.visible || !root.card
+        visible: header.checked && (!picker.visible || !root.card)
         text: root.card?.name ?? (root.trigger?.gpuSelection !== "auto"
             ? qsTr("Selected GPU %1 is unavailable.").arg(root.trigger?.gpuSelection ?? "")
             : qsTr("No GPU detected."))
     }
     Caption {
         objectName: "gpuSource"
-        visible: !!root.card && (!root.hasUsage || root.card.clientActivity)
+        visible: header.checked && !!root.card && (!root.hasUsage || root.card.clientActivity)
         text: root.hasUsage ? qsTr("Busiest engine class · visible clients") : qsTr("Utilization unavailable")
     }
     PerformanceGraph {
         objectName: "gpuGraph"
         Layout.fillWidth: true
         Layout.preferredHeight: 58
-        visible: root.hasUsage && root.graphs
+        visible: header.checked && root.hasUsage && root.graphs
         samples: visible ? (root.card?.samples ?? []) : []
         metric: "busy"
         accent: ShellTheme.primary
     }
     Caption {
         objectName: "gpuMemory"
-        visible: root.card?.totalMiB > 0
+        visible: header.checked && root.card?.totalMiB > 0
         text: !visible ? "" : root.card.usedMiB >= 0
             ? qsTr("VRAM  %1 of %2").arg(root.capacity(root.card.usedMiB)).arg(root.capacity(root.card.totalMiB))
             : qsTr("VRAM capacity  %1").arg(root.capacity(root.card.totalMiB))

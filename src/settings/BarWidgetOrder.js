@@ -1,6 +1,7 @@
 .pragma library
 
 const clockId = "io.github.coastlinesec.hyprshelld.time";
+const monitorId = "io.github.coastlinesec.hyprshelld.system-monitor";
 const regionNames = ["start", "center", "end"];
 
 // A dormant package protects the entire containing layout in ComponentConfig1.
@@ -10,7 +11,8 @@ function describe(snapshot, catalog) {
         return null;
 
     const packages = new Map(Array.from(catalog || [], entry => [entry.id, entry]));
-    const result = { start: [], center: [], end: [], protectedLayout: false, revision: snapshot.revision };
+    const result = { start: [], center: [], end: [], protectedLayout: false, revision: snapshot.revision,
+        monitorCount: 0, canDuplicate: Object.keys(snapshot.instances).length < 512 };
     for (const region of regionNames) {
         // A QVariantList from Configd is an iterable Qt sequence.
         const ids = regions[region];
@@ -24,6 +26,9 @@ function describe(snapshot, catalog) {
             if (!current)
                 result.protectedLayout = true;
             const factory = entry?.origin === "system" ? entry.runtime?.factory || "" : "";
+            const isMonitor = instance?.componentId === monitorId && factory === "system-monitor";
+            if (isMonitor && current && entry.activationSupported !== false && desired.enabled && instance.enabled)
+                ++result.monitorCount;
             const isClock = instance?.componentId === clockId && factory === "time";
             let settings = instance?.settings;
             if (isClock && settings && current) {
@@ -47,6 +52,7 @@ function describe(snapshot, catalog) {
                     && entry.settingsDefinitions?.length > 0,
                 settings: settings,
                 clockMode: mode,
+                systemMonitor: isMonitor,
                 region: region,
                 position: result[region].length + 1,
                 instanceEnabled: instance?.enabled === true,
@@ -88,11 +94,47 @@ function placedClock(snapshot, order, id) {
     return row;
 }
 
+function freshInstanceId(snapshot, id) {
+    return typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+        && !snapshot.instances[id];
+}
+
+function placedMonitor(snapshot, order, id) {
+    if (!order || order.protectedLayout || !snapshot || snapshot.revision !== order.revision
+            || !snapshot.components?.[monitorId]?.enabled || snapshot.instances?.[id]?.componentId !== monitorId
+            || !snapshot.instances[id].enabled)
+        return null;
+    for (const region of regionNames) {
+        const row = order[region].find(item => item.id === id);
+        if (row?.systemMonitor && row.enabled && snapshot.layouts?.bars?.main?.regions?.[region]?.[row.position - 1] === id)
+            return row;
+    }
+    return null;
+}
+
+function duplicateMonitor(snapshot, order, id, newId) {
+    const row = placedMonitor(snapshot, order, id);
+    if (!row || !order.canDuplicate || !freshInstanceId(snapshot, newId))
+        return null;
+    const next = JSON.parse(JSON.stringify(snapshot));
+    next.instances[newId] = JSON.parse(JSON.stringify(snapshot.instances[id]));
+    next.layouts.bars.main.regions[row.region].splice(row.position, 0, newId);
+    return next;
+}
+
+function removeMonitor(snapshot, order, id) {
+    const row = placedMonitor(snapshot, order, id);
+    if (!row || order.monitorCount < 2)
+        return null;
+    const next = JSON.parse(JSON.stringify(snapshot));
+    next.layouts.bars.main.regions[row.region].splice(row.position - 1, 1);
+    delete next.instances[id];
+    return next;
+}
+
 function splitClock(snapshot, order, id, newId) {
     const row = placedClock(snapshot, order, id);
-    if (row?.clockMode !== "date-time" || typeof newId !== "string"
-            || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(newId)
-            || snapshot.instances[newId])
+    if (row?.clockMode !== "date-time" || !freshInstanceId(snapshot, newId))
         return null;
     const next = JSON.parse(JSON.stringify(snapshot));
     const time = next.instances[id];

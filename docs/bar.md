@@ -165,7 +165,8 @@ The graphs use the same 0–100% scale. The newest reading is on the right.
 Open **Settings → Bar → Widget order → Configure…** beside System Monitor.
 
 - **Bar readouts** lets you show CPU, memory, GPU, CPU and memory, or all
-  three. The panel always includes CPU and memory.
+  three. Choose the [panel sections](#arrange-system-monitor-sections)
+  separately.
 - **Bar display** offers icons alone, percentages or memory used in GiB.
   With values visible, you can choose which part comes first, emphasize the
   icon or value and stack them with left, center or right alignment. Side bars
@@ -182,6 +183,37 @@ The preview uses example values. On the bar, a dash means a reading is pending
 or unavailable. If the service stops, the panel explains what is missing and
 reconnects automatically. The widget keeps its history in memory and clears it
 on disconnect, when you lock the session or when no bar shows the widget.
+
+### Arrange System Monitor sections
+
+In **Settings → Bar → Widget order**, choose **Configure…** beside the
+System Monitor you want to change. Under **Panel sections**, arrange CPU,
+Memory, Storage, Hardware sensors, GPU, Virtual machines and Top Applications.
+
+1. Drag a row by its handle, click the up or down arrow, or focus the handle
+   and press the Up or Down key. Hold a dragged row near the top or bottom
+   of the view to scroll.
+2. Use **Show** to include a section in the panel. Hidden sections keep
+   their position and preferences. You can hide every section and still use
+   the readouts on the bar.
+3. Select **Start expanded** for the sections you want open each time.
+   Click a heading in the panel to expand or collapse it temporarily.
+   Closing the panel clears these temporary choices.
+4. Choose **Save** to apply the layout or **Cancel** to discard your edits.
+   **Restore defaults** resets all settings for this widget when you save.
+
+By default, Hardware sensors and Top Applications start collapsed. Virtual
+machines is hidden. The other sections start expanded when available.
+Collapsing Storage or Hardware sensors leaves active warnings visible.
+
+To keep two layouts, choose **Duplicate** in **Widget order**. The copy
+appears beside the original with the same settings. Configure and move
+each independently. For example, put GPU first on one widget and start
+the other with Top Applications expanded and sorted by memory.
+
+When you have more than one System Monitor, choose **Remove…** and confirm
+the position to delete just that widget and its settings. To hide all
+copies and keep their settings, disable System Monitor in **Components**.
 
 ### Inspect individual CPUs
 
@@ -230,7 +262,7 @@ A dash while the collector measures the first interval is normal.
 
 Use the drive menu to inspect another drive for this visit. To save a choice,
 open **Settings → Bar → Widget order → Configure…** beside System Monitor.
-Enable **Storage in panel** and choose a **Storage drive**.
+Enable **Show** for **Storage** under **Panel sections** and choose a **Storage drive**.
 
 - **Automatic** follows the single drive backing `/` when known. Otherwise
   it uses **All drives**. These are the default selection rules.
@@ -247,7 +279,7 @@ available space smaller than total minus used. A filesystem spanning several
 drives shows its full size and lists the backing drives. A drive without a
 mounted filesystem can still have activity and a capacity reading.
 
-**Storage in panel** is on by default. Turn it off to hide storage for this
+**Storage** is visible by default. Turn off **Show** to hide it for this
 widget. **Show graphs** controls the charts independently. Older collectors
 may omit drive capacities and associations. Use **All drives** to inspect
 unassigned filesystems.
@@ -269,7 +301,7 @@ are marked **Last report** and cannot trigger a high temperature warning.
 Missing or unsupported readings give no verdict.
 
 In **Settings → Bar → Widget order**, choose **Configure…** beside
-System Monitor. With **Storage in panel** enabled, each widget has three
+System Monitor. With **Storage** visible, each widget has three
 controls.
 
 - **Drive health** is on by default. Turn it off to stop requesting health
@@ -339,13 +371,13 @@ save changes or keep running in the tray. If the window group changes or
 the shell cannot verify its identity, cancel and select the app again.
 
 Under **Settings → Bar → Widget order → Configure…** beside System Monitor,
-use **Top Applications** to show or hide this section. **Sort applications
+use **Show** beside **Top Applications** to show or hide this section. **Sort applications
 by** sets the starting order. **Applications shown** offers 3, 5, 10 or
 15 rows. Each widget keeps its own preferences.
 
 ### Choose a graphics card
 
-**GPU in panel** is on by default. The panel shows utilization, temperature,
+**GPU** is enabled by default under **Panel sections**. The panel shows utilization, temperature,
 power in watts and dedicated video memory when available. **Show graphs**
 also controls the GPU history. The bar keeps its existing CPU and memory
 layout until you select **GPU only** or **CPU, memory and GPU**.

@@ -10,11 +10,11 @@ ColumnLayout {
     required property var names
     required property var preferences
     required property real now
+    required property bool showDetails
     readonly property string status: report?.status ?? "waiting"
     readonly property real threshold: preferences.driveTemperature === "off" ? 0
         : Number(preferences.driveTemperature ?? "70")
     spacing: 6
-    onVisibleChanged: if (!visible) toggle.checked = false
 
     component Caption: Label {
         Layout.fillWidth: true
@@ -30,6 +30,8 @@ ColumnLayout {
     ShellButton {
         id: toggle
         objectName: "healthToggle"
+        visible: root.showDetails
+        onVisibleChanged: if (!visible) checked = false
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.preferredHeight: 32

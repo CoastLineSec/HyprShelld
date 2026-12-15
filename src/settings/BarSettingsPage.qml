@@ -950,6 +950,17 @@ Page {
                         traySettings.forceActiveFocus(Qt.TabFocusReason);
                     }
                     writable: root.componentWritable && !root.componentBusy
+                    onDuplicateMonitorRequested: instanceId => {
+                        const next = WidgetOrder.duplicateMonitor(root.widgetSnapshot, root.widgetOrder, instanceId,
+                                                                  TimeWidgetSettings.newInstanceId());
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
+                    onRemoveMonitorRequested: instanceId => {
+                        const next = WidgetOrder.removeMonitor(root.widgetSnapshot, root.widgetOrder, instanceId);
+                        if (next)
+                            root.widgetOrderSaveRequested(next);
+                    }
                     onSplitClockRequested: instanceId => {
                         const next = WidgetOrder.splitClock(root.widgetSnapshot, root.widgetOrder, instanceId, TimeWidgetSettings.newInstanceId());
                         if (next)

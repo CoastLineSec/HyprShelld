@@ -16,6 +16,8 @@ Frame {
     signal configureDeviceRequested(string instanceId, string factory)
     signal bluetoothSettingsRequested()
     signal configureTrayRequested()
+    signal duplicateMonitorRequested(string instanceId)
+    signal removeMonitorRequested(string instanceId)
     signal splitClockRequested(string instanceId)
     signal combineClocksRequested(string anchorId, string peerId)
     signal clockVisibilityRequested(string instanceId, bool visible)
@@ -44,6 +46,8 @@ Frame {
         }
     }
     onOrderChanged: {
+        if (removal.visible && removal.sourceOrder !== order)
+            removal.close();
         if (chooser.visible && chooser.sourceOrder !== order)
             chooser.close();
         Qt.callLater(restoreMoveFocus);
@@ -54,6 +58,7 @@ Frame {
             focusAfterMove = "";
             clockActionFocus = "";
             chooser.close();
+            removal.close();
         }
     }
 
@@ -123,6 +128,51 @@ Frame {
             sourceOrder = null;
             candidates = [];
         }
+    }
+
+    ShellDialog {
+        id: removal
+        objectName: "barMonitorRemoval"
+        property string target
+        property var sourceOrder: null
+        function confirm(row) {
+            sourceOrder = root.order;
+            target = row.id;
+            message.text = qsTr("Remove the widget at %1, position %2? Only this widget’s settings will be deleted.")
+                .arg(root.regionLabels[root.regions.indexOf(row.region)]).arg(row.position);
+            open();
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(380, parent ? parent.width - 16 : 380)
+        modal: true
+        title: qsTr("Remove System Monitor?")
+        closePolicy: Popup.CloseOnEscape
+        onOpened: cancelRemoval.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: Label {
+            id: message
+            wrapMode: Text.Wrap
+        }
+        footer: DialogButtonBox {
+            ShellButton {
+                id: cancelRemoval
+                objectName: "barCancelMonitorRemoval"
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            ShellButton {
+                objectName: "barConfirmMonitorRemoval"
+                text: qsTr("Remove")
+                enabled: root.writable && removal.sourceOrder === root.order
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: {
+            if (root.writable && sourceOrder === root.order)
+                root.removeMonitorRequested(target);
+        }
+        onClosed: sourceOrder = null
     }
 
     objectName: "barWidgetOrderCard"
@@ -255,6 +305,23 @@ Frame {
                                     else
                                         root.configureTimeRequested(row.modelData.id);
                                 }
+                            }
+                            ShellButton {
+                                objectName: "barDuplicateMonitor-" + row.modelData.id
+                                visible: row.modelData.systemMonitor === true
+                                enabled: root.writable && row.modelData.enabled && !root.order?.protectedLayout
+                                    && root.order?.canDuplicate === true
+                                text: qsTr("Duplicate")
+                                Accessible.name: qsTr("Duplicate System Monitor")
+                                onClicked: root.duplicateMonitorRequested(row.modelData.id)
+                            }
+                            ShellButton {
+                                objectName: "barRemoveMonitor-" + row.modelData.id
+                                visible: row.modelData.systemMonitor === true && root.order?.monitorCount > 1
+                                enabled: root.writable && row.modelData.enabled && !root.order?.protectedLayout
+                                text: qsTr("Remove…")
+                                Accessible.name: qsTr("Remove System Monitor")
+                                onClicked: removal.confirm(row.modelData)
                             }
                             ShellButton {
                                 objectName: "barBluetoothSettings-" + row.modelData.id

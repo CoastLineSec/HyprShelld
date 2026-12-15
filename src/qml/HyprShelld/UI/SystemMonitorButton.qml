@@ -9,7 +9,20 @@ AbstractButton {
     property var monitor: null
     property var applicationWindows: []
     property bool applicationSourceReady: false
-    property bool applicationsExpanded: false
+    // Overrides belong to this opening of this widget, never to the saved layout.
+    property var sectionOverrides: ({})
+    readonly property bool applicationsExpanded: available && displaySettings.showApplications === true
+        && sectionExpanded("applications")
+
+    function sectionExpanded(section: string): bool {
+        return sectionOverrides[section] ?? (displaySettings.expandedSections
+            ?? SystemMonitorWidgetSettings.defaults.expandedSections).split(",").includes(section);
+    }
+
+    function toggleSection(section: string): void {
+        sectionOverrides = Object.assign({}, sectionOverrides, { [section]: !sectionExpanded(section) });
+    }
+
     property bool canCloseApplications: false
     signal closeApplicationRequested(var windows)
     property var displaySettings: SystemMonitorWidgetSettings.defaults
@@ -27,10 +40,13 @@ AbstractButton {
     onSelectedChanged: {
         if (!selected) {
             gpuOverride = "";
-            applicationsExpanded = false;
+            sectionOverrides = {};
         }
     }
-    onDisplaySettingsChanged: gpuOverride = ""
+    onDisplaySettingsChanged: {
+        gpuOverride = "";
+        sectionOverrides = {};
+    }
     readonly property bool showValues: displaySettings.display !== "icon"
     readonly property bool useGiB: displaySettings.display === "usage"
     readonly property bool stackedReadout: (showCpu && cpu.stacked) || (showMemory && memory.stacked) || (showGpu && graphics.stacked)

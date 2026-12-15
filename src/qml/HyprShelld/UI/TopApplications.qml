@@ -20,7 +20,6 @@ ColumnLayout {
     objectName: "topApplications"
     spacing: 6
 
-    onVisibleChanged: if (!visible && trigger) trigger.applicationsExpanded = false
     onExpandedChanged: if (!expanded) {
         pending = null;
         temporarySort = "";
@@ -80,16 +79,11 @@ ColumnLayout {
         font.pixelSize: 12
         wrapMode: Text.Wrap
     }
-    ShellButton {
+    MonitorSectionHeader {
         objectName: "applicationToggle"
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.preferredHeight: 32
-        checked: root.expanded
-        text: qsTr("Top Applications") + (checked ? "  ▴" : "  ▾")
-        Accessible.name: qsTr("Top Applications")
-        Accessible.description: checked ? qsTr("Collapse application usage") : qsTr("Expand application usage")
-        onClicked: root.trigger.applicationsExpanded = !root.expanded
+        trigger: root.trigger
+        section: "applications"
+        text: qsTr("Top Applications")
     }
     Caption {
         objectName: "applicationStatus"

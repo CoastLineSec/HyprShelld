@@ -21,7 +21,7 @@ ColumnLayout {
         if (!visible)
             toggle.checked = false;
     }
-    visible: count > 0 && trigger?.displaySettings?.showCores !== false
+    visible: count > 0 && trigger?.displaySettings?.showCores !== false && !!trigger?.sectionExpanded("cpu")
     spacing: 6
     objectName: "logicalCpus"
 

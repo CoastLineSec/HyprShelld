@@ -35,7 +35,6 @@ ColumnLayout {
     readonly property var warnings: channels.filter(r => r.warning)
     property string selected: ""
     onChannelsChanged: if (selected && !channels.some(r => r.channel.id === selected)) selected = ""
-    onVisibleChanged: if (!visible) toggle.checked = false
     onGraphsChanged: if (!graphs) selected = ""
     objectName: "sensorReadouts"
     spacing: 4
@@ -55,17 +54,13 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    ShellButton {
+    MonitorSectionHeader {
         id: toggle
         objectName: "sensorToggle"
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        Layout.preferredHeight: 32
-        checkable: true
-        text: (root.channels.length ? qsTr("Hardware sensors (%1)").arg(root.channels.length)
-            : qsTr("Hardware sensors")) + (checked ? "  ▴" : "  ▾")
-        Accessible.name: qsTr("Hardware sensors")
-        Accessible.description: checked ? qsTr("Collapse sensor readings") : qsTr("Expand sensor readings")
+        trigger: root.trigger
+        section: "sensors"
+        text: qsTr("Hardware sensors")
+        detail: root.channels.length ? String(root.channels.length) : ""
         onCheckedChanged: if (!checked) root.selected = ""
     }
     Caption {
