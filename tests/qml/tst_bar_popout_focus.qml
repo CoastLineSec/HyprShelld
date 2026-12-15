@@ -1,4 +1,6 @@
 import QtQuick
+import QtQuick.Controls.Basic as Basic
+import QtQuick.Window
 import QtTest
 import "../../src/bard" as Bard
 
@@ -15,10 +17,66 @@ TestCase {
             property int dismissals: 0
             trigger: first
             focused: false
-            pointerInside: true
+            panel: null
+            pointerInsidePanelOrBar: true
             interval: 40
             onDismissRequested: ++dismissals
         }
+    }
+
+    Component {
+        id: menuFixture
+        Window {
+            width: 300
+            height: 260
+            visible: true
+            property alias picker: picker
+            property alias guard: guard
+            Item {
+                id: panelBody
+                HoverHandler { id: hover }
+                anchors.fill: parent
+                Basic.ComboBox {
+                    id: picker
+                    x: 16
+                    y: 16
+                    width: 200
+                    model: ["All drives", "nvme0n1", "sda"]
+                }
+            }
+            Bard.BarPopoutFocus {
+                id: guard
+                property int dismissals: 0
+                trigger: picker
+                panel: panelBody
+                focused: true
+                pointerInsidePanelOrBar: hover.hovered
+                interval: 40
+                onDismissRequested: ++dismissals
+            }
+        }
+    }
+
+    function test_menuHoverStaysInsidePanel() {
+        const win = createTemporaryObject(menuFixture, null);
+        const picker = win.picker;
+        const guard = win.guard;
+        waitForRendering(win.contentItem);
+        mouseMove(picker, 20, 12);
+        tryVerify(() => guard.pointerInside && guard.acquired);
+        mouseClick(picker);
+        tryCompare(picker.popup, "opened", true);
+        const menu = picker.popup.contentItem;
+        mouseMove(menu, 20, 14);
+        wait(100);
+        verify(guard.pointerInside);
+        compare(guard.dismissals, 0);
+        mouseClick(menu, 20, 14);
+        tryCompare(picker.popup, "visible", false);
+        wait(100);
+        compare(guard.dismissals, 0);
+        guard.focused = false;
+        tryCompare(guard, "dismissals", 1);
     }
 
     function test_focusMustBeAcquiredBeforeDismissal() {
@@ -37,11 +95,11 @@ TestCase {
     function test_clickFocusAndGapCrossing() {
         const panel = createTemporaryObject(fixture, testCase);
         panel.focused = true;
-        panel.pointerInside = false;
+        panel.pointerInsidePanelOrBar = false;
         verify(panel.running);
-        panel.pointerInside = true;
+        panel.pointerInsidePanelOrBar = true;
         verify(!panel.running);
-        panel.pointerInside = false;
+        panel.pointerInsidePanelOrBar = false;
         tryCompare(panel, "dismissals", 1);
         verify(!panel.needsFocus);
     }

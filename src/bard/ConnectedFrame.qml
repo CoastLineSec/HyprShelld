@@ -74,7 +74,8 @@ Scope {
         BarPopoutFocus {
             id: panelFocus
             trigger: root.sourceBar.popoutOpen && root.sourceBar.panelTakesKeyboard ? root.sourceBar.popoutTrigger : null
-            pointerInside: root.sourceBar.pointerInsideBar || panelHover.hovered
+            panel: outline
+            pointerInsidePanelOrBar: root.sourceBar.pointerInsideBar || panelHover.hovered
             focused: outline.Window.active
             onDismissRequested: root.sourceBar.popoutDismissRequested()
         }

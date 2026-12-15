@@ -76,7 +76,8 @@ PanelWindow { // qmllint disable uncreatable-type
     BarPopoutFocus {
         id: panelFocus
         trigger: root.requestedOpen && root.sourceBar.panelTakesKeyboard ? root.sourceBar.popoutTrigger : null
-        pointerInside: root.sourceBar.pointerInsideBar || panelHover.hovered
+        panel: popout
+        pointerInsidePanelOrBar: root.sourceBar.pointerInsideBar || panelHover.hovered
         focused: popout.Window.active
         onDismissRequested: root.dismissRequested()
     }
