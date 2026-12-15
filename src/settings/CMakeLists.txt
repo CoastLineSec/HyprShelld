@@ -97,6 +97,7 @@ qt_add_qml_module(
         InputDeviceEditor.qml
         InputDeviceOverrideRow.qml
         InputDevicePreview.qml
+        KeyboardProfilePicker.qml
         InputDevicesPage.qml
         InputPage.qml
         HyprlandCatalogPage.qml

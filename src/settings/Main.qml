@@ -3242,6 +3242,15 @@ ApplicationWindow {
                         busy: CompositorClient.busy
                         busyOperation: CompositorClient.busyOperation
                         inputDevices: inputDevicesPage.clone(CompositorClient.inputDevices)
+                        inputDeviceDiscoveryAvailable: CompositorClient.inputDeviceDiscoveryAvailable
+                        inputDeviceDiscoveryBusy: CompositorClient.inputDeviceDiscoveryBusy
+                        connectedInputDevices: inputDevicesPage.clone(CompositorClient.connectedInputDevices)
+                        inputDevicesObservedAtMs: CompositorClient.inputDevicesObservedAtMs
+                        inputDeviceInventoryDigest: CompositorClient.inputDeviceInventoryDigest
+                        inputDeviceProjectionAvailable: CompositorClient.inputDeviceProjectionAvailable
+                        savedInputDevices: inputDevicesPage.clone(CompositorClient.savedInputDevices)
+                        inputDeviceProjectionRevisionToken: CompositorClient.inputDeviceProjectionRevisionToken
+                        inputDeviceProjectionInventoryDigest: CompositorClient.inputDeviceProjectionInventoryDigest
                         allValues: CompositorClient.allOptionsAvailable ? CompositorClient.allValues : ({})
                         revisionToken: CompositorClient.revisionToken
                         loadState: CompositorClient.loadState
@@ -3265,6 +3274,7 @@ ApplicationWindow {
                         onRefreshRequested: CompositorClient.refresh()
                         onOpenDisplaysRequested: root.currentPage = "displays"
                         onSaveRequested: inputDevices => CompositorClient.saveInputDevices(inputDevices)
+                        onRefreshConnectedInputDevicesRequested: CompositorClient.refreshConnectedInputDevices()
                         onRetryApplyRequested: CompositorClient.retryApply()
                         onRecoveryRequested: CompositorClient.recoverConfiguration()
                     }

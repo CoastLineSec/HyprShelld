@@ -11,6 +11,8 @@ Frame {
     property string selector: ""
     property bool deviceEnabled: true
     property int overrideCount: 0
+    readonly property string overrideSummary: root.overrideCount === 1
+        ? qsTr("1 override") : qsTr("%1 overrides").arg(root.overrideCount)
     property bool compact: width < 560
 
     function kindLabel() {
@@ -30,7 +32,9 @@ Frame {
     objectName: "inputDeviceVisualPreview"
     Layout.fillWidth: true
     padding: root.compact ? 14 : 18
-    Accessible.name: qsTr("%1 preview for %2. %3 with %4 overrides.").arg(root.kindLabel()).arg(root.selector.length > 0 ? root.selector : qsTr("unnamed device")).arg(root.deviceEnabled ? qsTr("Enabled") : qsTr("Disabled")).arg(root.overrideCount)
+    Accessible.name: qsTr("%1 preview for %2. %3 with %4.").arg(root.kindLabel())
+        .arg(root.selector.length > 0 ? root.selector : qsTr("unnamed device"))
+        .arg(root.deviceEnabled ? qsTr("Enabled") : qsTr("Disabled")).arg(root.overrideSummary)
 
     background: Rectangle {
         color: "#201f2c"
@@ -315,7 +319,7 @@ Frame {
                 }
 
                 Label {
-                    text: root.overrideCount === 1 ? qsTr("1 override") : qsTr("%1 overrides").arg(root.overrideCount)
+                    text: root.overrideSummary
                     color: "#b8b2c4"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold

@@ -534,6 +534,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/InputDeviceEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDeviceOverrideRow.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDevicePreview.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/KeyboardProfilePicker.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/InputDevicesPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/HyprlandCatalogPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/HyprlandCategoryGraphic.qml"

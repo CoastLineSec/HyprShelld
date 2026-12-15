@@ -1334,9 +1334,9 @@
       "category": "Per-device Input",
       "page": "InputDevicesPage.qml",
       "route": "hyprland/devices",
-      "control": "InputDeviceEditor.qml + InputDeviceOverrideRow.qml + InputDevicePreview.qml",
+      "control": "KeyboardProfilePicker.qml + InputDeviceEditor.qml + InputDeviceOverrideRow.qml + InputDevicePreview.qml",
       "status": "implemented",
-      "implementation": "Ordered per-device profiles are wired to the inputDevices projection and saveInputDevices transaction."
+      "implementation": "The keyboard picker uses session discovery and saved profile matches. Ordered per-device profiles use the inputDevices projection and saveInputDevices transaction."
     },
     {
       "id": "environment",
