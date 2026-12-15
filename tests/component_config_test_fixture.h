@@ -118,6 +118,7 @@ inline Components::ConfigurationCatalog configurationCatalog(
                                Components::networkComponentId, Components::powerComponentId,
                                Components::bluetoothComponentId, Components::mediaComponentId,
                                Components::activeWindowComponentId, Components::keyboardLayoutComponentId,
+                               Components::keepAwakeComponentId,
                                Components::nightLightComponentId,
                                Components::systemMonitorComponentId}) {
         const auto id = QString::fromLatin1(widget);

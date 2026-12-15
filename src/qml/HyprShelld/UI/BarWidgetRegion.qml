@@ -17,6 +17,8 @@ Item {
     // Settings and the live bar must give the same widgets room to contract.
     function canShrinkWidget(entry) {
         const factory = entry?.factory;
+        if (factory === "keep-awake")
+            return entry.settings?.display === "icon-remaining";
         if (factory === "night-light")
             return entry.settings?.display === "icon-temperature";
         if (factory === "keyboard-layout")

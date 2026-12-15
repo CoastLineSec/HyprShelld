@@ -156,6 +156,42 @@ If the widget switches to a different window, the menu closes.
 Use the arrow keys and **Enter** to choose an action. **Left** goes back
 from the workspace list. **Escape** dismisses the menu.
 
+## Keep the desktop awake
+
+Choose **Settings → Components → Bar Widgets → Keep Awake → Add to Bar**.
+Click the coffee cup to start a session. By default it requests both display
+and automatic suspend inhibition for **one hour**. The cup fills when active.
+Click again to stop. All bar and frame copies share one session.
+
+Right-click or press and hold the cup to see the current request and remaining
+time. Choose **15 minutes**, **30 minutes**, **1 hour**, **2 hours** or
+**Until turned off**. Choosing a duration restarts the timer from now using
+this widget’s scope. It leaves the saved one-click duration unchanged.
+
+Under **Settings → Bar → Widget order**, choose **Configure…** next to
+Keep Awake. Each widget has its own **Default duration**, **Prevent** and
+**Bar display** preferences. Choose **Icon and remaining time** for a
+countdown or ∞ for an untimed session. **Restore defaults** returns to the
+one-hour, both-actions, icon-only setup.
+
+| Prevent | What the shell requests |
+| --- | --- |
+| Display sleep | Ask Hyprland to keep the display awake through Wayland. |
+| Automatic suspend | Inhibit the automatic idle action configured in systemd-logind. |
+| Display sleep + suspend | Request both together. If either is unavailable, the combined session cannot start. |
+
+**Automatic locking can also pause.** Hypridle honors idle inhibitors, so
+other actions that share its idle timers can be affected. **Lock** the
+desktop yourself before walking away. Manual lock, suspend, hibernate and
+shutdown remain available under the usual [lock policy](lock-login.md#choose-automatic-locking).
+Other programs that ignore inhibition can still turn off displays or request
+sleep. Keep Awake does not override laptop lid or critical battery actions.
+
+Fullscreen and auto-hide leave a session running. Locking, removing the last
+Keep Awake widget or stopping the bar ends it, including an untimed session.
+Timed sessions count time spent asleep. If a request fails, open the panel
+to see the reason. A failed replacement leaves the previous session running.
+
 ## Control Night Light
 
 In **Settings → Components → Bar Widgets**, choose **Add to Bar** for

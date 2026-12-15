@@ -154,6 +154,45 @@ private slots:
         QVERIFY(!Components::isValidActiveWindowWidgetSettings(unexpected));
     }
 
+    void keepAwakeSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::keepAwakeComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        const QJsonObject expected{{"duration", "60"}, {"scope", "both"}, {"display", "icon"}};
+        QCOMPARE(*defaults.value, expected);
+        QCOMPARE(Components::statusWidgetDefaults(id), expected);
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, expected));
+
+        for (const auto &duration : QJsonArray{"15", "30", "60", "120", "indefinite"}) {
+            for (const auto &policy : QJsonArray{"display", "suspend", "both"}) {
+                for (const auto &display : QJsonArray{"icon", "icon-remaining"}) {
+                    const QJsonObject settings{{"duration", duration}, {"scope", policy}, {"display", display}};
+                    const auto result = Components::normalizeSettings(schema, scope, settings);
+                    QVERIFY(result);
+                    QCOMPARE(*result.value, settings);
+                    QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+                }
+            }
+        }
+        for (const auto &key : expected.keys()) {
+            auto settings = expected;
+            settings.remove(key);
+            QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+            for (const auto &value : QJsonArray{60, "0", "unknown", false}) {
+                settings[key] = value;
+                QVERIFY(!Components::normalizeSettings(schema, scope, settings));
+                QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+            }
+        }
+        auto settings = expected;
+        settings.insert(QStringLiteral("active"), true);
+        QVERIFY(!Components::normalizeSettings(schema, scope, settings));
+        QVERIFY(!Components::isValidStatusWidgetSettings(id, settings));
+    }
+
     void nightLightSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::nightLightComponentId);
@@ -725,6 +764,7 @@ private slots:
         auto preconfigured = system.catalog->componentIds();
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keyboardLayoutComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keepAwakeComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::nightLightComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);

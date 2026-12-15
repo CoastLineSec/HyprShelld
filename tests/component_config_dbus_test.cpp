@@ -1550,6 +1550,10 @@ private slots:
             << QJsonObject{{QStringLiteral("scope"), QStringLiteral("global")},
                            {QStringLiteral("showTitle"), false},
                            {QStringLiteral("stackAlignment"), QStringLiteral("right")}};
+        QTest::newRow("keep-awake") << QString::fromLatin1(Components::keepAwakeComponentId)
+            << QJsonObject{{QStringLiteral("display"), QStringLiteral("icon-remaining")},
+                           {QStringLiteral("duration"), QStringLiteral("30")},
+                           {QStringLiteral("scope"), QStringLiteral("suspend")}};
         QTest::newRow("night-light") << QString::fromLatin1(Components::nightLightComponentId)
             << QJsonObject{{QStringLiteral("display"), QStringLiteral("icon-temperature")}};
         QTest::newRow("keyboard-layout") << QString::fromLatin1(Components::keyboardLayoutComponentId)

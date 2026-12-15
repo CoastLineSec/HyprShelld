@@ -77,6 +77,7 @@ Item {
     readonly property bool activeWindowFactorySupported: matchesStatusWidget("active-window")
     readonly property bool mediaFactorySupported: matchesStatusWidget("media")
     readonly property bool powerFactorySupported: matchesStatusWidget("power")
+    readonly property bool keepAwakeFactorySupported: matchesStatusWidget("keep-awake")
     readonly property bool nightLightFactorySupported: matchesStatusWidget("night-light")
     readonly property bool keyboardFactorySupported: matchesStatusWidget("keyboard-layout")
     readonly property bool systemMonitorFactorySupported: matchesStatusWidget("system-monitor")
@@ -89,6 +90,7 @@ Item {
             && root.activation.factory === factory && root.activation.componentType === "bar-widget"
             && root.activation.runtimeKind === "builtin-v1" && root.activation.compiledFallback === false
             && root.authorityValid && (factory === "network" ? NetworkWidgetSettings.valid(root.settings)
+                : factory === "keep-awake" ? KeepAwakeWidgetSettings.valid(root.settings)
                 : factory === "night-light" ? NightLightWidgetSettings.valid(root.settings)
                 : factory === "keyboard-layout" ? KeyboardLayoutWidgetSettings.valid(root.settings)
                 : factory === "system-monitor" ? SystemMonitorWidgetSettings.valid(root.settings)
@@ -166,7 +168,7 @@ Item {
             || root.launcherFactorySupported
             || root.timeFactorySupported || root.notificationsFactorySupported
             || root.activeWindowFactorySupported || root.mediaFactorySupported || root.keyboardFactorySupported
-            || root.nightLightFactorySupported || root.systemMonitorFactorySupported
+            || root.nightLightFactorySupported || root.keepAwakeFactorySupported || root.systemMonitorFactorySupported
             || root.bluetoothFactorySupported || root.powerFactorySupported || root.networkFactorySupported || root.trayFactorySupported || root.audioFactorySupported || root.microphoneFactorySupported
         sourceComponent: root.workspaceFactorySupported
             ? workspaceSwitcherComponent
@@ -178,6 +180,7 @@ Item {
                 : root.activeWindowFactorySupported ? activeWindowComponent
                 : root.mediaFactorySupported ? mediaComponent
                 : root.powerFactorySupported ? powerComponent
+                : root.keepAwakeFactorySupported ? keepAwakeComponent
                 : root.nightLightFactorySupported ? nightLightComponent
                 : root.keyboardFactorySupported ? keyboardComponent
                 : root.systemMonitorFactorySupported ? monitorComponent
@@ -256,6 +259,20 @@ Item {
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
             selected: root.selectedTrigger === powerButton
             onClicked: root.panelRequested(powerButton, BarWidgetPopout.Power)
+        }
+    }
+
+    Component {
+        id: keepAwakeComponent
+        KeepAwakeButton {
+            id: keepAwakeButton
+            provider: KeepAwake
+            displaySettings: root.settings
+            edge: root.barEdge
+            enabled: root.interactive && SessionLockState.desktopVisible
+            focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
+            selected: root.selectedTrigger === keepAwakeButton
+            onMenuRequested: if (enabled) root.panelRequested(keepAwakeButton, BarWidgetPopout.KeepAwake)
         }
     }
 

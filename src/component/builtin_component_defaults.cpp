@@ -169,6 +169,27 @@ bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings)
         && settings.value(QStringLiteral("showNumLock")).isBool();
 }
 
+QJsonObject keepAwakeWidgetDefaults()
+{
+    return {
+        {QStringLiteral("duration"), QStringLiteral("60")},
+        {QStringLiteral("scope"), QStringLiteral("both")},
+        {QStringLiteral("display"), QStringLiteral("icon")},
+    };
+}
+
+bool isValidKeepAwakeWidgetSettings(const QJsonObject &settings)
+{
+    const auto duration = settings.value(QStringLiteral("duration")).toString();
+    const auto scope = settings.value(QStringLiteral("scope")).toString();
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 3
+        && (duration == u"15" || duration == u"30" || duration == u"60"
+            || duration == u"120" || duration == u"indefinite")
+        && (scope == u"both" || scope == u"display" || scope == u"suspend")
+        && (display == u"icon" || display == u"icon-remaining");
+}
+
 QJsonObject nightLightWidgetDefaults()
 {
     return {{QStringLiteral("display"), QStringLiteral("icon")}};
@@ -399,6 +420,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
         return activeWindowWidgetDefaults();
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return keyboardLayoutWidgetDefaults();
+    if (componentId == QLatin1StringView(keepAwakeComponentId))
+        return keepAwakeWidgetDefaults();
     if (componentId == QLatin1StringView(nightLightComponentId))
         return nightLightWidgetDefaults();
     if (componentId == QLatin1StringView(systemMonitorComponentId))
@@ -420,6 +443,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
         return isValidActiveWindowWidgetSettings(settings);
     if (componentId == QLatin1StringView(keyboardLayoutComponentId))
         return isValidKeyboardLayoutWidgetSettings(settings);
+    if (componentId == QLatin1StringView(keepAwakeComponentId))
+        return isValidKeepAwakeWidgetSettings(settings);
     if (componentId == QLatin1StringView(nightLightComponentId))
         return isValidNightLightWidgetSettings(settings);
     if (componentId == QLatin1StringView(systemMonitorComponentId))

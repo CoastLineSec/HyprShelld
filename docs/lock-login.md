@@ -144,7 +144,9 @@ through locking, the menu explains why the session stays open.
 
 Other sleep requests, such as closing a laptop lid, still use Hypridle’s
 limited delay to acquire the lock. The system can go to sleep when that delay
-expires. Applications can also inhibit inactivity locking.
+expires. Applications can also inhibit inactivity locking. The optional
+[Keep Awake widget](bar.md#keep-the-desktop-awake) can pause idle locking.
+Use **Lock** before leaving the desktop. Locking ends Keep Awake.
 
 The card shows runtime status separately from saved preferences. If another
 idle/screensaver manager is running, HyprShelld reports the conflict and does

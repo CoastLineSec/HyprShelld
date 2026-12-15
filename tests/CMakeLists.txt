@@ -378,6 +378,8 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MonitorMiniGraph.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeyboardLayoutButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeyboardLayoutPanel.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeepAwakeButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/KeepAwakePanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NightLightButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NightLightPanel.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemMonitorButton.qml"
@@ -498,6 +500,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarAudioSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarBluetoothSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarKeyboardLayoutSample.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/BarKeepAwakeSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNightLightSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarActiveWindowSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarSystemMonitorSample.qml"
@@ -3063,7 +3066,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4284,6 +4287,13 @@ add_test(NAME network-portal COMMAND hyprshelld-network-portal-test)
 add_test(NAME network-enrollment COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_enrollment_test.py")
 add_test(NAME network-sharing COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/network_sharing_test.py")
 add_test(NAME incoming-firewall COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/incoming_firewall_test.py")
+
+qt_add_executable(hyprshelld-keep-awake-test keep_awake_test.cpp)
+target_link_libraries(hyprshelld-keep-awake-test PRIVATE hyprshelld-client Qt6::Test)
+add_test(NAME keep-awake COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
+    "$<TARGET_FILE:hyprshelld-keep-awake-test>")
+set_tests_properties(keep-awake PROPERTIES TIMEOUT 30)
 
 qt_add_executable(hyprshelld-power-actions-test power_actions_test.cpp)
 target_link_libraries(hyprshelld-power-actions-test PRIVATE hyprshelld-client Qt6::Network Qt6::Test)
