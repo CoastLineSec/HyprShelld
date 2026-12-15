@@ -27,6 +27,8 @@ qt_add_qml_module(
         bluetooth_widget_settings.h
         system_monitor_widget_settings.h
         active_window_widget_settings.h
+        keyboard_layout_catalog.cpp
+        keyboard_layout_catalog.h
         keyboard_layout_widget_settings.h
         media_widget_settings.h
         media_cover.cpp
@@ -161,6 +163,9 @@ qt_add_qml_module(
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS ShaderTools)
 pkg_check_modules(Fontconfig REQUIRED IMPORTED_TARGET fontconfig)
+pkg_check_modules(KeyboardLayout REQUIRED IMPORTED_TARGET xkbregistry>=1.0 xkbcommon>=1.0 xkeyboard-config)
+pkg_get_variable(xkb_base xkeyboard-config xkb_base)
+set_property(SOURCE keyboard_layout_catalog.cpp APPEND PROPERTY COMPILE_DEFINITIONS HYPRSHELLD_XKB_BASE="${xkb_base}")
 qt_add_shaders(hyprshelld-ui wallpaper-transition-shaders
     PREFIX "/qt/qml/HyprShelld/UI"
     FILES shaders/wallpaper-reveal.frag
@@ -178,6 +183,7 @@ target_link_libraries(
         PkgConfig::Fontconfig
     PRIVATE
         Qt6::Concurrent
+        PkgConfig::KeyboardLayout
         hyprshelld-wall-clock
 )
 target_include_directories(hyprshelld-ui PRIVATE "${PROJECT_SOURCE_DIR}/src")

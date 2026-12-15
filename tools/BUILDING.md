@@ -48,8 +48,10 @@ The build and checks require:
 - poppler-cpp 26.08 or newer (`poppler`), Exiv2 0.28 or newer (`exiv2`),
   TagLib 2.0 or newer (`taglib`), and libattr 2.5 or newer (`attr`). These support
   Searchd's bounded document, media-metadata, and user-attribute extractors.
-- libxkbcommon 1.0 or newer, RE2 11.0 or newer, and GLib/GIO 2.80 or newer
-  (`libxkbcommon`, `re2`, and `glib2`). GIO includes `gio-2.0` and `gio-unix-2.0`.
+- libxkbcommon and xkbregistry 1.0 or newer (both in `libxkbcommon`) and
+  `xkeyboard-config` for the system keyboard layout registry and previews.
+- RE2 11.0 or newer and GLib/GIO 2.80 or newer (`re2` and `glib2`).
+  GIO includes `gio-2.0` and `gio-unix-2.0`.
 - Hyprland 0.56.2 and its `hyprctl` command, `hyprland-dialog` from
   `hyprland-guiutils` 0.2.2 or newer, hyprsunset 0.4.0, `pgrep` from
   `procps-ng`, hyprpaper 0.8.4 or newer, Hyprwire 0.3.1 or newer with

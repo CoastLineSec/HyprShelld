@@ -167,9 +167,13 @@ leaves your configured layouts, variants and startup defaults intact.
 - Right-click or press and hold to open the picker. Select a layout by
   its code and variant, or use the arrow keys and **Enter**. **Escape**
   closes the picker. With only one layout, a click opens the picker too.
-- Choose **Input settings** to reach [keyboard configuration](input.md#change-keyboard-layout-or-use-an-xkb-keymap).
+- Choose **Input settings**, then **Keyboard layouts…** on the Global tab to
+  [add layouts, preview keys or set a switching shortcut](input.md#change-keyboard-layout-or-use-an-xkb-keymap).
   If Hyprland reports no main keyboard or a custom keymap without selectable
-  layouts, the picker still offers this shortcut.
+  layouts, the picker still offers this shortcut. If the active keymap name
+  disagrees with the compiled layout for the reported position, the widget
+  shows a dash in place of the code and disables switching. The picker shows
+  the active name.
 
 Under **Settings → Bar → Widget order**, choose **Configure…** beside
 Keyboard Layout. **Bar display** offers the layout code, the layout name,

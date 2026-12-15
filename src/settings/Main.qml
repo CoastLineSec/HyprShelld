@@ -873,6 +873,26 @@ ApplicationWindow {
         active: root.visible
     }
 
+    KeyboardLayoutsDialog {
+        id: keyboardLayouts
+
+        allValues: CompositorClient.allValues
+        writable: CompositorClient.available && CompositorClient.writable && CompositorClient.allOptionsAvailable
+            && CompositorClient.managementState === "managed" && hyprlandCatalogPage.revisionTokenValid
+            && CompositorClient.displayConfirmationState === "idle"
+        busy: CompositorClient.busy || root.sharedCompositorMutationBusy
+        pendingInput: root.inputDraftNavigationState !== "clean"
+        pendingCategory: hyprlandCatalogPage.inputDraftPending
+        errorMessage: hyprlandCatalogPage.errorMessage
+        applied: CompositorClient.applyState === "current" || CompositorClient.desiredStaged
+        onSaveRequested: values => CompositorClient.saveOptions(values)
+        onAdvancedRequested: {
+            root.openHyprlandCatalogRoute("catalog-input-defaults");
+            hyprlandCatalogPage.tierFilter = "all";
+            hyprlandCatalogPage.searchText = "input:kb_";
+        }
+    }
+
     ShellServicesDialog {
         id: desktopServicesDialog
 
@@ -2814,12 +2834,14 @@ ApplicationWindow {
                     inputProjectionAvailable: CompositorClient.inputProjectionAvailable
                     busy: CompositorClient.busy
                     busyOperation: CompositorClient.busyOperation
-                    inputOptions: CompositorClient.inputOptions
-                    inputValues: CompositorClient.inputValues
+                    // The page validates arrays recursively, including nested
+                    // choices and vectors exposed by Qt as QVariantList.
+                    inputOptions: inputPage.clone(CompositorClient.inputOptions)
+                    inputValues: inputPage.clone(CompositorClient.inputValues)
                     inputGesturesProjectionAvailable: CompositorClient.inputGesturesProjectionAvailable
-                    inputGestures: CompositorClient.inputGestures
-                    inputGestureCompatibility: CompositorClient.inputGestureCompatibility
-                    inputGestureActions: CompositorClient.inputGestureActions
+                    inputGestures: inputPage.clone(CompositorClient.inputGestures)
+                    inputGestureCompatibility: inputPage.clone(CompositorClient.inputGestureCompatibility)
+                    inputGestureActions: inputPage.clone(CompositorClient.inputGestureActions)
                     revisionToken: CompositorClient.revisionToken
                     appliedRevision: CompositorClient.appliedRevision
                     loadState: CompositorClient.loadState
@@ -2856,6 +2878,7 @@ ApplicationWindow {
 
                     onRefreshRequested: CompositorClient.refresh()
                     onRefreshConnectedInputDevicesRequested: CompositorClient.refreshConnectedInputDevices()
+                    onKeyboardLayoutsRequested: keyboardLayouts.open()
                     onManageInputDeviceProfilesRequested: root.openHyprlandSection("devices")
                     onOpenDisplaysRequested: root.currentPage = "displays"
                     onSaveRequested: (values, gestures) => CompositorClient.saveInput(values, gestures)
@@ -3137,6 +3160,7 @@ ApplicationWindow {
                         id: hyprlandCatalogPage
 
                         objectName: "hyprlandCatalogPage"
+                        onKeyboardLayoutsRequested: keyboardLayouts.open()
                         categoryId: root.hyprlandCategory
                         serviceAvailable: CompositorClient.available
                         writable: CompositorClient.writable

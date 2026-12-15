@@ -27,6 +27,9 @@ Item {
     // A zero-sized clip can leave old delegate pixels on the software renderer.
     visible: width > 0 && height > 0
     clip: true
+    // A queued relayout can outlive the Settings delegate's QML context.
+    property bool disposing: false
+    Component.onDestruction: disposing = true
     function scheduleLayout() { Qt.callLater(updateLayout); }
     onWidthChanged: scheduleLayout()
     onVerticalBarChanged: scheduleLayout()
@@ -35,6 +38,8 @@ Item {
     // ScriptModel can move an existing delegate without changing its stacking
     // order. Position by model index and preserve space for adjacent controls.
     function updateLayout() {
+        if (disposing)
+            return;
         let total = 0;
         let flexible = 0;
         let trayLength = 0;

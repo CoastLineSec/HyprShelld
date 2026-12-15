@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import HyprShelld.UI
 import "KeyboardLayoutProtocol.js" as Protocol
 
 Scope {
@@ -20,6 +21,24 @@ Scope {
     property bool verifying: false
     property bool refreshQueued: false
     property HyprlandSocketRequest request: null
+
+    property string mapSignature: ""
+    property var compiledNames: []
+
+    function groupNames(device) {
+        if (device.rules && device.rules !== "evdev")
+            return [];
+        const fields = [device.layout, device.variant, device.model, device.options];
+        if (fields.some(value => value !== undefined && (typeof value !== "string" || value.length > 4096)))
+            return [];
+        const signature = JSON.stringify(fields);
+        if (mapSignature !== signature) {
+            compiledNames = KeyboardLayoutCatalog.inspect(device.layout, device.variant || "",
+                device.model || "", device.options || "").names;
+            mapSignature = signature;
+        }
+        return compiledNames;
+    }
 
     // A layout event can arrive after a device snapshot was taken but
     // before its reply arrives. Coalesce that burst into a fresh read.
@@ -62,7 +81,7 @@ Scope {
             refresh();
             return;
         }
-        const next = payload === null ? null : Protocol.snapshot(payload);
+        const next = payload === null ? null : Protocol.snapshot(payload, groupNames);
         const attempted = switching;
         if (attempted) {
             if (!verifying) {
@@ -100,6 +119,8 @@ Scope {
         refreshQueued = false;
         switchError = "";
         keyboard = null;
+        mapSignature = "";
+        compiledNames = [];
         Qt.callLater(refresh);
     }
 

@@ -22,7 +22,7 @@ function clean(value) {
         .replace(/[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/g, " ").trim() : "";
 }
 
-function snapshot(payload) {
+function snapshot(payload, groupNames) {
     const rows = devices(payload)?.keyboards;
     if (!Array.isArray(rows))
         return null;
@@ -35,8 +35,15 @@ function snapshot(payload) {
     const codes = typeof device.layout === "string" ? device.layout.split(",") : [];
     const variants = typeof device.variant === "string" ? device.variant.split(",") : [];
     // Custom keymaps may have an active name without an enumerable group list.
-    const mapped = Number.isInteger(index) && index >= 0 && index < codes.length
+    let mapped = Number.isInteger(index) && index >= 0 && index < codes.length
         && codes.length <= 4 && codes.every(code => clean(code).length > 0);
+    // With a custom keymap Hyprland can still report the saved layout list.
+    // Compare the active name to the compiled group, not the registry label.
+    if (mapped && name && groupNames) {
+        const expected = groupNames(device)[index];
+        if (expected && clean(expected) !== name)
+            mapped = false;
+    }
     const layouts = mapped ? codes.map((value, i) => {
         const code = clean(value).toUpperCase();
         const variant = clean(variants[i]);
