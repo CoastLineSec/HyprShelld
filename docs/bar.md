@@ -160,12 +160,12 @@ In **Settings → Components → Bar Widgets**, choose **Add to Bar** for
 **System Monitor**. It uses the optional [hyprhwmon service](installation.md).
 The default view shows CPU and memory percentages. Click the widget to see
 both readings, used and total memory in GiB, and the last minute of activity.
-Both graphs use the same 0–100% scale. The newest reading is on the right.
+The graphs use the same 0–100% scale. The newest reading is on the right.
 
 Open **Settings → Bar → Widget order → Configure…** beside System Monitor.
 
-- **Bar readouts** lets you show CPU, memory or both. The panel always shows
-  both, so you can keep the bar compact.
+- **Bar readouts** lets you show CPU, memory, GPU, CPU and memory, or all
+  three. The panel always includes CPU and memory.
 - **Bar display** offers icons alone, percentages or memory used in GiB.
   With values visible, you can choose which part comes first, emphasize the
   icon or value and stack them with left, center or right alignment. Side bars
@@ -195,6 +195,29 @@ multithreading can have several rows per physical core. Use the arrows to
 page through groups of six. Select **Logical CPUs** again to collapse them.
 If the service has no individual readings, the panel keeps the CPU total
 and omits this control.
+
+### Choose a graphics card
+
+**GPU in panel** is on by default. The panel shows utilization, temperature,
+power in watts and dedicated video memory when available. **Show graphs**
+also controls the GPU history. The bar keeps its existing CPU and memory
+layout until you select **GPU only** or **CPU, memory and GPU**.
+
+Use **Graphics device** to save a card for this widget. **Automatic** uses
+the first card reported by hyprhwmon. Identical cards are distinguished by
+their PCI addresses. The picker in the panel lets you inspect another card
+until you close the panel. If a saved card is disconnected, the widget keeps
+its address and waits for it to return. Histories stay separate for each GPU.
+
+For Intel GPUs, **Busiest engine class · visible clients** measures work
+attributed to applications hyprhwmon can observe under your account. Other
+users’ work or short-lived applications may be absent. A GPU can be awake
+with no engine activity. A dash means the driver has not supplied enough
+data to measure utilization. A measured idle interval reads 0%.
+
+An integrated GPU may use system memory exclusively. In that case there is
+no dedicated VRAM row. Some drivers report only the capacity. If Intel
+utilization or VRAM is missing, check the [monitoring service](installation.md).
 
 ### See how much CPU a virtual machine uses
 

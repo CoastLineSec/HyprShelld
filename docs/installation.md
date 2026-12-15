@@ -54,6 +54,14 @@ install the optional `hyprhwmon` package with protocol 2 support and start
 its user service with `systemctl --user start hyprhwmon.service`. Connecting
 to a network works independently of the monitoring package.
 
+For [GPU readings](bar.md#choose-a-graphics-card), check the installed
+collector with `hyprhwmon gpu --json`. The running user service must also
+support the sensors you want. Use a build with `gpuPciBus` for individual
+board subscriptions and Intel engine counters. Older protocol 2 services can
+still report available sensors by GPU model. For NVIDIA cards, install
+`nvidia-utils` for `nvidia-smi`. Intel utilization uses readable DRM client
+counters. These readings require no change to system performance permissions.
+
 For the optional [virtual machine breakdown](bar.md#see-how-much-cpu-a-virtual-machine-uses),
 use a hyprhwmon build with the `vms` module. Run `hyprhwmon vms --json`
 to check which libvirt/QEMU scopes the installed binary can read. If the

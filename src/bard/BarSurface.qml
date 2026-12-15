@@ -446,6 +446,18 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool hasSystemMonitor: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-monitor"
             && instance.factory === "system-monitor" && SystemMonitorWidgetSettings.valid(instance.settings)))
+    readonly property var barGpuDevices: {
+        const devices = [];
+        for (const region of [componentRegions.start, componentRegions.center, componentRegions.end]) {
+            for (const instance of region) {
+                if (instance.componentId === "io.github.coastlinesec.hyprshelld.system-monitor"
+                        && instance.factory === "system-monitor" && SystemMonitorWidgetSettings.valid(instance.settings)
+                        && ["gpu", "all"].includes(instance.settings.metrics))
+                    devices.push(instance.settings.gpuDevice);
+            }
+        }
+        return devices;
+    }
     readonly property bool hasNetworkWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.network"
             && instance.factory === "network"))

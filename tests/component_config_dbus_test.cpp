@@ -1553,7 +1553,10 @@ private slots:
                            {QStringLiteral("layout"), QStringLiteral("stacked")},
                            {QStringLiteral("showGraphs"), false},
                            {QStringLiteral("showCores"), false},
-                           {QStringLiteral("showVirtualMachines"), true}};
+                           {QStringLiteral("showVirtualMachines"), true},
+                           {QStringLiteral("showGpu"), false},
+                           {QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0")},
+                           {QStringLiteral("metrics"), QStringLiteral("gpu")}};
     }
 
     void optInWidgetRetainsSettingsAcrossDisable()

@@ -11,11 +11,19 @@ AbstractButton {
     property string edge: "top"
     property bool selected: false
     readonly property bool vertical: FrameGeometry.vertical(edge)
-    readonly property bool showCpu: displaySettings.metrics !== "memory"
-    readonly property bool showMemory: displaySettings.metrics !== "cpu"
+    readonly property bool showCpu: !["memory", "gpu"].includes(displaySettings.metrics)
+    readonly property bool showMemory: !["cpu", "gpu"].includes(displaySettings.metrics)
+    readonly property bool showGpu: ["gpu", "all"].includes(displaySettings.metrics)
+    property string gpuOverride: ""
+    readonly property string gpuSelection: gpuOverride || displaySettings.gpuDevice || "auto"
+    readonly property var cards: reading?.gpus ?? []
+    readonly property var gpu: gpuSelection === "auto" ? cards[0] : cards.find(card => card.id === gpuSelection)
+    readonly property string gpuText: percentage(gpu?.busy ?? -1)
+    onSelectedChanged: if (!selected) gpuOverride = ""
+    onDisplaySettingsChanged: gpuOverride = ""
     readonly property bool showValues: displaySettings.display !== "icon"
     readonly property bool useGiB: displaySettings.display === "usage"
-    readonly property bool stackedReadout: (showCpu && cpu.stacked) || (showMemory && memory.stacked)
+    readonly property bool stackedReadout: (showCpu && cpu.stacked) || (showMemory && memory.stacked) || (showGpu && graphics.stacked)
     readonly property int refreshMs: displaySettings.refresh === "5s" ? 5000 : displaySettings.refresh === "2s" ? 2000 : 0
     property var reading: null
     readonly property bool available: !!reading?.available
@@ -35,8 +43,12 @@ AbstractButton {
                 : qsTr("%1 MHz").arg(reading.frequency.toLocaleString(Qt.locale(), "f", 0)));
         return parts.join(" · ");
     }
+    readonly property string gpuSummary: showGpu && available
+        ? "\n" + (gpu ? qsTr("%1 · %2").arg(gpu.name).arg(gpuText)
+            + (gpu.clientActivity && gpu.busy >= 0 ? qsTr(" · busiest visible engine class") : "")
+            : qsTr("GPU unavailable")) : ""
     readonly property string summary: available
-        ? qsTr("CPU %1\nMemory %2 · %3 of %4").arg(cpuDetails ? cpuText + " · " + cpuDetails : cpuText).arg(memoryText).arg(used).arg(total)
+        ? qsTr("CPU %1\nMemory %2 · %3 of %4").arg(cpuDetails ? cpuText + " · " + cpuDetails : cpuText).arg(memoryText).arg(used).arg(total) + gpuSummary
         : reading?.status || qsTr("Waiting for hyprhwmon.")
 
     function percentage(value: real): string {
@@ -51,6 +63,9 @@ AbstractButton {
     onRefreshMsChanged: reading = monitor
     onMonitorChanged: {
         if (!monitor?.available || !reading?.available || !refreshMs || monitor.time <= reading.time
+                || monitor.gpus?.length !== reading.gpus?.length
+                || monitor.gpus?.some((card, i) => card.id !== reading.gpus[i]?.id
+                    || (card.busy >= 0) !== (reading.gpus[i]?.busy >= 0))
                 || monitor.vms?.status !== reading.vms?.status || monitor.time - reading.time >= refreshMs)
             reading = monitor;
     }
@@ -83,24 +98,27 @@ AbstractButton {
 
     component Metric: Item {
         id: metric
-        required property bool isCpu
+        required property string kind
+        readonly property bool isCpu: kind === "Cpu"
+        readonly property bool isGpu: kind === "Gpu"
+        readonly property bool memoryAmount: kind === "Memory" && root.useGiB
         readonly property bool stacked: face.column
         width: root.vertical ? root.width : face.width
         height: root.vertical ? face.height : root.height
 
         BarIconReadout {
             id: face
-            prefix: metric.isCpu ? "systemCpu" : "systemMemory"
+            prefix: "system" + metric.kind
             settings: root.displaySettings
             vertical: root.vertical
             availableWidth: root.width
             availableHeight: root.height
             horizontalInset: root.vertical ? 1 : 0
             plainIconSize: 20
-            valueText: !root.showValues ? "" : metric.isCpu ? root.cpuText : root.useGiB ? root.used : root.memoryText
-            referenceText: !metric.isCpu && root.useGiB ? qsTr("000.0 GiB") : qsTr("100%")
-            narrowText: !metric.isCpu && root.useGiB ? valueText.replace(" ", "\n") : valueText
-            preferLineBreaks: !metric.isCpu && root.useGiB
+            valueText: !root.showValues ? "" : metric.isCpu ? root.cpuText : metric.isGpu ? root.gpuText : metric.memoryAmount ? root.used : root.memoryText
+            referenceText: metric.memoryAmount ? qsTr("000.0 GiB") : qsTr("100%")
+            narrowText: metric.memoryAmount ? valueText.replace(" ", "\n") : valueText
+            preferLineBreaks: metric.memoryAmount
             icons: Shape {
                 anchors.centerIn: parent
                 width: 20
@@ -113,7 +131,9 @@ AbstractButton {
                     capStyle: ShapePath.RoundCap
                     joinStyle: ShapePath.RoundJoin
                     PathSvg {
-                        path: metric.isCpu
+                        path: metric.isGpu
+                            ? "M1 3H3V16 M3 5H18V14H3 M7 14V16H14V14 M14 9.5A3 3 0 1 1 8 9.5A3 3 0 1 1 14 9.5Z"
+                            : metric.isCpu
                             ? "M4 4H16V16H4Z M8 8H12V12H8Z M7 2V4 M13 2V4 M7 16V18 M13 16V18 M2 7H4 M2 13H4 M16 7H18 M16 13H18"
                             : "M1.5 5H18.5V14H1.5Z M5 8V11 M10 8V11 M15 8V11 M4 14V16 M8 14V16 M12 14V16 M16 14V16"
                     }
@@ -125,10 +145,11 @@ AbstractButton {
         Grid {
             id: faces
             anchors.centerIn: parent
-            columns: root.vertical || !root.showCpu || !root.showMemory ? 1 : 2
+            columns: root.vertical ? 1 : Number(root.showCpu) + Number(root.showMemory) + Number(root.showGpu)
             spacing: root.vertical ? 6 : 10
-            Metric { id: cpu; isCpu: true; visible: root.showCpu }
-            Metric { id: memory; isCpu: false; visible: root.showMemory }
+            Metric { id: cpu; kind: "Cpu"; visible: root.showCpu }
+            Metric { id: memory; kind: "Memory"; visible: root.showMemory }
+            Metric { id: graphics; kind: "Gpu"; visible: root.showGpu }
         }
     }
     BarToolTip {

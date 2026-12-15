@@ -795,8 +795,16 @@ private slots:
         QCOMPARE(Tests::readBytes(paths.recoveryFile), Components::serializeComponentConfiguration(expected));
     }
 
-    void systemMonitorUpgradeKeepsExistingChoicesAndVmMonitoringOptIn()
+    void systemMonitorUpgradePreservesPreferences_data()
     {
+        QTest::addColumn<bool>("cpuControls");
+        QTest::newRow("initial") << false;
+        QTest::newRow("cpu-controls") << true;
+    }
+
+    void systemMonitorUpgradePreservesPreferences()
+    {
+        QFETCH(bool, cpuControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -807,10 +815,12 @@ private slots:
         auto previous = protectedDefaultConfiguration();
         previous.revision = 12;
         previous.components.insert(id, {
-            .packageDigest = QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49"),
+            .packageDigest = cpuControls
+                ? QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
+                : QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49"),
             .enabled = true,
         });
-        const QJsonObject legacy {
+        QJsonObject legacy {
             {QStringLiteral("metrics"), QStringLiteral("memory")},
             {QStringLiteral("display"), QStringLiteral("usage")},
             {QStringLiteral("layout"), QStringLiteral("stacked")},
@@ -820,15 +830,29 @@ private slots:
             {QStringLiteral("refresh"), QStringLiteral("5s")},
             {QStringLiteral("showGraphs"), false},
         };
+        if (cpuControls) {
+            legacy.insert(QStringLiteral("showTemperature"), false);
+            legacy.insert(QStringLiteral("showFrequency"), true);
+            legacy.insert(QStringLiteral("showCores"), false);
+            legacy.insert(QStringLiteral("showVirtualMachines"), true);
+        }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
         previous.bars[mainLayoutId].start.prepend(first);
         previous.bars[mainLayoutId].end.append(second);
 
         // New controls must never come from a package that did not define them.
-        for (const auto *key : {"showTemperature", "showFrequency", "showCores", "showVirtualMachines"}) {
+        const auto defaults = Components::systemMonitorWidgetDefaults();
+        for (const auto &key : defaults.keys()) {
+            if (legacy.contains(key))
+                continue;
             auto malformed = previous;
-            malformed.instances[second].settings.insert(QString::fromLatin1(key), true);
+            malformed.instances[second].settings.insert(key, defaults.value(key));
+            QVERIFY(!store.migrate(malformed, live).changed);
+        }
+        for (const auto *newMetric : {"gpu", "all"}) {
+            auto malformed = previous;
+            malformed.instances[second].settings.insert(QStringLiteral("metrics"), QString::fromLatin1(newMetric));
             QVERIFY(!store.migrate(malformed, live).changed);
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);

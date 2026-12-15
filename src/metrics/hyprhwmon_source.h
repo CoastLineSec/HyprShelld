@@ -26,6 +26,7 @@ signals:
 protected:
     HyprhwmonSource(const QStringList &modules, QObject *parent, QString socketName);
     void setOptionalModules(const QStringList &modules);
+    void setGpuIds(const QStringList &ids);
     bool supports(const QString &module) const { return capabilities_.contains(module); }
     virtual bool consume(qint64 timestamp, int interval, const QJsonObject &state) = 0;
 

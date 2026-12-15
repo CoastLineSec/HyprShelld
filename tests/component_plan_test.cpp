@@ -269,6 +269,8 @@ private slots:
                 settings[QStringLiteral("showFrequency")] = false;
                 settings[QStringLiteral("showCores")] = false;
                 settings[QStringLiteral("showVirtualMachines")] = true;
+                settings[QStringLiteral("showGpu")] = false;
+                settings[QStringLiteral("gpuDevice")] = QStringLiteral("0000:03:00.0");
             } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;

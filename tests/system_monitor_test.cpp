@@ -73,6 +73,118 @@ private slots:
         QVERIFY(!client.reading()["available"].toBool());
     }
 
+    void gpuSubscription_data()
+    {
+        QTest::addColumn<bool>("byBus");
+        QTest::newRow("board") << true;
+        QTest::newRow("legacy-model") << false;
+    }
+
+    void gpuSubscription()
+    {
+        QFETCH(bool, byBus);
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setMonitorGpus(true);
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        QJsonArray caps { "cpu", "memory", "gpu", "subscribe", "vms" };
+        if (byBus)
+            caps.append("gpuPciBus");
+        QJsonObject hello { { "protocol", 2 }, { "capabilities", caps } };
+        peer->write(QJsonDocument(QJsonObject { { "hyprhwmon", hello } }).toJson(QJsonDocument::Compact) + '\n');
+        auto message = [&] { return QJsonDocument::fromJson(peer->readLine()).object(); };
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(message()["params"].toObject()["modules"].toArray(), QJsonArray({ "cpu", "memory", "gpu" }));
+        QCOMPARE(message()["method"].toString(), "acquire");
+        QCOMPARE(message()["method"].toString(), "subscribe");
+
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        int seq = 0;
+        auto tick = [&](QJsonArray cards) {
+            ++seq;
+            auto response = QJsonDocument::fromJson(frame(seq, now + seq)).object();
+            auto state = response["result"].toObject();
+            state.insert("gpus", cards);
+            response.insert("result", state);
+            peer->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            QTRY_COMPARE(client.reading()["time"].toLongLong(), now + seq);
+        };
+        auto watch = [&](QJsonArray expected) {
+            QTRY_VERIFY(peer->canReadLine());
+            const auto request = message();
+            QCOMPARE(request["method"].toString(), "setGpuIds");
+            QCOMPARE(request["params"].toObject()["pciIds"].toArray(), expected);
+        };
+        auto cards = [&] { return client.reading()["gpus"].toList(); };
+        const QString bus1 = "0000:03:00.0", bus2 = "0000:04:00.0", model = "8086:56a0";
+        QJsonObject first { { "pciBus", bus1 }, { "pciId", model }, { "displayName", "Intel Arc" },
+            { "vendor", "Intel" }, { "temperature", 0 }, { "coreClockMHz", 2400 } };
+        auto second = first;
+        second.insert("pciBus", bus2);
+        tick({ first, second });
+        QCOMPARE(cards().size(), 2);
+        QVERIFY(!peer->canReadLine()); // Settings discovery, no sensor watch
+        QCOMPARE(cards()[0].toMap()["busy"].toDouble(), -1.0);
+        QVERIFY(!cards()[0].toMap().contains("temperature"));
+
+        client.setGpuDevices({ "auto", bus1, bus2 });
+        watch(byBus ? QJsonArray { bus1, bus2 } : QJsonArray { model });
+        first.insert("busyPercent", 0);
+        first.insert("busySource", "drm-clients");
+        first.insert("powerWatts", 0);
+        first.insert("temperature", 41);
+        first.insert("vramTotalMB", 8192);
+        first.insert("vramUsedMB", 1536);
+        second.insert("busyPercent", 100);
+        tick({ first, second });
+        const auto idle = cards()[0].toMap();
+        QCOMPARE(idle["busy"].toDouble(), 0.0);
+        QVERIFY(idle["clientActivity"].toBool());
+        QVERIFY(idle.contains("power"));
+        QCOMPARE(idle["power"].toDouble(), 0.0);
+        QCOMPARE(idle["temperature"].toDouble(), 41);
+        QCOMPARE(idle["usedMiB"].toDouble(), 1536);
+        QCOMPARE(cards()[1].toMap()["busy"].toDouble(), 100.0);
+
+        first.insert("busyPercent", 7);
+        tick({ second, first });
+        const auto history = cards()[1].toMap()["samples"].toList();
+        QCOMPARE(history.size(), 2);
+        QCOMPARE(history.first().toMap()["busy"].toDouble(), 0.0);
+        QCOMPARE(history.last().toMap()["busy"].toDouble(), 7.0);
+        QVERIFY(!peer->canReadLine());
+
+        first.insert("busyPercent", 101);
+        first.insert("vramUsedMB", 9000);
+        first.insert("powerWatts", -10);
+        tick({ first, first, QJsonObject { { "pciBus", "invalid" } } });
+        if (byBus)
+            watch({ bus1 });
+        QCOMPARE(cards().size(), 1);
+        const auto invalid = cards()[0].toMap();
+        QCOMPARE(invalid["busy"].toDouble(), -1.0);
+        QVERIFY(!invalid.contains("power") && !invalid.contains("samples") && !invalid.contains("usedMiB"));
+        QCOMPARE(invalid["totalMiB"].toDouble(), 8192);
+        client.setGpuDevices({ bus2 });
+        watch({});
+        tick({ second });
+        watch({ byBus ? bus2 : model });
+        QCOMPARE(cards()[0].toMap()["samples"].toList().size(), 1);
+        client.setMonitorVMs(true);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(message()["params"].toObject()["modules"].toArray(), QJsonArray({ "cpu", "memory", "vms", "gpu" }));
+        client.setMonitorGpus(false);
+        watch({});
+        QCOMPARE(message()["params"].toObject()["modules"].toArray(), QJsonArray({ "cpu", "memory", "vms" }));
+        tick({ second });
+        QVERIFY(!client.reading().contains("gpus"));
+        QVERIFY(client.reading()["samples"].toList().size() >= 5);
+    }
+
     void sensorAndCoreHistory()
     {
         QTemporaryDir dir;

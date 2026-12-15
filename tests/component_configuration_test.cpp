@@ -166,6 +166,8 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("showFrequency")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showCores")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("showVirtualMachines")), QJsonValue(false));
+        QCOMPARE(defaults.value->value(QStringLiteral("showGpu")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("gpuDevice")), QJsonValue(QStringLiteral("auto")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -189,7 +191,8 @@ private slots:
                 QCOMPARE(*normalized.value, settings);
             }
             auto invalid = *defaults.value;
-            invalid[key] = QStringLiteral("unknown");
+            invalid[key] = definition.type == Components::SettingType::String
+                ? QStringLiteral("too-long-for-pci") : QStringLiteral("unknown");
             QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
@@ -199,6 +202,37 @@ private slots:
         unexpected.insert(QStringLiteral("socketPath"), QStringLiteral("/tmp/custom"));
         QVERIFY(!Components::normalizeSettings(schema, scope, unexpected));
         QVERIFY(!Components::isValidSystemMonitorWidgetSettings(unexpected));
+    }
+
+    void systemMonitorOnlyAcceptsCanonicalGpuAddresses()
+    {
+        const auto live = catalog();
+        auto config = Components::parseComponentConfiguration(defaultsBytes(), live);
+        QVERIFY(config);
+        const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
+        const auto instance = QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3");
+        config.value->components.insert(id, {.packageDigest = live.entries.value(id).packageDigest, .enabled = true});
+        config.value->instances.insert(instance, {.componentId = id, .enabled = true,
+                                                  .settings = Components::systemMonitorWidgetDefaults()});
+        config.value->bars[QString::fromLatin1(Components::defaultBarLayoutId)].end.append(instance);
+        auto &settings = config.value->instances[instance].settings;
+        const auto accepted = [&] {
+            return Components::parseComponentConfiguration(
+                Components::serializeComponentConfiguration(*config.value), live);
+        };
+        for (const auto *valid : {"auto", "0000:03:00.0", "abcd:ff:1f.7"}) {
+            settings[QStringLiteral("gpuDevice")] = QString::fromLatin1(valid);
+            QVERIFY(Components::isValidSystemMonitorWidgetSettings(settings));
+            const auto checked = accepted();
+            QVERIFY(checked);
+            QCOMPARE(checked.value->instances.value(instance).settings, settings);
+        }
+        for (const auto *invalid : {"", "card0", "8086:56a0", "03:00.0", "0000:0A:00.0",
+                                    "0000:01:20.0", "0000:01:00.8", "0000:03:00x0"}) {
+            settings[QStringLiteral("gpuDevice")] = QString::fromLatin1(invalid);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
+            QVERIFY(!accepted());
+        }
     }
 
     void mediaWidgetSchemaMatchesProtectedPlanSettings()

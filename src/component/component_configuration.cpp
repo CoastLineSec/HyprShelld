@@ -668,6 +668,17 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                     );
                     if (!normalized) {
                         result.errors += normalized.errors;
+                    } else if (instance.componentId == QLatin1StringView(systemMonitorComponentId)
+                               && catalogEntry->origin == ComponentOrigin::System
+                               && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1
+                               && !isValidSystemMonitorWidgetSettings(*normalized.value)) {
+                        // String length alone cannot validate a PCI address.
+                        addError(
+                            result.errors,
+                            path + QStringLiteral(".settings.gpuDevice"),
+                            QStringLiteral("component-config.invalid-gpu-device"),
+                            QStringLiteral("Select automatic GPU detection or a device by its full PCI address.")
+                        );
                     } else {
                         instance.settings = *normalized.value;
                     }

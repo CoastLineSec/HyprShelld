@@ -121,6 +121,13 @@ FocusScope {
                 Caption { text: qsTr("0–100%"); horizontalAlignment: Text.AlignHCenter }
                 Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
             }
+            GpuReadouts {
+                Layout.fillWidth: true
+                visible: root.available && root.trigger.displaySettings.showGpu === true
+                    && (root.trigger.cards.length > 0 || root.trigger.gpuSelection !== "auto" || root.trigger.showGpu)
+                trigger: root.trigger
+                graphs: root.graphs
+            }
             VirtualMachineReadouts {
                 Layout.fillWidth: true
                 visible: root.available && root.trigger.displaySettings.showVirtualMachines === true

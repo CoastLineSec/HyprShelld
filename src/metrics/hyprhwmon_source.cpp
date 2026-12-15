@@ -105,6 +105,16 @@ void HyprhwmonSource::setOptionalModules(const QStringList &modules)
         sendModules();
 }
 
+void HyprhwmonSource::setGpuIds(const QStringList &ids)
+{
+    if (!greeted_ || !supports(QStringLiteral("gpu")))
+        return;
+    const auto devices = QJsonArray::fromStringList(ids);
+    const QJsonObject request { { "id", 4 }, { "method", QStringLiteral("setGpuIds") },
+        { "params", QJsonObject { { "pciIds", devices } } } };
+    socket_.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+}
+
 void HyprhwmonSource::sendModules()
 {
     QJsonArray requested = QJsonArray::fromStringList(modules_);
