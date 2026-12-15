@@ -260,9 +260,9 @@ Item {
         KeyboardLayoutButton {
             id: layoutButton
             displaySettings: root.settings
-            keyboard: root.keyboardSource?.keyboard ?? null
+            keyboard: root.keyboardSource?.keyboardFor(selector) ?? null
             switching: root.keyboardSource?.switching ?? false
-            error: root.keyboardSource?.error ?? ""
+            error: root.keyboardSource?.errorFor(selector) ?? ""
             edge: root.barEdge
             enabled: root.interactive && SessionLockState.desktopVisible
             focusPolicy: root.keyboardNavigationEnabled ? Qt.StrongFocus : Qt.NoFocus
@@ -270,7 +270,7 @@ Item {
             onMenuRequested: if (enabled) root.panelRequested(layoutButton, BarWidgetPopout.KeyboardLayout)
             onLayoutRequested: index => {
                 if (enabled)
-                    root.keyboardSource?.select(index);
+                    root.keyboardSource?.select(index, layoutButton);
             }
         }
     }

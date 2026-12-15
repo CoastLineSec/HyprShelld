@@ -60,6 +60,10 @@ constexpr auto systemMonitorSectionsPackageDigest =
     "c8d3be24c1200ae1210efa9530e541a72e47e9ec5610b24790e8cd2f165145f4";
 constexpr auto systemMonitorGraphsPackageDigest =
     "398a14eba8bd95431293ec970b6295e0dae4fc0675cc24c62783c30b2c35eb8e";
+constexpr auto keyboardLayoutInitialPackageDigest =
+    "6be393b1f6283a8d1f2745c5254784974fb1dafa2220270bb4d2ea365cc2c6de";
+constexpr auto keyboardLayoutSelectorPackageDigest =
+    "818d8fd5e1810dd8ecc024289ab01f95bf7eac21f820639f86c818fd139be6a2";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -564,6 +568,8 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                           {"stackAlignment"}, QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
+    upgradeWidgetSettings(Components::keyboardLayoutComponentId, keyboardLayoutInitialPackageDigest,
+                          keyboardLayoutSelectorPackageDigest, {"keyboard"});
     // Walk backwards so each older package rejects all keys introduced after it.
     QList<const char *> newMonitorSettings;
     const auto upgradeMonitor = [&](const char *oldDigest, const QList<const char *> &added) {

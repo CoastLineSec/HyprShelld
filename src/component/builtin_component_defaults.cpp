@@ -139,16 +139,31 @@ bool isValidActiveWindowWidgetSettings(const QJsonObject &settings)
 QJsonObject keyboardLayoutWidgetDefaults()
 {
     return {
+        {QStringLiteral("keyboard"), QStringLiteral("")},
         {QStringLiteral("display"), QStringLiteral("code")},
         {QStringLiteral("showCapsLock"), false},
         {QStringLiteral("showNumLock"), false},
     };
 }
 
+bool isValidKeyboardSelector(const QStringView selector)
+{
+    // switchxkblayout takes a single device token and treats these names as aliases.
+    static const QRegularExpression token(QStringLiteral(R"(\A[A-Za-z0-9_.:+-]{1,256}\z)"));
+    return token.matchView(selector).hasMatch()
+        && selector.compare(u"main", Qt::CaseInsensitive) != 0
+        && selector.compare(u"all", Qt::CaseInsensitive) != 0
+        && selector.compare(u"current", Qt::CaseInsensitive) != 0
+        && selector.compare(u"active", Qt::CaseInsensitive) != 0;
+}
+
 bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings)
 {
     const auto display = settings.value(QStringLiteral("display")).toString();
-    return settings.size() == 3
+    const auto keyboard = settings.value(QStringLiteral("keyboard"));
+    return settings.size() == (keyboard.isUndefined() ? 3 : 4)
+        && (keyboard.isUndefined() || (keyboard.isString()
+            && (keyboard.toString().isEmpty() || isValidKeyboardSelector(keyboard.toString()))))
         && (display == u"code" || display == u"name" || display == u"icon" || display == u"icon-code")
         && settings.value(QStringLiteral("showCapsLock")).isBool()
         && settings.value(QStringLiteral("showNumLock")).isBool();

@@ -27,6 +27,11 @@ public:
     {
         return settings.isObject() && Components::isValidKeyboardLayoutWidgetSettings(settings.toObject());
     }
+
+    Q_INVOKABLE bool validKeyboard(const QJsonValue &selector) const
+    {
+        return selector.isString() && Components::isValidKeyboardSelector(selector.toString());
+    }
 };
 
 } // namespace HyprShelld

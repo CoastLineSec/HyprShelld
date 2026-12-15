@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "settings": [
     {
+      "key": "keyboard",
+      "scope": "instance",
+      "type": "string",
+      "label": "Keyboard",
+      "description": "Follow the main keyboard or choose a specific keyboard for this widget.",
+      "group": "keyboard",
+      "order": 0,
+      "minimumLength": 0,
+      "maximumLength": 256,
+      "default": ""
+    },
+    {
       "key": "display",
       "scope": "instance",
       "type": "enum",

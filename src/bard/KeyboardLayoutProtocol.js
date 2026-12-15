@@ -22,14 +22,28 @@ function clean(value) {
         .replace(/[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/g, " ").trim() : "";
 }
 
-function snapshot(payload, groupNames) {
+// One shared read serves all visible widgets. Keep the compositor address
+// private to this observation so a replacement during a switch is detected.
+function snapshots(payload, selectors, groupNames) {
     const rows = devices(payload)?.keyboards;
     if (!Array.isArray(rows))
         return null;
-    const main = rows.filter(row => row?.main === true);
-    if (main.length !== 1)
-        return null;
-    const device = main[0];
+    const result = [];
+    for (const selector of selectors) {
+        const matches = rows.filter(row => selector === "" ? row?.main === true : row?.name === selector);
+        if (matches.length !== 1)
+            continue;
+        const device = matches[0];
+        result.push({
+            selector,
+            identity: [device.name, device.address],
+            keyboard: describe(device, groupNames)
+        });
+    }
+    return result;
+}
+
+function describe(device, groupNames) {
     const name = clean(device.active_keymap);
     const index = device.active_layout_index;
     const codes = typeof device.layout === "string" ? device.layout.split(",") : [];
@@ -58,14 +72,21 @@ function snapshot(payload, groupNames) {
     };
 }
 
-// Only a verified numeric group is sent to the compositor. Device names and
-// keymap strings are never interpolated into requests.
-function switchRequest(previous, current, target) {
-    if (!previous || !current || !Number.isInteger(target) || target < 0
-            || target >= current.layouts.length || current.index < 0
-            || previous.device !== current.device || previous.index !== current.index
-            || JSON.stringify(previous.layouts) !== JSON.stringify(current.layouts)
-            || target === current.index)
+function sameKeymap(previous, current) {
+    return !!previous && !!current && previous.selector === current.selector
+        && JSON.stringify(previous.identity) === JSON.stringify(current.identity)
+        && JSON.stringify(previous.keyboard.layouts) === JSON.stringify(current.keyboard.layouts);
+}
+
+// Named targets must be exact observed names accepted by the native selector
+// validator. In particular "all", "current" and "active" are commands, too.
+function switchRequest(previous, current, target, validKeyboard) {
+    if (!sameKeymap(previous, current) || !Number.isInteger(target) || target < 0
+            || target >= current.keyboard.layouts.length || current.keyboard.index < 0
+            || previous.keyboard.index !== current.keyboard.index || target === current.keyboard.index)
         return "";
-    return "/switchxkblayout main " + target;
+    const selector = current.selector;
+    if (selector !== "" && (!validKeyboard || !validKeyboard(selector) || selector !== current.identity[0]))
+        return "";
+    return "/switchxkblayout " + (selector || "main") + " " + target;
 }

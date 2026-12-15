@@ -1552,6 +1552,7 @@ private slots:
                            {QStringLiteral("stackAlignment"), QStringLiteral("right")}};
         QTest::newRow("keyboard-layout") << QString::fromLatin1(Components::keyboardLayoutComponentId)
             << QJsonObject{{QStringLiteral("display"), QStringLiteral("name")},
+                           {QStringLiteral("keyboard"), QStringLiteral("external-keyboard-2")},
                            {QStringLiteral("showCapsLock"), true},
                            {QStringLiteral("showNumLock"), true}};
         QTest::newRow("system-monitor") << QString::fromLatin1(Components::systemMonitorComponentId)

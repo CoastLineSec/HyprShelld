@@ -68,6 +68,11 @@ Page {
         ? WidgetOrder.describe(widgetSnapshot, widgetCatalog) : null
     signal widgetOrderSaveRequested(var snapshot)
     signal bluetoothSettingsRequested()
+    property var connectedInputDevices: null
+    property bool inputDeviceDiscoveryBusy: false
+    property bool keyboardRefreshAvailable: false
+    signal refreshConnectedInputDevicesRequested()
+    signal keyboardProfilesRequested()
     signal powerSettingsRequested(string instanceId)
     property bool workspaceInstanceAvailable: false
     property bool workspaceFeatureAvailable: workspaceInstanceAvailable
@@ -370,6 +375,10 @@ Page {
         factory: ""
         readonly property var row: root.widgetEditorRow(instanceId, factory)
 
+        connectedInputDevices: root.connectedInputDevices
+        checkingKeyboards: root.inputDeviceDiscoveryBusy
+        canRefreshKeyboards: root.keyboardRefreshAvailable && !checkingKeyboards
+        onRefreshKeyboardsRequested: root.refreshConnectedInputDevicesRequested()
         definitions: root.widgetDefinitions(instanceId)
         savedSettings: row?.settings ?? null
         writable: !!row?.available && !root.widgetOrder?.protectedLayout && root.componentWritable
@@ -931,6 +940,7 @@ Page {
                     order: root.widgetOrder
                     onConfigureTimeRequested: instanceId => clockEditor.edit(instanceId)
                     onBluetoothSettingsRequested: root.bluetoothSettingsRequested()
+                    onKeyboardProfilesRequested: root.keyboardProfilesRequested()
                     onConfigureDeviceRequested: (instanceId, factory) => {
                         if (factory === "power") {
                             root.powerSettingsRequested(instanceId);
@@ -950,14 +960,14 @@ Page {
                         traySettings.forceActiveFocus(Qt.TabFocusReason);
                     }
                     writable: root.componentWritable && !root.componentBusy
-                    onDuplicateMonitorRequested: instanceId => {
-                        const next = WidgetOrder.duplicateMonitor(root.widgetSnapshot, root.widgetOrder, instanceId,
+                    onDuplicateWidgetRequested: instanceId => {
+                        const next = WidgetOrder.duplicateWidget(root.widgetSnapshot, root.widgetOrder, instanceId,
                                                                   TimeWidgetSettings.newInstanceId());
                         if (next)
                             root.widgetOrderSaveRequested(next);
                     }
-                    onRemoveMonitorRequested: instanceId => {
-                        const next = WidgetOrder.removeMonitor(root.widgetSnapshot, root.widgetOrder, instanceId);
+                    onRemoveWidgetRequested: instanceId => {
+                        const next = WidgetOrder.removeWidget(root.widgetSnapshot, root.widgetOrder, instanceId);
                         if (next)
                             root.widgetOrderSaveRequested(next);
                     }

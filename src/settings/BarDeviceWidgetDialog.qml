@@ -26,6 +26,10 @@ BarWidgetSettingsDialog {
     property var sensorDevices: []
     property var gpuDevices: []
     property var storageDevices: []
+    property var connectedInputDevices: null
+    property bool checkingKeyboards: false
+    property bool canRefreshKeyboards: false
+    signal refreshKeyboardsRequested()
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
         : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
@@ -49,6 +53,7 @@ BarWidgetSettingsDialog {
         return valid(values) ? values : null;
     }
     validDraft: valid(draft)
+    onAboutToShow: if (keyboardLayout && canRefreshKeyboards) refreshKeyboardsRequested()
 
     SystemMonitorClient {
         id: hardware
@@ -181,6 +186,17 @@ BarWidgetSettingsDialog {
     contentItem: ColumnLayout {
         spacing: 12
 
+        Label {
+            objectName: "barKeyboardPreviewCaption"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: root.availableWidth
+            visible: root.keyboardLayout
+            text: qsTr("Example using the US layout")
+            wrapMode: Text.Wrap
+            font.pixelSize: 12
+            color: root.palette.placeholderText
+        }
+
         Loader {
             id: preview
             Layout.alignment: Qt.AlignHCenter
@@ -259,6 +275,84 @@ BarWidgetSettingsDialog {
                 id: rows
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
 
+                ColumnLayout {
+                    id: keyboard
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.visible && root.keyboardLayout
+                    readonly property string selected: visible ? root.draft.keyboard ?? "" : ""
+                    readonly property var devices: visible && root.connectedInputDevices && !root.checkingKeyboards
+                        ? Array.from(root.connectedInputDevices).filter(row => row.observedKind === "keyboard"
+                            && !!row.sessionSelector && KeyboardLayoutWidgetSettings.validKeyboard(row.sessionSelector))
+                        : []
+                    readonly property var current: devices.find(row => row.sessionSelector === selected)
+                    readonly property var options: {
+                        const choices = [{value: "", label: qsTr("Follow main keyboard")}];
+                        for (const row of devices)
+                            choices.push({value: row.sessionSelector, label: row.sessionSelector});
+                        if (selected && !current)
+                            choices.push({value: selected, label: selected});
+                        return choices;
+                    }
+
+                    Label {
+                        text: qsTr("Keyboard")
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        color: root.palette.text
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ShellComboBox {
+                            objectName: "barKeyboardPicker"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: 42
+                            Accessible.name: qsTr("Keyboard")
+                            enabled: root.editable && !root.checkingKeyboards
+                            model: keyboard.options
+                            textRole: "label"
+                            valueRole: "value"
+                            currentIndex: keyboard.options.findIndex(choice => choice.value === keyboard.selected)
+                            onModelChanged: if (popup?.visible) popup.close()
+                            onActivated: index => {
+                                const choice = keyboard.options[index];
+                                if (enabled && choice)
+                                    root.draft = Object.assign({}, root.draft, {keyboard: choice.value});
+                            }
+                        }
+                        ShellButton {
+                            objectName: "barKeyboardRefresh"
+                            text: qsTr("Refresh")
+                            icon.name: "view-refresh-symbolic"
+                            implicitHeight: 42
+                            enabled: root.canRefreshKeyboards
+                            onClicked: root.refreshKeyboardsRequested()
+                        }
+                    }
+                    Label {
+                        objectName: "barKeyboardStatus"
+                        Layout.fillWidth: true
+                        text: {
+                            if (root.checkingKeyboards)
+                                return qsTr("Checking keyboards…");
+                            if (!root.connectedInputDevices)
+                                return qsTr("Connection status unavailable. Your keyboard selection is preserved.");
+                            if (keyboard.selected && !keyboard.current)
+                                return qsTr("Offline. This widget will wait for that keyboard. Choose another keyboard to reassign it.");
+                            if (keyboard.current?.activeKeymap)
+                                return qsTr("Last reported layout · %1").arg(keyboard.current.activeKeymap);
+                            if (!keyboard.devices.length)
+                                return qsTr("No keyboards available for individual selection. Connect a keyboard and refresh.");
+                            return qsTr("This widget shows the layout and lock indicators for the selected keyboard.");
+                        }
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        font.pixelSize: 12
+                        color: root.palette.placeholderText
+                    }
+                }
+
                 Loader {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -274,6 +368,7 @@ BarWidgetSettingsDialog {
                 Repeater {
                     model: !root.visible ? [] : root.media || root.windowWidget
                         ? Array.from(root.definitions).filter(field => field.key !== "maxWidth")
+                        : root.keyboardLayout ? Array.from(root.definitions).filter(field => field.key !== "keyboard")
                         : root.systemMonitor ? Array.from(root.definitions).filter(field =>
                             !["sensorOverrides", "sectionOrder", "expandedSections", "showCpu", "showMemory",
                                 "showStorage", "showSensors", "showGpu", "showVirtualMachines", "showApplications"].includes(field.key))

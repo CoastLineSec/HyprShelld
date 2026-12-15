@@ -391,7 +391,9 @@ draft first.
    the global choices.
 
 Use the [Keyboard Layout widget](bar.md#switch-keyboard-layouts) to switch
-the main keyboard without changing the saved order.
+the main keyboard or a specific keyboard without changing the saved order.
+You can put a separate widget on the bar for each keyboard, even without
+creating device profiles.
 
 #### Advanced keyboard settings
 

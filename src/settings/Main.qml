@@ -2389,6 +2389,12 @@ ApplicationWindow {
                     onTrayResetRequested: ConfigClient.resetTrayPreferences()
                     onWidgetOrderSaveRequested: snapshot => ComponentConfigClient.replaceSnapshot(snapshot)
                     onBluetoothSettingsRequested: root.currentPage = "bluetooth"
+                    connectedInputDevices: CompositorClient.inputDeviceDiscoveryAvailable
+                        && CompositorClient.inputDevicesObservedAtMs > 0 ? CompositorClient.connectedInputDevices : null
+                    inputDeviceDiscoveryBusy: CompositorClient.inputDeviceDiscoveryBusy
+                    keyboardRefreshAvailable: CompositorClient.available && !CompositorClient.busy
+                    onRefreshConnectedInputDevicesRequested: CompositorClient.refreshConnectedInputDevices()
+                    onKeyboardProfilesRequested: root.openHyprlandSection("devices")
                     onPowerSettingsRequested: instanceId => {
                         root.powerInstanceId = instanceId;
                         root.currentPage = "power";

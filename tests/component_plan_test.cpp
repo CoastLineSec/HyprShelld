@@ -262,6 +262,7 @@ private slots:
                 settings[QStringLiteral("layout")] = QStringLiteral("horizontal");
                 settings[QStringLiteral("maxWidth")] = 310;
             } else if (keyboardLayout) {
+                settings[QStringLiteral("keyboard")] = QStringLiteral("external-keyboard-2");
                 settings[QStringLiteral("display")] = QStringLiteral("icon-code");
                 settings[QStringLiteral("showCapsLock")] = true;
                 settings[QStringLiteral("showNumLock")] = true;
@@ -324,6 +325,21 @@ private slots:
             const auto roundTrip = parseSurfacePlan(bytes.value->bytes);
             QVERIFY(roundTrip);
             QCOMPARE(*roundTrip.value, *styled.value);
+            if (keyboardLayout) {
+                const auto copy = QStringLiteral("b5e1782d-580c-424f-9094-1282456f73c7");
+                const auto key = QStringLiteral("keyboard");
+                auto both = configuration;
+                auto legacy = settings;
+                legacy.remove(key);
+                both.instances.insert(copy, {.componentId = component, .enabled = true, .settings = legacy});
+                both.barLayouts[QStringLiteral("main")].end.append(copy);
+                const auto independent = buildSurfacePlan(catalog, both);
+                QVERIFY(independent);
+                QCOMPARE(independent.value->instances.value(copy).settings, legacy);
+                QCOMPARE(independent.value->instances.value(widget).settings, settings);
+                both.instances[copy].settings[key] = QStringLiteral("all");
+                QVERIFY(!buildSurfacePlan(catalog, both));
+            }
         }
         configuration.instances[widget].settings = {{QStringLiteral("customCommand"), true}};
         QVERIFY(!buildSurfacePlan(catalog, configuration));

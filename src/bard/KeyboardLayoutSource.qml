@@ -11,39 +11,49 @@ Scope {
     required property string socketPath
     required property bool active
     required property bool monitorLocks
+    required property var selectors
     readonly property bool running: active && socketPath.length > 0
-    readonly property bool switching: target >= 0
-    property var keyboard: null
+    readonly property bool switching: pending !== null
+    property var observations: null
+    property var pending: null
+    property KeyboardLayoutButton requester: null
+    property string failedSelector
     property string switchError: ""
-    readonly property string error: switchError || (!keyboard ? qsTr("No active keyboard reported by Hyprland.") : "")
-    signal switched()
-    property int target: -1
+    signal switched(Item button)
     property bool verifying: false
     property bool refreshQueued: false
     property HyprlandSocketRequest request: null
+    property var compiledNames: new Map()
 
-    property string mapSignature: ""
-    property var compiledNames: []
+    function keyboardFor(selector: string): var {
+        return observations?.find(item => item.selector === selector)?.keyboard ?? null;
+    }
 
-    function groupNames(device) {
+    function errorFor(selector: string): string {
+        if (!observations)
+            return qsTr("Keyboard status unavailable.");
+        if (!keyboardFor(selector))
+            return selector ? qsTr("Keyboard offline") : qsTr("No active keyboard reported by Hyprland.");
+        return failedSelector === selector ? switchError : "";
+    }
+
+    function groupNames(device, cache) {
         if (device.rules && device.rules !== "evdev")
             return [];
         const fields = [device.layout, device.variant, device.model, device.options];
         if (fields.some(value => value !== undefined && (typeof value !== "string" || value.length > 4096)))
             return [];
         const signature = JSON.stringify(fields);
-        if (mapSignature !== signature) {
-            compiledNames = KeyboardLayoutCatalog.inspect(device.layout, device.variant || "",
-                device.model || "", device.options || "").names;
-            mapSignature = signature;
-        }
-        return compiledNames;
+        if (!cache.has(signature))
+            cache.set(signature, compiledNames.get(signature) ?? KeyboardLayoutCatalog.inspect(
+                device.layout, device.variant || "", device.model || "", device.options || "").names);
+        return cache.get(signature);
     }
 
     // A layout event can arrive after a device snapshot was taken but
     // before its reply arrives. Coalesce that burst into a fresh read.
     function layoutChanged() {
-        if (request && !switching)
+        if (request)
             refreshQueued = true;
         else
             refresh();
@@ -56,14 +66,19 @@ Scope {
         send("j/devices");
     }
 
-    function select(index: int) {
-        if (!running || switching || !Protocol.switchRequest(keyboard, keyboard, index))
+    function select(index: int, button: KeyboardLayoutButton) {
+        if (!running || switching || !button?.enabled)
+            return;
+        const selector = button.selector;
+        const shown = observations?.find(item => item.selector === selector);
+        if (!selectors.includes(selector)
+                || !Protocol.switchRequest(shown, shown, index, KeyboardLayoutWidgetSettings.validKeyboard))
             return;
         switchError = "";
-        target = index;
-        // Revalidate the displayed set before applying an index. A pending
-        // read can be used for this check as well.
-        refresh();
+        requester = button;
+        pending = { shown, index };
+        // A poll already in flight may predate the click.
+        layoutChanged();
     }
 
     function send(command: string) {
@@ -81,29 +96,43 @@ Scope {
             refresh();
             return;
         }
-        const next = payload === null ? null : Protocol.snapshot(payload, groupNames);
-        const attempted = switching;
-        if (attempted) {
-            if (!verifying) {
-                const change = Protocol.switchRequest(keyboard, next, target);
+        if (refreshQueued && payload !== null) {
+            refresh();
+            return;
+        }
+
+        // Retain compiled keymaps only for the current visible targets.
+        const cache = new Map();
+        const next = payload === null ? null : Protocol.snapshots(payload, selectors,
+            device => groupNames(device, cache));
+        compiledNames = cache;
+        const button = requester && requester.selector === pending.shown.selector ? requester : null;
+        let confirmed = false;
+        if (pending) {
+            const { shown, index } = pending;
+            const current = next?.find(item => item.selector === shown.selector);
+            if (!verifying && button?.enabled) {
+                const change = Protocol.switchRequest(shown, current, index, KeyboardLayoutWidgetSettings.validKeyboard);
                 if (change) {
                     send(change);
                     return;
                 }
             }
-            if (!verifying || !next || next.index !== target || next.device !== keyboard.device
-                    || JSON.stringify(next.layouts) !== JSON.stringify(keyboard.layouts)) {
-                switchError = qsTr("Could not switch keyboard layout. Check the active keyboard and try again.");
+            confirmed = verifying && Protocol.sameKeymap(shown, current) && current.keyboard.index === index;
+            if (!confirmed && button && current) {
+                failedSelector = shown.selector;
+                switchError = qsTr("Could not switch keyboard layout. Check the keyboard and try again.");
                 clearError.restart();
             }
-            target = -1;
+            pending = null;
+            requester = null;
             verifying = false;
         }
         // Avoid rebuilding the panel (and losing keyboard focus) on lock polls.
-        if (JSON.stringify(next) !== JSON.stringify(keyboard))
-            keyboard = next;
-        if (attempted && !switchError)
-            switched();
+        if (JSON.stringify(next) !== JSON.stringify(observations))
+            observations = next;
+        if (confirmed && button)
+            switched(button);
         if (refreshQueued)
             Qt.callLater(refresh);
     }
@@ -114,16 +143,17 @@ Scope {
             request.destroy();
             request = null;
         }
-        target = -1;
+        pending = null;
+        requester = null;
         verifying = false;
         refreshQueued = false;
         switchError = "";
-        keyboard = null;
-        mapSignature = "";
-        compiledNames = [];
+        observations = null;
+        compiledNames = new Map();
         Qt.callLater(refresh);
     }
 
+    onSelectorsChanged: Qt.callLater(layoutChanged)
     onActiveChanged: reset()
     onSocketPathChanged: reset()
     onMonitorLocksChanged: if (monitorLocks) Qt.callLater(refresh)

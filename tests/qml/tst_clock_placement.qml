@@ -65,28 +65,52 @@ TestCase {
     function test_monitorPlacements() {
         const snapshot = monitors();
         const order = monitorOrder(snapshot);
-        compare(WidgetOrder.removeMonitor(snapshot, order, "first"), null);
-        compare(WidgetOrder.duplicateMonitor(snapshot, order, "first", timeId), null);
-        compare(WidgetOrder.duplicateMonitor(snapshot, order, "first", "invalid"), null);
-        compare(WidgetOrder.duplicateMonitor(snapshot, order, timeId, dateId), null);
-        const copy = WidgetOrder.duplicateMonitor(snapshot, order, "first", dateId);
+        compare(WidgetOrder.removeWidget(snapshot, order, "first"), null);
+        compare(WidgetOrder.duplicateWidget(snapshot, order, "first", timeId), null);
+        compare(WidgetOrder.duplicateWidget(snapshot, order, "first", "invalid"), null);
+        compare(WidgetOrder.duplicateWidget(snapshot, order, timeId, dateId), null);
+        const copy = WidgetOrder.duplicateWidget(snapshot, order, "first", dateId);
         compare(copy.layouts.bars.main.regions.center, ["first", dateId, "other", timeId]);
         compare(copy.instances[dateId], snapshot.instances.first);
         copy.instances[dateId].settings.expandedSections = "";
         compare(copy.instances.first.settings.expandedSections, "gpu,applications");
-        compare(WidgetOrder.removeMonitor(copy, monitorOrder(copy), dateId), snapshot);
+        compare(WidgetOrder.removeWidget(copy, monitorOrder(copy), dateId), snapshot);
         const placed = monitorOrder(copy);
         copy.revision = "8";
-        compare(WidgetOrder.removeMonitor(copy, placed, "first"), null);
+        compare(WidgetOrder.removeWidget(copy, placed, "first"), null);
         copy.components.other.packageDigest = "changed";
-        compare(WidgetOrder.removeMonitor(copy, monitorOrder(copy), "first"), null);
-        compare(WidgetOrder.duplicateMonitor(copy, monitorOrder(copy), "first", TimeWidgetSettings.newInstanceId()), null);
+        compare(WidgetOrder.removeWidget(copy, monitorOrder(copy), "first"), null);
+        compare(WidgetOrder.duplicateWidget(copy, monitorOrder(copy), "first", TimeWidgetSettings.newInstanceId()), null);
         snapshot.components[monitor].enabled = false;
-        compare(WidgetOrder.duplicateMonitor(snapshot, monitorOrder(snapshot), "first", dateId), null);
+        compare(WidgetOrder.duplicateWidget(snapshot, monitorOrder(snapshot), "first", dateId), null);
         snapshot.components[monitor].enabled = true;
         for (let i = Object.keys(snapshot.instances).length; i < 512; ++i)
             snapshot.instances["extra" + i] = snapshot.instances.other;
-        compare(WidgetOrder.duplicateMonitor(snapshot, monitorOrder(snapshot), "first", dateId), null);
+        compare(WidgetOrder.duplicateWidget(snapshot, monitorOrder(snapshot), "first", dateId), null);
+    }
+
+    function test_keyboardAndMonitorCountsAreIndependent() {
+        const snapshot = monitors();
+        const keyboard = "io.github.coastlinesec.hyprshelld.keyboard-layout";
+        snapshot.components[keyboard] = {enabled: true, packageDigest: "kb"};
+        snapshot.instances.board = {componentId: keyboard, enabled: true, settings: {keyboard: "usb-1"}};
+        snapshot.layouts.bars.main.regions.end.push("board");
+        const catalogEntries = catalog().concat([
+            {id: monitor, name: "System Monitor", origin: "system", packageDigest: "monitor",
+                runtime: {factory: "system-monitor"}},
+            {id: keyboard, name: "Keyboard Layout", origin: "system", packageDigest: "kb",
+                runtime: {factory: "keyboard-layout"}}
+        ]);
+        const order = WidgetOrder.describe(snapshot, catalogEntries);
+        compare(WidgetOrder.removeWidget(snapshot, order, "first"), null);
+        compare(WidgetOrder.removeWidget(snapshot, order, "board"), null);
+        const copy = WidgetOrder.duplicateWidget(snapshot, order, "board", dateId);
+        compare(copy.layouts.bars.main.regions.end, ["board", dateId]);
+        const duplicated = WidgetOrder.describe(copy, catalogEntries);
+        compare(WidgetOrder.removeWidget(copy, duplicated, "first"), null);
+        compare(WidgetOrder.removeWidget(copy, duplicated, dateId), snapshot);
+        copy.instances[dateId].enabled = false;
+        compare(WidgetOrder.removeWidget(copy, WidgetOrder.describe(copy, catalogEntries), "board"), null);
     }
 
     Component {
@@ -174,13 +198,13 @@ TestCase {
         card.order = monitorOrder(snapshot);
         let duplicate = "";
         let removed = "";
-        card.duplicateMonitorRequested.connect(id => { duplicate = id; });
-        card.removeMonitorRequested.connect(id => { removed = id; });
+        card.duplicateWidgetRequested.connect(id => { duplicate = id; });
+        card.removeWidgetRequested.connect(id => { removed = id; });
         const button = () => findChild(card, "barRemoveMonitor-first");
         verify(!button().visible);
         findChild(card, "barDuplicateMonitor-first").click();
         compare(duplicate, "first");
-        const copy = WidgetOrder.duplicateMonitor(snapshot, card.order, duplicate, dateId);
+        const copy = WidgetOrder.duplicateWidget(snapshot, card.order, duplicate, dateId);
         card.order = monitorOrder(copy);
         tryVerify(() => button()?.visible);
         button().click();

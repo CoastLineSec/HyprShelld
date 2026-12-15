@@ -2,6 +2,7 @@
 
 const clockId = "io.github.coastlinesec.hyprshelld.time";
 const monitorId = "io.github.coastlinesec.hyprshelld.system-monitor";
+const keyboardId = "io.github.coastlinesec.hyprshelld.keyboard-layout";
 const regionNames = ["start", "center", "end"];
 
 // A dormant package protects the entire containing layout in ComponentConfig1.
@@ -12,7 +13,7 @@ function describe(snapshot, catalog) {
 
     const packages = new Map(Array.from(catalog || [], entry => [entry.id, entry]));
     const result = { start: [], center: [], end: [], protectedLayout: false, revision: snapshot.revision,
-        monitorCount: 0, canDuplicate: Object.keys(snapshot.instances).length < 512 };
+        copyCounts: {Monitor: 0, Keyboard: 0}, canDuplicate: Object.keys(snapshot.instances).length < 512 };
     for (const region of regionNames) {
         // A QVariantList from Configd is an iterable Qt sequence.
         const ids = regions[region];
@@ -26,9 +27,10 @@ function describe(snapshot, catalog) {
             if (!current)
                 result.protectedLayout = true;
             const factory = entry?.origin === "system" ? entry.runtime?.factory || "" : "";
-            const isMonitor = instance?.componentId === monitorId && factory === "system-monitor";
-            if (isMonitor && current && entry.activationSupported !== false && desired.enabled && instance.enabled)
-                ++result.monitorCount;
+            const copyKind = instance?.componentId === monitorId && factory === "system-monitor" ? "Monitor"
+                : instance?.componentId === keyboardId && factory === "keyboard-layout" ? "Keyboard" : "";
+            if (copyKind && current && entry.activationSupported !== false && desired.enabled && instance.enabled)
+                ++result.copyCounts[copyKind];
             const isClock = instance?.componentId === clockId && factory === "time";
             let settings = instance?.settings;
             if (isClock && settings && current) {
@@ -46,14 +48,14 @@ function describe(snapshot, catalog) {
                 : mode === "date" ? qsTranslate("BarWidgetOrder", "Date") : entry?.name || instance?.componentId || id;
             result[region].push({
                 id: id,
-                name: name,
+                name: copyKind === "Keyboard" && settings?.keyboard ? name + " · " + settings.keyboard : name,
                 factory: factory,
                 deviceOptions: ["audio", "microphone", "bluetooth", "media", "active-window", "keyboard-layout",
                     "system-monitor", "network", "power"].includes(factory)
                     && entry.settingsDefinitions?.length > 0,
                 settings: settings,
                 clockMode: mode,
-                systemMonitor: isMonitor,
+                copyKind: copyKind,
                 region: region,
                 position: result[region].length + 1,
                 instanceEnabled: instance?.enabled === true,
@@ -100,21 +102,22 @@ function freshInstanceId(snapshot, id) {
         && !snapshot.instances[id];
 }
 
-function placedMonitor(snapshot, order, id) {
+function placedCopyableWidget(snapshot, order, id) {
+    const componentId = snapshot?.instances?.[id]?.componentId;
     if (!order || order.protectedLayout || !snapshot || snapshot.revision !== order.revision
-            || !snapshot.components?.[monitorId]?.enabled || snapshot.instances?.[id]?.componentId !== monitorId
-            || !snapshot.instances[id].enabled)
+            || !snapshot.components?.[componentId]?.enabled || !snapshot.instances[id]?.enabled)
         return null;
     for (const region of regionNames) {
         const row = order[region].find(item => item.id === id);
-        if (row?.systemMonitor && row.enabled && snapshot.layouts?.bars?.main?.regions?.[region]?.[row.position - 1] === id)
+        if (row?.copyKind && row.enabled && componentId === (row.copyKind === "Monitor" ? monitorId : keyboardId)
+                && snapshot.layouts?.bars?.main?.regions?.[region]?.[row.position - 1] === id)
             return row;
     }
     return null;
 }
 
-function duplicateMonitor(snapshot, order, id, newId) {
-    const row = placedMonitor(snapshot, order, id);
+function duplicateWidget(snapshot, order, id, newId) {
+    const row = placedCopyableWidget(snapshot, order, id);
     if (!row || !order.canDuplicate || !freshInstanceId(snapshot, newId))
         return null;
     const next = JSON.parse(JSON.stringify(snapshot));
@@ -123,9 +126,9 @@ function duplicateMonitor(snapshot, order, id, newId) {
     return next;
 }
 
-function removeMonitor(snapshot, order, id) {
-    const row = placedMonitor(snapshot, order, id);
-    if (!row || order.monitorCount < 2)
+function removeWidget(snapshot, order, id) {
+    const row = placedCopyableWidget(snapshot, order, id);
+    if (!row || order.copyCounts[row.copyKind] < 2)
         return null;
     const next = JSON.parse(JSON.stringify(snapshot));
     next.layouts.bars.main.regions[row.region].splice(row.position - 1, 1);

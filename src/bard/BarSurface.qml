@@ -169,13 +169,15 @@ PanelWindow { // qmllint disable uncreatable-type
         id: keyboardContent
         KeyboardLayoutPanel {
             id: panel
-            keyboard: root.keyboardSource?.keyboard ?? null
-            switching: root.keyboardSource?.switching ?? false
-            error: root.keyboardSource?.error ?? ""
+            readonly property KeyboardLayoutButton button: root.popoutTrigger as KeyboardLayoutButton
+            keyboard: button?.keyboard ?? null
+            deviceName: button?.deviceName ?? ""
+            switching: button?.switching ?? false
+            error: button?.error ?? ""
             enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
             onLayoutRequested: index => {
                 if (enabled)
-                    root.keyboardSource?.select(index);
+                    button?.layoutRequested(index);
             }
             onDismissRequested: root.popoutDismissRequested()
             onSettingsRequested: if (enabled) root.inputSettingsRequested()
@@ -473,7 +475,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property var keyboardWidgets: [componentRegions.start, componentRegions.center, componentRegions.end]
         .map(region => region.filter(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.keyboard-layout"
             && instance.factory === "keyboard-layout" && KeyboardLayoutWidgetSettings.valid(instance.settings)))
-    readonly property bool hasKeyboardLayout: keyboardWidgets.some(region => region.length > 0)
+    readonly property var keyboardSelectors: [].concat(...keyboardWidgets).map(instance => instance.settings.keyboard ?? "")
     readonly property bool hasLockIndicators: keyboardWidgets.some(region =>
         region.some(instance => instance.settings.showCapsLock || instance.settings.showNumLock))
     readonly property bool hasSystemMonitor: [componentRegions.start, componentRegions.center, componentRegions.end]

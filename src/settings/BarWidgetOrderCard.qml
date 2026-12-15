@@ -15,9 +15,10 @@ Frame {
     signal configureTimeRequested(string instanceId)
     signal configureDeviceRequested(string instanceId, string factory)
     signal bluetoothSettingsRequested()
+    signal keyboardProfilesRequested()
     signal configureTrayRequested()
-    signal duplicateMonitorRequested(string instanceId)
-    signal removeMonitorRequested(string instanceId)
+    signal duplicateWidgetRequested(string instanceId)
+    signal removeWidgetRequested(string instanceId)
     signal splitClockRequested(string instanceId)
     signal combineClocksRequested(string anchorId, string peerId)
     signal clockVisibilityRequested(string instanceId, bool visible)
@@ -128,12 +129,14 @@ Frame {
 
     ShellDialog {
         id: removal
-        objectName: "barMonitorRemoval"
+        objectName: "bar" + copyKind + "Removal"
+        property string copyKind: "Monitor"
         property string target
         property var sourceOrder: null
         function confirm(row) {
             sourceOrder = root.order;
             target = row.id;
+            copyKind = row.copyKind;
             message.text = qsTr("Remove the widget at %1, position %2? Only this widget’s settings will be deleted.")
                 .arg(root.regionLabels[root.regions.indexOf(row.region)]).arg(row.position);
             open();
@@ -143,7 +146,7 @@ Frame {
         anchors.centerIn: parent
         width: Math.min(380, parent ? parent.width - 16 : 380)
         modal: true
-        title: qsTr("Remove System Monitor?")
+        title: copyKind === "Keyboard" ? qsTr("Remove Keyboard Layout?") : qsTr("Remove System Monitor?")
         closePolicy: Popup.CloseOnEscape
         onOpened: removalButtons.focusCancel()
         contentItem: Label {
@@ -152,8 +155,8 @@ Frame {
         }
         footer: BarWidgetDialogFooter {
             id: removalButtons
-            cancelName: "barCancelMonitorRemoval"
-            actionName: "barConfirmMonitorRemoval"
+            cancelName: "barCancel" + removal.copyKind + "Removal"
+            actionName: "barConfirm" + removal.copyKind + "Removal"
             actionText: qsTr("Remove")
             actionEnabled: root.writable && removal.sourceOrder === root.order
             actionFirst: true
@@ -163,7 +166,7 @@ Frame {
         }
         onAccepted: {
             if (root.writable && sourceOrder === root.order)
-                root.removeMonitorRequested(target);
+                root.removeWidgetRequested(target);
         }
         onClosed: sourceOrder = null
     }
@@ -300,20 +303,20 @@ Frame {
                                 }
                             }
                             ShellButton {
-                                objectName: "barDuplicateMonitor-" + row.modelData.id
-                                visible: row.modelData.systemMonitor === true
+                                objectName: "barDuplicate" + row.modelData.copyKind + "-" + row.modelData.id
+                                visible: !!row.modelData.copyKind
                                 enabled: root.writable && row.modelData.enabled && !root.order?.protectedLayout
                                     && root.order?.canDuplicate === true
                                 text: qsTr("Duplicate")
-                                Accessible.name: qsTr("Duplicate System Monitor")
-                                onClicked: root.duplicateMonitorRequested(row.modelData.id)
+                                Accessible.name: qsTr("Duplicate %1").arg(row.modelData.name)
+                                onClicked: root.duplicateWidgetRequested(row.modelData.id)
                             }
                             ShellButton {
-                                objectName: "barRemoveMonitor-" + row.modelData.id
-                                visible: row.modelData.systemMonitor === true && root.order?.monitorCount > 1
+                                objectName: "barRemove" + row.modelData.copyKind + "-" + row.modelData.id
+                                visible: !!row.modelData.copyKind && root.order?.copyCounts?.[row.modelData.copyKind] > 1
                                 enabled: root.writable && row.modelData.enabled && !root.order?.protectedLayout
                                 text: qsTr("Remove…")
-                                Accessible.name: qsTr("Remove System Monitor")
+                                Accessible.name: qsTr("Remove %1").arg(row.modelData.name)
                                 onClicked: removal.confirm(row.modelData)
                             }
                             ShellButton {
@@ -322,6 +325,13 @@ Frame {
                                 enabled: row.modelData.available
                                 text: qsTr("Bluetooth settings")
                                 onClicked: root.bluetoothSettingsRequested()
+                            }
+                            ShellButton {
+                                objectName: "barKeyboardProfiles-" + row.modelData.id
+                                visible: row.modelData.factory === "keyboard-layout"
+                                enabled: row.modelData.available
+                                text: qsTr("Keyboard profiles")
+                                onClicked: root.keyboardProfilesRequested()
                             }
                             ShellButton {
                                 id: clockPlacement
