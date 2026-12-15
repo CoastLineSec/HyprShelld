@@ -375,6 +375,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BrightnessControl.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothIcon.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/BluetoothButton.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MonitorMiniGraph.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemMonitorButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/LogicalCpuGrid.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/MemoryDetails.qml"

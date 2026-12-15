@@ -321,8 +321,12 @@ ShellRoot {
 
             launcherHost.media = {activeTrack: true, stopped: false, player: {identity: "Radio",
                 isPlaying: true, trackTitle: "The shipping forecast", trackArtist: "", trackArtUrl: ""}};
-            // Change the Bluetooth and microphone faces without changing the speaker.
+            // A crowded side rail must shorten the graphs without clipping fixed controls.
+            launcherHost.width = Qt.binding(() => launcherHost.implicitWidth - 110);
             launcherHost.instances = launcherHost.instances.map(entry => {
+                if (entry.factory === "system-monitor")
+                    return Object.assign({}, entry, {settings: Object.assign({}, SystemMonitorWidgetSettings.defaults,
+                        {metrics: "all", display: "graph-percent", graphWidth: "64"})});
                 if (entry.factory === "bluetooth")
                     return Object.assign({}, entry, {settings: Object.assign({}, BluetoothWidgetSettings.defaults,
                         {display: "count", layout: "stacked"})});
@@ -342,6 +346,11 @@ ShellRoot {
         }
 
         if (root.stage === 1) {
+            const monitor = root.findNamed(launcherHost, "systemMonitorButton");
+            if (!root.check(monitor && monitor.graphMode && monitor.width === 64
+                    && Math.abs(monitor.implicitHeight - monitor.height - 110) < 0.01,
+                    "mini graphs did not yield space to the neighboring buttons"))
+                return;
             const media = root.findNamed(launcherHost, "mediaButton");
             if (!root.check(media && media.shown && media.width === 64 && media.height === 40
                     && !media.showText && media.summary.includes("The shipping forecast"),

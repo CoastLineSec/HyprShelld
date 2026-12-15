@@ -172,8 +172,7 @@ Control {
         widgetModel: entries.filter(entry => entry.enabled)
         verticalBar: root.verticalBar
         isTray: index => region.widgetModel[index]?.factory === "system-tray"
-        canShrink: index => region.verticalBar ? region.widgetModel[index]?.factory === "workspace-switcher"
-            : ["time", "media", "active-window"].includes(region.widgetModel[index]?.factory)
+        canShrink: index => region.canShrinkWidget(region.widgetModel[index])
         widgetDelegate: BarWidgetSlot {
             id: widget
             required property int index

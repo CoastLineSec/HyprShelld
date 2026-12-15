@@ -17,6 +17,7 @@ BarWidgetSettingsDialog {
     readonly property bool media: factory === "media"
     readonly property bool windowWidget: factory === "active-window"
     readonly property bool systemMonitor: factory === "system-monitor"
+    readonly property bool miniGraphs: systemMonitor && ["graph", "graph-percent"].includes(draft.display)
     readonly property bool choosesGpu: systemMonitor && (draft.showGpu === true || ["gpu", "all"].includes(draft.metrics))
     readonly property bool hidesMemory: systemMonitor && ["cpu", "gpu"].includes(draft.metrics)
     readonly property bool choosesStorage: systemMonitor && draft.showStorage === true
@@ -108,6 +109,12 @@ BarWidgetSettingsDialog {
                 return draft.showTitle === true && draft.layout === "stacked";
             return true;
         }
+        if (systemMonitor && ["graphWidth", "graphHistory"].includes(definition.key))
+            return miniGraphs;
+        if (miniGraphs && ["layout", "order", "stackAlignment", "emphasis"].includes(definition.key)) {
+            if (draft.display === "graph" || (vertical && definition.key === "layout"))
+                return false;
+        }
         if (definition.key === "stackAlignment")
             return stackedReadout;
         if (systemMonitor && ["showTemperature", "showFrequency", "showCores"].includes(definition.key))
@@ -147,11 +154,20 @@ BarWidgetSettingsDialog {
             return Object.assign({}, definition, { description: qsTr("Side bars show only the icon or artwork. This choice applies to horizontal bars.") });
         if (definition.key === "unit" && draft.unit === "decibels")
             return Object.assign({}, definition, { description: qsTr("0 dB corresponds to 100% device gain. Devices without a decibel scale show a percentage.") });
+        if (miniGraphs && definition.key === "layout")
+            return Object.assign({}, definition, { description: qsTr("Arrange each graph and percentage side by side or on separate lines.") });
+        if (miniGraphs && definition.key === "emphasis")
+            return Object.assign({}, definition, {
+                description: qsTr("Choose the relative sizes of the graph and percentage."),
+                options: Array.from(definition.options, option => option.value === "icon"
+                    ? { value: "icon", label: qsTr("Larger graph") } : option)
+            });
         if (definition.key !== "order")
             return definition;
         const labels = stackedReadout
-            ? { "icon-first": qsTr("Icon above value"), "value-first": qsTr("Value above icon") }
-            : { "icon-first": qsTr("Icon first"), "value-first": qsTr("Value first") };
+            ? { "icon-first": miniGraphs ? qsTr("Graph above value") : qsTr("Icon above value"),
+                "value-first": miniGraphs ? qsTr("Value above graph") : qsTr("Value above icon") }
+            : { "icon-first": miniGraphs ? qsTr("Graph first") : qsTr("Icon first"), "value-first": qsTr("Value first") };
         return Object.assign({}, definition, { options: Array.from(definition.options,
             option => ({value: option.value, label: labels[option.value]})) });
     }
@@ -165,6 +181,7 @@ BarWidgetSettingsDialog {
             Layout.preferredWidth: root.vertical ? root.barHeight : implicitWidth
             Layout.maximumWidth: root.vertical ? root.barHeight : Math.max(1, root.availableWidth)
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
+            Layout.maximumHeight: root.vertical && root.miniGraphs ? 240 : Number.POSITIVE_INFINITY
             sourceComponent: root.systemMonitor ? systemMonitorSample
                 : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample

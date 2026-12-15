@@ -58,6 +58,8 @@ constexpr auto systemMonitorApplicationsPackageDigest =
     "cc0185b8a3fe1bd402706251d2ce125b90817e96c7ac65fa8e2d112ada66cd9f";
 constexpr auto systemMonitorSectionsPackageDigest =
     "c8d3be24c1200ae1210efa9530e541a72e47e9ec5610b24790e8cd2f165145f4";
+constexpr auto systemMonitorGraphsPackageDigest =
+    "398a14eba8bd95431293ec970b6295e0dae4fc0675cc24c62783c30b2c35eb8e";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -531,12 +533,16 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                 continue;
             if (expectsEmptySettings && !instance.settings.isEmpty())
                 return;
-            if (instance.componentId == QLatin1StringView(Components::systemMonitorComponentId)
-                && (desired->packageDigest == QLatin1StringView(systemMonitorInitialPackageDigest)
-                    || desired->packageDigest == QLatin1StringView(systemMonitorCpuPackageDigest))) {
-                const auto metrics = instance.settings.value(QStringLiteral("metrics")).toString();
-                if (metrics == u"gpu" || metrics == u"all")
+            if (instance.componentId == QLatin1StringView(Components::systemMonitorComponentId)) {
+                const auto display = instance.settings.value(QStringLiteral("display")).toString();
+                if (display == u"graph" || display == u"graph-percent")
                     return;
+                if (desired->packageDigest == QLatin1StringView(systemMonitorInitialPackageDigest)
+                    || desired->packageDigest == QLatin1StringView(systemMonitorCpuPackageDigest)) {
+                    const auto metrics = instance.settings.value(QStringLiteral("metrics")).toString();
+                    if (metrics == u"gpu" || metrics == u"all")
+                        return;
+                }
             }
             for (const char *setting : newSettings) {
                 if (instance.settings.contains(QLatin1StringView(setting)))
@@ -562,9 +568,10 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     QList<const char *> newMonitorSettings;
     const auto upgradeMonitor = [&](const char *oldDigest, const QList<const char *> &added) {
         newMonitorSettings.append(added);
-        upgradeWidgetSettings(Components::systemMonitorComponentId, oldDigest, systemMonitorSectionsPackageDigest,
+        upgradeWidgetSettings(Components::systemMonitorComponentId, oldDigest, systemMonitorGraphsPackageDigest,
                               newMonitorSettings);
     };
+    upgradeMonitor(systemMonitorSectionsPackageDigest, {"graphWidth", "graphHistory"});
     upgradeMonitor(systemMonitorApplicationsPackageDigest, {"showCpu", "showMemory", "sectionOrder", "expandedSections"});
     upgradeMonitor(systemMonitorSensorsPackageDigest, {"showApplications", "applicationSort", "applicationLimit"});
     upgradeMonitor(systemMonitorHealthPackageDigest, {"showSensors", "sensorTemperature", "sensorFanMinimum", "sensorOverrides"});

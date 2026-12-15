@@ -47,7 +47,18 @@ AbstractButton {
         gpuOverride = "";
         sectionOverrides = {};
     }
-    readonly property bool showValues: displaySettings.display !== "icon"
+    readonly property bool graphMode: ["graph", "graph-percent"].includes(displaySettings.display)
+    readonly property bool showValues: displaySettings.display !== "icon" && displaySettings.display !== "graph"
+    readonly property int graphLength: Number(displaySettings.graphWidth ?? "48")
+    readonly property int graphDurationMs: Number(displaySettings.graphHistory ?? "30") * 1000
+    readonly property int metricCount: Number(showCpu) + Number(showMemory) + Number(showGpu)
+    // Request the saved size independently of what the region grants. Shorten
+    // each trace before reducing labels, and recover without changing settings.
+    readonly property real graphSlot: ((vertical ? height - 6 : width - 12)
+        - (metricCount - 1) * faces.spacing) / metricCount
+    readonly property real preferredGraphs: (showCpu ? cpu.preferredLength : 0)
+        + (showMemory ? memory.preferredLength : 0) + (showGpu ? graphics.preferredLength : 0)
+        + (metricCount - 1) * faces.spacing
     readonly property bool useGiB: displaySettings.display === "usage"
     readonly property bool stackedReadout: (showCpu && cpu.stacked) || (showMemory && memory.stacked) || (showGpu && graphics.stacked)
     readonly property int refreshMs: displaySettings.refresh === "5s" ? 5000 : displaySettings.refresh === "2s" ? 2000 : 0
@@ -99,8 +110,8 @@ AbstractButton {
 
     objectName: "systemMonitorButton"
     padding: 0
-    implicitWidth: vertical ? 40 : Math.max(40, faces.implicitWidth + 12)
-    implicitHeight: vertical ? Math.max(40, faces.implicitHeight + 6) : 40
+    implicitWidth: vertical ? 40 : Math.max(40, (graphMode ? preferredGraphs : faces.implicitWidth) + 12)
+    implicitHeight: vertical ? Math.max(40, (graphMode ? preferredGraphs : faces.implicitHeight) + 6) : 40
     hoverEnabled: true
     text: qsTr("System Monitor")
     Accessible.name: text
@@ -124,55 +135,88 @@ AbstractButton {
     }
 
     component Metric: Item {
-        id: metric
+        id: readout
         required property string kind
         readonly property bool isCpu: kind === "Cpu"
         readonly property bool isGpu: kind === "Gpu"
         readonly property bool memoryAmount: kind === "Memory" && root.useGiB
         readonly property bool stacked: face.column
+        readonly property real preferredLength: !root.showValues ? root.graphLength
+            : root.vertical ? root.graphLength + 1 + face.labelHeight
+            : root.displaySettings.layout === "stacked" ? Math.max(root.graphLength, face.labelWidth)
+            : root.graphLength + 4 + face.labelWidth
         width: root.vertical ? root.width : face.width
         height: root.vertical ? face.height : root.height
 
         BarIconReadout {
             id: face
-            prefix: "system" + metric.kind
+            prefix: "system" + readout.kind
             settings: root.displaySettings
             vertical: root.vertical
             availableWidth: root.width
             availableHeight: root.height
             horizontalInset: root.vertical ? 1 : 0
             plainIconSize: 20
-            valueText: !root.showValues ? "" : metric.isCpu ? root.cpuText : metric.isGpu ? root.gpuText : metric.memoryAmount ? root.used : root.memoryText
-            referenceText: metric.memoryAmount ? qsTr("000.0 GiB") : qsTr("100%")
-            narrowText: metric.memoryAmount ? valueText.replace(" ", "\n") : valueText
-            preferLineBreaks: metric.memoryAmount
-            icons: Shape {
-                anchors.centerIn: parent
-                width: 20
-                height: 20
-                scale: face.iconSize / 20
-                ShapePath {
-                    strokeColor: root.available ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
-                    strokeWidth: 1.55
-                    fillColor: "transparent"
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-                    PathSvg {
-                        path: metric.isGpu
-                            ? "M1 3H3V16 M3 5H18V14H3 M7 14V16H14V14 M14 9.5A3 3 0 1 1 8 9.5A3 3 0 1 1 14 9.5Z"
-                            : metric.isCpu
-                            ? "M4 4H16V16H4Z M8 8H12V12H8Z M7 2V4 M13 2V4 M7 16V18 M13 16V18 M2 7H4 M2 13H4 M16 7H18 M16 13H18"
-                            : "M1.5 5H18.5V14H1.5Z M5 8V11 M10 8V11 M15 8V11 M4 14V16 M8 14V16 M12 14V16 M16 14V16"
+            valueText: !root.showValues ? "" : readout.isCpu ? root.cpuText : readout.isGpu ? root.gpuText : readout.memoryAmount ? root.used : root.memoryText
+            referenceText: readout.memoryAmount ? qsTr("000.0 GiB") : qsTr("100%")
+            narrowText: readout.memoryAmount ? valueText.replace(" ", "\n") : valueText
+            preferLineBreaks: readout.memoryAmount
+            forceStack: root.graphMode && (root.vertical || root.graphSlot < labelWidth + 24)
+            // A very short side rail may have room for just one row per metric.
+            compactRow: root.graphMode && root.vertical && showsValue && root.graphSlot < labelHeight + 15
+            readonly property real reserved: !showsValue ? 0 : root.vertical
+                ? (column ? labelHeight + gap : 0) : (column ? 0 : labelWidth + gap)
+            readonly property real length: Math.min(root.graphLength, Math.max(12, root.graphSlot - reserved))
+            readonly property real depth: compactRow ? Math.max(8, Math.floor(root.width * 0.27))
+                : root.vertical ? Math.min(iconSize, Math.max(1, root.width - 2)) : iconSize
+            graphicWidth: !root.graphMode ? iconSize : root.vertical ? depth : length
+            graphicHeight: !root.graphMode ? iconSize : root.vertical ? length : depth
+            icons: [
+                Loader {
+                    active: root.graphMode && readout.visible
+                    anchors.fill: parent
+                    sourceComponent: MonitorMiniGraph {
+                        objectName: face.prefix + "MiniGraph"
+                        vertical: root.vertical
+                        durationMs: root.graphDurationMs
+                        samples: !root.available ? [] : readout.isGpu ? root.gpu?.samples ?? [] : root.reading.samples ?? []
+                        metric: readout.isCpu ? "cpu" : readout.isGpu ? "busy" : "memory"
+                        accent: readout.isCpu ? ShellTheme.primary : readout.isGpu ? ShellTheme.secondary : ShellTheme.companion
+                        showPlaceholder: !root.showValues
+                    }
+                },
+                Shape {
+                    visible: !root.graphMode
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 20
+                    scale: face.iconSize / 20
+                    ShapePath {
+                        strokeColor: root.available ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+                        strokeWidth: 1.55
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathSvg {
+                            path: readout.isGpu
+                                ? "M1 3H3V16 M3 5H18V14H3 M7 14V16H14V14 M14 9.5A3 3 0 1 1 8 9.5A3 3 0 1 1 14 9.5Z"
+                                : readout.isCpu
+                                ? "M4 4H16V16H4Z M8 8H12V12H8Z M7 2V4 M13 2V4 M7 16V18 M13 16V18 M2 7H4 M2 13H4 M16 7H18 M16 13H18"
+                                : "M1.5 5H18.5V14H1.5Z M5 8V11 M10 8V11 M15 8V11 M4 14V16 M8 14V16 M12 14V16 M16 14V16"
+                        }
                     }
                 }
-            }
+            ]
         }
     }
     contentItem: Item {
         Grid {
             id: faces
             anchors.centerIn: parent
-            columns: root.vertical ? 1 : Number(root.showCpu) + Number(root.showMemory) + Number(root.showGpu)
+            // Last resort when even the compact readouts exceed the slot.
+            scale: !root.graphMode ? 1 : root.vertical ? Math.min(1, root.height / Math.max(1, height))
+                : Math.min(1, root.width / Math.max(1, width))
+            columns: root.vertical ? 1 : root.metricCount
             spacing: root.vertical ? 6 : 10
             Metric { id: cpu; kind: "Cpu"; visible: root.showCpu }
             Metric { id: memory; kind: "Memory"; visible: root.showMemory }
