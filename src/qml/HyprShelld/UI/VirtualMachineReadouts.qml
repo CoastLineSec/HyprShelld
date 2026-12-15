@@ -51,20 +51,17 @@ ColumnLayout {
         }
     }
 
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: 1
-        color: ShellTheme.outline
-    }
-    Caption {
+    MonitorSectionHeader {
+        id: header
+        objectName: "virtualMachinesToggle"
+        trigger: root.trigger
+        section: "virtualMachines"
         text: qsTr("Virtual machines")
-        font.weight: Font.DemiBold
-        font.pixelSize: 15
-        color: ShellTheme.onSurface
-        Accessible.role: Accessible.Heading
+        detail: root.report?.status === "available" ? String(root.guests.length) : ""
     }
     Caption {
         objectName: "vmStatus"
+        visible: header.checked
         text: {
             if (root.report?.status === "unsupported")
                 return qsTr("Update hyprhwmon for virtual machine monitoring.");
@@ -78,12 +75,12 @@ ColumnLayout {
     }
     Share {
         objectName: "vmHost"
-        visible: root.available
+        visible: header.checked && root.available
         title: qsTr("Host excluding listed VMs")
         usage: root.report?.hostCpuPercent ?? -1
     }
     Repeater {
-        model: root.available ? root.guests.length : 0
+        model: header.checked && root.available ? root.guests.length : 0
         delegate: ColumnLayout {
             id: guest
             required property int index

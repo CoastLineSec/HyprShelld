@@ -280,6 +280,11 @@ private slots:
                 settings[QStringLiteral("showApplications")] = false;
                 settings[QStringLiteral("applicationSort")] = QStringLiteral("memory");
                 settings[QStringLiteral("applicationLimit")] = QStringLiteral("15");
+                settings[QStringLiteral("showCpu")] = false;
+                settings[QStringLiteral("showMemory")] = false;
+                settings[QStringLiteral("sectionOrder")] =
+                    QStringLiteral("virtualMachines,cpu,memory,storage,sensors,gpu,applications");
+                settings[QStringLiteral("expandedSections")] = QStringLiteral("virtualMachines,applications");
                 settings[QStringLiteral("showSensors")] = false;
                 settings[QStringLiteral("sensorTemperature")] = QStringLiteral("60");
                 settings[QStringLiteral("sensorFanMinimum")] = QStringLiteral("1");

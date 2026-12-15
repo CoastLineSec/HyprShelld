@@ -84,6 +84,102 @@ TestCase {
         verify(button.summary.includes("100%"));
     }
 
+    function test_sectionLayout() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        const order = ["applications", "gpu", "sensors", "cpu", "virtualMachines", "memory", "storage"];
+        const controls = ["applicationToggle", "gpuToggle", "sensorToggle", "cpuToggle",
+            "virtualMachinesToggle", "memorySectionToggle", "storageToggle"];
+        const details = ["applicationStatus", "gpuGraph", "sensorStatus", "coreToggle", "vmStatus", "memoryToggle", "storagePicker"];
+        const saved = options({sectionOrder: order.join(","), expandedSections: "", showVirtualMachines: true});
+        button.displaySettings = saved;
+        button.selected = true;
+        button.monitor = Object.assign(processor(), {
+            memoryDetails: {cachedKiB: 4096}, gpus: [{id: "0000:01:00.0", name: "Graphics", busy: 0, clientActivity: false}],
+            storage: {inventory: "disk", devices: [{name: "sda"}], mounts: [], all: {}}
+        });
+        const compact = () => order.map(name => findChild(panel, "monitorSection-" + name));
+        tryVerify(() => compact().every((section, i, rows) => section.visible && section.height > 0
+            && (!i || section.y >= rows[i - 1].y + rows[i - 1].height)));
+        verify(!findChild(panel, "cpuGraph").visible && !findChild(panel, "memoryGraph").visible);
+        for (let i = 0; i < order.length; ++i) {
+            const header = findChild(panel, controls[i]);
+            const detail = findChild(panel, details[i]);
+            verify(header.visible && !header.checked && !detail.visible, order[i]);
+            header.click();
+            verify(header.checked && detail.visible, order[i]);
+        }
+        verify(button.applicationsExpanded);
+        compare(saved.expandedSections, "");
+        button.selected = false;
+        button.selected = true;
+        for (const control of controls)
+            verify(!findChild(panel, control).checked, control);
+        verify(!button.applicationsExpanded);
+        button.displaySettings = Object.assign({}, saved, {expandedSections: order.join(",")});
+        for (const control of controls)
+            verify(findChild(panel, control).checked, control);
+        const view = findChild(panel, "monitorScroll").contentItem;
+        panel.height = 220;
+        waitForRendering(win.contentItem);
+        compare(view.contentY, 0);
+        verify(findChild(panel, "cpuGraph").visible && findChild(panel, "memoryGraph").visible);
+        findChild(panel, "sensorToggle").click();
+        findChild(panel, "applicationToggle").click();
+        verify(!button.applicationsExpanded);
+        button.selected = false;
+        button.selected = true;
+        verify(button.applicationsExpanded && findChild(panel, "sensorToggle").checked);
+    }
+
+    function test_hiddenSectionsAndIndependentWidgets() {
+        const first = createTemporaryObject(fixture, null);
+        const second = createTemporaryObject(fixture, null);
+        const allOff = options({showCpu: false, showMemory: false, showStorage: false, showGpu: false,
+            showSensors: false, showApplications: false, showVirtualMachines: false, expandedSections: "applications"});
+        first.button.displaySettings = allOff;
+        verify(findChild(first.panel, "monitorEmpty").visible);
+        verify(!findChild(second.panel, "monitorEmpty").visible);
+        for (const name of allOff.sectionOrder.split(","))
+            verify(!findChild(first.panel, "monitorSection-" + name).visible);
+        verify(!first.button.applicationsExpanded);
+        verify(findChild(first.button, "systemCpuFaceValue").visible);
+        verify(findChild(first.button, "systemMemoryFaceValue").visible);
+        first.button.displaySettings = Object.assign({}, allOff, {showGpu: true, expandedSections: "gpu"});
+        verify(findChild(first.panel, "gpuName").visible && !findChild(first.panel, "monitorEmpty").visible);
+        first.button.displaySettings = Object.assign({}, allOff, {showApplications: true});
+        verify(first.button.applicationsExpanded && !second.button.applicationsExpanded);
+        verify(!findChild(first.panel, "cpuGraph").visible && findChild(second.panel, "cpuGraph").visible);
+        first.button.monitor = {available: false};
+        verify(!first.button.applicationsExpanded && findChild(first.panel, "monitorStatus").visible);
+        first.button.monitor = sample();
+        verify(first.button.applicationsExpanded);
+        second.button.selected = true;
+        findChild(second.panel, "cpuToggle").click();
+        first.panel.trigger = second.button;
+        verify(!findChild(first.panel, "cpuGraph").visible && !findChild(first.panel, "applicationToggle").checked);
+        first.panel.trigger = first.button;
+        verify(findChild(first.panel, "applicationToggle").checked);
+    }
+
+    function test_switchCopiesWithIdenticalOrder() {
+        const first = createTemporaryObject(fixture, null);
+        const second = createTemporaryObject(fixture, null);
+        first.button.monitor = processor();
+        second.button.monitor = processor();
+        const panel = first.panel;
+        panel.height = 240;
+        const view = findChild(panel, "monitorScroll").contentItem;
+        findChild(panel, "coreToggle").click();
+        verify(findChild(panel, "coreToggle").checked);
+        tryVerify(() => view.contentHeight > view.height);
+        view.contentY = view.contentHeight - view.height;
+        panel.trigger = second.button;
+        tryCompare(view, "contentY", 0);
+        tryVerify(() => !findChild(panel, "coreToggle").checked);
+    }
+
     function test_memoryDetails() {
         const win = createTemporaryObject(fixture, null);
         const panel = win.panel;
@@ -240,6 +336,10 @@ TestCase {
         verify(findChild(panel, "healthErrors1").text.includes("4"));
         toggle.click();
         verify(findChild(panel, "healthAlert1").visible);
+        findChild(panel, "storageToggle").click();
+        verify(!toggle.visible && !picker.visible && findChild(panel, "healthAlert1").visible);
+        findChild(panel, "storageToggle").click();
+        verify(toggle.visible && !toggle.checked);
         verify(!findChild(panel, "healthStats0").visible);
         picker.activated(1);
         alert = findChild(panel, "healthAlert0");
@@ -342,8 +442,8 @@ TestCase {
         const view = findChild(panel, "monitorScroll").contentItem;
         const section = findChild(panel, "topApplications");
         function fullyVisible() {
-            return section.height > 120 && section.y >= view.contentY
-                && section.y + section.height <= view.contentY + view.height + 1;
+            const top = section.mapToItem(view, 0, 0).y;
+            return section.height > 120 && top >= -1 && top + section.height <= view.height + 1;
         }
         tryVerify(() => view.contentHeight > view.height);
         view.contentY = view.contentHeight - view.height;

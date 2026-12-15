@@ -214,6 +214,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/StorageReadouts.qml"
     "${qml_root}/HyprShelld/UI/GpuReadouts.qml"
     "${qml_root}/HyprShelld/UI/VirtualMachineReadouts.qml"
+    "${qml_root}/HyprShelld/UI/MonitorSectionHeader.qml"
     "${qml_root}/HyprShelld/UI/SystemMonitorPanel.qml"
     "${qml_root}/HyprShelld/UI/PerformanceGraph.qml"
     "${qml_root}/HyprShelld/UI/ActiveWindowWidget.qml"

@@ -7177,6 +7177,110 @@ TestCase {
         verify(requested);
     }
 
+    function test_systemMonitorSections() {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.system-monitor";
+        const defaults = ShellUI.SystemMonitorWidgetSettings.defaults;
+        const settingsDefinitions = [
+            ...["showCpu", "showMemory", "showStorage", "showSensors", "showGpu", "showVirtualMachines",
+                "showApplications", "showCores", "showMemoryDetails"].map(key => ({key, type: "boolean"})),
+            {key: "sectionOrder", type: "string"}, {key: "expandedSections", type: "string"}
+        ];
+        page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
+            packageDigest: "aa", settingsDefinitions}];
+        page.widgetSnapshot = {
+            revision: "18", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: defaults},
+                second: {componentId: id, enabled: true, settings: defaults}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: ["second"]}}}}
+        };
+        let dialog;
+        const open = instance => {
+            findChild(page, "barConfigureDevice-" + instance).click();
+            dialog = findChild(page, "barSystemMonitorWidgetDialog");
+            tryCompare(dialog, "opened", true);
+            waitForRendering(window.contentItem);
+        };
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        open("first");
+        const item = name => findChild(dialog.contentItem, name);
+        const handle = id => item("monitorSectionDrag-" + id);
+        const shown = name => item("componentSettingBoolean-" + name);
+        const expanded = id => item("monitorSectionExpanded-" + id);
+        const scroll = item("barSystemMonitorWidgetScroll");
+        const save = findChild(dialog.footer, "saveBarSystemMonitorWidget");
+        verify(!item("componentSettingString-sectionOrder") && !item("componentSettingString-expandedSections"));
+        verify(!item("monitorSectionUp-cpu").enabled && !item("monitorSectionDown-applications").enabled);
+        verify(expanded("cpu").checked && expanded("virtualMachines").checked && !expanded("virtualMachines").enabled);
+        verify(!expanded("applications").checked && !expanded("sensors").checked);
+        const center = id => {
+            const grip = handle(id);
+            return grip.mapToItem(scroll, grip.width / 2, grip.height / 2);
+        };
+        const from = center("storage");
+        const to = center("cpu");
+        verify(from.y > to.y && from.y < scroll.height);
+        mousePress(scroll, from.x, from.y);
+        mouseMove(scroll, to.x, to.y, 20, Qt.LeftButton);
+        compare(dialog.draft.sectionOrder, defaults.sectionOrder);
+        mouseRelease(scroll, to.x, to.y);
+        const order = "storage,cpu,memory,sensors,gpu,virtualMachines,applications";
+        compare(dialog.draft.sectionOrder, order);
+        verify(center("storage").y < center("cpu").y);
+        handle("storage").forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Down);
+        compare(dialog.draft.sectionOrder, "cpu,storage,memory,sensors,gpu,virtualMachines,applications");
+        verify(handle("storage").activeFocus);
+        item("monitorSectionUp-storage").click();
+        compare(dialog.draft.sectionOrder, order);
+        shown("showCpu").click();
+        verify(!shown("showCores").visible && !expanded("cpu").enabled && expanded("cpu").checked);
+        expanded("applications").click();
+        const first = Object.assign({}, defaults, {
+            sectionOrder: order, showCpu: false, expandedSections: defaults.expandedSections + ",applications"
+        });
+        compare(dialog.draft, first);
+        verify(save.enabled && !submitted);
+        save.click();
+        compare(submitted.instances.first.settings, first);
+        compare(submitted.instances.second.settings, defaults);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+
+        open("second");
+        compare(dialog.draft, defaults);
+        shown("showMemory").click();
+        verify(!shown("showMemoryDetails").visible);
+        expanded("cpu").click();
+        save.click();
+        const second = Object.assign({}, defaults, {
+            showMemory: false, expandedSections: "memory,storage,gpu,virtualMachines"
+        });
+        compare(submitted.instances.second.settings, second);
+        compare(submitted.instances.first.settings, first);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+
+        open("first");
+        compare(dialog.draft, first);
+        verify(center("storage").y < center("cpu").y && expanded("applications").checked);
+        item("barSystemMonitorReset").click();
+        compare(dialog.draft, defaults);
+        verify(center("storage").y > center("cpu").y && !expanded("applications").checked);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        open("first");
+        compare(dialog.draft, first);
+        item("barSystemMonitorReset").click();
+        save.click();
+        compare(submitted.instances.first.settings, defaults);
+        compare(submitted.instances.second.settings, second);
+    }
+
     function test_systemMonitorWidgetDisplay_data() {
         return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
     }
@@ -7414,7 +7518,8 @@ TestCase {
             showStorage: false, storageDevice: firstDrive.name,
             showDriveHealth: false, driveWarnings: false, driveTemperature: "80",
             showSensors: true, sensorTemperature: "85", sensorFanMinimum: "1", sensorOverrides: sensorPrefs,
-            showApplications: false, applicationSort: "memory", applicationLimit: "10"};
+            showApplications: false, applicationSort: "memory", applicationLimit: "10",
+            showCpu: true, showMemory: true, sectionOrder: defaults.sectionOrder, expandedSections: defaults.expandedSections};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);

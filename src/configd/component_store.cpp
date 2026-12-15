@@ -7,13 +7,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QList>
 #include <QSaveFile>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -56,6 +56,8 @@ constexpr auto systemMonitorSensorsPackageDigest =
     "80e099f7c49a2d36a55a87804d675f6ae0508fc9ba69a9b53a6830d0b8bdc7c9";
 constexpr auto systemMonitorApplicationsPackageDigest =
     "cc0185b8a3fe1bd402706251d2ce125b90817e96c7ac65fa8e2d112ada66cd9f";
+constexpr auto systemMonitorSectionsPackageDigest =
+    "c8d3be24c1200ae1210efa9530e541a72e47e9ec5610b24790e8cd2f165145f4";
 constexpr auto mediaInitialPackageDigest =
     "e0bf7267dd02f2334e278615812f4be411a4472aecce949a2da9fdc5bd59dfef";
 constexpr auto bluetoothInitialPackageDigest =
@@ -508,7 +510,7 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
     }
     // Validate every instance before upgrading the component, including disabled ones.
     const auto upgradeWidgetSettings = [&](const char *id, const char *oldDigest, const char *newDigest,
-                                           std::initializer_list<const char *> newSettings = {},
+                                           const QList<const char *> &newSettings = {},
                                            QLatin1StringView emptySettingsDigest = {}) {
         auto desired = next.components.find(QString::fromLatin1(id));
         const auto entry = catalog.entries.constFind(QString::fromLatin1(id));
@@ -556,44 +558,21 @@ std::optional<Components::ComponentConfiguration> migrationCandidate(
                           {"stackAlignment"}, QLatin1StringView(microphoneInitialPackageDigest));
     upgradeWidgetSettings(Components::powerComponentId, powerInitialPackageDigest, powerHibernatePackageDigest,
                           {"showHibernate"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorInitialPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showTemperature", "showFrequency", "showCores",
-                                                                   "showVirtualMachines", "showGpu", "gpuDevice",
-                                                                   "showMemoryDetails", "showStorage", "storageDevice",
-                                                                   "showDriveHealth", "driveWarnings", "driveTemperature",
-                                                                   "showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorCpuPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showGpu", "gpuDevice", "showMemoryDetails",
-                                                                   "showStorage", "storageDevice", "showDriveHealth",
-                                                                   "driveWarnings", "driveTemperature",
-                                                                   "showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorGpuPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showMemoryDetails", "showStorage", "storageDevice",
-                                                                   "showDriveHealth", "driveWarnings", "driveTemperature",
-                                                                   "showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorMemoryPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showStorage", "storageDevice", "showDriveHealth",
-                                                                   "driveWarnings", "driveTemperature",
-                                                                   "showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorStoragePackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showDriveHealth", "driveWarnings", "driveTemperature",
-                                                                   "showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorHealthPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showSensors", "sensorTemperature",
-                                                                   "sensorFanMinimum", "sensorOverrides",
-                                                                   "showApplications", "applicationSort", "applicationLimit"});
-    upgradeWidgetSettings(Components::systemMonitorComponentId, systemMonitorSensorsPackageDigest,
-                          systemMonitorApplicationsPackageDigest, {"showApplications", "applicationSort", "applicationLimit"});
+    // Walk backwards so each older package rejects all keys introduced after it.
+    QList<const char *> newMonitorSettings;
+    const auto upgradeMonitor = [&](const char *oldDigest, const QList<const char *> &added) {
+        newMonitorSettings.append(added);
+        upgradeWidgetSettings(Components::systemMonitorComponentId, oldDigest, systemMonitorSectionsPackageDigest,
+                              newMonitorSettings);
+    };
+    upgradeMonitor(systemMonitorApplicationsPackageDigest, {"showCpu", "showMemory", "sectionOrder", "expandedSections"});
+    upgradeMonitor(systemMonitorSensorsPackageDigest, {"showApplications", "applicationSort", "applicationLimit"});
+    upgradeMonitor(systemMonitorHealthPackageDigest, {"showSensors", "sensorTemperature", "sensorFanMinimum", "sensorOverrides"});
+    upgradeMonitor(systemMonitorStoragePackageDigest, {"showDriveHealth", "driveWarnings", "driveTemperature"});
+    upgradeMonitor(systemMonitorMemoryPackageDigest, {"showStorage", "storageDevice"});
+    upgradeMonitor(systemMonitorGpuPackageDigest, {"showMemoryDetails"});
+    upgradeMonitor(systemMonitorCpuPackageDigest, {"showGpu", "gpuDevice"});
+    upgradeMonitor(systemMonitorInitialPackageDigest, {"showTemperature", "showFrequency", "showCores", "showVirtualMachines"});
     upgradeWidgetSettings(Components::bluetoothComponentId, bluetoothInitialPackageDigest, bluetoothDisplayPackageDigest);
 
     const auto networkId = QString::fromLatin1(Components::networkComponentId);

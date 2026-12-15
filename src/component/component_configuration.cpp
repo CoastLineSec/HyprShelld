@@ -672,8 +672,14 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                                && catalogEntry->origin == ComponentOrigin::System
                                && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1
                                && !isValidSystemMonitorWidgetSettings(*normalized.value)) {
-                        // String lengths alone cannot validate hardware selections.
-                        if (!isValidStorageSelection(normalized.value->value(QStringLiteral("storageDevice")).toString())) {
+                        if (!isValidSystemMonitorSections(*normalized.value)) {
+                            addError(
+                                result.errors,
+                                path + QStringLiteral(".settings"),
+                                QStringLiteral("component-config.invalid-monitor-sections"),
+                                QStringLiteral("List every System Monitor section once and choose expanded sections without duplicates.")
+                            );
+                        } else if (!isValidStorageSelection(normalized.value->value(QStringLiteral("storageDevice")).toString())) {
                             addError(
                                 result.errors,
                                 path + QStringLiteral(".settings.storageDevice"),

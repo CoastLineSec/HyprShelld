@@ -9,8 +9,13 @@ FocusScope {
     objectName: "systemMonitorPanel"
     required property SystemMonitorButton trigger
     readonly property bool available: !!trigger?.available
-    readonly property bool graphs: available && trigger.displaySettings.showGraphs !== false
+    readonly property var settings: trigger?.displaySettings ?? SystemMonitorWidgetSettings.defaults
+    readonly property bool graphs: available && settings.showGraphs !== false
     readonly property var samples: graphs ? (trigger.reading.samples ?? []) : []
+    readonly property string sectionOrder: settings.sectionOrder ?? SystemMonitorWidgetSettings.defaults.sectionOrder
+    readonly property var sections: ({cpu, memory, storage, sensors, gpu, virtualMachines, applications})
+    readonly property bool noOtherSections: !settings.showCpu && !settings.showMemory && !settings.showStorage
+        && !settings.showSensors && !settings.showApplications && !settings.showVirtualMachines
     focus: true
     implicitWidth: 348
     implicitHeight: body.implicitHeight + 28
@@ -24,45 +29,104 @@ FocusScope {
         font.pixelSize: 13
         wrapMode: Text.Wrap
     }
+
     component Meter: ColumnLayout {
         id: meter
         required property string metric
         required property string title
         required property string usage
-        property string detail: ""
+        required property string detail
         required property color accent
-        Layout.fillWidth: true
         spacing: 4
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Caption {
-                Layout.fillWidth: false
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-                color: ShellTheme.onSurface
-                text: meter.title
-            }
-            Caption {
-                text: meter.detail
-                font.pixelSize: 12
-            }
-            Caption {
-                Layout.fillWidth: false
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-                font.features: ({"tnum": 1})
-                color: ShellTheme.onSurface
-                text: meter.usage
-            }
+        MonitorSectionHeader {
+            id: header
+            objectName: meter.metric === "cpu" ? "cpuToggle" : "memorySectionToggle"
+            trigger: root.trigger
+            section: meter.metric
+            text: meter.title
+            detail: meter.detail
+            value: meter.usage
         }
         PerformanceGraph {
             objectName: meter.metric + "Graph"
             Layout.fillWidth: true
-            visible: root.graphs
-            samples: root.samples
+            visible: header.checked && root.graphs
+            samples: visible ? root.samples : []
             metric: meter.metric
             accent: meter.accent
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: header.checked && root.graphs
+            Caption { text: qsTr("1 min ago") }
+            Caption { text: qsTr("0–100%"); horizontalAlignment: Text.AlignHCenter }
+            Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
+        }
+    }
+
+    Component {
+        id: cpu
+        Meter {
+            metric: "cpu"
+            title: qsTr("CPU")
+            usage: root.trigger?.cpuText ?? ""
+            detail: root.trigger?.cpuDetails || (root.trigger?.reading?.cpuPercent < 0 ? qsTr("Measuring…") : "")
+            accent: ShellTheme.primary
+            LogicalCpuGrid {
+                Layout.fillWidth: true
+                trigger: root.trigger
+                graphs: root.graphs
+            }
+        }
+    }
+    Component {
+        id: memory
+        Meter {
+            metric: "memory"
+            title: qsTr("Memory")
+            usage: root.trigger?.memoryText ?? ""
+            detail: qsTr("%1 of %2").arg(root.trigger?.used ?? "").arg(root.trigger?.total ?? "")
+            accent: ShellTheme.companion
+            MemoryDetails {
+                Layout.fillWidth: true
+                details: root.available && root.settings.showMemoryDetails !== false && root.trigger?.sectionExpanded("memory")
+                    ? root.trigger?.reading?.memoryDetails ?? null : null
+            }
+        }
+    }
+    Component {
+        id: storage
+        StorageReadouts { trigger: root.trigger; graphs: root.graphs }
+    }
+    Component {
+        id: sensors
+        SensorReadouts { trigger: root.trigger; graphs: root.graphs }
+    }
+    Component {
+        id: gpu
+        GpuReadouts { trigger: root.trigger; graphs: root.graphs }
+    }
+    Component {
+        id: virtualMachines
+        VirtualMachineReadouts { trigger: root.trigger }
+    }
+    Component {
+        id: applications
+        TopApplications {
+            trigger: root.trigger
+            // Avoid scrolling past the user's first section on initial samples.
+            property bool interacted: false
+            onPendingChanged: if (pending) interacted = true
+            function reveal(): void {
+                const view = scroll.contentItem as Flickable;
+                const top = mapToItem(body, 0, 0).y;
+                if (!expanded || !view || view.moving || top < view.contentY || top >= view.contentY + view.height)
+                    return;
+                const bottom = top + height - view.height;
+                if (bottom > view.contentY)
+                    view.contentY = Math.min(top, bottom);
+            }
+            onHeightChanged: if (expanded && (interacted || trigger?.sectionOverrides.applications)) Qt.callLater(reveal)
         }
     }
 
@@ -73,11 +137,19 @@ FocusScope {
         anchors.margins: 14
         contentWidth: availableWidth
         clip: true
+        Connections {
+            target: root
+            function onTriggerChanged() {
+                const view = scroll.contentItem as Flickable;
+                if (view)
+                    view.contentY = view.originY;
+            }
+        }
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
             id: body
             width: scroll.availableWidth
-            spacing: 12
+            spacing: 10
             Caption {
                 text: qsTr("System Monitor")
                 Accessible.role: Accessible.Heading
@@ -94,79 +166,26 @@ FocusScope {
                 visible: !root.available
                 text: qsTr("Install and start the optional hyprhwmon user service to see live readings.")
             }
-            Meter {
-                visible: root.available
-                metric: "cpu"
-                title: qsTr("CPU")
-                usage: root.trigger?.cpuText ?? ""
-                detail: root.trigger?.cpuDetails || (root.trigger?.reading?.cpuPercent < 0 ? qsTr("Measuring…") : "")
-                accent: ShellTheme.primary
+            Caption {
+                objectName: "monitorEmpty"
+                visible: root.available && root.noOtherSections && !root.settings.showGpu
+                text: qsTr("All sections are hidden. Choose Panel sections in the widget settings.")
             }
-            LogicalCpuGrid {
-                Layout.fillWidth: true
-                trigger: root.trigger
-                graphs: root.graphs
-            }
-            Meter {
-                visible: root.available
-                metric: "memory"
-                title: qsTr("Memory")
-                usage: root.trigger?.memoryText ?? ""
-                detail: qsTr("%1 of %2").arg(root.trigger?.used ?? "").arg(root.trigger?.total ?? "")
-                accent: ShellTheme.companion
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: root.graphs
-                Caption { text: qsTr("1 min ago") }
-                Caption { text: qsTr("0–100%"); horizontalAlignment: Text.AlignHCenter }
-                Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
-            }
-            MemoryDetails {
-                Layout.fillWidth: true
-                details: root.available && root.trigger.displaySettings.showMemoryDetails !== false
-                    ? root.trigger.reading.memoryDetails ?? null : null
-            }
-            StorageReadouts {
-                Layout.fillWidth: true
-                visible: root.available && root.trigger.displaySettings.showStorage === true
-                trigger: root.trigger
-                graphs: root.graphs
-            }
-            SensorReadouts {
-                Layout.fillWidth: true
-                visible: root.available && root.trigger.displaySettings.showSensors === true
-                trigger: root.trigger
-                graphs: root.graphs
-            }
-            GpuReadouts {
-                Layout.fillWidth: true
-                visible: root.available && root.trigger.displaySettings.showGpu === true
-                    && (root.trigger.cards.length > 0 || root.trigger.gpuSelection !== "auto" || root.trigger.showGpu)
-                trigger: root.trigger
-                graphs: root.graphs
-            }
-            VirtualMachineReadouts {
-                Layout.fillWidth: true
-                visible: root.available && root.trigger.displaySettings.showVirtualMachines === true
-                trigger: root.trigger
-            }
-            TopApplications {
-                // Keep the list and confirmation in view while the section
-                // grows. Leave the viewport alone if the user scrolled away.
-                function reveal(): void {
-                    const view = scroll.contentItem as Flickable;
-                    if (!expanded || !view || view.moving || y < view.contentY || y >= view.contentY + view.height)
-                        return;
-                    const bottom = y + height - view.height;
-                    if (bottom > view.contentY)
-                        view.contentY = Math.min(y, bottom);
+            // Keep open menus stable across samples. Switching widgets starts a
+            // fresh set of controls, even when both use the same order.
+            Repeater {
+                model: root.sectionOrder.split(",").map(id => ({id, owner: root.trigger}))
+                delegate: Loader {
+                    required property var modelData
+                    readonly property string section: modelData.id
+                    objectName: "monitorSection-" + section
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    readonly property string key: "show" + section.charAt(0).toUpperCase() + section.slice(1)
+                    visible: root.available && root.settings[key] === true && (section !== "gpu" || root.noOtherSections
+                        || root.trigger?.cards.length > 0 || root.trigger?.gpuSelection !== "auto" || root.trigger?.showGpu)
+                    sourceComponent: root.sections[section]
                 }
-                onHeightChanged: if (expanded) Qt.callLater(reveal)
-
-                Layout.fillWidth: true
-                visible: root.available && root.trigger.displaySettings.showApplications === true
-                trigger: root.trigger
             }
         }
     }

@@ -34,6 +34,8 @@ bool isExactInteger(const QJsonValue &value, const qint64 minimum, const qint64 
         && value.toDouble() == static_cast<double>(integer);
 }
 
+constexpr auto monitorSections = "cpu,memory,storage,sensors,gpu,virtualMachines,applications";
+
 bool validSensorOverrides(const QString &text)
 {
     if (text == u"{}")
@@ -164,7 +166,40 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("showApplications"), true},
         {QStringLiteral("applicationSort"), QStringLiteral("cpu")},
         {QStringLiteral("applicationLimit"), QStringLiteral("5")},
+        {QStringLiteral("showCpu"), true},
+        {QStringLiteral("showMemory"), true},
+        {QStringLiteral("sectionOrder"), QString::fromLatin1(monitorSections)},
+        {QStringLiteral("expandedSections"), QStringLiteral("cpu,memory,storage,gpu,virtualMachines")},
     };
+}
+
+bool isValidSystemMonitorSections(const QJsonObject &settings)
+{
+    const auto order = settings.value(QStringLiteral("sectionOrder")).toString();
+    const auto expanded = settings.value(QStringLiteral("expandedSections"));
+    const QLatin1StringView sections(monitorSections);
+    if (order.size() != sections.size() || !expanded.isString() || expanded.toString().size() > sections.size())
+        return false;
+
+    auto remaining = sections.toString().split(u',');
+    const auto ordered = order.split(u',');
+    for (const auto &id : ordered) {
+        if (!remaining.removeOne(id))
+            return false;
+    }
+    if (!remaining.isEmpty())
+        return false;
+
+    // A hidden section retains its expansion preference for when it returns.
+    if (!expanded.toString().isEmpty()) {
+        auto available = ordered;
+        const auto selected = expanded.toString().split(u',');
+        for (const auto &id : selected) {
+            if (!available.removeOne(id))
+                return false;
+        }
+    }
+    return true;
 }
 
 bool isValidStorageSelection(QStringView selection)
@@ -188,7 +223,10 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto sort = settings.value(QStringLiteral("applicationSort")).toString();
     const auto limit = settings.value(QStringLiteral("applicationLimit")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 27
+    return settings.size() == 31
+        && settings.value(QStringLiteral("showCpu")).isBool()
+        && settings.value(QStringLiteral("showMemory")).isBool()
+        && isValidSystemMonitorSections(settings)
         && settings.value(QStringLiteral("showApplications")).isBool()
         && (sort == u"cpu" || sort == u"memory")
         && (limit == u"3" || limit == u"5" || limit == u"10" || limit == u"15")

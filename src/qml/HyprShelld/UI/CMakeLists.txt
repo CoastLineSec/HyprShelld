@@ -86,6 +86,7 @@ qt_add_qml_module(
         StorageReadouts.qml
         GpuReadouts.qml
         VirtualMachineReadouts.qml
+        MonitorSectionHeader.qml
         SystemMonitorPanel.qml
         PerformanceGraph.qml
         ActiveWindowWidget.qml

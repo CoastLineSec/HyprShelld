@@ -110,6 +110,10 @@ BarWidgetSettingsDialog {
         }
         if (definition.key === "stackAlignment")
             return stackedReadout;
+        if (systemMonitor && ["showTemperature", "showFrequency", "showCores"].includes(definition.key))
+            return draft.showCpu === true;
+        if (systemMonitor && definition.key === "showMemoryDetails")
+            return draft.showMemory === true;
         if (systemMonitor && definition.key === "gpuDevice")
             return choosesGpu;
         if (systemMonitor && (definition.key === "applicationSort" || definition.key === "applicationLimit"))
@@ -223,10 +227,24 @@ BarWidgetSettingsDialog {
                 id: rows
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
 
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    active: root.visible && root.systemMonitor
+                    visible: active
+                    sourceComponent: MonitorSectionEditor {
+                        settings: root.draft
+                        viewport: scroll.contentItem as Flickable
+                        enabled: root.editable
+                        onEdited: (key, value) => root.draft = Object.assign({}, root.draft, { [key]: value })
+                    }
+                }
                 Repeater {
                     model: !root.visible ? [] : root.media || root.windowWidget
                         ? Array.from(root.definitions).filter(field => field.key !== "maxWidth")
-                        : root.systemMonitor ? Array.from(root.definitions).filter(field => field.key !== "sensorOverrides")
+                        : root.systemMonitor ? Array.from(root.definitions).filter(field =>
+                            !["sensorOverrides", "sectionOrder", "expandedSections", "showCpu", "showMemory",
+                                "showStorage", "showSensors", "showGpu", "showVirtualMachines", "showApplications"].includes(field.key))
                         : root.definitions
                     delegate: SchemaSettingRow {
                         required property var modelData

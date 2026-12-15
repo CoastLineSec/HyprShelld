@@ -181,6 +181,12 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("showApplications")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("applicationSort")), QJsonValue(QStringLiteral("cpu")));
         QCOMPARE(defaults.value->value(QStringLiteral("applicationLimit")), QJsonValue(QStringLiteral("5")));
+        QCOMPARE(defaults.value->value(QStringLiteral("showCpu")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("showMemory")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("sectionOrder")).toString(),
+                 QStringLiteral("cpu,memory,storage,sensors,gpu,virtualMachines,applications"));
+        QCOMPARE(defaults.value->value(QStringLiteral("expandedSections")).toString(),
+                 QStringLiteral("cpu,memory,storage,gpu,virtualMachines"));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -249,6 +255,53 @@ private slots:
         unexpected.insert(QStringLiteral("socketPath"), QStringLiteral("/tmp/custom"));
         QVERIFY(!Components::normalizeSettings(schema, scope, unexpected));
         QVERIFY(!Components::isValidSystemMonitorWidgetSettings(unexpected));
+    }
+
+    void systemMonitorValidatesSectionLists()
+    {
+        const auto live = catalog();
+        auto config = Components::parseComponentConfiguration(defaultsBytes(), live);
+        QVERIFY(config);
+        const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
+        const auto instance = QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3");
+        config.value->components.insert(id, {.packageDigest = live.entries.value(id).packageDigest, .enabled = true});
+        config.value->instances.insert(instance, {.componentId = id, .enabled = true,
+                                                  .settings = Components::systemMonitorWidgetDefaults()});
+        config.value->bars[QString::fromLatin1(Components::defaultBarLayoutId)].end.append(instance);
+        auto &settings = config.value->instances[instance].settings;
+        const auto accepted = [&] {
+            return Components::parseComponentConfiguration(
+                Components::serializeComponentConfiguration(*config.value), live);
+        };
+        const auto order = QStringLiteral("sectionOrder");
+        const auto expanded = QStringLiteral("expandedSections");
+        for (const auto *key : {"showCpu", "showMemory", "showGpu", "showStorage", "showSensors",
+                                "showVirtualMachines", "showApplications"})
+            settings[QString::fromLatin1(key)] = false;
+        for (const auto &selection : {QStringLiteral(""), QStringLiteral("applications,gpu"),
+                                      settings.value(order).toString()}) {
+            settings[expanded] = selection;
+            QVERIFY(Components::isValidSystemMonitorWidgetSettings(settings));
+            const auto checked = accepted();
+            QVERIFY(checked);
+            QCOMPARE(checked.value->instances.value(instance).settings, settings);
+        }
+        for (const auto *invalid : {"cpu,cpu", ",cpu", "cpu,", "cpu,,memory", "CPU", "gpu, storage", "unknown"}) {
+            settings[expanded] = QString::fromLatin1(invalid);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
+            const auto result = accepted();
+            QVERIFY(!result);
+            QVERIFY(std::any_of(result.errors.cbegin(), result.errors.cend(), [](const auto &error) {
+                return error.code == QStringLiteral("component-config.invalid-monitor-sections");
+            }));
+        }
+        settings[expanded] = QStringLiteral("");
+        for (const auto *invalid : {"", "cpu,memory", "gpu,memory,storage,sensors,gpu,virtualMachines,applications",
+                                    "cpu,memory,storage,sensors,bus,virtualMachines,applications"}) {
+            settings[order] = QString::fromLatin1(invalid);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
+            QVERIFY(!accepted());
+        }
     }
 
     void systemMonitorOnlyAcceptsCanonicalDeviceSelections()
