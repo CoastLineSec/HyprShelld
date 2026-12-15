@@ -136,6 +136,24 @@ bool isValidActiveWindowWidgetSettings(const QJsonObject &settings)
         && isExactInteger(settings.value(QStringLiteral("maxWidth")), 100, 500);
 }
 
+QJsonObject keyboardLayoutWidgetDefaults()
+{
+    return {
+        {QStringLiteral("display"), QStringLiteral("code")},
+        {QStringLiteral("showCapsLock"), false},
+        {QStringLiteral("showNumLock"), false},
+    };
+}
+
+bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings)
+{
+    const auto display = settings.value(QStringLiteral("display")).toString();
+    return settings.size() == 3
+        && (display == u"code" || display == u"name" || display == u"icon" || display == u"icon-code")
+        && settings.value(QStringLiteral("showCapsLock")).isBool()
+        && settings.value(QStringLiteral("showNumLock")).isBool();
+}
+
 QJsonObject systemMonitorWidgetDefaults()
 {
     return {
@@ -353,6 +371,8 @@ QJsonObject statusWidgetDefaults(QStringView componentId)
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return activeWindowWidgetDefaults();
+    if (componentId == QLatin1StringView(keyboardLayoutComponentId))
+        return keyboardLayoutWidgetDefaults();
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return systemMonitorWidgetDefaults();
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -370,6 +390,8 @@ bool isValidStatusWidgetSettings(QStringView componentId, const QJsonObject &set
 {
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return isValidActiveWindowWidgetSettings(settings);
+    if (componentId == QLatin1StringView(keyboardLayoutComponentId))
+        return isValidKeyboardLayoutWidgetSettings(settings);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return isValidSystemMonitorWidgetSettings(settings);
     if (componentId == QLatin1StringView(mediaComponentId))

@@ -17,6 +17,8 @@ Item {
     // Settings and the live bar must give the same widgets room to contract.
     function canShrinkWidget(entry) {
         const factory = entry?.factory;
+        if (factory === "keyboard-layout")
+            return verticalBar || entry.settings?.display === "name" || entry.settings?.showCapsLock || entry.settings?.showNumLock;
         if (factory === "system-monitor")
             return ["graph", "graph-percent"].includes(entry.settings?.display);
         return verticalBar ? factory === "workspace-switcher" : ["time", "media", "active-window"].includes(factory);

@@ -154,6 +154,45 @@ private slots:
         QVERIFY(!Components::isValidActiveWindowWidgetSettings(unexpected));
     }
 
+    void keyboardLayoutSchemaMatchesProtectedPlanSettings()
+    {
+        const auto id = QString::fromLatin1(Components::keyboardLayoutComponentId);
+        const auto schema = catalog().entries.value(id).settingsSchema;
+        constexpr auto scope = Components::SettingScope::Instance;
+        const auto defaults = Components::normalizeSettings(schema, scope, {});
+        QVERIFY(defaults);
+        QCOMPARE(*defaults.value, Components::keyboardLayoutWidgetDefaults());
+        QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
+        QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
+
+        for (const auto *display : {"code", "name", "icon", "icon-code"}) {
+            for (int flags = 0; flags < 4; ++flags) {
+                const QJsonObject settings{
+                    {QStringLiteral("display"), QString::fromLatin1(display)},
+                    {QStringLiteral("showCapsLock"), bool(flags & 1)},
+                    {QStringLiteral("showNumLock"), bool(flags & 2)},
+                };
+                const auto normalized = Components::normalizeSettings(schema, scope, settings);
+                QVERIFY(normalized);
+                QCOMPARE(*normalized.value, settings);
+                QVERIFY(Components::isValidStatusWidgetSettings(id, settings));
+            }
+        }
+
+        for (const auto &key : defaults.value->keys()) {
+            auto invalid = *defaults.value;
+            invalid[key] = QStringLiteral("unknown");
+            QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
+            QVERIFY(!Components::isValidKeyboardLayoutWidgetSettings(invalid));
+            invalid.remove(key);
+            QVERIFY(!Components::isValidKeyboardLayoutWidgetSettings(invalid));
+        }
+        auto unexpected = *defaults.value;
+        unexpected.insert(QStringLiteral("layout"), QStringLiteral("de"));
+        QVERIFY(!Components::normalizeSettings(schema, scope, unexpected));
+        QVERIFY(!Components::isValidKeyboardLayoutWidgetSettings(unexpected));
+    }
+
     void systemMonitorSchemaMatchesProtectedPlanSettings()
     {
         const auto id = QString::fromLatin1(Components::systemMonitorComponentId);
@@ -616,6 +655,7 @@ private slots:
                                   .value(QStringLiteral("components")).toObject();
         auto preconfigured = system.catalog->componentIds();
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::activeWindowComponentId)));
+        QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::keyboardLayoutComponentId)));
         QVERIFY(preconfigured.removeOne(QString::fromLatin1(Components::systemMonitorComponentId)));
         QCOMPARE(defaults.keys(), preconfigured);
         for (const auto &id : defaults.keys()) {

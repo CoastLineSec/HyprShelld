@@ -1112,6 +1112,8 @@ QLatin1StringView statusWidgetFactory(QStringView componentId)
         return QLatin1StringView(systemTrayComponentFactory);
     if (componentId == QLatin1StringView(activeWindowComponentId))
         return QLatin1StringView(activeWindowComponentFactory);
+    if (componentId == QLatin1StringView(keyboardLayoutComponentId))
+        return QLatin1StringView(keyboardLayoutComponentFactory);
     if (componentId == QLatin1StringView(systemMonitorComponentId))
         return QLatin1StringView(systemMonitorComponentFactory);
     if (componentId == QLatin1StringView(mediaComponentId))
@@ -1157,6 +1159,7 @@ ValidationErrors validateCurrentHostSupport(const ComponentManifest &manifest)
         && manifest.runtime.factory == statusFactory
         && (manifest.id == QLatin1StringView(notificationsComponentId) || isAudioWidget(manifest.id)
             || manifest.id == QLatin1StringView(activeWindowComponentId)
+            || manifest.id == QLatin1StringView(keyboardLayoutComponentId)
             || manifest.id == QLatin1StringView(systemMonitorComponentId)
             || manifest.id == QLatin1StringView(mediaComponentId)
             || manifest.id == QLatin1StringView(bluetoothComponentId)

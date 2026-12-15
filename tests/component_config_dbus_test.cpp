@@ -1547,13 +1547,20 @@ private slots:
         QTest::addColumn<QString>("id");
         QTest::addColumn<QJsonObject>("changes");
         QTest::newRow("active-window") << QString::fromLatin1(Components::activeWindowComponentId)
-            << QJsonObject{{QStringLiteral("scope"), QStringLiteral("global")}, {QStringLiteral("showTitle"), false}};
+            << QJsonObject{{QStringLiteral("scope"), QStringLiteral("global")},
+                           {QStringLiteral("showTitle"), false},
+                           {QStringLiteral("stackAlignment"), QStringLiteral("right")}};
+        QTest::newRow("keyboard-layout") << QString::fromLatin1(Components::keyboardLayoutComponentId)
+            << QJsonObject{{QStringLiteral("display"), QStringLiteral("name")},
+                           {QStringLiteral("showCapsLock"), true},
+                           {QStringLiteral("showNumLock"), true}};
         QTest::newRow("system-monitor") << QString::fromLatin1(Components::systemMonitorComponentId)
             << QJsonObject{{QStringLiteral("refresh"), QStringLiteral("2s")},
                            {QStringLiteral("display"), QStringLiteral("graph")},
                            {QStringLiteral("graphWidth"), QStringLiteral("80")},
                            {QStringLiteral("graphHistory"), QStringLiteral("60")},
                            {QStringLiteral("layout"), QStringLiteral("stacked")},
+                           {QStringLiteral("stackAlignment"), QStringLiteral("right")},
                            {QStringLiteral("showGraphs"), false},
                            {QStringLiteral("showCores"), false},
                            {QStringLiteral("showMemoryDetails"), false},
@@ -1628,7 +1635,6 @@ private slots:
         auto &settings = expected.instances[instanceId].settings;
         for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
             settings[it.key()] = it.value();
-        settings[QStringLiteral("stackAlignment")] = QStringLiteral("right");
         instance[QStringLiteral("settings")] = settings.toVariantMap();
         instances[instanceId] = instance;
         snapshot[QStringLiteral("instances")] = instances;

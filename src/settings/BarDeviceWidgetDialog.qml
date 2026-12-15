@@ -16,6 +16,7 @@ BarWidgetSettingsDialog {
     readonly property bool bluetooth: factory === "bluetooth"
     readonly property bool media: factory === "media"
     readonly property bool windowWidget: factory === "active-window"
+    readonly property bool keyboardLayout: factory === "keyboard-layout"
     readonly property bool systemMonitor: factory === "system-monitor"
     readonly property bool miniGraphs: systemMonitor && ["graph", "graph-percent"].includes(draft.display)
     readonly property bool choosesGpu: systemMonitor && (draft.showGpu === true || ["gpu", "all"].includes(draft.metrics))
@@ -26,8 +27,9 @@ BarWidgetSettingsDialog {
     property var gpuDevices: []
     property var storageDevices: []
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
-        : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
+        : keyboardLayout ? "KeyboardLayout" : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
+        : keyboardLayout ? KeyboardLayoutWidgetSettings.defaults
         : windowWidget ? ActiveWindowWidgetSettings.defaults : media ? MediaWidgetSettings.defaults
         : bluetooth ? BluetoothWidgetSettings.defaults : AudioWidgetSettings.defaults
     readonly property bool stackedReadout: systemMonitor ? (preview.item as SystemMonitorButton)?.stackedReadout ?? false
@@ -36,6 +38,7 @@ BarWidgetSettingsDialog {
 
     objectName: "bar" + widgetName + "WidgetDialog"
     title: systemMonitor ? qsTr("System Monitor widget")
+        : keyboardLayout ? qsTr("Keyboard Layout widget")
         : windowWidget ? qsTr("Active Window widget") : media ? qsTr("Media Player widget")
         : bluetooth ? qsTr("Bluetooth widget") : factory === "microphone" ? qsTr("Microphone") : qsTr("Audio")
     saveButtonName: "saveBar" + widgetName + "Widget"
@@ -95,6 +98,7 @@ BarWidgetSettingsDialog {
 
     function valid(values) {
         return systemMonitor ? SystemMonitorWidgetSettings.valid(values)
+            : keyboardLayout ? KeyboardLayoutWidgetSettings.valid(values)
             : windowWidget ? ActiveWindowWidgetSettings.valid(values) : media ? MediaWidgetSettings.valid(values)
             : bluetooth ? BluetoothWidgetSettings.valid(values) : AudioWidgetSettings.valid(values);
     }
@@ -148,6 +152,8 @@ BarWidgetSettingsDialog {
             return Object.assign({}, definition, { type: "enum", options: storageOptions() });
         if (hidesMemory && definition.key === "display")
             return Object.assign({}, definition, { options: Array.from(definition.options).filter(option => option.value !== "usage") });
+        if (keyboardLayout && vertical && definition.key === "display")
+            return Object.assign({}, definition, { description: qsTr("Side bars shorten full layout names to codes and stack the icon above the code.") });
         if (windowWidget && vertical && definition.key === "showTitle")
             return Object.assign({}, definition, { description: qsTr("Side bars show the app icon. Include the window title when you hover over it.") });
         if (media && vertical && definition.key === "display")
@@ -183,6 +189,7 @@ BarWidgetSettingsDialog {
             Layout.preferredHeight: root.vertical ? implicitHeight : root.barHeight
             Layout.maximumHeight: root.vertical && root.miniGraphs ? 240 : Number.POSITIVE_INFINITY
             sourceComponent: root.systemMonitor ? systemMonitorSample
+                : root.keyboardLayout ? keyboardLayoutSample
                 : root.windowWidget ? activeWindowSample : root.media ? mediaSample
                 : root.bluetooth ? bluetoothSample : audioSample
         }
@@ -190,6 +197,14 @@ BarWidgetSettingsDialog {
             id: systemMonitorSample
             BarSystemMonitorSample {
                 objectName: "barSystemMonitorDraftPreview"
+                settings: root.draft
+                edge: root.barEdge
+            }
+        }
+        Component {
+            id: keyboardLayoutSample
+            BarKeyboardLayoutSample {
+                objectName: "barKeyboardLayoutDraftPreview"
                 settings: root.draft
                 edge: root.barEdge
             }
@@ -428,7 +443,7 @@ BarWidgetSettingsDialog {
                 }
                 ShellButton {
                     objectName: "bar" + root.widgetName + "Reset"
-                    visible: root.media || root.windowWidget || root.systemMonitor
+                    visible: root.media || root.windowWidget || root.keyboardLayout || root.systemMonitor
                     enabled: root.editable && !root.same(root.draft, root.defaults)
                     text: qsTr("Restore defaults")
                     onClicked: root.draft = Object.assign({}, root.defaults)

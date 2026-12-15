@@ -304,6 +304,9 @@ Check finger detection, conflicts, and gesture direction on your own touchpad.
 
 ### Change keyboard layout or use an XKB keymap
 
+To switch among layouts you have already configured, add the
+[Keyboard Layout widget](bar.md#switch-keyboard-layouts) to the bar.
+
 Open **Hyprland → Input & Gestures → Explore category** and search for
 `input:kb_`. This is the global fallback; a checked per-device keymap or layout
 override still takes precedence.
