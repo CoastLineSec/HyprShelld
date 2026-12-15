@@ -20,6 +20,11 @@ ShellRoot {
     readonly property string eventPath: runtimeRoot + "/hyprshelld-event.sock"
 
     property int phase: 0
+    property int activeGroup: 0
+    property bool capsLock: false
+    property string keyboardName: "test-keyboard"
+    property int switchCount: 0
+    property int confirmed: 0
     property bool failed: false
     property bool hungRequest: false
     property bool injectedCycleEvent: false
@@ -126,6 +131,16 @@ ShellRoot {
     }
 
     function responseFor(command) {
+        if (command === "j/devices")
+            return JSON.stringify({keyboards: [{name: keyboardName, main: true,
+                active_layout_index: activeGroup, layout: "us,de", variant: ",",
+                active_keymap: activeGroup ? "German" : "English (US)", capsLock: capsLock, numLock: true}]});
+        if (command === "/switchxkblayout main 1") {
+            ++switchCount;
+            if (switchCount === 1)
+                activeGroup = 1;
+            return "ok";
+        }
         if (command === "j/status")
             return root.statusResponse();
         if (command === "j/workspaces")
@@ -391,9 +406,76 @@ ShellRoot {
                     && root.dispatches[count] === WorkspaceProtocol.windowActionDispatch(source.usingLua, target, "close", null),
                     "window action was not sent to the captured client"))
                 return;
+            root.phase = 7;
+            return;
+        }
+        if (root.phase === 7 && keyboardSource.keyboard) {
+            if (!root.check(keyboardSource.keyboard.code === "US" && root.switchCount === 0, "initial layout"))
+                return;
+            keyboardSource.select(1);
+            keyboardSource.select(1);
+            root.phase = 8;
+            return;
+        }
+        if (root.phase === 8 && !keyboardSource.switching) {
+            if (!root.check(keyboardSource.keyboard?.code === "DE" && root.switchCount === 1
+                    && root.confirmed === 1, "switching must read back the selected layout once"))
+                return;
+            root.activeGroup = 0;
+            root.emitEvent("activelayout>>test-keyboard,stale");
+            root.phase = 9;
+            return;
+        }
+        if (root.phase === 9 && keyboardSource.keyboard?.code === "US") {
+            root.keyboardName = "replacement";
+            keyboardSource.select(1);
+            root.phase = 10;
+            return;
+        }
+        if (root.phase === 10 && !keyboardSource.switching) {
+            if (!root.check(root.switchCount === 1 && keyboardSource.error.length > 0
+                    && keyboardSource.keyboard?.device === "replacement", "stale keyboard accepted"))
+                return;
+            keyboardSource.select(1);
+            root.phase = 11;
+            return;
+        }
+        if (root.phase === 11 && !keyboardSource.switching) {
+            if (!root.check(root.switchCount === 2 && keyboardSource.error.length > 0
+                    && root.confirmed === 1 && keyboardSource.keyboard?.code === "US",
+                    "unconfirmed switch reported as successful"))
+                return;
+            root.phase = 12;
+            return;
+        }
+        if (root.phase === 12) {
+            root.capsLock = true;
+            root.phase = 13;
+            return;
+        }
+        if (root.phase === 13 && keyboardSource.keyboard?.capsLock) {
+            keyboardSource.refresh();
+            root.phase = 14;
+            return;
+        }
+        if (root.phase === 14) {
+            if (!root.check(!keyboardSource.keyboard && !keyboardSource.request
+                    && !keyboardSource.switching, "keyboard state retained after deactivation"))
+                return;
+            keyboardSource.select(1);
+            if (!root.check(!keyboardSource.request, "inactive source started a request"))
+                return;
             console.info("HYPRLAND_SOURCE_PASS");
             Qt.quit();
         }
+    }
+
+    KeyboardLayoutSource {
+        id: keyboardSource
+        socketPath: root.requestPath
+        active: root.phase >= 7 && root.phase < 14
+        monitorLocks: root.phase >= 12
+        onSwitched: ++root.confirmed
     }
 
     HyprlandWorkspaceSource {
@@ -401,6 +483,7 @@ ShellRoot {
 
         requestSocketPath: root.requestPath
         eventSocketPath: root.eventPath
+        onKeyboardChanged: keyboardSource.layoutChanged()
         onDispatchRequested: command => {
             root.dispatches = root.dispatches.concat([command]);
         }

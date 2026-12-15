@@ -27,6 +27,7 @@ qt_add_qml_module(
         bluetooth_widget_settings.h
         system_monitor_widget_settings.h
         active_window_widget_settings.h
+        keyboard_layout_widget_settings.h
         media_widget_settings.h
         media_cover.cpp
         media_cover.h
@@ -78,6 +79,8 @@ qt_add_qml_module(
         BluetoothIcon.qml
         BluetoothButton.qml
         MonitorMiniGraph.qml
+        KeyboardLayoutButton.qml
+        KeyboardLayoutPanel.qml
         SystemMonitorButton.qml
         LogicalCpuGrid.qml
         MemoryDetails.qml

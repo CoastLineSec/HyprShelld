@@ -33,6 +33,8 @@ inline constexpr auto defaultBarLayoutId = "main";
 [[nodiscard]] bool isValidNetworkWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject activeWindowWidgetDefaults();
 [[nodiscard]] bool isValidActiveWindowWidgetSettings(const QJsonObject &settings);
+[[nodiscard]] QJsonObject keyboardLayoutWidgetDefaults();
+[[nodiscard]] bool isValidKeyboardLayoutWidgetSettings(const QJsonObject &settings);
 [[nodiscard]] QJsonObject systemMonitorWidgetDefaults();
 [[nodiscard]] bool isValidSystemMonitorSections(const QJsonObject &settings);
 [[nodiscard]] bool isValidStorageSelection(QStringView selection);

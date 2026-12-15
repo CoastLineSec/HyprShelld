@@ -22,13 +22,15 @@ Launcher button opens your preferred [Searchd mode](launcher.md) on that display
 A **!** badge means a shell component needs attention.
 
 Use **Settings → Components → Bar Widgets** to enable or disable the Launcher
-button, Workspace Switcher, [Active Window](#show-the-active-window), [System Monitor](#monitor-cpu-and-memory), Media Player, Date & Time, System Tray, Network,
+button, Workspace Switcher, [Active Window](#show-the-active-window),
+[Keyboard Layout](#switch-keyboard-layouts), [System Monitor](#monitor-cpu-and-memory), Media Player, Date & Time, System Tray, Network,
 Bluetooth, Audio, Microphone, Notifications or Power. Disabling one keeps its saved preferences and
 placement. The bar itself does not take keyboard focus: use the pointer or
 your configured [Hyprland shortcuts](keyboard-shortcuts.md) for desktop actions.
 
 You can move the pointer from a widget into its panel, including across the
-gap on a floating bar. The media player, calendar, tray, system monitor, network, Bluetooth, audio and microphone panels, and notification center close
+gap on a floating bar. The keyboard layout picker, media player, calendar, tray, system monitor,
+network, Bluetooth, audio and microphone panels, and notification center close
 when you switch windows or move off both the bar and panel for a moment.
 Your first click goes to the application. This works on standalone bars and
 connected frames.
@@ -153,6 +155,34 @@ If the widget switches to a different window, the menu closes.
 
 Use the arrow keys and **Enter** to choose an action. **Left** goes back
 from the workspace list. **Escape** dismisses the menu.
+
+## Switch keyboard layouts
+
+In **Settings → Components → Bar Widgets**, choose **Add to Bar** for
+**Keyboard Layout**. The widget follows the main keyboard reported by
+Hyprland. Switching changes the active layout on that keyboard only. It
+leaves your configured layouts, variants and startup defaults intact.
+
+- Click to cycle through the layouts. The last one wraps to the first.
+- Right-click or press and hold to open the picker. Select a layout by
+  its code and variant, or use the arrow keys and **Enter**. **Escape**
+  closes the picker. With only one layout, a click opens the picker too.
+- Choose **Input settings** to reach [keyboard configuration](input.md#change-keyboard-layout-or-use-an-xkb-keymap).
+  If Hyprland reports no main keyboard or a custom keymap without selectable
+  layouts, the picker still offers this shortcut.
+
+Under **Settings → Bar → Widget order**, choose **Configure…** beside
+Keyboard Layout. **Bar display** offers the layout code, the layout name,
+a keyboard icon, or the icon and code together. On a side bar the text
+stays upright, names shorten to codes and the icon sits above the code.
+Repeated codes include their position in the list. For example, with
+US, German and US Dvorak, the two US layouts read **US·1** and **US·3**.
+
+Turn on **Show Caps Lock** or **Show Num Lock** to show an **A** or **1**
+badge while that lock is on. Both options are off by default. The picker
+shows both lock states regardless of the bar preferences. An unavailable
+state means Hyprland did not report it. **Restore defaults** returns the
+widget to the layout code with both badges disabled.
 
 ## Monitor CPU and memory
 

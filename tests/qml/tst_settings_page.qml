@@ -3327,7 +3327,8 @@ TestCase {
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode_data() {
         return [{tag: "bluetooth", name: "Bluetooth"}, {tag: "media", name: "Media Player"},
-            {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"}];
+            {tag: "active-window", name: "Active Window"}, {tag: "system-monitor", name: "System Monitor"},
+            {tag: "keyboard-layout", name: "Keyboard Layout"}];
     }
 
     function test_unplacedSystemWidgetOffersAddEvenInThirdPartySafeMode(data) {
@@ -7603,6 +7604,110 @@ TestCase {
         compare(field("driveTemperature").currentIndex, 3);
         for (const key of details)
             compare(toggle(key).checked, defaults[key]);
+        save.click();
+        compare(submitted.instances.first.settings, defaults);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, defaults);
+        page.componentWritable = false;
+        verify(!findChild(page, "barConfigureDevice-first").enabled);
+    }
+
+    function test_keyboardLayoutWidgetDisplay_data() {
+        return ["top", "bottom", "left", "right"].map(edge => ({tag: edge, edge}));
+    }
+
+    function test_keyboardLayoutWidgetDisplay(data) {
+        const window = createTemporaryObject(widgetOrderWindow, this);
+        const page = createTemporaryObject(pageComponent, window.contentItem, {width: 520, standaloneBarEdge: data.edge});
+        enableCoreSettings(page);
+        enableWorkspaceSettings(page);
+        const id = "io.github.coastlinesec.hyprshelld.keyboard-layout";
+        const defaults = ShellUI.KeyboardLayoutWidgetSettings.defaults;
+        const displays = ["code", "name", "icon", "icon-code"];
+        page.widgetCatalog = [{id, name: "Keyboard Layout", origin: "system", runtime: {factory: "keyboard-layout"},
+            packageDigest: "aa", settingsDefinitions: [
+                {key: "display", type: "enum", options: displays.map(value => ({value, label: value}))},
+                {key: "showCapsLock", type: "boolean"}, {key: "showNumLock", type: "boolean"}
+            ]}];
+        const snapshot = {
+            revision: "17", components: {[id]: {enabled: true, packageDigest: "aa"}},
+            instances: {first: {componentId: id, enabled: true, settings: {}},
+                second: {componentId: id, enabled: false, settings: defaults}},
+            layouts: {bars: {main: {regions: {start: ["first"], center: [], end: ["second"]}}}}
+        };
+        page.widgetSnapshot = snapshot;
+        const sample = () => findChild(page, "barPreviewWidget-first").widget;
+        const open = () => findChild(page, "barConfigureDevice-first").click();
+        let submitted = null;
+        page.widgetOrderSaveRequested.connect(next => { submitted = next; });
+        compare(defaults, {display: "code", showCapsLock: false, showNumLock: false});
+        compare(sample().displaySettings, defaults);
+        compare(sample().edge, data.edge);
+        verify(!sample().enabled);
+        const vertical = ["left", "right"].includes(data.edge);
+        compare(findChild(page, "barPreviewWidget-first").uprightOnSide, vertical);
+
+        open();
+        const dialog = findChild(page, "barKeyboardLayoutWidgetDialog");
+        tryCompare(dialog, "opened", true);
+        const preview = findChild(dialog.contentItem, "barKeyboardLayoutDraftPreview");
+        const field = key => findChild(dialog.contentItem, "componentSetting" + key);
+        const display = field("Enum-display");
+        const caps = field("Boolean-showCapsLock");
+        const num = field("Boolean-showNumLock");
+        const reset = findChild(dialog.contentItem, "barKeyboardLayoutReset");
+        const save = findChild(dialog.footer, "saveBarKeyboardLayoutWidget");
+        verify(!preview.enabled && !save.enabled && !reset.enabled);
+        compare(preview.edge, data.edge);
+        compare(preview.keyboard, sample().keyboard);
+        const label = findChild(preview, "keyboardLayoutLabel");
+        const icon = findChild(preview, "keyboardLayoutIcon");
+        const capsBadge = findChild(preview, "keyboardCapsLock");
+        const numBadge = findChild(preview, "keyboardNumLock");
+        verify(!capsBadge.visible && !numBadge.visible);
+        compare(label.text, preview.keyboard.code);
+        compare(display.currentIndex, 0);
+        verify(!caps.checked && !num.checked);
+        for (let i = 1; i < displays.length; ++i) {
+            display.activated(i);
+            compare(preview.displaySettings.display, displays[i]);
+            compare(icon.visible, displays[i] !== "name");
+            compare(label.visible, displays[i] !== "icon");
+            if (displays[i] === "name")
+                compare(label.text, vertical ? preview.keyboard.code : preview.keyboard.name);
+            verify(caps.visible && num.visible);
+        }
+        caps.click();
+        verify(capsBadge.visible && !numBadge.visible);
+        num.click();
+        verify(capsBadge.visible && numBadge.visible);
+        const expected = {display: "icon-code", showCapsLock: true, showNumLock: true};
+        compare(preview.displaySettings, expected);
+        compare(sample().displaySettings, defaults);
+        verify(!submitted && save.enabled && reset.enabled);
+        dialog.draft = Object.assign({}, expected, {display: "invalid"});
+        verify(!save.enabled);
+        dialog.draft = expected;
+        save.click();
+        compare(submitted.instances.first.settings, expected);
+        compare(submitted.instances.second, snapshot.instances.second);
+        compare(submitted.layouts, snapshot.layouts);
+        page.widgetSnapshot = submitted;
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+
+        open();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.draft, expected);
+        reset.click();
+        compare(dialog.draft, defaults);
+        findChild(dialog.footer, "barCancelWidgetSettings").click();
+        tryCompare(dialog, "visible", false);
+        compare(sample().displaySettings, expected);
+        open();
+        tryCompare(dialog, "opened", true);
+        reset.click();
         save.click();
         compare(submitted.instances.first.settings, defaults);
         page.widgetSnapshot = submitted;

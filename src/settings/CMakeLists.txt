@@ -49,6 +49,7 @@ qt_add_qml_module(
         BarWidgetOrderCard.qml
         BarWidgetDialogFooter.qml
         BarWidgetSettingsDialog.qml
+        BarKeyboardLayoutSample.qml
         BarActiveWindowSample.qml
         BarAudioSample.qml
         BarBluetoothSample.qml

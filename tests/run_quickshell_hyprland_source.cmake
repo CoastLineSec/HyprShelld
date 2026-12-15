@@ -46,6 +46,8 @@ set(test_config "${TEST_ROOT}/fixture")
 file(MAKE_DIRECTORY "${test_config}/bard")
 configure_file("${TEST_QML}" "${test_config}/shell.qml" COPYONLY)
 foreach(source_file
+        KeyboardLayoutSource.qml
+        KeyboardLayoutProtocol.js
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml
         HyprlandEventStream.qml

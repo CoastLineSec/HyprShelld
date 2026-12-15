@@ -6,7 +6,7 @@ import "FrameOutlinePath.js" as Outline
 FocusScope {
     id: root
 
-    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor }
+    enum Kind { NoPanel, Sample, Notifications, Calendar, Tray, Audio, Microphone, ApproximateLocation, UnitConverter, Network, Power, Bluetooth, Media, ActiveWindow, SystemMonitor, KeyboardLayout }
 
     property string barEdge: "top"
     property string dockEdge: "bottom"

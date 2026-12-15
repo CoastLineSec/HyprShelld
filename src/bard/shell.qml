@@ -109,6 +109,18 @@ ShellRoot {
         active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsBluetooth)
     }
 
+    KeyboardLayoutSource {
+        id: keyboardLayouts
+        socketPath: Hyprland.requestSocketPath
+        active: root.desktopVisible && bars.instances.some(output => (output as BarOutput)?.showsKeyboardLayout)
+        monitorLocks: (root.popoutOpen && root.popoutKind === BarWidgetPopout.KeyboardLayout)
+            || bars.instances.some(output => (output as BarOutput)?.showsLockIndicators)
+        onSwitched: {
+            if (root.popoutKind === BarWidgetPopout.KeyboardLayout)
+                root.popoutOpen = false;
+        }
+    }
+
     SystemMonitorClient {
         id: hardware
         monitorGpus: gpuDevices.length > 0
@@ -328,6 +340,7 @@ ShellRoot {
         requestSocketPath: Hyprland.requestSocketPath
         eventSocketPath: Hyprland.eventSocketPath
         onDispatchRequested: command => Hyprland.dispatch(command)
+        onKeyboardChanged: keyboardLayouts.layoutChanged()
         onDockLayersChanged: closing => root.panelLayers?.refreshAfterLayerEvent(closing)
     }
 
@@ -532,6 +545,8 @@ ShellRoot {
         readonly property bool showsBluetoothReadout: showsBluetooth && barSurface.hasBluetoothReadout
         readonly property bool showsWindowTitles: barSurface.visible && barSurface.widgetsAvailable && barSurface.showsWindowTitles
         readonly property bool showsPower: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasPowerWidget
+        readonly property bool showsKeyboardLayout: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasKeyboardLayout
+        readonly property bool showsLockIndicators: showsKeyboardLayout && barSurface.hasLockIndicators
         readonly property bool showsSystemMonitor: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasSystemMonitor
         readonly property var barGpuDevices: barSurface.barGpuDevices
         readonly property bool showsNetwork: barSurface.visible && barSurface.widgetsAvailable && barSurface.hasNetworkWidget
@@ -543,6 +558,7 @@ ShellRoot {
             modelData: output.modelData
             bluetooth: bluetoothStatus
             media: mediaSession
+            keyboardSource: keyboardLayouts
             systemMonitor: hardware.reading
             network: networkStatus
             connectedFrameEnabled: root.frameScreens.includes(barSurface.modelData)
@@ -635,6 +651,10 @@ ShellRoot {
                 const args = ["hyprshelld-settings", "--route", section ? "settings.network." + section : "settings.network"];
                 if (section) args.push("--anchor", section);
                 Quickshell.execDetached(args);
+            }
+            onInputSettingsRequested: {
+                root.clearPopout();
+                Quickshell.execDetached(["hyprshelld-settings", "--route", "settings.input"]);
             }
             onBluetoothSettingsRequested: {
                 root.clearPopout();

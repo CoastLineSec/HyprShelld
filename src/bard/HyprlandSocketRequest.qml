@@ -10,6 +10,7 @@ Scope {
 
     required property string socketPath
     required property string command
+    property var isComplete: WorkspaceProtocol.completeResponse
     property int timeoutMs: 1000
     property int maximumResponseCharacters: 4 * 1024 * 1024
 
@@ -56,7 +57,7 @@ Scope {
             root._finishFailure(
                 qsTr("Hyprland response exceeded the size limit.")
             );
-        } else if (WorkspaceProtocol.completeResponse(
+        } else if (root.isComplete(
                 root.command,
                 root._response
             )) {

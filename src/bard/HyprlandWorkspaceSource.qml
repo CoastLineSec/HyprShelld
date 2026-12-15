@@ -38,6 +38,7 @@ Scope {
         && _snapshotGeneration === _eventGeneration
 
     signal dispatchRequested(string command)
+    signal keyboardChanged()
     signal dockLayersChanged(bool closing)
 
     property var _snapshot: WorkspaceProtocol.emptySnapshot()
@@ -206,6 +207,7 @@ Scope {
         eventReconnectTimer.stop();
         eventLossTimer.stop();
         root._eventReconnectAttempt = 0;
+        root.keyboardChanged();
         root.dockLayersChanged(true);
         root._eventGeneration += 1;
         root._refreshQueued = true;
@@ -255,6 +257,9 @@ Scope {
             root._queueRefresh(0);
             return;
         }
+
+        if (line.startsWith("activelayout>>") || line.startsWith("configreloaded>>"))
+            root.keyboardChanged();
 
         // Titles can change every frame. Read them from a complete snapshot,
         // without invalidating a focus or workspace refresh already in flight.

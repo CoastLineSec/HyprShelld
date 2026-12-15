@@ -333,6 +333,7 @@ private slots:
                          QString::fromLatin1(HyprShelld::Components::bluetoothComponentId),
                          QString::fromLatin1(HyprShelld::Components::calendardComponentId),
                          QString::fromLatin1(HyprShelld::Components::emaildComponentId),
+                         QString::fromLatin1(HyprShelld::Components::keyboardLayoutComponentId),
                          launcherId, QString::fromLatin1(HyprShelld::Components::mediaComponentId),
                          QString::fromLatin1(HyprShelld::Components::microphoneComponentId),
                          QString::fromLatin1(HyprShelld::Components::networkComponentId),

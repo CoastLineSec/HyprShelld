@@ -13,6 +13,8 @@ install(
         ConnectedFrame.qml
         FrameDockOutputs.qml
         LauncherRequest.qml
+        KeyboardLayoutSource.qml
+        KeyboardLayoutProtocol.js
         HyprlandWorkspaceSource.qml
         HyprlandSocketRequest.qml
         HyprlandEventStream.qml

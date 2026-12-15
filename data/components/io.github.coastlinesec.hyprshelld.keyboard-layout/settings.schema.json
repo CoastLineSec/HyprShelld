@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    {
+      "key": "display",
+      "scope": "instance",
+      "type": "enum",
+      "label": "Bar display",
+      "description": "Choose how to show the active keyboard layout.",
+      "group": "appearance",
+      "order": 10,
+      "default": "code",
+      "options": [
+        {"value": "code", "label": "Layout code"},
+        {"value": "name", "label": "Layout name"},
+        {"value": "icon", "label": "Keyboard icon"},
+        {"value": "icon-code", "label": "Icon and layout code"}
+      ]
+    },
+    {
+      "key": "showCapsLock",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show Caps Lock",
+      "description": "Include the Caps Lock indicator on the bar.",
+      "group": "appearance",
+      "order": 20,
+      "default": false
+    },
+    {
+      "key": "showNumLock",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Show Num Lock",
+      "description": "Include the Num Lock indicator on the bar.",
+      "group": "appearance",
+      "order": 30,
+      "default": false
+    }
+  ]
+}

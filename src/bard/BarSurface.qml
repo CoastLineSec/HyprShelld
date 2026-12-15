@@ -14,6 +14,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()
+    signal inputSettingsRequested()
     signal bluetoothSettingsRequested()
     signal powerSettingsRequested(string instanceId)
     signal networkSettingsRequested(string section)
@@ -30,7 +31,7 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool pluginPanel: popoutKind === BarWidgetPopout.ApproximateLocation
         || popoutKind === BarWidgetPopout.UnitConverter
     readonly property bool panelTakesKeyboard: popoutKind === BarWidgetPopout.Notifications
-        || popoutKind === BarWidgetPopout.SystemMonitor
+        || popoutKind === BarWidgetPopout.KeyboardLayout || popoutKind === BarWidgetPopout.SystemMonitor
         || popoutKind === BarWidgetPopout.Media || popoutKind === BarWidgetPopout.ActiveWindow
         || popoutKind === BarWidgetPopout.Calendar || popoutKind === BarWidgetPopout.Tray
         || devicePanel || pluginPanel || popoutKind === BarWidgetPopout.Bluetooth || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Power
@@ -73,6 +74,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : microphonePanel ? microphoneContent
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothContent
         : popoutKind === BarWidgetPopout.Power ? powerContent
+        : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardContent
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorContent
         : popoutKind === BarWidgetPopout.Network ? networkContent
         : popoutKind === BarWidgetPopout.Audio ? audioContent
@@ -82,7 +84,7 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Sample ? sampleContent : null
     readonly property int panelWidth: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelWidth
         : popoutKind === BarWidgetPopout.ActiveWindow ? 264
-        : (popoutKind === BarWidgetPopout.Power || popoutKind === BarWidgetPopout.Bluetooth) ? 312
+        : [BarWidgetPopout.KeyboardLayout, BarWidgetPopout.Power, BarWidgetPopout.Bluetooth].includes(popoutKind) ? 312
         : popoutKind === BarWidgetPopout.SystemMonitor || popoutKind === BarWidgetPopout.Network || popoutKind === BarWidgetPopout.Media ? 348
         : pluginPanel ? 352
         : devicePanel ? FrameGeometry.audioPanelWidth
@@ -90,11 +92,13 @@ PanelWindow { // qmllint disable uncreatable-type
         : popoutKind === BarWidgetPopout.Notifications ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
     property int bluetoothPanelHeight: 240
     property int mediaPanelHeight: 266
+    property int keyboardPanelHeight: 200
     property int monitorPanelHeight: 310
     property int powerPanelHeight: 300
     readonly property int panelHeight: popoutKind === BarWidgetPopout.Calendar ? FrameGeometry.calendarPanelHeight
         : popoutKind === BarWidgetPopout.ActiveWindow ? 274
         : popoutKind === BarWidgetPopout.Bluetooth ? bluetoothPanelHeight
+        : popoutKind === BarWidgetPopout.KeyboardLayout ? keyboardPanelHeight
         : popoutKind === BarWidgetPopout.SystemMonitor ? monitorPanelHeight
         : popoutKind === BarWidgetPopout.Media ? mediaPanelHeight
         : popoutKind === BarWidgetPopout.Power ? powerPanelHeight
@@ -158,6 +162,28 @@ PanelWindow { // qmllint disable uncreatable-type
                 PlaybackMixer { client: PlaybackClient {} }
             }
             enabled: root.popoutOpen && SessionLockState.desktopVisible
+        }
+    }
+
+    Component {
+        id: keyboardContent
+        KeyboardLayoutPanel {
+            id: panel
+            keyboard: root.keyboardSource?.keyboard ?? null
+            switching: root.keyboardSource?.switching ?? false
+            error: root.keyboardSource?.error ?? ""
+            enabled: root.popoutOpen && root.widgetsAvailable && SessionLockState.desktopVisible
+            onLayoutRequested: index => {
+                if (enabled)
+                    root.keyboardSource?.select(index);
+            }
+            onDismissRequested: root.popoutDismissRequested()
+            onSettingsRequested: if (enabled) root.inputSettingsRequested()
+            Binding {
+                target: root
+                property: "keyboardPanelHeight"
+                value: Math.ceil(panel.implicitHeight)
+            }
         }
     }
 
@@ -401,6 +427,7 @@ PanelWindow { // qmllint disable uncreatable-type
     required property var workspaceSource
     property var media: null
     property var bluetooth: null
+    property var keyboardSource: null
     property var systemMonitor: null
     property var network: null
     property int shellInnerSpacing: 8
@@ -443,6 +470,12 @@ PanelWindow { // qmllint disable uncreatable-type
     readonly property bool hasPowerWidget: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.power"
             && instance.factory === "power"))
+    readonly property var keyboardWidgets: [componentRegions.start, componentRegions.center, componentRegions.end]
+        .map(region => region.filter(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.keyboard-layout"
+            && instance.factory === "keyboard-layout" && KeyboardLayoutWidgetSettings.valid(instance.settings)))
+    readonly property bool hasKeyboardLayout: keyboardWidgets.some(region => region.length > 0)
+    readonly property bool hasLockIndicators: keyboardWidgets.some(region =>
+        region.some(instance => instance.settings.showCapsLock || instance.settings.showNumLock))
     readonly property bool hasSystemMonitor: [componentRegions.start, componentRegions.center, componentRegions.end]
         .some(region => region.some(instance => instance.componentId === "io.github.coastlinesec.hyprshelld.system-monitor"
             && instance.factory === "system-monitor" && SystemMonitorWidgetSettings.valid(instance.settings)))
@@ -566,6 +599,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 workspaceSource: root.workspaceSource
                 media: root.media
                 bluetooth: root.bluetooth
+                keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
                 network: root.network
                 interactive: true
@@ -589,6 +623,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 workspaceSource: root.workspaceSource
                 media: root.media
                 bluetooth: root.bluetooth
+                keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
                 network: root.network
                 interactive: true
@@ -612,6 +647,7 @@ PanelWindow { // qmllint disable uncreatable-type
                 workspaceSource: root.workspaceSource
                 media: root.media
                 bluetooth: root.bluetooth
+                keyboardSource: root.keyboardSource
                 systemMonitor: root.systemMonitor
                 network: root.network
                 interactive: true

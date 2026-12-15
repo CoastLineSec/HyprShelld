@@ -175,6 +175,9 @@ private slots:
         QTest::newRow("active-window") << QStringLiteral("7ebdee15-4c41-47c1-98b9-becabd4d272d")
                                         << QString::fromLatin1(activeWindowComponentId)
                                         << QString::fromLatin1(activeWindowComponentFactory);
+        QTest::newRow("keyboard-layout") << QStringLiteral("5bf1b129-5319-46d7-a84f-19d838db4ef6")
+                                          << QString::fromLatin1(keyboardLayoutComponentId)
+                                          << QString::fromLatin1(keyboardLayoutComponentFactory);
         QTest::newRow("system-monitor") << QStringLiteral("4d1889a8-e26e-4f00-a31f-ccf9d6bfa8f3")
                                          << QString::fromLatin1(systemMonitorComponentId)
                                          << QString::fromLatin1(systemMonitorComponentFactory);
@@ -248,7 +251,8 @@ private slots:
         const bool media = component == QLatin1StringView(mediaComponentId);
         const bool activeWindow = component == QLatin1StringView(activeWindowComponentId);
         const bool systemMonitor = component == QLatin1StringView(systemMonitorComponentId);
-        if (activeWindow || systemMonitor || media || isAudioWidget(component)
+        const bool keyboardLayout = component == QLatin1StringView(keyboardLayoutComponentId);
+        if (activeWindow || keyboardLayout || systemMonitor || media || isAudioWidget(component)
             || component == QLatin1StringView(bluetoothComponentId)) {
             auto settings = statusWidgetDefaults(component);
             if (activeWindow) {
@@ -257,6 +261,10 @@ private slots:
                 settings[QStringLiteral("showIcon")] = false;
                 settings[QStringLiteral("layout")] = QStringLiteral("horizontal");
                 settings[QStringLiteral("maxWidth")] = 310;
+            } else if (keyboardLayout) {
+                settings[QStringLiteral("display")] = QStringLiteral("icon-code");
+                settings[QStringLiteral("showCapsLock")] = true;
+                settings[QStringLiteral("showNumLock")] = true;
             } else if (systemMonitor) {
                 settings[QStringLiteral("metrics")] = QStringLiteral("memory");
                 settings[QStringLiteral("display")] = QStringLiteral("graph-percent");
