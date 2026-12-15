@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "bar-widget",
   "name": "System Monitor",
-  "description": "Show live CPU and memory usage and performance graphs with hyprhwmon.",
+  "description": "Monitor CPU, memory, GPU and storage activity with hyprhwmon.",
   "authors": [
     {
       "name": "CoastLineSec",

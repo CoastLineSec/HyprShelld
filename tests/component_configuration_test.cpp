@@ -169,6 +169,8 @@ private slots:
         QCOMPARE(defaults.value->value(QStringLiteral("showVirtualMachines")), QJsonValue(false));
         QCOMPARE(defaults.value->value(QStringLiteral("showGpu")), QJsonValue(true));
         QCOMPARE(defaults.value->value(QStringLiteral("gpuDevice")), QJsonValue(QStringLiteral("auto")));
+        QCOMPARE(defaults.value->value(QStringLiteral("showStorage")), QJsonValue(true));
+        QCOMPARE(defaults.value->value(QStringLiteral("storageDevice")), QJsonValue(QStringLiteral("auto")));
         QCOMPARE(*defaults.value, Components::statusWidgetDefaults(id));
         QVERIFY(!Components::normalizeSettings(schema, Components::SettingScope::Component, *defaults.value));
 
@@ -193,7 +195,7 @@ private slots:
             }
             auto invalid = *defaults.value;
             invalid[key] = definition.type == Components::SettingType::String
-                ? QStringLiteral("too-long-for-pci") : QStringLiteral("unknown");
+                ? QString(32, QLatin1Char('a')) : QStringLiteral("unknown");
             QVERIFY(!Components::normalizeSettings(schema, scope, invalid));
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(invalid));
             invalid.remove(key);
@@ -205,7 +207,7 @@ private slots:
         QVERIFY(!Components::isValidSystemMonitorWidgetSettings(unexpected));
     }
 
-    void systemMonitorOnlyAcceptsCanonicalGpuAddresses()
+    void systemMonitorOnlyAcceptsCanonicalDeviceSelections()
     {
         const auto live = catalog();
         auto config = Components::parseComponentConfiguration(defaultsBytes(), live);
@@ -231,6 +233,20 @@ private slots:
         for (const auto *invalid : {"", "card0", "8086:56a0", "03:00.0", "0000:0A:00.0",
                                     "0000:01:20.0", "0000:01:00.8", "0000:03:00x0"}) {
             settings[QStringLiteral("gpuDevice")] = QString::fromLatin1(invalid);
+            QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
+            QVERIFY(!accepted());
+        }
+        settings[QStringLiteral("gpuDevice")] = QStringLiteral("auto");
+        for (const auto *valid : {"auto", "all", "sda", "sdab", "vda", "xvdb", "nvme2n1", "mmcblk0"}) {
+            settings[QStringLiteral("storageDevice")] = QString::fromLatin1(valid);
+            QVERIFY(Components::isValidSystemMonitorWidgetSettings(settings));
+            const auto checked = accepted();
+            QVERIFY(checked);
+            QCOMPARE(checked.value->instances.value(instance).settings, settings);
+        }
+        for (const auto *invalid : {"", "AUTO", "/dev/sda", "sda1", "dm-0", "nvme2n1p1", "mmcblk0p2", "sdb\n",
+                                    "loop0", "../sda", "sdabcdefghijklmnopqrstuvwxyzabcd"}) {
+            settings[QStringLiteral("storageDevice")] = QString::fromLatin1(invalid);
             QVERIFY(!Components::isValidSystemMonitorWidgetSettings(settings));
             QVERIFY(!accepted());
         }

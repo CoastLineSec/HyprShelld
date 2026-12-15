@@ -1557,6 +1557,8 @@ private slots:
                            {QStringLiteral("showVirtualMachines"), true},
                            {QStringLiteral("showGpu"), false},
                            {QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0")},
+                           {QStringLiteral("showStorage"), false},
+                           {QStringLiteral("storageDevice"), QStringLiteral("nvme2n1")},
                            {QStringLiteral("metrics"), QStringLiteral("gpu")}};
     }
 

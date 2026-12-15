@@ -46,15 +46,6 @@ QVariantMap memoryDetails(const QJsonObject &memory, qint64 total, qint64 used)
     return details;
 }
 
-void appendSample(QVariantList &history, qint64 timestamp, QVariantMap sample)
-{
-    sample.insert("time", timestamp);
-    history.append(sample);
-    // One minute at the daemon's minimum interval of 500 ms, including both ends.
-    while (history.size() > 121 || timestamp - history.first().toMap().value("time").toLongLong() > 60000)
-        history.removeFirst();
-}
-
 QVariantMap virtualMachines(const QJsonObject &report)
 {
     if (!report.value("supported").toBool() || !report.value("guests").isArray())
@@ -80,6 +71,15 @@ QVariantMap virtualMachines(const QJsonObject &report)
 }
 } // namespace
 
+void SystemMonitorClient::appendSample(QVariantList &history, qint64 timestamp, QVariantMap sample)
+{
+    sample.insert("time", timestamp);
+    history.append(sample);
+    // One minute at the daemon's minimum interval of 500 ms, including both ends.
+    while (history.size() > 121 || timestamp - history.first().toMap().value("time").toLongLong() > 60000)
+        history.removeFirst();
+}
+
 SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
     : HyprhwmonSource({ QStringLiteral("cpu"), QStringLiteral("memory") }, parent, std::move(socketName))
 {
@@ -91,6 +91,7 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
         coreIds_.clear();
         watched_.clear();
         gpuHistory_.clear();
+        driveHistory_.clear();
         current_.clear();
         emit readingChanged();
     });
@@ -122,7 +123,35 @@ void SystemMonitorClient::updateModules()
         modules.append(QStringLiteral("vms"));
     if (monitorGpus_)
         modules.append(QStringLiteral("gpu"));
+    if (monitorDrives_ || monitorStorage_)
+        modules.append(QStringLiteral("disk"));
+    if (monitorStorage_)
+        modules.append(QStringLiteral("diskmounts"));
     setOptionalModules(modules);
+}
+
+void SystemMonitorClient::setMonitorDrives(bool enabled)
+{
+    if (enabled == monitorDrives_)
+        return;
+    monitorDrives_ = enabled;
+    if (!monitorStorage_)
+        current_.remove("storage");
+    updateModules();
+    emit monitorDrivesChanged();
+    emit readingChanged();
+}
+
+void SystemMonitorClient::setMonitorStorage(bool enabled)
+{
+    if (enabled == monitorStorage_)
+        return;
+    monitorStorage_ = enabled;
+    current_.remove("storage");
+    driveHistory_.clear();
+    updateModules();
+    emit monitorStorageChanged();
+    emit readingChanged();
 }
 
 void SystemMonitorClient::setMonitorGpus(bool enabled)
@@ -295,6 +324,7 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
         samples_.clear();
         coreSamples_.clear();
         gpuHistory_.clear();
+        driveHistory_.clear();
     }
     // The daemon reports zero during CPU counter warm-up. A subsequent
     // zero is a real idle interval, so preserve it in both views.
@@ -318,6 +348,8 @@ bool SystemMonitorClient::consume(qint64 timestamp, int interval, const QJsonObj
     updateCores(processor, usage < 0);
     if (monitorGpus_ && supports(QStringLiteral("gpu")))
         updateGpus(state.value("gpus").toArray());
+    if (monitorDrives_ || monitorStorage_)
+        updateStorage(state);
     if (monitorVMs_ && supports(QStringLiteral("vms")) && state.contains("vms"))
         current_.insert("vms", virtualMachines(state.value("vms").toObject()));
     if (available())

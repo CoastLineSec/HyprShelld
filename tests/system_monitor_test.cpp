@@ -132,6 +132,96 @@ private slots:
         QCOMPARE(client.reading()["samples"].toList().size(), 4);
     }
 
+    void storageSubscription()
+    {
+        QTemporaryDir dir;
+        QLocalServer daemon;
+        QVERIFY(daemon.listen(dir.filePath(QStringLiteral("hwmon"))));
+        SystemMonitorClient client(nullptr, daemon.fullServerName());
+        client.setActive(true);
+        QTRY_VERIFY(daemon.hasPendingConnections());
+        auto *peer = daemon.nextPendingConnection();
+        peer->write("{\"hyprhwmon\":{\"protocol\":2,\"capabilities\":[\"cpu\",\"memory\",\"disk\",\"diskmounts\",\"subscribe\"]}}\n");
+        auto modules = [&] {
+            return QJsonDocument::fromJson(peer->readLine()).object()["params"].toObject()["modules"].toArray();
+        };
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(modules(), QJsonArray({ "cpu", "memory" }));
+        for (int i = 0; i < 2; ++i) {
+            QTRY_VERIFY(peer->canReadLine());
+            peer->readLine();
+        }
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        QJsonObject mount { { "device", "/dev/mapper/private" }, { "mountpoint", "/" }, { "fstype", "ext4" },
+            { "sizeBytes", 800 }, { "usedBytes", 500 }, { "availBytes", 280 }, { "drives", QJsonArray { "sda" } } };
+        auto tick = [&](int seq, const QJsonArray &rows) {
+            auto response = QJsonDocument::fromJson(frame(seq, now + seq)).object();
+            auto state = response["result"].toObject();
+            state.insert("disk", QJsonObject { { "devices", rows } });
+            state.insert("diskmounts", QJsonArray { mount, mount, QJsonObject { { "mountpoint", "/bad" } } });
+            response.insert("result", state);
+            peer->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n');
+            QTRY_COMPARE(client.reading()["time"].toLongLong(), now + seq);
+        };
+        auto report = [&] { return client.reading()["storage"].toMap(); };
+        auto first = [&] { return report()["devices"].toList().value(0).toMap(); };
+        auto aggregate = [&] { return report()["all"].toMap(); };
+        QJsonObject a { { "name", "sda" }, { "model", "Example" }, { "diskSeq", 1 }, { "sizeBytes", 1000 },
+            { "readRate", 128 }, { "writeRate", 256 }, { "rateValid", true }, { "serial", "private" } };
+        QJsonObject b { { "name", "vda" }, { "readRate", 0 }, { "writeRate", 0 } };
+        tick(1, { a });
+        QVERIFY(!client.reading().contains("storage"));
+        client.setMonitorDrives(true);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(modules(), QJsonArray({ "cpu", "memory", "disk" }));
+        tick(2, { b, a });
+        QCOMPARE(first()["name"].toString(), QStringLiteral("sda"));
+        QCOMPARE(first()["sizeBytes"].toInt(), 1000);
+        QVERIFY(!first().contains("read") && !first().contains("serial"));
+        QVERIFY(!report().contains("mounts"));
+        client.setMonitorStorage(true);
+        client.setMonitorDrives(false);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(modules(), QJsonArray({ "cpu", "memory", "disk", "diskmounts" }));
+        tick(3, { b, a });
+        QVERIFY(!aggregate().contains("read")); // Legacy zero during warm-up.
+        QCOMPARE(report()["mounts"].toList().size(), 1);
+        const auto fs = report()["mounts"].toList().first().toMap();
+        QCOMPARE(fs["drives"].toStringList(), QStringList { "sda" });
+        QCOMPARE(fs["available"].toInt(), 280);
+        QVERIFY(!fs.contains("device"));
+        tick(4, { a, b });
+        QCOMPARE(first()["samples"].toList().size(), 2);
+        QCOMPARE(aggregate()["read"].toDouble(), 128.0);
+        b.insert("writeRate", 512);
+        tick(5, { b, a });
+        QCOMPARE(aggregate()["write"].toDouble(), 768.0);
+        QCOMPARE(aggregate()["samples"].toList().size(), 2);
+        a.insert("diskSeq", 2);
+        tick(6, { a, b });
+        QCOMPARE(first()["samples"].toList().size(), 1);
+        QCOMPARE(aggregate()["samples"].toList().size(), 1);
+        a.insert("rateValid", false);
+        tick(7, { a });
+        QVERIFY(!first().contains("samples") && !aggregate().contains("write"));
+        a.insert("rateValid", true);
+        a.insert("writeRate", -1);
+        mount.insert("availBytes", 301);
+        tick(8, { a, QJsonObject { { "name", "sda1" } } });
+        QVERIFY(report()["mounts"].toList().isEmpty());
+        QCOMPARE(report()["devices"].toList().size(), 1);
+        QVERIFY(!first().contains("samples"));
+        tick(9, { b });
+        QCOMPARE(aggregate()["samples"].toList().size(), 1);
+        client.setMonitorStorage(false);
+        QVERIFY(!client.reading().contains("storage"));
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(modules(), QJsonArray({ "cpu", "memory" }));
+        tick(10, { b });
+        QVERIFY(!client.reading().contains("storage"));
+        QCOMPARE(client.reading()["samples"].toList().size(), 10);
+    }
+
     void gpuSubscription_data()
     {
         QTest::addColumn<bool>("byBus");

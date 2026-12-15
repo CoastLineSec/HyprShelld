@@ -126,6 +126,12 @@ FocusScope {
                 details: root.available && root.trigger.displaySettings.showMemoryDetails !== false
                     ? root.trigger.reading.memoryDetails ?? null : null
             }
+            StorageReadouts {
+                Layout.fillWidth: true
+                visible: root.available && root.trigger.displaySettings.showStorage === true
+                trigger: root.trigger
+                graphs: root.graphs
+            }
             GpuReadouts {
                 Layout.fillWidth: true
                 visible: root.available && root.trigger.displaySettings.showGpu === true

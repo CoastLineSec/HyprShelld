@@ -19,7 +19,9 @@ BarWidgetSettingsDialog {
     readonly property bool systemMonitor: factory === "system-monitor"
     readonly property bool choosesGpu: systemMonitor && (draft.showGpu === true || ["gpu", "all"].includes(draft.metrics))
     readonly property bool hidesMemory: systemMonitor && ["cpu", "gpu"].includes(draft.metrics)
+    readonly property bool choosesStorage: systemMonitor && draft.showStorage === true
     property var gpuDevices: []
+    property var storageDevices: []
     readonly property string widgetName: systemMonitor ? "SystemMonitor" : windowWidget ? "ActiveWindow"
         : media ? "Media" : bluetooth ? "Bluetooth" : "Audio"
     readonly property var defaults: systemMonitor ? SystemMonitorWidgetSettings.defaults
@@ -43,14 +45,19 @@ BarWidgetSettingsDialog {
     validDraft: valid(draft)
 
     SystemMonitorClient {
-        active: root.visible && root.choosesGpu
-        monitorGpus: active
+        monitorGpus: root.visible && root.choosesGpu
+        monitorDrives: root.visible && root.choosesStorage
+        active: monitorGpus || monitorDrives
         onReadingChanged: {
             // Keep the open picker stable while usage samples change.
             const cards = reading.gpus ?? [];
             if (cards.length !== root.gpuDevices.length || root.gpuDevices.some((card, index) =>
                     card.id !== cards[index].id || card.name !== cards[index].name))
                 root.gpuDevices = Array.from(cards, card => ({ id: card.id, name: card.name }));
+            const drives = reading.storage?.devices ?? [];
+            if (drives.length !== root.storageDevices.length || root.storageDevices.some((drive, index) =>
+                    drive.name !== drives[index].name || drive.model !== drives[index].model))
+                root.storageDevices = Array.from(drives, drive => ({ name: drive.name, model: drive.model }));
         }
     }
 
@@ -62,6 +69,15 @@ BarWidgetSettingsDialog {
         }
         if (draft.gpuDevice && !options.some(option => option.value === draft.gpuDevice))
             options.push({ value: draft.gpuDevice, label: qsTr("%1 (unavailable)").arg(draft.gpuDevice) });
+        return options;
+    }
+
+    function storageOptions() {
+        const options = [{ value: "auto", label: qsTr("Automatic") }, { value: "all", label: qsTr("All drives") }];
+        for (const drive of storageDevices)
+            options.push({ value: drive.name, label: drive.model ? drive.name + " · " + drive.model : drive.name });
+        if (draft.storageDevice && !options.some(option => option.value === draft.storageDevice))
+            options.push({ value: draft.storageDevice, label: qsTr("%1 (unavailable)").arg(draft.storageDevice) });
         return options;
     }
 
@@ -85,6 +101,8 @@ BarWidgetSettingsDialog {
             return stackedReadout;
         if (systemMonitor && definition.key === "gpuDevice")
             return choosesGpu;
+        if (systemMonitor && definition.key === "storageDevice")
+            return choosesStorage;
         if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
         if (bluetooth || systemMonitor)
@@ -96,6 +114,8 @@ BarWidgetSettingsDialog {
     function displayDefinition(definition) {
         if (systemMonitor && definition.key === "gpuDevice")
             return Object.assign({}, definition, { type: "enum", options: gpuOptions() });
+        if (systemMonitor && definition.key === "storageDevice")
+            return Object.assign({}, definition, { type: "enum", options: storageOptions() });
         if (hidesMemory && definition.key === "display")
             return Object.assign({}, definition, { options: Array.from(definition.options).filter(option => option.value !== "usage") });
         if (windowWidget && vertical && definition.key === "showTitle")

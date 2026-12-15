@@ -66,6 +66,7 @@ AbstractButton {
                 || monitor.gpus?.length !== reading.gpus?.length
                 || monitor.gpus?.some((card, i) => card.id !== reading.gpus[i]?.id
                     || (card.busy >= 0) !== (reading.gpus[i]?.busy >= 0))
+                || monitor.storage?.inventory !== reading.storage?.inventory
                 || monitor.vms?.status !== reading.vms?.status || monitor.time - reading.time >= refreshMs)
             reading = monitor;
     }

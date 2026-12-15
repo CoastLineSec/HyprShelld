@@ -52,7 +52,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Bar display, widget positions, size, shared borders, spacing and workspace-switcher appearance | **Bar** |
 | Wi-Fi power, Ethernet, nearby and hidden Wi-Fi | **[Network](bar.md#join-or-switch-wi-fi-networks)** |
 | Active Window monitor scope, title privacy and layout | **[Bar → Widget order](bar.md#show-the-active-window)** |
-| System Monitor CPU sensors, per-CPU graphs, [memory, swap and pressure](bar.md#inspect-memory-usage), GPU selection, VM usage and refresh rate | **[Bar → Widget order](bar.md#monitor-cpu-and-memory)** |
+| System Monitor CPU sensors, per-CPU graphs, [memory, swap and pressure](bar.md#inspect-memory-usage), [storage drives and filesystems](bar.md#monitor-storage), GPU selection, VM usage and refresh rate | **[Bar → Widget order](bar.md#monitor-cpu-and-memory)** |
 | Media Player display, cover art, width and automatic hiding | **[Bar → Widget order](bar.md#customize-media-player)** |
 | Play, pause, previous, next and stop keys | **[Hyprland → Shortcuts & Submaps](keyboard-shortcuts.md#use-the-media-keys)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |

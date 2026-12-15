@@ -59,6 +59,11 @@ For [memory details](bar.md#inspect-memory-usage), run
 `memory`. Pressure readings require a kernel that exposes
 `/proc/pressure/memory` and a running hyprhwmon version that reports them.
 
+For [storage monitoring](bar.md#monitor-storage), run `hyprhwmon disk --json`
+to check drive names, rates and raw capacities. Run `hyprhwmon mounts --json`
+for filesystem space. Newer collectors report `drives` for filesystems they
+can trace to a whole drive. These readings require no SMART permissions.
+
 For [GPU readings](bar.md#choose-a-graphics-card), check the installed
 collector with `hyprhwmon gpu --json`. The running user service must also
 support the sensors you want. Use a build with `gpuPciBus` for individual

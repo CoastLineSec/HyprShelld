@@ -122,7 +122,18 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("showVirtualMachines"), false},
         {QStringLiteral("showGpu"), true},
         {QStringLiteral("gpuDevice"), QStringLiteral("auto")},
+        {QStringLiteral("showStorage"), true},
+        {QStringLiteral("storageDevice"), QStringLiteral("auto")},
     };
+}
+
+bool isValidStorageSelection(QStringView selection)
+{
+    // hyprhwmon reports whole drives, never partitions or filesystem paths.
+    static const QRegularExpression diskName(
+        QStringLiteral(R"(\A(?:sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)\z)"));
+    return selection == u"auto" || selection == u"all"
+        || (selection.size() <= 31 && diskName.matchView(selection).hasMatch());
 }
 
 bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
@@ -132,7 +143,9 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
     const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 15
+    return settings.size() == 17
+        && settings.value(QStringLiteral("showStorage")).isBool()
+        && isValidStorageSelection(settings.value(QStringLiteral("storageDevice")).toString())
         && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory" || metrics == u"gpu" || metrics == u"all")
         && (device == u"auto" || pciAddress.match(device).hasMatch())
         && settings.value(QStringLiteral("showGpu")).isBool()
