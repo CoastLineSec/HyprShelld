@@ -205,6 +205,70 @@ TestCase {
         verify(!section.visible && !toggle.checked);
     }
 
+    function test_driveHealth() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        const toggle = findChild(panel, "healthToggle");
+        const picker = findChild(panel, "storagePicker");
+        const storage = {inventory: "both", devices: [{name: "nvme0n1"}, {name: "sda"}],
+            diskSupported: true, mountsSupported: true, mounts: [], all: {}};
+        const ssd = {healthy: true, updatedUnix: 9950, tempC: 64, wearPercent: 7, mediaErrors: 0, powerOnHours: 84};
+        const ata = {healthy: false, updatedUnix: 9980, badSectors: 4};
+        function send(status, drives = {}) {
+            button.monitor = Object.assign(sample(10000000), {storage, driveHealth: {status, drives}});
+        }
+        send("waiting");
+        tryCompare(toggle, "visible", true);
+        verify(!toggle.checked);
+        toggle.click();
+        const status = findChild(panel, "healthStatus");
+        verify(status.visible && status.text.includes("Checking"));
+        send("unsupported");
+        verify(status.text.includes("Update hyprhwmon"));
+        send("unavailable");
+        verify(status.text.includes("unavailable"));
+        send("available", {nvme0n1: ssd, sda: ata});
+        verify(!status.visible);
+        let alert = findChild(panel, "healthAlert0");
+        verify(!alert.visible);
+        verify(findChild(panel, "healthSummary0").text.includes("No SMART warnings"));
+        verify(findChild(panel, "healthStats0").text.includes("64 °C"));
+        verify(findChild(panel, "healthWear0").text.includes("93%"));
+        verify(findChild(panel, "healthErrors0").text.includes("0"));
+        verify(findChild(panel, "healthAge0").text.includes("less than"));
+        verify(findChild(panel, "healthErrors1").text.includes("4"));
+        toggle.click();
+        verify(findChild(panel, "healthAlert1").visible);
+        verify(!findChild(panel, "healthStats0").visible);
+        picker.activated(1);
+        alert = findChild(panel, "healthAlert0");
+        button.displaySettings = options({driveTemperature: "60"});
+        verify(alert.visible && alert.text.includes("High temperature"));
+        button.displaySettings = options({driveTemperature: "off"});
+        verify(!alert.visible);
+        send("available", {nvme0n1: Object.assign({}, ssd, {wearPercent: 104, mediaErrors: 3, badSectors: 17})});
+        verify(alert.visible && alert.text.includes("endurance") && alert.text.includes("Media errors"));
+        button.displaySettings = options({driveWarnings: false});
+        verify(!alert.visible);
+        toggle.click();
+        verify(findChild(panel, "healthWear0").text.includes("· 0%"));
+        const counts = findChild(panel, "healthErrors0").text;
+        verify(counts.includes("Media errors · 3") && counts.includes("Bad sectors · 17"));
+        button.displaySettings = options({});
+        send("available", {nvme0n1: {healthy: true, updatedUnix: 6400, tempC: 80}});
+        verify(!alert.visible);
+        verify(findChild(panel, "healthAge0").text.includes("1 h"));
+        verify(findChild(panel, "healthSummary0").text.includes("Last report"));
+        send("available", {nvme0n1: {unsupported: true}});
+        verify(findChild(panel, "healthSummary0").text.includes("unsupported"));
+        send("available");
+        verify(findChild(panel, "healthSummary0").text.includes("No cached"));
+        verify(!findChild(panel, "healthStats0").visible);
+        button.displaySettings = options({showDriveHealth: false});
+        verify(!toggle.visible && !toggle.checked && picker.visible);
+    }
+
     function test_refreshAndRecovery() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;

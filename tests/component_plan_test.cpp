@@ -274,6 +274,9 @@ private slots:
                 settings[QStringLiteral("gpuDevice")] = QStringLiteral("0000:03:00.0");
                 settings[QStringLiteral("showStorage")] = false;
                 settings[QStringLiteral("storageDevice")] = QStringLiteral("sdb");
+                settings[QStringLiteral("showDriveHealth")] = false;
+                settings[QStringLiteral("driveWarnings")] = false;
+                settings[QStringLiteral("driveTemperature")] = QStringLiteral("off");
             } else if (media) {
                 settings[QStringLiteral("display")] = QStringLiteral("icon");
                 settings[QStringLiteral("showArtwork")] = false;

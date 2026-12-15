@@ -98,6 +98,8 @@ void SystemMonitorClient::updateStorage(const QJsonObject &state)
         const auto identity = name + ':' + QString::number(seq) + ':' + QString::number(size) + ':' + model;
         inventory.append(identity);
         QVariantMap device { { "name", name }, { "model", model } };
+        if (seq > 0)
+            device.insert("diskSeq", seq);
         if (size > 0)
             device.insert("sizeBytes", size);
         if (monitorStorage_) {
@@ -128,5 +130,7 @@ void SystemMonitorClient::updateStorage(const QJsonObject &state)
     }
     driveHistory_.swap(next);
     current_.insert("storage", report);
+    if (monitorStorage_ && monitorDriveHealth_)
+        pollDriveHealth(key);
 }
 } // namespace HyprShelld

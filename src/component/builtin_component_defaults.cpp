@@ -124,6 +124,9 @@ QJsonObject systemMonitorWidgetDefaults()
         {QStringLiteral("gpuDevice"), QStringLiteral("auto")},
         {QStringLiteral("showStorage"), true},
         {QStringLiteral("storageDevice"), QStringLiteral("auto")},
+        {QStringLiteral("showDriveHealth"), true},
+        {QStringLiteral("driveWarnings"), true},
+        {QStringLiteral("driveTemperature"), QStringLiteral("70")},
     };
 }
 
@@ -142,10 +145,15 @@ bool isValidSystemMonitorWidgetSettings(const QJsonObject &settings)
     const auto display = settings.value(QStringLiteral("display")).toString();
     const auto refresh = settings.value(QStringLiteral("refresh")).toString();
     const auto device = settings.value(QStringLiteral("gpuDevice")).toString();
+    const auto temperature = settings.value(QStringLiteral("driveTemperature")).toString();
     static const QRegularExpression pciAddress(QStringLiteral(R"(\A[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]\z)"));
-    return settings.size() == 17
+    return settings.size() == 20
         && settings.value(QStringLiteral("showStorage")).isBool()
         && isValidStorageSelection(settings.value(QStringLiteral("storageDevice")).toString())
+        && settings.value(QStringLiteral("showDriveHealth")).isBool()
+        && settings.value(QStringLiteral("driveWarnings")).isBool()
+        && (temperature == u"off" || temperature == u"50" || temperature == u"60"
+            || temperature == u"70" || temperature == u"80" || temperature == u"90")
         && (metrics == u"both" || metrics == u"cpu" || metrics == u"memory" || metrics == u"gpu" || metrics == u"all")
         && (device == u"auto" || pciAddress.match(device).hasMatch())
         && settings.value(QStringLiteral("showGpu")).isBool()

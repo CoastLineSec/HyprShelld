@@ -101,8 +101,12 @@ BarWidgetSettingsDialog {
             return stackedReadout;
         if (systemMonitor && definition.key === "gpuDevice")
             return choosesGpu;
-        if (systemMonitor && definition.key === "storageDevice")
+        if (systemMonitor && (definition.key === "storageDevice" || definition.key === "showDriveHealth"))
             return choosesStorage;
+        if (systemMonitor && definition.key === "driveWarnings")
+            return choosesStorage && draft.showDriveHealth === true;
+        if (systemMonitor && definition.key === "driveTemperature")
+            return choosesStorage && draft.showDriveHealth === true && draft.driveWarnings === true;
         if (systemMonitor && (definition.type === "boolean" || ["metrics", "refresh"].includes(definition.key)))
             return true;
         if (bluetooth || systemMonitor)

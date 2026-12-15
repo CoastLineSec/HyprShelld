@@ -83,6 +83,8 @@ void SystemMonitorClient::appendSample(QVariantList &history, qint64 timestamp, 
 SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
     : HyprhwmonSource({ QStringLiteral("cpu"), QStringLiteral("memory") }, parent, std::move(socketName))
 {
+    healthTimeout_.setSingleShot(true);
+    connect(&healthTimeout_, &QTimer::timeout, this, [this] { receiveDriveHealth(pendingHealthId_, {}); });
     connect(this, &HyprhwmonSource::availabilityChanged, this, &SystemMonitorClient::readingChanged);
     connect(this, &HyprhwmonSource::interrupted, this, [this] {
         time_ = 0;
@@ -92,6 +94,7 @@ SystemMonitorClient::SystemMonitorClient(QObject *parent, QString socketName)
         watched_.clear();
         gpuHistory_.clear();
         driveHistory_.clear();
+        clearDriveHealth();
         current_.clear();
         emit readingChanged();
     });
@@ -147,6 +150,7 @@ void SystemMonitorClient::setMonitorStorage(bool enabled)
     if (enabled == monitorStorage_)
         return;
     monitorStorage_ = enabled;
+    clearDriveHealth();
     current_.remove("storage");
     driveHistory_.clear();
     updateModules();
@@ -260,6 +264,8 @@ QVariantMap SystemMonitorClient::reading() const
         return { { "available", false }, { "status", status() } };
     QVariantMap result = current_;
     result.insert("samples", samples_);
+    if (!health_.isEmpty())
+        result.insert("driveHealth", health_);
     if (!coreIds_.isEmpty()) {
         result.insert("coreIds", coreIds_);
         result.insert("coreSamples", coreSamples_);

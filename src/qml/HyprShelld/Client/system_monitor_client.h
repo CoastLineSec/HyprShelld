@@ -2,6 +2,7 @@
 
 #include "metrics/hyprhwmon_source.h"
 
+#include <QElapsedTimer>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -12,6 +13,7 @@ class SystemMonitorClient : public HyprhwmonSource {
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(bool monitorDrives READ monitorDrives WRITE setMonitorDrives NOTIFY monitorDrivesChanged)
     Q_PROPERTY(bool monitorStorage READ monitorStorage WRITE setMonitorStorage NOTIFY monitorStorageChanged)
+    Q_PROPERTY(bool monitorDriveHealth READ monitorDriveHealth WRITE setMonitorDriveHealth NOTIFY monitorDriveHealthChanged)
     Q_PROPERTY(bool monitorVMs READ monitorVMs WRITE setMonitorVMs NOTIFY monitorVMsChanged)
     Q_PROPERTY(bool monitorGpus READ monitorGpus WRITE setMonitorGpus NOTIFY monitorGpusChanged)
     Q_PROPERTY(QStringList gpuDevices READ gpuDevices WRITE setGpuDevices NOTIFY gpuDevicesChanged)
@@ -23,7 +25,9 @@ public:
     bool monitorDrives() const { return monitorDrives_; }
     void setMonitorDrives(bool enabled);
     bool monitorStorage() const { return monitorStorage_; }
+    bool monitorDriveHealth() const { return monitorDriveHealth_; }
     void setMonitorStorage(bool enabled);
+    void setMonitorDriveHealth(bool enabled);
     bool monitorVMs() const { return monitorVMs_; }
     void setMonitorVMs(bool enabled);
     bool monitorGpus() const { return monitorGpus_; }
@@ -36,6 +40,7 @@ signals:
     void activeChanged();
     void monitorDrivesChanged();
     void monitorStorageChanged();
+    void monitorDriveHealthChanged();
     void monitorVMsChanged();
     void monitorGpusChanged();
     void gpuDevicesChanged();
@@ -46,12 +51,16 @@ private:
 
     static void appendSample(QVariantList &history, qint64 timestamp, QVariantMap sample);
     void updateStorage(const QJsonObject &state);
+    void clearDriveHealth();
+    void pollDriveHealth(const QString &inventory);
+    void receiveDriveHealth(qint64 id, const QJsonObject &result) override;
     void updateCores(const QJsonObject &cpu, bool warmingUp);
     void updateModules();
     void updateGpus(const QJsonArray &rows);
     void updateGpuDemand();
     bool monitorDrives_ = false;
     bool monitorStorage_ = false;
+    bool monitorDriveHealth_ = false;
     bool monitorVMs_ = false;
     bool monitorGpus_ = false;
     QStringList gpuDevices_;
@@ -62,6 +71,12 @@ private:
         QVariantList samples;
     };
     QMap<QString, DriveHistory> driveHistory_;
+    QString healthInventory_;
+    QVariantMap health_;
+    QElapsedTimer lastHealthRequest_;
+    QTimer healthTimeout_;
+    qint64 nextHealthId_ = 5;
+    qint64 pendingHealthId_ = 0;
     QVariantList coreIds_;
     QVariantList coreSamples_;
     qint64 time_ = 0;
