@@ -220,6 +220,38 @@ The widget omits unavailable readings. Older versions of hyprhwmon may
 show less detail. See the [installation requirements](installation.md#requirements)
 to check which readings your collector supports.
 
+### Monitor storage
+
+Open **System Monitor** and scroll to **Storage**. The panel shows the
+selected drive’s raw capacity and current read and write speeds. Both graphs
+use the same scale, with the peak across the last minute shown below them.
+Open the panel to start sampling. Closing it clears the storage history.
+A dash while the collector measures the first interval is normal.
+
+Use the drive menu to inspect another drive for this visit. To save a choice,
+open **Settings → Bar → Widget order → Configure…** beside System Monitor.
+Enable **Storage in panel** and choose a **Storage drive**.
+
+- **Automatic** follows the single drive backing `/` when known. Otherwise
+  it uses **All drives**. These are the default selection rules.
+- **All drives** combines whole-drive activity and lists the reported
+  filesystems, including those with an unknown backing drive.
+- A named drive filters activity and filesystems to that drive. The saved
+  selection uses the Linux device name, such as `nvme0n1`. If it disappears,
+  the widget waits for that name to return. Linux can reuse names after a
+  restart or device replacement.
+
+Expand **Mounted filesystems** for mount paths, filesystem types, used
+space, capacity and space available to your user. Reserved blocks can make
+available space smaller than total minus used. A filesystem spanning several
+drives shows its full size and lists the backing drives. A drive without a
+mounted filesystem can still have activity and a capacity reading.
+
+**Storage in panel** is on by default. Turn it off to hide storage for this
+widget. **Show graphs** controls the charts independently. Older collectors
+may omit drive capacities and associations. Use **All drives** to inspect
+unassigned filesystems.
+
 ### Choose a graphics card
 
 **GPU in panel** is on by default. The panel shows utilization, temperature,

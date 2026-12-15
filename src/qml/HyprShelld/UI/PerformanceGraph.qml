@@ -11,6 +11,7 @@ Canvas {
     property color accent: ShellTheme.primary
     property color grid: ShellTheme.outline
     property int durationMs: 60000
+    property real maximum: 100
     implicitHeight: 76
     implicitWidth: 200
     Accessible.ignored: true
@@ -20,13 +21,14 @@ Canvas {
     onSeriesIndexChanged: requestPaint()
     onAccentChanged: requestPaint()
     onGridChanged: requestPaint()
+    onMaximumChanged: requestPaint()
     onDurationMsChanged: requestPaint()
     onVisibleChanged: if (visible) requestPaint()
     onPaint: {
         const ctx = getContext("2d");
         ctx.reset();
         const w = width - 8, h = height - 8;
-        if (w <= 0 || h <= 0 || durationMs <= 0)
+        if (w <= 0 || h <= 0 || durationMs <= 0 || maximum <= 0)
             return;
         ctx.translate(4, 4);
         ctx.strokeStyle = grid;
@@ -46,10 +48,10 @@ Canvas {
         for (const row of samples) {
             const value = seriesIndex < 0 ? row[metric] : row[metric]?.[seriesIndex];
             const x = w * (1 - (end - row.time) / durationMs);
-            if (x < 0 || value < 0 || value > 100 || !Number.isFinite(value))
+            if (x < 0 || value < 0 || value > maximum || !Number.isFinite(value))
                 continue;
             last = x;
-            tip = h * (1 - value / 100);
+            tip = h * (1 - value / maximum);
             if (first < 0) {
                 first = x;
                 ctx.moveTo(x, tip);

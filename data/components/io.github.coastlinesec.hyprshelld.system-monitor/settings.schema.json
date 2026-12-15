@@ -188,6 +188,28 @@
       "minimumLength": 4,
       "maximumLength": 12,
       "default": "auto"
+    },
+    {
+      "key": "showStorage",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Storage in panel",
+      "description": "Show read and write speeds, drive capacity and mounted filesystems.",
+      "group": "monitoring",
+      "order": 140,
+      "default": true
+    },
+    {
+      "key": "storageDevice",
+      "scope": "instance",
+      "type": "string",
+      "label": "Storage drive",
+      "description": "Choose a drive to monitor or show all drives together.",
+      "group": "monitoring",
+      "order": 150,
+      "minimumLength": 3,
+      "maximumLength": 31,
+      "default": "auto"
     }
   ]
 }

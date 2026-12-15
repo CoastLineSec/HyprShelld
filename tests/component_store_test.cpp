@@ -800,12 +800,15 @@ private slots:
         QTest::addColumn<QString>("digest");
         QTest::addColumn<bool>("cpuControls");
         QTest::addColumn<bool>("gpuControls");
+        QTest::addColumn<bool>("memoryControls");
         QTest::newRow("initial")
-            << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49") << false << false;
+            << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49") << false << false << false;
         QTest::newRow("cpu-controls")
-            << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e") << true << false;
+            << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e") << true << false << false;
         QTest::newRow("gpu-controls")
-            << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98") << true << true;
+            << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98") << true << true << false;
+        QTest::newRow("memory-controls")
+            << QStringLiteral("750c33891e7cbfc892afee92aa3f770b284726eda553e04800f6c1348ca14905") << true << true << true;
     }
 
     void systemMonitorUpgradePreservesPreferences()
@@ -813,6 +816,7 @@ private slots:
         QFETCH(QString, digest);
         QFETCH(bool, cpuControls);
         QFETCH(bool, gpuControls);
+        QFETCH(bool, memoryControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -847,6 +851,8 @@ private slots:
             legacy.insert(QStringLiteral("showGpu"), false);
             legacy.insert(QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0"));
         }
+        if (memoryControls)
+            legacy.insert(QStringLiteral("showMemoryDetails"), false);
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
         previous.bars[mainLayoutId].start.prepend(first);

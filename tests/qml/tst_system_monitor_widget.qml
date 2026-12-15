@@ -134,6 +134,77 @@ TestCase {
         verify(toggle.visible && !toggle.checked);
     }
 
+    function test_storageReadouts() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        const section = findChild(panel, "storageReadouts");
+        const picker = findChild(panel, "storagePicker");
+        const toggle = findChild(panel, "mountToggle");
+        const graph = findChild(panel, "storagereadGraph");
+        const write = findChild(panel, "storagewriteGraph");
+        const gib = 1073741824;
+        const disk = {name: "nvme0n1", model: "SSD", sizeBytes: 128 * gib, read: 512, write: 1024,
+            samples: [{time: 1000, read: 2048, write: 0}, {time: 2000, read: 512, write: 1024}]};
+        const second = {name: "sda", model: "SSD", read: 0, write: 0,
+            samples: [{time: 2000, read: 0, write: 0}]};
+        const mount = {path: "/", type: "ext4", total: 100 * gib, used: 50 * gib, available: 45 * gib,
+            drives: [disk.name]};
+        const media = {path: "/media/Example", type: "btrfs", total: gib, used: 0,
+            available: gib, drives: [second.name]};
+        const storage = {inventory: "both", devices: [disk, second], diskSupported: true,
+            mountsSupported: true, mounts: [media, mount], all: disk};
+        button.monitor = Object.assign(sample(2000), {storage});
+        tryCompare(section, "visible", true);
+        compare(section.selection, disk.name);
+        compare(picker.currentIndex, 1);
+        verify(picker.currentText.includes("nvme0n1"));
+        verify(findChild(panel, "driveCapacity").text.includes("GiB"));
+        verify(findChild(panel, "filesystemSummary").text.includes("45"));
+        compare(graph.maximum, 2048);
+        compare(write.maximum, graph.maximum);
+        compare(graph.samples.length, 2);
+        verify(graph.visible && write.visible);
+        verify(!toggle.checked);
+        toggle.click();
+        const fill = findChild(panel, "mountUsage0");
+        tryVerify(() => fill.width > 0);
+        fuzzyCompare(fill.width / fill.parent.width, 0.5, 0.001);
+        compare(findChild(panel, "mountPath0").text, "/");
+        verify(findChild(panel, "mountSpace0").text.includes("45"));
+        picker.activated(2);
+        compare(section.selection, "sda");
+        compare(findChild(panel, "mountPath0").text, media.path);
+        compare(graph.maximum, 1);
+        compare(graph.samples.length, 1);
+        compare(findChild(panel, "storageread").text, "0 B/s");
+        button.displaySettings = options({refresh: "5s"});
+        button.monitor = Object.assign(sample(2500), {storage: Object.assign({}, storage,
+            {inventory: "one", devices: [disk], mounts: [mount]})});
+        verify(findChild(panel, "driveStatus").text.includes("sda"));
+        verify(!toggle.visible && !graph.visible && !toggle.checked);
+        button.monitor = Object.assign(sample(3000), {storage});
+        verify(graph.visible && toggle.visible);
+        picker.activated(0);
+        compare(section.filesystems.length, 2);
+        verify(section.all);
+        button.displaySettings = options({showGraphs: false, storageDevice: "nvme0n1"});
+        compare(section.selection, disk.name);
+        verify(!graph.visible && toggle.visible);
+        button.monitor = Object.assign(sample(3500), {storage: Object.assign({}, storage,
+            {mounts: [Object.assign({}, mount, {drives: []})]})});
+        verify(!toggle.visible);
+        verify(findChild(panel, "filesystemSummary").text.includes("All drives"));
+        button.displaySettings = options({});
+        verify(section.all && toggle.visible);
+        toggle.click();
+        button.displaySettings = options({showStorage: false});
+        verify(!section.visible && !toggle.checked);
+        button.displaySettings = options({});
+        button.monitor = {available: false};
+        verify(!section.visible && !toggle.checked);
+    }
+
     function test_refreshAndRecovery() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;

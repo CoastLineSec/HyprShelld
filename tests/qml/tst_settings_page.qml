@@ -7189,7 +7189,8 @@ TestCase {
         const id = "io.github.coastlinesec.hyprshelld.system-monitor";
         const defaults = ShellUI.SystemMonitorWidgetSettings.defaults;
         const choice = (key, values) => ({key, type: "enum", options: values.map(value => ({value, label: value}))});
-        const details = ["showTemperature", "showFrequency", "showCores", "showMemoryDetails", "showVirtualMachines", "showGpu"];
+        const details = ["showTemperature", "showFrequency", "showCores", "showMemoryDetails",
+                         "showVirtualMachines", "showGpu", "showStorage"];
         const definitions = [
             choice("metrics", ["both", "cpu", "memory", "gpu", "all"]), choice("display", ["icon", "percent", "usage"]),
             choice("layout", ["inline", "stacked"]), choice("order", ["icon-first", "value-first"]),
@@ -7198,7 +7199,8 @@ TestCase {
             ...details.map(key => ({
                 key, type: "boolean", description: "Show the reading in the System Monitor panel when available."
             })),
-            {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12}
+            {key: "gpuDevice", type: "string", minimumLength: 4, maximumLength: 12},
+            {key: "storageDevice", type: "string", minimumLength: 3, maximumLength: 31}
         ];
         page.widgetCatalog = [{id, name: "System Monitor", origin: "system", runtime: {factory: "system-monitor"},
             packageDigest: "aa", settingsDefinitions: definitions}];
@@ -7243,6 +7245,31 @@ TestCase {
             toggle(key).click();
             compare(toggle(key).checked, key === "showVirtualMachines");
         }
+        const drivePicker = field("storageDevice");
+        verify(!drivePicker.visible);
+        toggle("showStorage").click();
+        verify(drivePicker.visible && !field("gpuDevice").visible);
+        verify(!findChild(dialog.contentItem, "componentSettingString-storageDevice").visible);
+        const firstDrive = {name: "nvme0n1", model: "Example SSD"};
+        const secondDrive = {name: "sdb"};
+        dialog.storageDevices = [firstDrive, secondDrive];
+        compare(drivePicker.count, 4);
+        compare(drivePicker.currentIndex, 0);
+        compare(drivePicker.textAt(2), "nvme0n1 · Example SSD");
+        compare(drivePicker.textAt(3), "sdb");
+        drivePicker.activated(1);
+        compare(dialog.draft.storageDevice, "all");
+        drivePicker.activated(2);
+        compare(preview.displaySettings.storageDevice, firstDrive.name);
+        dialog.storageDevices = [secondDrive, firstDrive];
+        compare(drivePicker.currentIndex, 3);
+        dialog.storageDevices = [secondDrive];
+        verify(drivePicker.displayText.includes("unavailable"));
+        compare(dialog.draft.storageDevice, firstDrive.name);
+        dialog.storageDevices = [firstDrive];
+        compare(drivePicker.currentIndex, 2);
+        toggle("showStorage").click();
+        verify(!drivePicker.visible);
         const picker = field("gpuDevice");
         verify(!picker.visible);
         field("metrics").activated(3);
@@ -7288,10 +7315,13 @@ TestCase {
         const expected = {metrics: "memory", display: "usage", layout: "stacked", order: "value-first",
             stackAlignment: "right", emphasis: "value", refresh: "5s", showGraphs: false,
             showTemperature: false, showFrequency: false, showCores: false, showMemoryDetails: false,
-            showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id};
+            showVirtualMachines: true, showGpu: false, gpuDevice: secondCard.id,
+            showStorage: false, storageDevice: firstDrive.name};
         compare(preview.displaySettings, expected);
         compare(sample().displaySettings, defaults);
         verify(!submitted && reset.enabled && save.enabled);
+        dialog.draft = Object.assign({}, expected, {storageDevice: "nvme0n1p1"});
+        verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {gpuDevice: "card0"});
         verify(!save.enabled);
         dialog.draft = Object.assign({}, expected, {refresh: "invalid"});

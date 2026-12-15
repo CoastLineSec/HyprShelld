@@ -80,6 +80,7 @@ qt_add_qml_module(
         SystemMonitorButton.qml
         LogicalCpuGrid.qml
         MemoryDetails.qml
+        StorageReadouts.qml
         GpuReadouts.qml
         VirtualMachineReadouts.qml
         SystemMonitorPanel.qml

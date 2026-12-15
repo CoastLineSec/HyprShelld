@@ -672,13 +672,22 @@ ValidationResult<ComponentConfiguration> parseComponentConfiguration(
                                && catalogEntry->origin == ComponentOrigin::System
                                && catalogEntry->runtimeKind == RuntimeKind::BuiltinV1
                                && !isValidSystemMonitorWidgetSettings(*normalized.value)) {
-                        // String length alone cannot validate a PCI address.
-                        addError(
-                            result.errors,
-                            path + QStringLiteral(".settings.gpuDevice"),
-                            QStringLiteral("component-config.invalid-gpu-device"),
-                            QStringLiteral("Select automatic GPU detection or a device by its full PCI address.")
-                        );
+                        // String lengths alone cannot validate hardware selections.
+                        if (!isValidStorageSelection(normalized.value->value(QStringLiteral("storageDevice")).toString())) {
+                            addError(
+                                result.errors,
+                                path + QStringLiteral(".settings.storageDevice"),
+                                QStringLiteral("component-config.invalid-storage-device"),
+                                QStringLiteral("Select automatic detection, all drives or a whole drive by its kernel name.")
+                            );
+                        } else {
+                            addError(
+                                result.errors,
+                                path + QStringLiteral(".settings.gpuDevice"),
+                                QStringLiteral("component-config.invalid-gpu-device"),
+                                QStringLiteral("Select automatic GPU detection or a device by its full PCI address.")
+                            );
+                        }
                     } else {
                         instance.settings = *normalized.value;
                     }

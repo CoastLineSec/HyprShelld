@@ -138,6 +138,7 @@ qt_add_qml_module(
         power_battery.h
         power_profiles.cpp
         power_profiles.h
+        system_monitor_storage.cpp
         system_monitor_client.cpp
         system_monitor_client.h
         network_metrics_client.cpp
