@@ -174,7 +174,7 @@ Open **Settings → Bar → Widget order → Configure…** beside System Monito
   once every two or five seconds. The widget waits for the next sample and
   leaves the service’s sampling rate unchanged.
 - Turn off **Show graphs** for a smaller panel with just the readings. You
-  can still expand the list of logical CPUs.
+  can still expand **Logical CPUs** and **Memory details**.
 - **CPU temperature**, **CPU frequency** and **Logical CPUs** are on by
   default. **Virtual machines** is off until you enable it.
 
@@ -195,6 +195,30 @@ multithreading can have several rows per physical core. Use the arrows to
 page through groups of six. Select **Logical CPUs** again to collapse them.
 If the service has no individual readings, the panel keeps the CPU total
 and omits this control.
+
+### Inspect memory usage
+
+Select **Memory details** below the RAM reading. Select it again to collapse
+the section. The control is enabled by default. You can hide it in the
+widget’s settings without changing the bar readout.
+
+- **Available** estimates how much RAM applications can use without swapping.
+  The widget calculates used RAM as total minus available. **Free** is
+  completely unused RAM.
+- **Cached** is the page cache, which includes shared memory and tmpfs.
+  **Shared** reports that shared memory and tmpfs usage. **Buffers** are
+  kernel block buffers. **Reclaimable** is the portion of kernel slab caches
+  Linux can try to free. These figures overlap and should not be added up.
+- **Swap** shows space used, total capacity and the percentage in use.
+  **No swap configured** means the system reports zero capacity.
+- **Memory pressure** measures time lost waiting for memory. **Some** means
+  at least one task was stalled. **Full** means all active tasks were stalled
+  at once. The percentages are Linux averages over 10 seconds, one minute
+  and five minutes. High RAM usage can occur with very little pressure.
+
+The widget omits unavailable readings. Older versions of hyprhwmon may
+show less detail. See the [installation requirements](installation.md#requirements)
+to check which readings your collector supports.
 
 ### Choose a graphics card
 

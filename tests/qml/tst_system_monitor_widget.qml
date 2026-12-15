@@ -84,6 +84,56 @@ TestCase {
         verify(button.summary.includes("100%"));
     }
 
+    function test_memoryDetails() {
+        const win = createTemporaryObject(fixture, null);
+        const panel = win.panel;
+        const button = win.button;
+        const toggle = findChild(panel, "memoryToggle");
+        verify(!toggle.visible);
+        const details = {availableKiB: 8388608, freeKiB: 524288, cachedKiB: 2097152,
+            sharedKiB: 12, buffersKiB: 0, reclaimableKiB: 1024, swapTotalKiB: 4194304,
+            swapUsedKiB: 1048576, swapPercent: 25, some: [1.23, 0.2, 0.01], full: [0, 0, 0]};
+        button.monitor = Object.assign(sample(1500), {memoryDetails: details});
+        tryCompare(toggle, "visible", true);
+        verify(!toggle.checked);
+        waitForRendering(win.contentItem);
+        const compact = panel.implicitHeight;
+        toggle.click();
+        tryVerify(() => panel.implicitHeight > compact);
+        verify(findChild(panel, "availableKiB").text.includes("GiB"));
+        compare(findChild(panel, "freeKiB").text, "512 MiB");
+        compare(findChild(panel, "sharedKiB").text, "12 KiB");
+        compare(findChild(panel, "buffersKiB").text, "0 KiB");
+        compare(findChild(panel, "reclaimableKiB").text, "1 MiB");
+        const fill = findChild(panel, "swapFill");
+        tryVerify(() => fill.visible && fill.width > 0);
+        fuzzyCompare(fill.width / fill.parent.width, 0.25, 0.001);
+        verify(findChild(panel, "memoryPressure").visible);
+        button.displaySettings = options({showGraphs: false});
+        verify(!panel.graphs && toggle.checked);
+        button.monitor = Object.assign(sample(2000), {memoryDetails: {swapTotalKiB: 0, swapUsedKiB: 0, cachedKiB: 512}});
+        compare(findChild(panel, "cachedKiB").text, "512 KiB");
+        verify(!findChild(panel, "availableKiB").visible);
+        verify(!findChild(panel, "memoryPressure").visible);
+        verify(!fill.visible);
+        compare(findChild(panel, "swapUsage").text, "No swap configured");
+        button.monitor = Object.assign(sample(2500), {memoryDetails: {full: [0, 0, 0]}});
+        verify(!findChild(panel, "swapUsage").visible);
+        verify(findChild(panel, "memoryPressure").visible);
+        toggle.click();
+        verify(!toggle.checked);
+        toggle.click();
+        button.displaySettings = options({showMemoryDetails: false});
+        verify(!toggle.visible && !toggle.checked);
+        button.displaySettings = options({});
+        verify(toggle.visible && !toggle.checked);
+        toggle.click();
+        button.monitor = {available: false};
+        verify(!toggle.visible && !toggle.checked);
+        button.monitor = Object.assign(sample(3000), {memoryDetails: details});
+        verify(toggle.visible && !toggle.checked);
+    }
+
     function test_refreshAndRecovery() {
         const win = createTemporaryObject(fixture, null);
         const button = win.button;

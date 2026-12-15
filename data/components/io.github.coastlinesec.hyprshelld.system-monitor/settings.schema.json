@@ -148,6 +148,16 @@
       "default": true
     },
     {
+      "key": "showMemoryDetails",
+      "scope": "instance",
+      "type": "boolean",
+      "label": "Memory details",
+      "description": "Expand the memory section to see RAM composition, cache, swap and memory pressure.",
+      "group": "monitoring",
+      "order": 105,
+      "default": true
+    },
+    {
       "key": "showVirtualMachines",
       "scope": "instance",
       "type": "boolean",

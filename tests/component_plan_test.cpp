@@ -268,6 +268,7 @@ private slots:
                 settings[QStringLiteral("showTemperature")] = false;
                 settings[QStringLiteral("showFrequency")] = false;
                 settings[QStringLiteral("showCores")] = false;
+                settings[QStringLiteral("showMemoryDetails")] = false;
                 settings[QStringLiteral("showVirtualMachines")] = true;
                 settings[QStringLiteral("showGpu")] = false;
                 settings[QStringLiteral("gpuDevice")] = QStringLiteral("0000:03:00.0");

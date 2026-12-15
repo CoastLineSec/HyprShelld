@@ -797,14 +797,22 @@ private slots:
 
     void systemMonitorUpgradePreservesPreferences_data()
     {
+        QTest::addColumn<QString>("digest");
         QTest::addColumn<bool>("cpuControls");
-        QTest::newRow("initial") << false;
-        QTest::newRow("cpu-controls") << true;
+        QTest::addColumn<bool>("gpuControls");
+        QTest::newRow("initial")
+            << QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49") << false << false;
+        QTest::newRow("cpu-controls")
+            << QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e") << true << false;
+        QTest::newRow("gpu-controls")
+            << QStringLiteral("17f5e46f42a224be19830d62bddf5fbedcd0634456645550ba16927b68938a98") << true << true;
     }
 
     void systemMonitorUpgradePreservesPreferences()
     {
+        QFETCH(QString, digest);
         QFETCH(bool, cpuControls);
+        QFETCH(bool, gpuControls);
         QTemporaryDir directory;
         const auto paths = Tests::componentPathsFor(directory.path(), defaultsFile());
         const auto live = catalog();
@@ -815,9 +823,7 @@ private slots:
         auto previous = protectedDefaultConfiguration();
         previous.revision = 12;
         previous.components.insert(id, {
-            .packageDigest = cpuControls
-                ? QStringLiteral("1472e205f6e896ca488fcc210cec034509ce02e96fb3735dbfb764cce9e0620e")
-                : QStringLiteral("df28d39b27c3e7ec6e6d686d06b16af842d1f9206fd30f3ee667c611c424fa49"),
+            .packageDigest = digest,
             .enabled = true,
         });
         QJsonObject legacy {
@@ -836,6 +842,11 @@ private slots:
             legacy.insert(QStringLiteral("showCores"), false);
             legacy.insert(QStringLiteral("showVirtualMachines"), true);
         }
+        if (gpuControls) {
+            legacy.insert(QStringLiteral("metrics"), QStringLiteral("all"));
+            legacy.insert(QStringLiteral("showGpu"), false);
+            legacy.insert(QStringLiteral("gpuDevice"), QStringLiteral("0000:03:00.0"));
+        }
         previous.instances.insert(first, {.componentId = id, .enabled = true, .settings = legacy});
         previous.instances.insert(second, {.componentId = id, .enabled = false});
         previous.bars[mainLayoutId].start.prepend(first);
@@ -853,7 +864,7 @@ private slots:
         for (const auto *newMetric : {"gpu", "all"}) {
             auto malformed = previous;
             malformed.instances[second].settings.insert(QStringLiteral("metrics"), QString::fromLatin1(newMetric));
-            QVERIFY(!store.migrate(malformed, live).changed);
+            QCOMPARE(store.migrate(malformed, live).changed, gpuControls);
         }
         const auto bytes = Components::serializeComponentConfiguration(previous);
         QVERIFY(Tests::writeBytes(paths.activeFile, bytes));

@@ -54,6 +54,11 @@ install the optional `hyprhwmon` package with protocol 2 support and start
 its user service with `systemctl --user start hyprhwmon.service`. Connecting
 to a network works independently of the monitoring package.
 
+For [memory details](bar.md#inspect-memory-usage), run
+`hyprhwmon memory --json`. Check for `reclaimable` and `pressure` under
+`memory`. Pressure readings require a kernel that exposes
+`/proc/pressure/memory` and a running hyprhwmon version that reports them.
+
 For [GPU readings](bar.md#choose-a-graphics-card), check the installed
 collector with `hyprhwmon gpu --json`. The running user service must also
 support the sensors you want. Use a build with `gpuPciBus` for individual

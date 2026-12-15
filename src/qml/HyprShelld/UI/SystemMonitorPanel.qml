@@ -121,6 +121,11 @@ FocusScope {
                 Caption { text: qsTr("0–100%"); horizontalAlignment: Text.AlignHCenter }
                 Caption { text: qsTr("Now"); horizontalAlignment: Text.AlignRight }
             }
+            MemoryDetails {
+                Layout.fillWidth: true
+                details: root.available && root.trigger.displaySettings.showMemoryDetails !== false
+                    ? root.trigger.reading.memoryDetails ?? null : null
+            }
             GpuReadouts {
                 Layout.fillWidth: true
                 visible: root.available && root.trigger.displaySettings.showGpu === true
