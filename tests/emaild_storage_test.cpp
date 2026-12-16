@@ -14,6 +14,7 @@
 
 #include <sqlite3.h>
 
+#include <limits>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -150,6 +151,9 @@ private slots:
   void reconciliationContractIsClosedAndRevisioned();
   void quiescenceBlocksMutationsAndUnknownDisable();
   void bindingIterationFailureCannotAuthorizeDisable();
+  void missingPreferenceRowDoesNotAcknowledgeSave();
+  void reconciliationPreservesUnavailableStore();
+  void reconciliationRespectsProfileIdentityAndPause();
   void emptyProfileRetirementIsReplaySafe();
   void retirementReceiptsRemainBoundedAcrossChurn();
   void retirementQuarantineRecoversAcrossCrash();
@@ -700,6 +704,8 @@ void EmaildStorageTest::bindingIterationFailureCannotAuthorizeDisable() {
       return point == u"read-bindings-after-row";
     });
     QVERIFY(storage.open().ok());
+    EmailEngineService service(storage);
+    QVERIFY(service.GetSnapshot().isEmpty());
     const auto failed = storage.prepareDisable(id(), 91);
     QCOMPARE(failed.error, StorageError::StorageFailure);
     QCOMPARE(failed.detail,
@@ -713,6 +719,98 @@ void EmaildStorageTest::bindingIterationFailureCannotAuthorizeDisable() {
   const auto snapshot = reopened.snapshot();
   QVERIFY(!snapshot.quiesced);
   QCOMPARE(snapshot.profiles.size(), 2);
+}
+
+void EmaildStorageTest::missingPreferenceRowDoesNotAcknowledgeSave() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  EmailEngineService service(storage);
+  const auto snapshot = storage.snapshot();
+  auto changed = snapshot.preferences;
+  changed.readingPane = QStringLiteral("hidden");
+  QVERIFY(createLegacyDatabase(root + QStringLiteral("/catalog.sqlite"),
+                               "DELETE FROM app_preferences"));
+  QCOMPARE(storage.setPreferences(snapshot.revision, changed).error,
+           StorageError::StorageFailure);
+  QCOMPARE(storage.setPreferences(snapshot.revision, snapshot.preferences).error,
+           StorageError::StorageFailure);
+  QVERIFY(service.GetSnapshot().isEmpty());
+}
+
+void EmaildStorageTest::reconciliationPreservesUnavailableStore() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.saveDraft(profile.profileId, id(), 0, u"Recovered", u"Body").ok());
+  const auto revision = storage.snapshot().revision;
+  const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
+                        QStringLiteral("/mail.sqlite");
+  const auto backup = database + QStringLiteral(".backup");
+  QVERIFY(QFile::rename(database, backup));
+  QCOMPARE(storage.reconcileProfile(profile).error,
+           StorageError::ProfileUnavailable);
+  profile.displayName = QStringLiteral("Renamed");
+  QCOMPARE(storage.reconcileProfile(profile).error,
+           StorageError::ProfileUnavailable);
+  QVERIFY(!QFile::exists(database));
+  QCOMPARE(storage.snapshot().revision, revision);
+  QFile empty(database);
+  QVERIFY(empty.open(QIODevice::WriteOnly));
+  empty.close();
+  QCOMPARE(storage.snapshot().profiles.first().storageHealth,
+           ProfileStorageHealth::Corrupt);
+  QVERIFY(!storage.prepareDisable(id(), 45).ok());
+  QVERIFY(empty.remove());
+  QVERIFY(QFile::rename(backup, database));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QCOMPARE(storage.snapshot().profiles.first().dirtyDrafts, quint64(1));
+}
+
+void EmaildStorageTest::reconciliationRespectsProfileIdentityAndPause() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.saveDraft(profile.profileId, id(), 0, u"Local draft", u"Body").ok());
+  const auto paused = storage.prepareProfilePause(
+      profile.profileId, profile.bindingReceipt, 2);
+  QVERIFY(paused.safeToStop);
+  // A delayed replay from before the pause cannot restart local work.
+  QCOMPARE(storage.reconcileProfile(profile).error, StorageError::Conflict);
+  QCOMPARE(storage.saveDraft(profile.profileId, id(), 0, u"Paused", u"Body").error,
+           StorageError::Conflict);
+  auto otherAccount = binding(profile.profileId);
+  otherAccount.bindingGeneration = 3;
+  QCOMPARE(storage.reconcileProfile(otherAccount).error, StorageError::Conflict);
+  const auto snapshot = storage.snapshot();
+  QCOMPARE(snapshot.revision, paused.storageRevision);
+  QCOMPARE(snapshot.profiles.first().binding.accountId, profile.accountId);
+  QCOMPARE(snapshot.profiles.first().dirtyDrafts, quint64(1));
+
+  // The final paused projection has a new receipt. An older generation
+  // remains stale after that projection is saved.
+  auto finalized = profile;
+  finalized.bindingGeneration = 2;
+  finalized.bindingReceipt = id();
+  finalized.activationState = QStringLiteral("paused");
+  finalized.backgroundEnabled = false;
+  QVERIFY(storage.reconcileProfile(finalized).ok());
+  QCOMPARE(storage.reconcileProfile(profile).error, StorageError::Conflict);
+
+  auto last = binding();
+  last.bindingGeneration = std::numeric_limits<quint32>::max();
+  QVERIFY(storage.reconcileProfile(last).ok());
+  auto first = last;
+  first.bindingGeneration = 1;
+  first.bindingReceipt = id();
+  QVERIFY(storage.reconcileProfile(first).ok());
+  QCOMPARE(storage.reconcileProfile(last).error, StorageError::Conflict);
 }
 
 void EmaildStorageTest::emptyProfileRetirementIsReplaySafe() {
@@ -758,6 +856,9 @@ void EmaildStorageTest::emptyProfileRetirementIsReplaySafe() {
   QVERIFY(replay.value(QStringLiteral("removed")).toBool());
   QCOMPARE(replay.value(QStringLiteral("state")).toString(),
            QStringLiteral("removed"));
+
+  QCOMPARE(storage.reconcileProfile(profile).error, StorageError::Conflict);
+  QVERIFY(storage.snapshot().profiles.isEmpty());
 
   auto replacement = profile;
   replacement.profileId = id();
@@ -947,6 +1048,32 @@ void EmaildStorageTest::retainedProfileIsHiddenAndReactivatesInPlace() {
   QCOMPARE(internal.profiles.front().binding.activationState,
            QStringLiteral("off-retained"));
   QCOMPARE(internal.profiles.front().dirtyDrafts, quint64(1));
+
+  // Accounts replays the retained binding on startup with the generation
+  // acknowledged by PrepareProfilePause. A subsequent remove must still work.
+  profile.bindingGeneration = 19;
+  profile.activationState = QStringLiteral("off-retained");
+  profile.backgroundEnabled = false;
+  storage.close();
+  QVERIFY(storage.open().ok());
+  auto wrongGeneration = profile;
+  wrongGeneration.bindingGeneration = 18;
+  QCOMPARE(storage.reconcileProfile(wrongGeneration).error,
+           StorageError::Conflict);
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  // A catalog written by a previous replay might have lost the checkpoint.
+  QVERIFY(createLegacyDatabase(storage.rootPath() + QStringLiteral("/catalog.sqlite"),
+                               "UPDATE profiles SET pause_generation=0"));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto replay = storage.retireProfile(
+      profile.profileId, profile.bindingReceipt, 19, u"remove-empty");
+  QVERIFY2(replay.ok(), qPrintable(replay.detail));
+  QVERIFY(!replay.removed);
+  QCOMPARE(replay.dirtyDrafts, quint64(1));
+  QCOMPARE(storage.retireProfile(
+               profile.profileId, profile.bindingReceipt, 18, u"remove-empty")
+               .error,
+           StorageError::Conflict);
 
   profile.bindingReceipt = id();
   profile.bindingGeneration = 20;

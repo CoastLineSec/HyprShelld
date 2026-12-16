@@ -27,6 +27,8 @@ const QString endpointControlBus =
     QStringLiteral("org.example.EmaildLifecycleEndpoints");
 const QString testInterface =
     QStringLiteral("org.example.EmaildLifecycleTest");
+const QString managerBus = QStringLiteral("org.hyprshelld.ComponentManager1");
+const QString managerPath = QStringLiteral("/org/hyprshelld/ComponentManager1");
 const QString emailUiBus = QStringLiteral("org.hyprshelld.EmailApp1");
 const QString emailUiPath = QStringLiteral("/org/hyprshelld/EmailApp1");
 const QString emailEngineBus = QStringLiteral("org.hyprshelld.Email1");
@@ -108,6 +110,23 @@ public:
         const QDBusConnection &connection
     ) override
     {
+        if (message.path() == managerPath && message.member() == QStringLiteral("GetComponent")) {
+            const auto current = catalog();
+            if (message.arguments() != QVariantList{emailComponentId, current.digest})
+                return false;
+            const auto schema = Tests::readBytes(
+                QDir(QFileInfo(QStringLiteral(HYPRSHELLD_WORKSPACE_SCHEMA_FILE)).absolutePath())
+                    .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.emaild/settings.schema.json")));
+            return connection.send(message.createReply(QVariantList{
+                quint32(1), QStringLiteral("shell-application"), QStringLiteral("0.1.0"),
+                QStringLiteral("Emaild"), QStringLiteral("Email"), QStringList{QStringLiteral("CoastLineSec")},
+                QStringList{QString()}, QStringList{QString()}, QStringLiteral("LicenseRef-HyprShelld"),
+                QString(), QString(), QString(), QStringLiteral("1.0"), QStringLiteral("process-v1"),
+                QString(), QStringLiteral("hyprshelld-email"), QStringList{QStringLiteral("--run-service")},
+                schema, QStringList(), QStringList(), QStringList(), QStringList(),
+                current.entries.value(emailComponentId).packageDigest, QStringLiteral("system"), false,
+            }));
+        }
         if (message.path() != QStringLiteral("/test")) {
             return false;
         }
@@ -141,6 +160,7 @@ public:
     QString requestId;
     qulonglong componentGeneration = 0;
     bool cancelMatched = false;
+    int snapshotCalls = 0;
 
     QString introspect(const QString &) const override { return {}; }
 
@@ -197,6 +217,7 @@ public:
     QVariantMap stats() const
     {
         return {
+            {QStringLiteral("snapshotCalls"), snapshotCalls},
             {QStringLiteral("uiPrepareCalls"), uiPrepareCalls},
             {QStringLiteral("enginePrepareCalls"), enginePrepareCalls},
             {QStringLiteral("uiCancelCalls"), uiCancelCalls},
@@ -216,6 +237,17 @@ public:
         const auto answer = [&](const QVariantList &values = {}) {
             return connection.send(message.createReply(values));
         };
+        if (message.path() == emailEnginePath && message.member() == QStringLiteral("GetSnapshot")) {
+            ++snapshotCalls;
+            // Leave a status read in flight while Config1 publishes the disabled state.
+            if (mutation == 11 && enginePrepareCalls > 0) {
+                QTimer::singleShot(750, this, [message, connection] {
+                    connection.send(message.createReply(QVariantMap{}));
+                });
+                return true;
+            }
+            return answer({QVariantMap{}});
+        }
         if (message.path() == emailUiPath
             && message.member() == QStringLiteral("PrepareDisable")) {
             ++uiPrepareCalls;
@@ -236,6 +268,14 @@ public:
                 QDBusConnection::sessionBus().unregisterService(
                     emailEngineBus
                 );
+            }
+            // The UI already accepted PrepareDisable. A concurrent status change
+            // can make it busy again before the component change is published.
+            if (mutation == 11) {
+                auto changed = QDBusMessage::createSignal(emailEnginePath, emailEngineBus,
+                    QStringLiteral("SnapshotChanged"));
+                changed << QVariant::fromValue<qulonglong>(2);
+                connection.send(changed);
             }
             return answer({prepareAck()});
         }
@@ -304,6 +344,8 @@ int runConfigFixture(QCoreApplication &application, const QString &root)
     ComponentConfigService service(std::move(store), connection);
     if (!connection.registerService(configBus)
         || !connection.registerService(fixtureBus)
+        || !connection.registerService(managerBus)
+        || !connection.registerVirtualObject(managerPath, &fixture)
         || !connection.registerObject(
             configPath,
             &service,
@@ -431,6 +473,7 @@ private slots:
         for (const auto &service : {
                  configBus,
                  fixtureBus,
+                 managerBus,
                  endpointControlBus,
                  emailUiBus,
                  emailEngineBus,
@@ -488,6 +531,40 @@ private slots:
         fixtureControl(QStringLiteral("Quit"));
         QVERIFY(configFixture_.waitForFinished(5000));
         QCOMPARE(configFixture_.exitCode(), 0);
+    }
+
+    void nativeWindowClosesAfterPendingRefresh()
+    {
+        QProcess app;
+        auto env = QProcessEnvironment::systemEnvironment();
+        const auto home = root_.path() + QStringLiteral("/native");
+        QVERIFY(QDir().mkpath(home));
+        QVERIFY(QFile::setPermissions(home, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+            | QFileDevice::ExeOwner));
+        for (const auto key : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+                               "XDG_STATE_HOME", "XDG_RUNTIME_DIR"})
+            env.insert(QString::fromLatin1(key), home);
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("generic"));
+        env.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
+        env.insert(QStringLiteral("GSETTINGS_BACKEND"), QStringLiteral("memory"));
+        app.setProcessEnvironment(env);
+        app.start(QStringLiteral(HYPRSHELLD_EMAIL_TEST_EXECUTABLE), {QStringLiteral("--run-service")});
+        QVERIFY(app.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(serviceRegistered(emailUiBus), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(endpointStats().value("snapshotCalls").toInt() > 0, 5000);
+        QCOMPARE(endpointControl(QStringLiteral("SetMutation"), {11}).type(), QDBusMessage::ReplyMessage);
+        const auto before = endpointStats().value("snapshotCalls").toInt();
+        QTRY_COMPARE_WITH_TIMEOUT(setEmailEnabled(false).type(), QDBusMessage::ReplyMessage, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(endpointStats().value("snapshotCalls").toInt() > before, 2000);
+        // The pending read must trigger reconciliation without waiting for the
+        // five-second fallback timer in FirstPartyApplicationLifecycle.
+        QTRY_COMPARE_WITH_TIMEOUT(app.state(), QProcess::NotRunning, 3000);
+        const auto output = app.readAllStandardError();
+        QCOMPARE(app.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(app.exitCode() == 0, output.constData());
+        QVERIFY2(!output.contains("failed to load component") && !output.contains("ReferenceError")
+            && !output.contains("TypeError") && !output.contains("Unable to assign"), output.constData());
     }
 
     void completeRetainedWorkAckCommitsCandidateGeneration()

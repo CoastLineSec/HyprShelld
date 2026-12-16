@@ -154,9 +154,11 @@ TestCase {
             tryCompare(window.view, "selectedProfileId", "coastline");
             tryCompare(window.view, "selectedFolderId", "coastline-inbox");
         } else {
+            waitForRendering(window.view);
             const banner = findChild(window, "emailFoundationBanner");
             verify(banner !== null);
-            for (const objectName of ["emailFoundationIcon",
+            let bottom = 0;
+            for (const objectName of ["emailFoundationIcon", "emailStateHeading",
                                       "emailFoundationCopy",
                                       "emailFoundationOpenAccounts"]) {
                 const child = findChild(window, objectName);
@@ -166,7 +168,10 @@ TestCase {
                 verify(position.y >= -0.5);
                 verify(position.x + child.width <= banner.width + 0.5);
                 verify(position.y + child.height <= banner.height + 0.5);
-                verify(Math.abs(position.y + child.height / 2 - banner.height / 2) <= 0.5);
+                verify(position.y >= bottom - 0.5);
+                bottom = position.y + child.height;
+                verify(Math.abs(position.x + child.width / 2 - banner.width / 2) <= 1,
+                       objectName + " is not centered in the setup panel");
             }
         }
         if (data.state === "error") {

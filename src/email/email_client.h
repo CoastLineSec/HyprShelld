@@ -26,10 +26,10 @@ public:
     EmailClient(QDBusConnection connection, QObject *parent);
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
-    [[nodiscard]] bool available() const { return ready(); }
+    [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
     [[nodiscard]] bool busy() const { return refreshing_ || saving_; }
     [[nodiscard]] QString errorMessage() const { return error_; }
-    [[nodiscard]] QString notice() const { return notice_; }
+    [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
     [[nodiscard]] QVariantList folders() const { return {}; }
     [[nodiscard]] QVariantList messages() const { return {}; }
@@ -52,6 +52,7 @@ signals:
 
 private slots:
     void snapshotChanged(qulonglong revision);
+    void authorityChanged(bool available);
 
 private:
     void invalidate(const QString &message, bool saveFailed = false);
@@ -71,6 +72,7 @@ private:
     bool saving_ = false;
     bool preserveSaveError_ = false;
     bool available_ = false;
+    bool authorityAvailable_ = true;
     QString state_;
     QString error_;
     QString notice_;

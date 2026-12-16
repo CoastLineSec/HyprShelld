@@ -16,11 +16,13 @@ open it from Searchd, your application menu, or a terminal:
 hyprshelld-email
 ```
 
-Emaild adapts between a three-pane layout and a compact, page-by-page layout.
-The sidebar is reserved for accounts and folders, the center pane for message
-lists, and the reading pane for the selected message. On a new installation,
-Emaild instead explains how to connect an account; it does not invent sample
-mail or imply that a mailbox was downloaded.
+On first launch, choose **Open Online Accounts** to set up an account. If
+Emaild cannot read your local account information, it shows an error and
+offers **Reload status**. Reloading checks the local service.
+
+After setup, select an account to see its access and storage status. In a
+narrow window, use **Back** to return to the account list. Choose **Manage
+Online Accounts** there to change access or pause an account.
 
 ## Give an account access
 
@@ -39,22 +41,26 @@ generation. Emaild receives a non-secret profile description. Passwords and
 provider tokens stay under Online Accounts' control; they are not exposed to
 the Emaild window or saved in Emaild's database.
 
-Emaild currently stops after this explicit activation boundary. It creates the
-private profile store and shows the enabled account, but does not request
-folders, message metadata or message bodies, and does not send mail. An empty
-message list is therefore an accurate status, not a synchronization failure.
+**This version shows account status only.** Emaild creates a private local
+profile for the enabled account. Downloading folders and messages and sending
+mail are unavailable. An enabled account can appear with no downloaded mail.
 
 ## Change the window layout
 
-Choose **Preferences** in Emaild to select:
+Emaild follows the [desktop control style](appearance.md#choose-a-control-style)
+for account selections, panels, dialogs and buttons. Change it in
+**Settings → Appearance**. The choice applies while Emaild is open.
 
-- **Message list density** — Comfortable or Compact.
-- **Reading pane** — show messages beside the list, or open them separately.
+Choose **Preferences** to save the layout to use when messages are available.
 
-Choose **Save** to apply the complete preference snapshot. Closing the dialog
-with unsaved choices asks before discarding them. Account access, background
-permission and provider credentials stay in Online Accounts rather than being
-duplicated here.
+- **Message list density** — Comfortable includes previews. Compact hides them.
+- **Reading pane** — show messages beside the list or open them separately.
+  A narrow window always uses one page at a time.
+
+Choose **Save** to keep your choices. If saving fails, the dialog stays open
+with your edits. If the configuration service disconnects, wait for it to
+reconnect and review your choices before saving. Closing the dialog with
+unsaved changes asks before discarding them.
 
 Remote images remain disabled in the stored Emaild policy. No message renderer
 or remote-image request is started, and Emaild does not add mail content to

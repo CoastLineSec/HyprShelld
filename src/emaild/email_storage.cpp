@@ -805,7 +805,7 @@ CREATE TABLE IF NOT EXISTS offline_mutations (
   return kinds.contains(kind.toString());
 }
 
-[[nodiscard]] EmailPreferences readPreferences(sqlite3 *database) {
+[[nodiscard]] std::optional<EmailPreferences> readPreferences(sqlite3 *database) {
   EmailPreferences result;
   Statement statement;
   if (!statement.prepare(
@@ -814,7 +814,7 @@ CREATE TABLE IF NOT EXISTS offline_mutations (
           "notification_preview,message_list_density,reading_pane,conversation_view FROM "
           "app_preferences WHERE singleton=1") ||
       sqlite3_step(statement.get()) != SQLITE_ROW)
-    return result;
+    return std::nullopt;
   result.backgroundEnabled = sqlite3_column_int(statement.get(), 0) != 0;
   result.remoteImagesDefault = sqlite3_column_int(statement.get(), 1) != 0;
   const auto preview = readTextColumn(statement.get(), 2);
@@ -1121,7 +1121,10 @@ public:
       error = QStringLiteral("profile-schema-newer");
       return ProfileStorageHealth::Unsupported;
     }
-    if (version < 0 || !migrateProfile(database.get(), version) ||
+    // A catalogued store has already been initialized. A truncated database
+    // must not become a healthy, apparently empty profile during inspection.
+    if ((!create && version == 0) || version < 0 ||
+        !migrateProfile(database.get(), version) ||
         !integrityOkay(database.get()) || !validProfileShape(database.get())) {
       error = sqliteDetail(database.get());
       return ProfileStorageHealth::Corrupt;
@@ -1533,10 +1536,15 @@ EmailStorageSnapshot EmailStorage::snapshot() const {
     result.quiesceGeneration = readUnsignedColumn(state.get(), 2);
     result.quiesceRequestId = readTextColumn(state.get(), 3);
   }
-  result.preferences = readPreferences(impl_->catalog.get());
+  const auto preferences = readPreferences(impl_->catalog.get());
   const auto bindings = impl_->readBindings();
-  if (!bindings)
+  if (!preferences || !bindings) {
+    // Preserve the disable transaction for recovery, but never publish a
+    // partial catalog as the user's current preferences or profile list.
+    result.revision = 0;
     return result;
+  }
+  result.preferences = *preferences;
   result.profiles.reserve(bindings->size());
   for (const auto &binding : *bindings)
     result.profiles.push_back(impl_->inspectProfile(binding));
@@ -1559,7 +1567,11 @@ RevisionResult EmailStorage::setPreferences(
            .contains(preferences.readingPane))
     return {{StorageError::InvalidValue, QStringLiteral("invalid-density")}, 0};
   const auto current = impl_->revision();
-  if (readPreferences(impl_->catalog.get()) == preferences)
+  const auto stored = readPreferences(impl_->catalog.get());
+  if (!stored || current == 0)
+    return {{StorageError::StorageFailure, QStringLiteral("preferences-unavailable")},
+            current};
+  if (*stored == preferences)
     return {{}, current};
   if (expectedRevision != current)
     return {{StorageError::Conflict, QStringLiteral("revision-conflict")},
@@ -1590,6 +1602,7 @@ RevisionResult EmailStorage::setPreferences(
                                      preferences.conversationView ? 1 : 0) ==
                         SQLITE_OK &&
                     sqlite3_step(update.get()) == SQLITE_DONE &&
+                    sqlite3_changes(impl_->catalog.get()) == 1 &&
                     impl_->advanceRevision(next) && commit(impl_->catalog.get());
   if (!okay) {
     rollback(impl_->catalog.get());
@@ -1628,17 +1641,23 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
             impl_->revision()};
 
   Statement count;
-  if (!count.prepare(impl_->catalog.get(), "SELECT count(*) FROM profiles") ||
+  if (!count.prepare(
+          impl_->catalog.get(),
+          "SELECT count(*),EXISTS(SELECT 1 FROM profile_retirements "
+          "WHERE profile_id=? AND binding_receipt=?) FROM profiles") ||
+      !bindText(count.get(), 1, binding.profileId) ||
+      !bindText(count.get(), 2, binding.bindingReceipt) ||
       sqlite3_step(count.get()) != SQLITE_ROW)
     return {{StorageError::StorageFailure, QStringLiteral("profile-count-failed")},
             impl_->revision()};
   const auto existingCount = readUnsignedColumn(count.get(), 0);
+  const bool retiredReceipt = sqlite3_column_int(count.get(), 1) != 0;
   Statement existing;
   if (!existing.prepare(
           impl_->catalog.get(),
           "SELECT account_id,connection_id,provider_id,display_name,adapter_kind,"
           "binding_receipt,binding_generation,activation_state,background_enabled,"
-          "allowed_resource_ids,sending_identity_ids FROM profiles WHERE "
+          "allowed_resource_ids,sending_identity_ids,pause_generation FROM profiles WHERE "
           "profile_id=?") ||
       !bindText(existing.get(), 1, binding.profileId))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
@@ -1648,20 +1667,55 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   if (!present && step != SQLITE_DONE)
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             impl_->revision()};
+  const bool retaining = binding.activationState == u"off-retained";
+  if (!present && (retaining || retiredReceipt))
+    return {{StorageError::Conflict, QStringLiteral("profile-retired")},
+            impl_->revision()};
   if (!present && existingCount >= static_cast<quint64>(maximumEmailProfiles))
     return {{StorageError::InvalidValue, QStringLiteral("profile-limit")},
             impl_->revision()};
 
   bool unchanged = false;
+  quint64 pauseGeneration = 0;
   if (present) {
-    unchanged = readTextColumn(existing.get(), 0) == binding.accountId &&
-                readTextColumn(existing.get(), 1) == binding.serviceConnectionId &&
+    if (readTextColumn(existing.get(), 0) != binding.accountId)
+      return {{StorageError::Conflict, QStringLiteral("profile-account-mismatch")},
+              impl_->revision()};
+    const bool sameReceipt =
+        readTextColumn(existing.get(), 5) == binding.bindingReceipt;
+    const auto priorGeneration = readUnsignedColumn(existing.get(), 6);
+    const auto activation = readTextColumn(existing.get(), 7);
+    const auto priorPause = readUnsignedColumn(existing.get(), 11);
+    // Accounts generations wrap from UINT32_MAX to 1. Compare the distance
+    // around that ring so an old replay cannot replace a newer binding.
+    constexpr auto period = std::numeric_limits<quint32>::max();
+    const auto distance =
+        (binding.bindingGeneration + period - priorGeneration) % period;
+    if (distance > period / 2 || (distance == 0 && !sameReceipt))
+      return {{StorageError::Conflict, QStringLiteral("stale-profile-binding")},
+              impl_->revision()};
+    // Accounts issues a fresh receipt when it explicitly resumes a profile.
+    if (sameReceipt && binding.activationState == u"active" &&
+        activation != u"active")
+      return {{StorageError::Conflict, QStringLiteral("profile-not-active")},
+              impl_->revision()};
+    if (retaining) {
+      // Retained work still needs its exact pause acknowledgement for a
+      // later removal retry. Older catalogs cleared it during replay.
+      if (!sameReceipt || activation != u"off-retained" ||
+          binding.bindingGeneration != (priorPause ? priorPause : priorGeneration))
+        return {{StorageError::Conflict, QStringLiteral("retirement-replay-mismatch")},
+                impl_->revision()};
+      pauseGeneration = binding.bindingGeneration;
+    }
+    unchanged = readTextColumn(existing.get(), 1) == binding.serviceConnectionId &&
                 readTextColumn(existing.get(), 2) == binding.providerId &&
                 readTextColumn(existing.get(), 3) == binding.displayName &&
                 readTextColumn(existing.get(), 4) == binding.adapterKind &&
-                readTextColumn(existing.get(), 5) == binding.bindingReceipt &&
-                readUnsignedColumn(existing.get(), 6) == binding.bindingGeneration &&
-                readTextColumn(existing.get(), 7) == binding.activationState &&
+                sameReceipt &&
+                priorGeneration == binding.bindingGeneration &&
+                activation == binding.activationState &&
+                (!retaining || priorPause == pauseGeneration) &&
                 (sqlite3_column_int(existing.get(), 8) != 0) ==
                     binding.backgroundEnabled &&
                 readTextColumn(existing.get(), 9) ==
@@ -1670,14 +1724,14 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
                     encodeOpaqueIdList(binding.sendingIdentityIds);
   }
   const auto current = impl_->revision();
-  if (unchanged)
-    return {{}, current};
 
   Database profile;
   QString profileError;
-  if (impl_->openProfile(binding.profileId, profile, true, profileError) !=
+  if (impl_->openProfile(binding.profileId, profile, !present, profileError) !=
       ProfileStorageHealth::Ready)
     return {{StorageError::ProfileUnavailable, profileError}, current};
+  if (unchanged)
+    return {{}, current};
 
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
@@ -1698,16 +1752,17 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
           impl_->catalog.get(),
           "INSERT INTO profiles(profile_id,account_id,connection_id,provider_id,"
           "display_name,adapter_kind,binding_receipt,binding_generation,"
-          "consumer_enabled,background_enabled,pause_generation,activation_state,"
-          "allowed_resource_ids,sending_identity_ids) "
-          "VALUES(?,?,?,?,?,?,?,?,?, ?,0,?,?,?) "
+          "consumer_enabled,background_enabled,activation_state,"
+          "allowed_resource_ids,sending_identity_ids,pause_generation) "
+          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
           "ON CONFLICT(profile_id) DO UPDATE SET account_id=excluded.account_id,"
           "connection_id=excluded.connection_id,provider_id=excluded.provider_id,"
           "display_name=excluded.display_name,adapter_kind=excluded.adapter_kind,"
           "binding_receipt=excluded.binding_receipt,"
           "binding_generation=excluded.binding_generation,"
           "consumer_enabled=excluded.consumer_enabled,"
-          "background_enabled=excluded.background_enabled,pause_generation=0,"
+          "background_enabled=excluded.background_enabled,"
+          "pause_generation=excluded.pause_generation,"
           "activation_state=excluded.activation_state,"
           "allowed_resource_ids=excluded.allowed_resource_ids,"
           "sending_identity_ids=excluded.sending_identity_ids") &&
@@ -1730,6 +1785,7 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
                encodeOpaqueIdList(binding.allowedResourceIds)) &&
       bindText(upsert.get(), 13,
                encodeOpaqueIdList(binding.sendingIdentityIds)) &&
+      bindUnsigned(upsert.get(), 14, pauseGeneration) &&
       sqlite3_step(upsert.get()) == SQLITE_DONE && impl_->advanceRevision(next) &&
       commit(impl_->catalog.get());
   if (!okay) {

@@ -153,8 +153,11 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
     return;
   authorityAvailable_ = available;
   emit AuthorityChanged(available);
-  if (available)
-    emit SnapshotChanged(storage_.snapshot().revision);
+  if (available) {
+    const auto revision = storage_.snapshot().revision;
+    if (revision != 0)
+      emit SnapshotChanged(revision);
+  }
 }
 
 bool EmailEngineService::authorityAvailable() const {
@@ -162,12 +165,13 @@ bool EmailEngineService::authorityAvailable() const {
 }
 
 QVariantMap EmailEngineService::GetSnapshot() {
-  if (!storage_.isOpen()) {
+  const auto snapshot = storage_.snapshot();
+  if (snapshot.revision == 0) {
     fail(emailError(u"StorageUnavailable"),
          QStringLiteral("Email storage is unavailable."));
     return {};
   }
-  return projectSnapshot(storage_.snapshot());
+  return projectSnapshot(snapshot);
 }
 
 qulonglong EmailEngineService::SetPreferences(

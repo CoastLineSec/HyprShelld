@@ -16,80 +16,85 @@ Item {
     property string selectedMessageId: ""
     property int compactPage: 0
     readonly property bool compact: width < 900
+    readonly property bool sideBySide: preferences.readingPane !== "hidden"
     readonly property bool unsavedChanges: preferencesDialog.dirty
+    readonly property bool canClose: !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
     readonly property var profiles: Array.isArray(mail.profiles) ? mail.profiles : []
     readonly property var folders: Array.isArray(mail.folders) ? mail.folders : []
     readonly property var messages: Array.isArray(mail.messages) ? mail.messages : []
     readonly property var selectedProfile: profileById(selectedProfileId)
-    readonly property var selectedFolder: folderById(selectedFolderId)
+    readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
+    readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
+        ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
     readonly property var selectedMessage: messageById(selectedMessageId)
-    readonly property var visibleMessages: messages.filter(message =>
-        message.profileId === selectedProfileId && message.folderId === selectedFolderId)
+    readonly property bool showStatus: !profiles.length || (!selectedFolder.folderId && (!compact || compactPage === 1))
     signal closeRequested()
 
     function profileById(id) {
-        const found = profiles.find(profile => profile.profileId === id);
-        return found || ({});
+        return profiles.find(profile => profile.profileId === id) || {};
     }
 
-    function folderById(id) {
-        const found = folders.find(folder => folder.folderId === id
-            && folder.profileId === selectedProfileId);
-        return found || ({});
+    function folderById(profileId, id) {
+        return folders.find(folder => folder.folderId === id && folder.profileId === profileId) || {};
     }
 
     function messageById(id) {
-        const found = messages.find(message => message.messageId === id
-            && message.profileId === selectedProfileId
-            && message.folderId === selectedFolderId);
-        return found || ({});
+        return visibleMessages.find(message => message.messageId === id) || {};
     }
 
     function firstFolder(profileId) {
-        const inbox = folders.find(folder => folder.profileId === profileId && folder.role === "inbox");
-        return inbox || folders.find(folder => folder.profileId === profileId) || ({});
+        return folders.find(folder => folder.profileId === profileId && folder.role === "inbox")
+            || folders.find(folder => folder.profileId === profileId) || {};
+    }
+
+    function clearReader() {
+        readingDialog.close();
+        selectedMessageId = "";
+        if (compactPage === 2)
+            compactPage = 1;
+    }
+
+    function changeFolder(profileId, folderId) {
+        // Both folder and message identifiers can recur in another account.
+        clearReader();
+        if (profileId !== selectedProfileId || folderId !== selectedFolderId)
+            messageList.query = "";
+        selectedProfileId = profileId;
+        selectedFolderId = folderId;
     }
 
     function reconcileSelection() {
-        if (profiles.length === 0) {
-            selectedProfileId = "";
-            selectedFolderId = "";
-            selectedMessageId = "";
+        if (!profiles.length) {
+            changeFolder("", "");
             compactPage = 0;
-            return;
+        } else if (!selectedProfile.profileId) {
+            const id = profiles[0].profileId;
+            changeFolder(id, firstFolder(id).folderId || "");
+            compactPage = 0;
+        } else if (!selectedFolder.folderId) {
+            changeFolder(selectedProfileId, firstFolder(selectedProfileId).folderId || "");
+        } else if (selectedMessageId && !selectedMessage.messageId) {
+            clearReader();
         }
-        if (!profileById(selectedProfileId).profileId)
-            selectedProfileId = profiles[0].profileId;
-        if (!folderById(selectedFolderId).folderId)
-            selectedFolderId = firstFolder(selectedProfileId).folderId || "";
-        if (!messageById(selectedMessageId).messageId)
-            selectedMessageId = "";
     }
 
     function selectProfile(profileId) {
         if (lifecycleBlocked || !profileById(profileId).profileId)
             return;
-        selectedProfileId = profileId;
-        selectedFolderId = firstFolder(profileId).folderId || "";
-        selectedMessageId = "";
+        changeFolder(profileId, firstFolder(profileId).folderId || "");
         if (compact)
             compactPage = 1;
-        if (typeof mail.selectProfile === "function")
-            mail.selectProfile(profileId);
+        mail.selectProfile(profileId);
     }
 
     function selectFolder(profileId, folderId) {
-        if (lifecycleBlocked)
+        if (lifecycleBlocked || !profileById(profileId).profileId || !folderById(profileId, folderId).folderId)
             return;
-        if (profileId !== selectedProfileId)
-            selectedProfileId = profileId;
-        selectedFolderId = folderId;
-        selectedMessageId = "";
+        changeFolder(profileId, folderId);
         if (compact)
             compactPage = 1;
-        if (typeof mail.selectFolder === "function")
-            mail.selectFolder(profileId, folderId);
+        mail.selectFolder(profileId, folderId);
     }
 
     function selectMessage(messageId) {
@@ -98,24 +103,23 @@ Item {
         selectedMessageId = messageId;
         if (compact)
             compactPage = 2;
-        else if ((preferences.readingPane || "right") === "hidden")
+        else if (!sideBySide)
             readingDialog.open();
-        if (typeof mail.selectMessage === "function")
-            mail.selectMessage(messageId);
+        mail.selectMessage(messageId);
     }
 
     function refresh() {
-        if (!lifecycleBlocked && typeof mail.refresh === "function")
+        if (!lifecycleBlocked && !mail.busy)
             mail.refresh();
     }
 
     function openAccounts() {
-        if (!lifecycleBlocked && typeof mail.openOnlineAccounts === "function")
+        if (!lifecycleBlocked)
             mail.openOnlineAccounts();
     }
 
     function requestClose() {
-        if (lifecycleBlocked || preferences.busy || mail.busy)
+        if (!canClose || preferencesDialog.confirmingDiscard)
             return false;
         if (unsavedChanges) {
             closeDialog.open();
@@ -128,193 +132,101 @@ Item {
     onFoldersChanged: Qt.callLater(reconcileSelection)
     onMessagesChanged: Qt.callLater(reconcileSelection)
     onCompactChanged: {
-        if (!compact)
-            compactPage = 1;
-        else if (compactPage < 0 || compactPage > 2)
-            compactPage = 0;
+        if (compact) {
+            compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
+                : selectedFolderId ? 1 : 0;
+            readingDialog.close();
+        } else if (compactPage === 2 && !sideBySide && selectedMessageId) {
+            readingDialog.open();
+        }
     }
+    onSideBySideChanged: if (sideBySide) readingDialog.close()
     Component.onCompleted: reconcileSelection()
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.compact ? 10 : 16
-        spacing: 12
+        anchors.margins: root.compact ? 10 : ControlMetrics.fluid ? 20 : ControlMetrics.precise ? 12 : 16
+        spacing: ControlMetrics.panelGap + 4
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: ControlMetrics.panelGap
 
             EmailButton {
                 objectName: "emailCompactBack"
                 visible: root.compact && root.compactPage > 0
+                implicitWidth: Math.max(64, contentItem.implicitWidth + leftPadding + rightPadding)
                 text: qsTr("Back")
                 enabled: !root.lifecycleBlocked
-                onClicked: root.compactPage = Math.max(0, root.compactPage - 1)
+                onClicked: root.compactPage--
             }
-
-            ColumnLayout {
+            EmailIcon {
+                visible: !root.compact
+                implicitWidth: 27
+                implicitHeight: 27
+                color: ShellTheme.accentText
+            }
+            Label {
                 Layout.fillWidth: true
-                spacing: 1
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Emaild")
-                    color: ShellTheme.onBackground
-                    font.pixelSize: root.compact ? 22 : 26
-                    font.weight: Font.DemiBold
-                    Accessible.role: Accessible.Heading
-                }
-                Label {
-                    Layout.fillWidth: true
-                    visible: !root.compact
-                    text: qsTr("Mail that belongs with your desktop")
-                    color: ShellTheme.onSurfaceMuted
-                    font.pixelSize: 12
-                }
+                Layout.minimumWidth: 0
+                text: qsTr("Emaild")
+                elide: Text.ElideRight
+                color: ShellTheme.onBackground
+                font.pixelSize: root.compact || ControlMetrics.precise ? 21 : 25
+                font.weight: ControlMetrics.structured ? Font.Bold : Font.DemiBold
+                Accessible.role: Accessible.Heading
             }
-
-            Rectangle {
-                implicitWidth: statusLabel.implicitWidth + 20
-                implicitHeight: 32
-                radius: 16
-                color: root.mail.errorMessage ? ShellTheme.errorContainer
-                    : root.mail.busy ? ShellTheme.warningContainer
-                    : root.mail.ready ? ShellTheme.successContainer : ShellTheme.infoContainer
-                border.color: root.mail.errorMessage ? ShellTheme.errorOutline
-                    : root.mail.busy ? ShellTheme.warningOutline
-                    : root.mail.ready ? ShellTheme.successOutline : ShellTheme.infoOutline
-                Label {
-                    id: statusLabel
-                    anchors.centerIn: parent
-                    text: root.mail.errorMessage ? qsTr("Needs attention")
-                        : root.mail.busy ? qsTr("Working…")
-                        : root.mail.ready ? qsTr("Ready") : qsTr("Offline")
-                    color: root.mail.errorMessage ? ShellTheme.errorContainerForeground
-                        : root.mail.busy ? ShellTheme.warningContainerForeground
-                        : root.mail.ready ? ShellTheme.successContainerForeground
-                        : ShellTheme.infoContainerForeground
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                }
+            EmailButton {
+                objectName: "emailRefresh"
+                text: root.mail.busy ? qsTr("Working…") : qsTr("Reload status")
+                enabled: !root.lifecycleBlocked && !root.mail.busy
+                onClicked: root.refresh()
             }
-
             EmailButton {
                 objectName: "emailPreferencesButton"
                 text: qsTr("Preferences")
-                enabled: !root.lifecycleBlocked
+                enabled: !root.lifecycleBlocked && root.preferences.available && !root.preferences.busy
                 onClicked: preferencesDialog.showPreferences()
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: statusCopy.implicitHeight + 24
-            visible: !!root.mail.errorMessage || !!root.mail.notice
-            radius: 14
+            implicitHeight: Math.min(statusText.implicitHeight + 20, root.height / 4)
+            visible: !root.showStatus && statusText.text.length > 0
+            radius: ControlMetrics.fieldRadius
             color: root.mail.errorMessage ? ShellTheme.errorContainer : ShellTheme.infoContainer
             border.color: root.mail.errorMessage ? ShellTheme.errorOutline : ShellTheme.infoOutline
-            Label {
-                id: statusCopy
+            ShellScrollView {
+                id: statusScroll
                 anchors.fill: parent
-                anchors.margins: 12
-                text: root.mail.errorMessage || root.mail.notice || ""
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                color: root.mail.errorMessage ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
-            }
-        }
-
-        Rectangle {
-            objectName: "emailFoundationBanner"
-            Layout.fillWidth: true
-            implicitHeight: Math.max(foundationIcon.implicitHeight,
-                                     foundationCopy.implicitHeight,
-                                     foundationOpenAccounts.implicitHeight) + 26
-            visible: root.profiles.length === 0
-            radius: 16
-            color: ShellTheme.infoContainer
-            border.color: ShellTheme.infoOutline
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 13
-                spacing: 12
-                Rectangle {
-                    id: foundationIcon
-                    objectName: "emailFoundationIcon"
-                    implicitWidth: 40
-                    implicitHeight: 40
-                    radius: 13
-                    color: ShellTheme.primary
-                    Label {
-                        anchors.centerIn: parent
-                        text: "@"
-                        color: ShellTheme.primaryForeground
-                        font.pixelSize: 18
-                        font.weight: Font.Bold
-                    }
-                }
+                anchors.margins: 10
+                stableGutter: true
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 Label {
-                    id: foundationCopy
-                    objectName: "emailFoundationCopy"
-                    Layout.fillWidth: true
-                    text: qsTr("Emaild is ready for an account. Existing Email connections stay private and inactive until you explicitly enable Emaild in Online Accounts.")
+                    id: statusText
+                    width: statusScroll.availableWidth
+                    text: root.mail.errorMessage || root.mail.notice || ""
                     textFormat: Text.PlainText
-                    wrapMode: Text.WordWrap
-                    color: ShellTheme.infoContainerForeground
+                    wrapMode: Text.Wrap
+                    color: root.mail.errorMessage ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
                 }
-                EmailButton {
-                    id: foundationOpenAccounts
-                    objectName: "emailFoundationOpenAccounts"
-                    text: qsTr("Online Accounts")
-                    enabled: !root.lifecycleBlocked
-                    onClicked: root.openAccounts()
-                }
-            }
-        }
-
-        StackLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            currentIndex: root.compact ? root.compactPage : 0
-            visible: root.compact
-
-            EmailSidebar {
-                objectName: "emailCompactSidebar"
-                manageAccountsObjectName: "emailCompactManageAccounts"
-                profiles: root.profiles
-                folders: root.folders
-                selectedProfileId: root.selectedProfileId
-                selectedFolderId: root.selectedFolderId
-                lifecycleBlocked: root.lifecycleBlocked
-                onProfileSelected: profileId => root.selectProfile(profileId)
-                onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
-                onAccountsRequested: root.openAccounts()
-            }
-            EmailMessageList {
-                objectName: "emailCompactMessages"
-                messages: root.visibleMessages
-                selectedMessageId: root.selectedMessageId
-                folderName: root.selectedFolder.name || qsTr("Messages")
-                density: root.preferences.density || "comfortable"
-                lifecycleBlocked: root.lifecycleBlocked
-                onMessageSelected: messageId => root.selectMessage(messageId)
-                onRefreshRequested: root.refresh()
-            }
-            EmailReader {
-                objectName: "emailCompactReader"
-                message: root.selectedMessage
-                lifecycleBlocked: root.lifecycleBlocked
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !root.compact
-            spacing: 12
+            spacing: ControlMetrics.panelGap + 3
 
             EmailSidebar {
-                objectName: "emailWideSidebar"
-                Layout.preferredWidth: root.width < 1060 ? 240 : 275
+                objectName: root.compact ? "emailCompactSidebar" : "emailWideSidebar"
+                manageAccountsObjectName: root.compact ? "emailCompactManageAccounts" : "emailManageAccounts"
+                visible: root.profiles.length > 0 && (!root.compact || root.compactPage === 0)
+                Layout.preferredWidth: root.width < 1060 ? 218 : root.selectedFolderId ? 260 : 288
+                Layout.fillWidth: root.compact
                 Layout.fillHeight: true
                 profiles: root.profiles
                 folders: root.folders
@@ -325,11 +237,26 @@ Item {
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onAccountsRequested: root.openAccounts()
             }
-
+            EmailState {
+                objectName: "emailAccountState"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.showStatus
+                profile: root.selectedProfile
+                showAccountsButton: !root.profiles.length || root.compact
+                ready: root.mail.ready
+                busy: root.mail.busy
+                errorMessage: root.mail.errorMessage || ""
+                notice: root.mail.notice || ""
+                lifecycleBlocked: root.lifecycleBlocked
+                onAccountsRequested: root.openAccounts()
+            }
             EmailMessageList {
-                objectName: "emailWideMessages"
-                Layout.preferredWidth: Math.min(390, root.width * 0.38)
-                Layout.fillWidth: (root.preferences.readingPane || "right") === "hidden"
+                id: messageList
+                objectName: root.compact ? "emailCompactMessages" : "emailWideMessages"
+                visible: !!root.selectedFolder.folderId && (!root.compact || root.compactPage === 1)
+                Layout.preferredWidth: Math.min(390, root.width * 0.33)
+                Layout.fillWidth: root.compact || !root.sideBySide
                 Layout.fillHeight: true
                 messages: root.visibleMessages
                 selectedMessageId: root.selectedMessageId
@@ -337,14 +264,17 @@ Item {
                 density: root.preferences.density || "comfortable"
                 lifecycleBlocked: root.lifecycleBlocked
                 onMessageSelected: messageId => root.selectMessage(messageId)
-                onRefreshRequested: root.refresh()
+                onQueryChanged: {
+                    if (query.trim() && root.selectedMessageId && !visibleMessages.some(
+                            message => message.messageId === root.selectedMessageId))
+                        root.clearReader();
+                }
             }
-
             EmailReader {
-                objectName: "emailWideReader"
+                objectName: root.compact ? "emailCompactReader" : "emailWideReader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: (root.preferences.readingPane || "right") !== "hidden"
+                visible: !!root.selectedFolder.folderId && (root.compact ? root.compactPage === 2 : root.sideBySide)
                 message: root.selectedMessage
                 lifecycleBlocked: root.lifecycleBlocked
             }
@@ -354,10 +284,10 @@ Item {
     EmailPreferences {
         id: preferencesDialog
         preferences: root.preferences
-        lifecycleBlocked: root.lifecycleBlocked
+        lifecycleBlocked: root.lifecycleBlocked || closeDialog.visible
     }
 
-    ShellDialog {
+    ShellAppDialog {
         id: readingDialog
         objectName: "emailReadingDialog"
         anchors.centerIn: parent
@@ -366,25 +296,24 @@ Item {
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
-        background: Rectangle { color: ShellTheme.canvas; radius: 20; border.color: ShellTheme.outline }
         contentItem: EmailReader {
             objectName: "emailDialogReader"
-            message: root.selectedMessage
+            message: readingDialog.visible ? root.selectedMessage : ({})
             lifecycleBlocked: root.lifecycleBlocked
             showBackButton: true
             onBackRequested: readingDialog.close()
         }
     }
 
-    ShellDialog {
+    ShellAppDialog {
         id: closeDialog
         objectName: "emailCloseDialog"
         anchors.centerIn: parent
-        width: Math.min(380, parent.width - 24)
-        title: qsTr("Keep Emaild open?")
+        width: Math.min(400, parent.width - 24)
+        title: qsTr("Discard changes and close Emaild?")
         modal: true
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Discard
-        onDiscarded: root.closeRequested()
+        onDiscarded: if (root.canClose) root.closeRequested()
     }
 }

@@ -48,6 +48,8 @@ int main(int argc, char **argv)
     HyprShelld::EmailClient email(connection, &application);
     HyprShelld::EmailApplicationLifecycle lifecycle(&availability);
     lifecycle.setBusyProbe([&email] { return email.busy(); });
+    QObject::connect(&email, &HyprShelld::EmailClient::changed,
+        &lifecycle, &HyprShelld::EmailApplicationLifecycle::reconcileWindow, Qt::QueuedConnection);
     if (!connection.registerObject(QString::fromLatin1(HyprShelld::emaildPath),
             &lifecycle, QDBusConnection::ExportAllSlots)
         || !connection.registerService(QString::fromLatin1(HyprShelld::emaildBus))) {

@@ -5,10 +5,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-Rectangle {
+ShellSectionBackground {
     id: root
-
-    objectName: "emailSidebar"
 
     required property var profiles
     required property var folders
@@ -20,127 +18,115 @@ Rectangle {
     signal folderSelected(string profileId, string folderId)
     signal accountsRequested()
 
-    color: ShellTheme.card
-    radius: 18
-    border.color: ShellTheme.outline
+    color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
     clip: true
-
-    function profileFolders(profileId) {
-        return folders.filter(folder => folder.profileId === profileId);
-    }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 14
+        anchors.margins: ControlMetrics.precise ? 9 : 13
+        spacing: ControlMetrics.panelGap + 2
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            Layout.minimumHeight: 32
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Accounts")
                 color: ShellTheme.onSurface
-                font.pixelSize: 17
+                font.pixelSize: ControlMetrics.precise ? 17 : 20
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
-            Rectangle {
-                visible: root.profiles.length > 0
-                implicitWidth: countLabel.implicitWidth + 14
-                implicitHeight: 26
-                radius: 13
-                color: ShellTheme.primaryContainer
-                Label {
-                    id: countLabel
-                    anchors.centerIn: parent
-                    text: root.profiles.length
-                    color: ShellTheme.primaryContainerForeground
-                    font.pixelSize: 11
-                }
+            Label {
+                text: root.profiles.length
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
             }
         }
 
-        ScrollView {
+        ShellScrollView {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            revealFocus: true
+            stableGutter: true
 
             ColumnLayout {
                 width: scroll.availableWidth
-                spacing: 12
-
+                spacing: ControlMetrics.panelGap
                 Repeater {
                     model: root.profiles
-
                     ColumnLayout {
-                        id: profileGroup
+                        id: group
                         required property var modelData
+                        readonly property bool selected: root.selectedProfileId === modelData.profileId
+                        readonly property string name: modelData.accountName || qsTr("Mail account")
+                        readonly property string detail: modelData.identity || modelData.statusText || ""
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: 5
 
-                        ShellButton {
+                        ShellItemDelegate {
                             id: profileButton
-                            objectName: "emailProfile-" + profileGroup.modelData.profileId
+                            objectName: "emailProfile-" + group.modelData.profileId
                             Layout.fillWidth: true
-                            implicitHeight: 54
+                            Layout.minimumWidth: 0
+                            implicitHeight: Math.max(54, account.implicitHeight + 16)
                             enabled: !root.lifecycleBlocked
-                            leftPadding: 8
-                            rightPadding: 8
-                            Accessible.name: qsTr("Account %1").arg(profileGroup.modelData.accountName)
-                            onClicked: root.profileSelected(profileGroup.modelData.profileId)
-                            background: Rectangle {
-                                radius: ControlMetrics.fieldRadius
-                                color: root.selectedProfileId === profileGroup.modelData.profileId
-                                    ? ShellTheme.primaryContainer
-                                    : profileButton.down ? ShellTheme.surfacePressed
-                                    : profileButton.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: profileButton.visualFocus ? 2
-                                    : ControlMetrics.precise && profileButton.hovered ? 1 : 0
-                                border.color: ShellTheme.primary
+                            horizontalPadding: 9
+                            verticalPadding: 8
+                            Accessible.name: [group.name, group.detail, group.modelData.unread
+                                ? qsTr("%1 unread").arg(group.modelData.unread) : ""].filter(Boolean).join(" · ")
+                            Accessible.selected: group.selected
+                            onClicked: root.profileSelected(group.modelData.profileId)
+
+                            background: EmailHighlight {
+                                selected: group.selected
+                                hovered: profileButton.hovered
+                                pressed: profileButton.down
+                                focused: profileButton.visualFocus
                             }
                             contentItem: RowLayout {
-                                spacing: 10
-                                Rectangle {
-                                    implicitWidth: 34
-                                    implicitHeight: 34
-                                    radius: 11
-                                    color: profileGroup.modelData.color || ShellTheme.primary
-                                    Label {
-                                        anchors.centerIn: parent
-                                        text: (profileGroup.modelData.accountName || "?").slice(0, 1).toUpperCase()
-                                        color: "white"
-                                        font.pixelSize: 14
-                                        font.weight: Font.Bold
-                                    }
+                                id: account
+                                spacing: 9
+                                EmailAvatar {
+                                    name: group.name
+                                    accent: group.modelData.color || ShellTheme.primary
+                                    implicitWidth: root.width < 240 ? 30 : 36
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 2
+                                    Layout.minimumWidth: 0
+                                    spacing: 3
                                     Label {
                                         Layout.fillWidth: true
-                                        text: profileGroup.modelData.accountName || qsTr("Mail account")
+                                        Layout.minimumWidth: 0
+                                        text: group.name
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         color: ShellTheme.onSurface
-                                        font.weight: Font.Medium
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
                                     }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: profileGroup.modelData.identity || profileGroup.modelData.statusText || ""
+                                        Layout.minimumWidth: 0
+                                        visible: !!text
+                                        text: group.detail
                                         textFormat: Text.PlainText
+                                        maximumLineCount: group.modelData.identity ? 1 : 3
+                                        wrapMode: Text.Wrap
                                         elide: Text.ElideRight
-                                        color: ShellTheme.onSurfaceMuted
-                                        font.pixelSize: 11
+                                        color: group.selected || ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+                                        font.pixelSize: 12
                                     }
                                 }
                                 Label {
-                                    visible: Number(profileGroup.modelData.unread || 0) > 0
-                                    text: profileGroup.modelData.unread
-                                    color: ShellTheme.primary
+                                    visible: Number(group.modelData.unread || 0) > 0
+                                    text: group.modelData.unread || 0
+                                    color: ShellTheme.accentText
                                     font.weight: Font.DemiBold
                                 }
                             }
@@ -148,82 +134,57 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 12
-                            visible: root.selectedProfileId === profileGroup.modelData.profileId
-                            spacing: 3
+                            Layout.leftMargin: 10
+                            visible: group.selected
+                            spacing: ControlMetrics.precise ? 1 : 3
 
                             Repeater {
-                                model: root.profileFolders(profileGroup.modelData.profileId)
-
-                                ShellButton {
+                                model: group.selected ? root.folders.filter(folder => folder.profileId === group.modelData.profileId) : []
+                                ShellItemDelegate {
                                     id: folderButton
                                     required property var modelData
+                                    readonly property bool selected: root.selectedFolderId === modelData.folderId
                                     objectName: "emailFolder-" + modelData.folderId
                                     Layout.fillWidth: true
-                                    implicitHeight: 40
+                                    Layout.minimumWidth: 0
+                                    implicitHeight: ControlMetrics.precise ? 36 : 40
                                     enabled: !root.lifecycleBlocked
-                                    leftPadding: 12
-                                    rightPadding: 12
+                                    horizontalPadding: 10
+                                    Accessible.name: modelData.unread ? qsTr("%1 · %2 unread").arg(modelData.name).arg(modelData.unread)
+                                        : modelData.name
+                                    Accessible.selected: selected
                                     onClicked: root.folderSelected(modelData.profileId, modelData.folderId)
-                                    background: Rectangle {
-                                        radius: ControlMetrics.fieldRadius
-                                        color: root.selectedFolderId === folderButton.modelData.folderId
-                                            ? ShellTheme.surfacePressed
-                                            : folderButton.down ? ShellTheme.surfacePressed
-                                            : folderButton.hovered ? ShellTheme.surfaceHover : "transparent"
-                                        border.width: folderButton.visualFocus ? 2
-                                            : ControlMetrics.precise && folderButton.hovered ? 1 : 0
-                                        border.color: ShellTheme.primary
+                                    background: EmailHighlight {
+                                        selected: folderButton.selected
+                                        hovered: folderButton.hovered
+                                        pressed: folderButton.down
+                                        focused: folderButton.visualFocus
                                     }
                                     contentItem: RowLayout {
-                                        spacing: 8
-                                        Label {
-                                            text: folderButton.modelData.role === "inbox" ? "●"
-                                                : folderButton.modelData.role === "drafts" ? "✎"
-                                                : folderButton.modelData.role === "sent" ? "↗"
-                                                : folderButton.modelData.role === "junk" ? "!"
-                                                : folderButton.modelData.role === "trash" ? "×" : "○"
-                                            color: root.selectedFolderId === folderButton.modelData.folderId
-                                                ? ShellTheme.primary : ShellTheme.onSurfaceMuted
-                                            Accessible.ignored: true
+                                        spacing: 10
+                                        EmailIcon {
+                                            name: folderButton.modelData.role || "folder"
+                                            color: folderButton.selected ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
                                         }
                                         Label {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             text: folderButton.modelData.name
                                             textFormat: Text.PlainText
                                             elide: Text.ElideRight
+                                            font.weight: folderButton.selected ? Font.DemiBold : Font.Normal
                                             color: ShellTheme.onSurface
                                         }
                                         Label {
                                             visible: Number(folderButton.modelData.unread || 0) > 0
-                                            text: folderButton.modelData.unread
-                                            color: ShellTheme.onSurfaceMuted
-                                            font.pixelSize: 11
+                                            text: folderButton.modelData.unread || 0
+                                            color: ShellTheme.accentText
+                                            font.pixelSize: 12
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    visible: root.profiles.length === 0
-                    spacing: 10
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("No account is active in Emaild yet.")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WordWrap
-                        color: ShellTheme.onSurfaceMuted
-                    }
-                    EmailButton {
-                        objectName: "emailOpenAccounts"
-                        Layout.fillWidth: true
-                        text: qsTr("Open Online Accounts")
-                        enabled: !root.lifecycleBlocked
-                        onClicked: root.accountsRequested()
                     }
                 }
             }
@@ -232,7 +193,6 @@ Rectangle {
         EmailButton {
             objectName: root.manageAccountsObjectName
             Layout.fillWidth: true
-            visible: root.profiles.length > 0
             text: qsTr("Manage Online Accounts")
             enabled: !root.lifecycleBlocked
             onClicked: root.accountsRequested()

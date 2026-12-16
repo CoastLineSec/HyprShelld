@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+ShellAppDialog {
     id: root
 
     required property var preferences
@@ -25,32 +25,41 @@ ShellDialog {
     closePolicy: Popup.NoAutoClose
     title: qsTr("Emaild preferences")
     width: Math.min(460, parent ? parent.width - 24 : 460)
-    height: Math.min(520, parent ? parent.height - 24 : 520)
+    height: Math.min(parent ? parent.height - 24 : 520,
+        implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding + fields.implicitHeight + 8)
     anchors.centerIn: parent
-    padding: 20
+    readonly property bool confirmingDiscard: discardDialog.visible
+    readonly property bool editable: preferences.available && !preferences.busy && !awaitingSave && !lifecycleBlocked
+    readonly property string savedDensity: preferences.density
+    readonly property string savedPane: preferences.readingPane
+    onSavedDensityChanged: Qt.callLater(refreshChoices)
+    onSavedPaneChanged: Qt.callLater(refreshChoices)
+    onEditableChanged: if (editable) Qt.callLater(refreshChoices)
 
-    background: Rectangle {
-        color: ShellTheme.floating
-        radius: 20
-        border.color: ShellTheme.outline
-    }
-
-    header: Label {
-        text: root.title
-        padding: 20
-        bottomPadding: 8
-        font.pixelSize: 22
-        font.weight: Font.DemiBold
-        color: ShellTheme.onSurface
+    function refreshChoices() {
+        if (!visible || !editable)
+            return;
+        // Preserve pending edits across a reconnect. Untouched fields should
+        // follow any changes made while this dialog was open.
+        if (draftDensity === originalDensity)
+            draftDensity = preferences.density;
+        if (draftReadingPane === originalReadingPane)
+            draftReadingPane = preferences.readingPane;
+        originalDensity = preferences.density;
+        originalReadingPane = preferences.readingPane;
     }
 
     function showPreferences() {
+        if (visible || !editable)
+            return;
         originalDensity = preferences.density || "comfortable";
         draftDensity = originalDensity;
         originalReadingPane = preferences.readingPane || "right";
         draftReadingPane = originalReadingPane;
         awaitingSave = false;
         open();
+        const viewport = scroll.contentItem as Flickable;
+        if (viewport) viewport.contentY = viewport.originY;
     }
 
     function requestClose() {
@@ -73,15 +82,18 @@ ShellDialog {
         function onSaveFailed() { root.awaitingSave = false; }
     }
 
-    contentItem: ScrollView {
+    contentItem: ShellScrollView {
+        stableGutter: true
+        revealFocus: true
         id: scroll
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         ColumnLayout {
+            id: fields
             width: scroll.availableWidth
-            spacing: 14
+            spacing: ControlMetrics.panelGap + 4
 
             Label {
                 Layout.fillWidth: true
@@ -94,7 +106,7 @@ ShellDialog {
                 implicitHeight: 44
                 model: [qsTr("Comfortable"), qsTr("Compact")]
                 currentIndex: Math.max(0, root.densityIds.indexOf(root.draftDensity))
-                enabled: root.preferences.available && !root.preferences.busy && !root.lifecycleBlocked
+                enabled: root.editable
                 Accessible.name: qsTr("Message list density")
                 onActivated: root.draftDensity = root.densityIds[currentIndex]
             }
@@ -110,7 +122,7 @@ ShellDialog {
                 implicitHeight: 44
                 model: [qsTr("Show beside the message list"), qsTr("Open messages separately")]
                 currentIndex: Math.max(0, root.readingPaneIds.indexOf(root.draftReadingPane))
-                enabled: root.preferences.available && !root.preferences.busy && !root.lifecycleBlocked
+                enabled: root.editable
                 Accessible.name: qsTr("Reading pane")
                 onActivated: root.draftReadingPane = root.readingPaneIds[currentIndex]
             }
@@ -118,7 +130,7 @@ ShellDialog {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: explanation.implicitHeight + 28
-                radius: 14
+                radius: ControlMetrics.fieldRadius
                 color: ShellTheme.infoContainer
                 border.color: ShellTheme.infoOutline
 
@@ -126,7 +138,7 @@ ShellDialog {
                     id: explanation
                     anchors.fill: parent
                     anchors.margins: 14
-                    text: qsTr("Account access stays in Online Accounts. These preferences only change how Emaild is presented on this computer.")
+                    text: qsTr("Compact hides message previews. In a narrow window, messages always open on their own page.")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: ShellTheme.infoContainerForeground
@@ -145,7 +157,9 @@ ShellDialog {
             text: root.preferences.errorMessage || (!root.preferences.available
                 ? qsTr("Preferences are unavailable. Your choices have not been saved.") : "")
             textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
             color: ShellTheme.error
         }
 
@@ -163,8 +177,7 @@ ShellDialog {
                 objectName: "emailPreferencesSave"
                 text: root.awaitingSave ? qsTr("Saving…") : qsTr("Save")
                 highlighted: true
-                enabled: root.preferences.available && !root.preferences.busy
-                    && !root.awaitingSave && root.dirty && !root.lifecycleBlocked
+                enabled: root.editable && root.dirty
                 onClicked: {
                     root.awaitingSave = true;
                     root.preferences.save(root.draftDensity, root.draftReadingPane);
@@ -175,12 +188,13 @@ ShellDialog {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.visible && !discardDialog.visible
+        enabled: root.visible && !root.lifecycleBlocked && !discardDialog.visible
         onActivated: root.requestClose()
     }
 
-    ShellDialog {
+    ShellAppDialog {
         id: discardDialog
+        objectName: "emailDiscardPreferences"
         parent: root.parent
         anchors.centerIn: parent
         width: Math.min(360, parent.width - 24)
@@ -188,6 +202,6 @@ ShellDialog {
         modal: true
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Discard
-        onDiscarded: root.close()
+        onDiscarded: if (!root.lifecycleBlocked && !root.awaitingSave) root.close()
     }
 }
