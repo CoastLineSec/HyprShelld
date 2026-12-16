@@ -1084,7 +1084,7 @@ Page {
         anchors.fill: parent
         currentIndex: root.editorActive ? 1 : 0
 
-        ScrollView {
+        SettingsScrollView {
             id: inputDevicesScrollView
 
             objectName: "inputDevicesScrollView"

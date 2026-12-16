@@ -194,7 +194,7 @@ Page {
             Accessible.role: Accessible.AlertMessage
         }
 
-        ShellTextField {
+        SettingsSearchField {
             id: shortcutSearch
 
             objectName: "keyboardShortcutSearch"
@@ -204,9 +204,6 @@ Page {
             visible: root.referenceAvailable
             text: root.searchQuery
             placeholderText: qsTr("Search legacy chords, actions, sections, or options")
-            selectByMouse: true
-            leftPadding: 14
-            rightPadding: 14
             Accessible.name: qsTr("Search the legacy shortcut reference")
             Accessible.description:
                 qsTr("Filters this read-only reference without changing any shortcut.")
@@ -244,7 +241,7 @@ Page {
             reuseItems: true
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Pinned legacy keyboard shortcuts")
-            ScrollBar.vertical: ScrollBar {
+            ScrollBar.vertical: SettingsScrollBar {
                 policy: ScrollBar.AsNeeded
             }
 

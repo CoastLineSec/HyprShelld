@@ -2,9 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     required property var definitions

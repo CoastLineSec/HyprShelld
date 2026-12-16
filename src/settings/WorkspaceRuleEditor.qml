@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ScrollView {
+SettingsScrollView {
     id: root
 
     property var rule: null

@@ -1209,7 +1209,7 @@ Page {
 
     background: Rectangle { color: root.palette.window }
 
-    ScrollView {
+    SettingsScrollView {
         id: workspacesOptionsScrollView
 
         objectName: "workspacesOptionsScrollView"

@@ -227,7 +227,7 @@ Frame {
             Accessible.role: Accessible.AlertMessage
         }
     }
-    ShellDialog {
+    SettingsDialog {
         id: confirmation
         objectName: "loginConfirmation"
         parent: Overlay.overlay
@@ -240,7 +240,7 @@ Frame {
             : root.confirmationAction === "revoke" ? qsTr("Stop appearance sharing?")
             : root.confirmationAction === "enable" ? qsTr("Change login at next boot?") : qsTr("Restore previous login?")
         onOpened: Qt.callLater(() => { if (opened) cancel.forceActiveFocus(); })
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -278,7 +278,7 @@ Frame {
                 }
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             ShellButton {
                 id: cancel
                 objectName: "cancelLoginChange"

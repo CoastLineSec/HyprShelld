@@ -1183,7 +1183,7 @@ Frame {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: deleteDialog
 
         property bool requestSubmitted: false
@@ -1208,14 +1208,6 @@ Frame {
         palette.disabled.text: ShellTheme.onSurfaceDisabled
         palette.disabled.button: ShellTheme.floating
         palette.disabled.buttonText: ShellTheme.onSurfaceDisabled
-
-        background: Rectangle {
-            objectName: "searchdFilesystemDeleteDialogBackground"
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: ShellTheme.outlineStrong
-        }
 
         onOpened: {
             requestSubmitted = false;
@@ -1283,7 +1275,7 @@ Frame {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             ShellButton {
                 id: cancelDeleteButton
 

@@ -27,14 +27,12 @@ ColumnLayout {
         }
     }
 
-    ShellTextField {
+    SettingsSearchField {
         id: search
         objectName: "layoutSearch"
         Layout.fillWidth: true
-        implicitHeight: 42
         placeholderText: qsTr("Search by language, layout code or variant")
         Accessible.name: qsTr("Search keyboard layouts")
-        selectByMouse: true
         Keys.onDownPressed: results.incrementCurrentIndex()
         Keys.onUpPressed: results.decrementCurrentIndex()
         onAccepted: if (root.selection) results.forceActiveFocus()
@@ -49,7 +47,7 @@ ColumnLayout {
         model: root.matches
         highlightMoveDuration: 0
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: SettingsScrollBar {}
         Keys.onReturnPressed: root.addRequested()
         Keys.onEnterPressed: root.addRequested()
 

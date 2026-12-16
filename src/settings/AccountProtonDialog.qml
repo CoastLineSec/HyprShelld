@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
     objectName: "onlineAccountsProtonDialog"
     parent: Overlay.overlay
@@ -16,12 +16,6 @@ ShellDialog {
     modal: true
     closePolicy: Popup.CloseOnEscape
     font.family: ShellTheme.fontFamily
-    background: Rectangle {
-        radius: 18
-        color: ShellTheme.floating
-        border.width: 1
-        border.color: ShellTheme.outline
-    }
 
     property string serviceKind: "email"
     property string reconnectAccountId: ""
@@ -79,26 +73,25 @@ ShellDialog {
     header: ColumnLayout {
         width: parent ? parent.width : implicitWidth
         spacing: 4
-        Label {
+        SettingsDialog.Heading {
+            id: heading
             Layout.fillWidth: true
-            leftPadding: 20; rightPadding: 20; topPadding: 18
+            inset: root.padding
+            topPadding: 18
+            bottomPadding: 0
             text: root.emailMode ? qsTr("Connect Proton Mail Bridge") : qsTr("Link Proton Drive CLI")
-            font.pixelSize: 22
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
-            wrapMode: Text.Wrap
-            Accessible.role: Accessible.Heading
         }
         Label {
             Layout.fillWidth: true
             leftPadding: 20; rightPadding: 20; bottomPadding: 8
             text: qsTr("Official companion · managed separately")
+            horizontalAlignment: heading.horizontalAlignment
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }
     }
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         id: scroll
         clip: true
         contentWidth: availableWidth

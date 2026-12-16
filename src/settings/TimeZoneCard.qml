@@ -149,32 +149,24 @@ Frame {
             }
         }
 
-        RowLayout {
+        SettingsSearchField {
+            id: search
+            objectName: "timeZoneSearch"
             Layout.fillWidth: true
-            ShellTextField {
-                id: search
-                objectName: "timeZoneSearch"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                implicitHeight: 42
-                maximumLength: 128
-                placeholderText: qsTr("Search city, country or time zone")
-                color: ShellTheme.onSurface
-                placeholderTextColor: ShellTheme.onSurfaceMuted
-                leftPadding: 12
-                rightPadding: 12
-                Accessible.name: qsTr("Search time zones")
-                enabled: !root.zones.busy
-                onTextEdited: { root.selection = ""; root.approximate = false; }
-                onAccepted: { if (matches.count) matches.selectCurrent(); }
-                Keys.onDownPressed: { if (matches.count) matches.incrementCurrentIndex(); }
-                Keys.onUpPressed: { if (matches.count) matches.decrementCurrentIndex(); }
-                Keys.onEscapePressed: root.clearSelection()
-            }
-            ShellButton {
-                visible: search.text.length > 0
-                text: qsTr("Clear")
-                onClicked: root.clearSelection()
+            Layout.minimumWidth: 0
+            maximumLength: 128
+            placeholderText: qsTr("Search city, country or time zone")
+            Accessible.name: qsTr("Search time zones")
+            enabled: !root.zones.busy
+            onTextEdited: { root.selection = ""; root.approximate = false; }
+            onAccepted: { if (matches.count) matches.selectCurrent(); }
+            Keys.onDownPressed: { if (matches.count) matches.incrementCurrentIndex(); }
+            Keys.onUpPressed: { if (matches.count) matches.decrementCurrentIndex(); }
+            Keys.onEscapePressed: event => {
+                if (!inputMethodComposing)
+                    root.clearSelection();
+                else
+                    event.accepted = false;
             }
         }
         ListView {
@@ -189,7 +181,7 @@ Frame {
             keyNavigationEnabled: true
             boundsBehavior: Flickable.StopAtBounds
             highlightMoveDuration: 0
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
             model: {
                 const revision = root.zones.revision;
                 return searching ? root.zones.search(search.text.trim()) : [];

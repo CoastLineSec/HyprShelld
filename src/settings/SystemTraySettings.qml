@@ -67,7 +67,7 @@ Frame {
 
     background: SettingsSectionBackground {}
 
-    ShellDialog {
+    SettingsDialog {
         id: confirmReset
         objectName: "trayResetDialog"
         parent: Overlay.overlay
@@ -82,7 +82,7 @@ Frame {
             text: qsTr("This clears the saved icon order and hidden apps and restores the default tray appearance. The tray stays in its current position.")
             wrapMode: Text.Wrap
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             ShellButton {
                 text: qsTr("Cancel")
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
@@ -242,7 +242,7 @@ Frame {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: root.hidden
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: SettingsScrollBar {}
             delegate: RowLayout {
                 id: row
                 required property string modelData

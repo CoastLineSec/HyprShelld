@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     required property var choices
@@ -66,7 +66,7 @@ ShellDialog {
             clip: true
             model: root.choices
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: SettingsScrollBar {}
             delegate: ColumnLayout {
                 id: entry
 

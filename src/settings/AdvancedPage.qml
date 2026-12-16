@@ -667,7 +667,7 @@ Page {
 
     background: Rectangle { color: root.palette.window }
 
-    ScrollView {
+    SettingsScrollView {
         id: advancedOptionsScrollView
 
         objectName: "advancedOptionsScrollView"

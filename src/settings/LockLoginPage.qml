@@ -219,7 +219,7 @@ Page {
                 }
             }
         }
-        ScrollView {
+        SettingsScrollView {
             id: options
             objectName: "lockLoginOptions"
             Layout.fillWidth: true

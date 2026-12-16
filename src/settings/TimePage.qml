@@ -83,7 +83,7 @@ Page {
         return -1;
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         objectName: "timeSettingsScroll"
         anchors.fill: parent

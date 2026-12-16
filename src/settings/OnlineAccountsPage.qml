@@ -607,7 +607,7 @@ Page {
     onNoticeChanged: if (notice.length > 0) revealStatus()
     onOperationChanged: if (operation.length > 0) revealStatus()
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         objectName: "onlineAccountsScroll"
         anchors.fill: parent
@@ -1511,7 +1511,7 @@ Page {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: addDialog
         objectName: "onlineAccountsAddDialog"
         parent: Overlay.overlay
@@ -1520,7 +1520,6 @@ Page {
         height: Math.min(660, Math.max(280, parent ? parent.height - 32 : 660))
         padding: 20
         font.family: ShellTheme.fontFamily
-        background: Rectangle { radius: 18; color: ShellTheme.floating; border.color: ShellTheme.outline }
         modal: true
         closePolicy: Popup.CloseOnEscape
         property string reconnectId: ""
@@ -1580,18 +1579,8 @@ Page {
         }
         title: calendarAccountId.length > 0 ? qsTr("Connect Fastmail calendars")
             : reconnectId.length > 0 ? qsTr("Reconnect %1").arg(providerPicker.currentText) : qsTr("Add account")
-        header: Label {
-            text: addDialog.title
-            padding: 20
-            bottomPadding: 12
-            font.pixelSize: 22
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
-            wrapMode: Text.Wrap
-            Accessible.role: Accessible.Heading
-        }
         onOpened: focusReview()
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             id: addScroll
             objectName: "onlineAccountsAddScroll"
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
@@ -2050,7 +2039,7 @@ Page {
             root.filesConnectRequested(accountId, provider, server, loginName, appPassword)
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: serviceAuthorizationDialog
         objectName: "onlineAccountsServiceAuthorizationDialog"
         parent: Overlay.overlay
@@ -2065,7 +2054,7 @@ Page {
         readonly property var account: root.accountForId(accountId)
         title: qsTr("Connect %1").arg(root.kindName(kind))
         onOpened: Qt.callLater(() => { if (opened) serviceAuthorizationCancel.forceActiveFocus(); })
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             id: serviceAuthorizationScroll
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
@@ -2140,7 +2129,7 @@ Page {
                 }
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
             ShellButton {
@@ -2169,7 +2158,7 @@ Page {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: disconnectDialog
         objectName: "onlineAccountsServiceDisconnectDialog"
         parent: Overlay.overlay
@@ -2185,7 +2174,7 @@ Page {
         title: kind === "calendar" ? qsTr("Disconnect Calendar?")
             : kind === "email" ? qsTr("Disconnect Email?") : qsTr("Disconnect Files?")
         onOpened: Qt.callLater(() => { if (opened) disconnectCancel.forceActiveFocus(); })
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             id: disconnectScroll
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
@@ -2210,7 +2199,7 @@ Page {
                 wrapMode: Text.Wrap
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
             ShellButton {
@@ -2240,7 +2229,7 @@ Page {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: removeDialog
         objectName: "onlineAccountsRemoveDialog"
         parent: Overlay.overlay
@@ -2253,7 +2242,7 @@ Page {
         property string accountId: ""
         title: qsTr("Remove local connection?")
         onOpened: Qt.callLater(() => { if (removeDialog.opened) removeCancel.forceActiveFocus(); })
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             id: removeScroll
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
@@ -2275,7 +2264,7 @@ Page {
                 wrapMode: Text.Wrap
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
             ShellButton {
@@ -2302,7 +2291,7 @@ Page {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: sharingDialog
         objectName: "onlineAccountsSharingDialog"
         parent: Overlay.overlay
@@ -2317,9 +2306,8 @@ Page {
         property bool enableSharing: true
         property string accountSnapshot: ""
         title: enableSharing ? qsTr("Share calendar events?") : qsTr("Pause calendar sharing?")
-        background: Rectangle { radius: 18; color: ShellTheme.floating; border.color: ShellTheme.outline }
         onOpened: Qt.callLater(() => { if (sharingDialog.opened) sharingCancel.forceActiveFocus(); })
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             id: sharingScroll
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
@@ -2336,7 +2324,7 @@ Page {
                 color: ShellTheme.onSurface
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
             ShellButton {

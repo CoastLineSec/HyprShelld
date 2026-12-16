@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
     objectName: "onlineAccountsICloudDriveDialog"
     parent: Overlay.overlay
@@ -129,29 +129,16 @@ ShellDialog {
         Qt.callLater(focusCurrentControl);
     }
 
-    background: Rectangle {
-        radius: 18
-        color: ShellTheme.floating
-        border.width: 1
-        border.color: ShellTheme.outline
-    }
-
     header: ColumnLayout {
         width: parent ? parent.width : implicitWidth
         spacing: 6
 
-        Label {
+        SettingsDialog.Heading {
             Layout.fillWidth: true
-            leftPadding: 20
-            rightPadding: 20
+            inset: root.padding
             topPadding: 18
+            bottomPadding: 0
             text: qsTr("Connect iCloud Drive")
-            textFormat: Text.PlainText
-            font.pixelSize: 22
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
-            wrapMode: Text.Wrap
-            Accessible.role: Accessible.Heading
         }
 
         RowLayout {
@@ -193,7 +180,7 @@ ShellDialog {
         }
     }
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         id: scroll
         objectName: "onlineAccountsICloudDriveScroll"
         clip: true

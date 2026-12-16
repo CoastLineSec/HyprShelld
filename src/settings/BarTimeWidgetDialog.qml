@@ -74,7 +74,7 @@ BarWidgetSettingsDialog {
             keyboardNavigationEnabled: false
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: scroll
             objectName: "barTimeFields"
             Layout.fillWidth: true

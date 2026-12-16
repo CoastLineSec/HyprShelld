@@ -265,7 +265,7 @@ Page {
         }
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         objectName: "frameLayoutOptionsScroll"
 

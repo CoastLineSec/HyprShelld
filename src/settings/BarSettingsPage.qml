@@ -572,7 +572,7 @@ Page {
             }
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: barOptionsScrollView
 
             objectName: "barOptionsScrollView"

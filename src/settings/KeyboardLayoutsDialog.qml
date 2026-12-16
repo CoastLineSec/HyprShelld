@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import HyprShelld.UI
 import "KeyboardLayouts.js" as Layouts
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     required property var allValues
@@ -191,7 +191,7 @@ ShellDialog {
     onPatchChanged: if (!submitting) failure = ""
     onAddingChanged: (body.contentItem as Flickable).contentY = 0
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         id: body
         implicitHeight: content.implicitHeight
         contentWidth: availableWidth

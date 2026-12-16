@@ -128,7 +128,7 @@ Page {
         font.weight: Font.DemiBold
         Accessible.role: Accessible.Heading
     }
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         anchors.fill: parent
         clip: true

@@ -455,7 +455,7 @@ Page {
         color: root.palette.window
     }
 
-    ScrollView {
+    SettingsScrollView {
         objectName: "componentsScrollView"
         anchors.fill: parent
         contentWidth: availableWidth
@@ -833,7 +833,7 @@ Page {
         onInstallRequested: root.installInspectedPackageRequested()
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: componentSettingsDialog
 
         objectName: "componentSettingsDialog"
@@ -845,7 +845,7 @@ Page {
         height: Math.min(720, root.height - 48)
         standardButtons: Dialog.Close
 
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             clip: true
             contentWidth: availableWidth
 
@@ -881,7 +881,7 @@ Page {
         onClosed: root.settingsComponent = null
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: componentRemovalDialog
 
         objectName: "componentRemovalDialog"

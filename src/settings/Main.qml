@@ -11,6 +11,12 @@ ApplicationWindow {
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
+    Binding { target: SettingsMetrics; property: "active"; value: true }
+    Binding {
+        target: SettingsMetrics
+        property: "animationsEnabled"
+        value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
+    }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
     Binding { target: LockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
     Binding { target: IdleLockClient; property: "active"; value: root.visible && root.currentPage === "lock-login" }
@@ -932,12 +938,14 @@ ApplicationWindow {
                     font.weight: Font.Medium
                 }
 
-                ScrollView {
+                SettingsScrollView {
                     id: sidebarNavigationScroll
 
                     objectName: "sidebarNavigationScroll"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    leftPadding: mirrored ? effectiveScrollBarWidth : 0
+                    rightPadding: mirrored ? 0 : effectiveScrollBarWidth
                     contentWidth: availableWidth
                     clip: true
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
