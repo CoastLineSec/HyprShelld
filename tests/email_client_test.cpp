@@ -146,6 +146,8 @@ public:
     QVariantMap draft;
     QVariantList submittedFiles;
     QVariantMap page;
+    QVariantMap lastQuery;
+    QVariantMap discarded;
     QDBusMessage delayed;
     int draftCalls = 0;
     bool delaySave = false;
@@ -159,6 +161,21 @@ public slots:
         if (id != profileId || receipt != bindingReceipt || generation != 4 || offset != 50)
             return {};
         return page;
+    }
+
+    QVariantMap QueryDrafts(const QString &id, const QString &receipt, qulonglong generation,
+                            uint offset, const QVariantMap &query)
+    {
+        lastQuery = query;
+        return ListDrafts(id, receipt, generation, offset);
+    }
+
+    bool DiscardDrafts(const QString &id, const QString &receipt, qulonglong generation,
+                       const QVariantMap &revisions)
+    {
+        ++draftCalls;
+        discarded = revisions;
+        return id == profileId && receipt == bindingReceipt && generation == 4;
     }
 
     QVariantMap GetDraft(const QString &id, const QString &receipt, qulonglong generation,
@@ -407,6 +424,60 @@ private slots:
         QVERIFY(done.last()[2].toMap().isEmpty());
         QCOMPARE(done.last()[3].toString(), "");
         QCOMPARE(runtime.draftCalls, 4);
+    }
+
+    void draftQueriesKeepExactRevisionsForBulkDiscard()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        const qulonglong revision = 9007199254740993ULL;
+        auto summary = storedDraft(id, {});
+        for (const auto key : {"plainBody", "cc", "bcc", "attachments"})
+            summary.remove(key);
+        summary["revision"] = QVariant::fromValue(revision);
+        summary["createdUtcMs"] = QVariant::fromValue<qlonglong>(1710000000000);
+        runtime.page = {{"items", QVariantList{summary}}, {"hasMore", false}};
+        QVariantMap query{{"offset", 50}, {"search", "Q1 %"}, {"created", true},
+                          {"recovered", false}, {"attachments", false}};
+        client.requestDraft("list", scope, query);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last()[3].toString(), "");
+        auto criteria = query;
+        criteria.remove("offset");
+        QCOMPARE(runtime.lastQuery, criteria);
+        summary["revision"] = QString::number(revision);
+        QCOMPARE(done.last()[2].toMap().value("drafts").toList(), QVariantList{summary});
+        const QVariantMap selection{{id, summary["revision"]}, {client.newDraftId(), "1"}};
+        client.requestDraft("discardMany", scope, {{"revisions", selection}});
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(runtime.discarded.size(), 2);
+        QCOMPARE(runtime.discarded.value(id).metaType().id(), QMetaType::ULongLong);
+        QCOMPARE(runtime.discarded.value(id).toULongLong(), revision);
+
+        summary["revision"] = QVariant::fromValue(revision);
+        summary["createdUtcMs"] = "invalid";
+        runtime.page["items"] = QVariantList{summary};
+        client.requestDraft("list", scope, query);
+        QTRY_COMPARE(done.size(), 3);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        for (const auto &bad : QVariantList{1, "0", "01", "9223372036854775808", "x"}) {
+            client.requestDraft("discardMany", scope, {{"revisions", QVariantMap{{id, bad}}}});
+            QVERIFY(!done.last()[3].toString().isEmpty());
+        }
+        query["search"] = QString(257, 'a');
+        client.requestDraft("list", scope, query);
+        query["search"] = "";
+        query["created"] = 1;
+        client.requestDraft("list", scope, query);
+        QCOMPARE(done.size(), 10);
+        QCOMPARE(runtime.draftCalls, 3);
     }
 
     void attachmentBytesStayPrivateAndOnlyNewFilesTravelOnSave()

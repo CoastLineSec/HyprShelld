@@ -32,7 +32,7 @@ constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
 constexpr auto currentCatalogSchema = 4;
-constexpr auto currentProfileSchema = 4;
+constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumDraftHistory = 8;
 // Retirement receipts are a bounded replay cache, not part of the active
@@ -768,12 +768,22 @@ CREATE TABLE draft_attachments (
   FOREIGN KEY(draft_id) REFERENCES drafts(draft_id) ON DELETE CASCADE
 );
 CREATE INDEX draft_attachments_order ON draft_attachments(draft_id,position);
-PRAGMA user_version=4;
+)SQL";
+  // Older profiles only keep a bounded revision history. Use the earliest
+  // surviving timestamp once, before any further edits can trim it.
+  constexpr auto draftCreation = R"SQL(
+ALTER TABLE drafts ADD COLUMN created_utc_ms INTEGER NOT NULL DEFAULT 0;
+UPDATE drafts SET created_utc_ms=coalesce(
+  (SELECT min(updated_utc_ms) FROM draft_revisions
+   WHERE draft_id=drafts.draft_id AND updated_utc_ms>0), updated_utc_ms);
+CREATE INDEX drafts_created ON drafts(created_utc_ms DESC, draft_id);
+PRAGMA user_version=5;
 )SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
-                    execute(database, draftAttachments) && commit(database);
+                    (version >= 4 || execute(database, draftAttachments)) &&
+                    execute(database, draftCreation) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -793,17 +803,31 @@ PRAGMA user_version=4;
                : QString{};
 }
 
+[[nodiscard]] bool validDraftLine(QStringView value, qsizetype maximum) {
+  return validBoundedText(value, maximum, true) &&
+         !value.contains(u'\t') && !value.contains(u'\r') &&
+         !value.contains(u'\n') && !value.contains(QChar::LineSeparator) &&
+         !value.contains(QChar::ParagraphSeparator);
+}
+
 [[nodiscard]] bool validDraft(const LocalDraft &draft) {
-  const auto header = [](QStringView value, qsizetype maximum) {
-    return validBoundedText(value, maximum, true) &&
-           !value.contains(u'\t') && !value.contains(u'\r') &&
-           !value.contains(u'\n') && !value.contains(QChar::LineSeparator) &&
-           !value.contains(QChar::ParagraphSeparator);
-  };
-  return validUuid(draft.draftId) && header(draft.to, 4096) &&
-         header(draft.cc, 4096) && header(draft.bcc, 4096) &&
-         header(draft.subject, 998) &&
+  return validUuid(draft.draftId) && validDraftLine(draft.to, 4096) &&
+         validDraftLine(draft.cc, 4096) && validDraftLine(draft.bcc, 4096) &&
+         validDraftLine(draft.subject, 998) &&
          validBoundedText(draft.plainBody, maximumStoredText, true);
+}
+
+// SQLite's built-in case-insensitive LIKE only folds ASCII and treats % and _
+// as wildcards. Keep literal Unicode matching inside the paginated query.
+void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
+  const auto *text = static_cast<const char16_t *>(sqlite3_value_text16(values[0]));
+  if (!text) {
+    sqlite3_result_error_nomem(context);
+    return;
+  }
+  const auto &search = *static_cast<const QStringView *>(sqlite3_user_data(context));
+  const QStringView field(text, sqlite3_value_bytes16(values[0]) / 2);
+  sqlite3_result_int(context, field.contains(search, Qt::CaseInsensitive));
 }
 
 [[nodiscard]] bool readDraftRow(sqlite3_stmt *row, LocalDraft &draft) {
@@ -814,17 +838,18 @@ PRAGMA user_version=4;
   draft.interrupted = interrupted == 1;
   draft.to = readTextColumn(row, 4);
   draft.subject = readTextColumn(row, 5);
-  if (sqlite3_column_count(row) == 7) {
-    const auto count = sqlite3_column_int64(row, 6);
+  draft.createdUtcMs = sqlite3_column_int64(row, 6);
+  if (sqlite3_column_count(row) == 8) {
+    const auto count = sqlite3_column_int64(row, 7);
     if (count < 0 || count > EmailAttachment::maxFiles)
       return false;
     draft.attachmentCount = static_cast<quint32>(count);
   } else {
-    draft.cc = readTextColumn(row, 6);
-    draft.bcc = readTextColumn(row, 7);
-    draft.plainBody = readTextColumn(row, 8);
+    draft.cc = readTextColumn(row, 7);
+    draft.bcc = readTextColumn(row, 8);
+    draft.plainBody = readTextColumn(row, 9);
   }
-  return draft.revision && draft.updatedUtcMs > 0 &&
+  return draft.revision && draft.updatedUtcMs > 0 && draft.createdUtcMs > 0 &&
          (interrupted == 0 || interrupted == 1) && validDraft(draft);
 }
 
@@ -2028,21 +2053,41 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
 
 DraftListResult EmailStorage::listDrafts(const DraftScope &scope,
                                          const quint32 offset,
-                                         const quint32 limit) const {
+                                         const quint32 limit,
+                                         const DraftQuery &query) const {
   QMutexLocker lock(&impl_->mutex);
   if (!limit || limit > 50)
     return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-limit")}};
+  QStringView search(query.search);
+  if (!validDraftLine(search, 256))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-search")}};
   Database database;
   const auto opened = impl_->openDraftProfile(scope, database);
   if (!opened.ok())
     return {opened};
+
+  QByteArray sql =
+      "SELECT draft_id,revision,updated_utc_ms,interrupted,recipients_to,subject,"
+      "created_utc_ms,(SELECT count(*) FROM draft_attachments WHERE draft_id=drafts.draft_id) "
+      "FROM drafts WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id) ";
+  if (query.recovered)
+    sql += "AND interrupted=1 ";
+  if (query.attachments)
+    sql += "AND EXISTS (SELECT 1 FROM draft_attachments WHERE draft_id=drafts.draft_id) ";
+  if (!search.isEmpty()) {
+    if (sqlite3_create_function_v2(database.get(), "draft_contains", 1,
+                                   SQLITE_UTF16 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY,
+                                   &search, draftContains, nullptr, nullptr, nullptr) != SQLITE_OK)
+      return {{StorageError::StorageFailure, QStringLiteral("draft-list-failed")}};
+    sql += "AND (draft_contains(subject) OR draft_contains(recipients_to) "
+           "OR draft_contains(recipients_cc) OR draft_contains(recipients_bcc) "
+           "OR EXISTS (SELECT 1 FROM draft_attachments WHERE draft_id=drafts.draft_id "
+           "AND draft_contains(name))) ";
+  }
+  sql += query.created ? "ORDER BY created_utc_ms DESC," : "ORDER BY updated_utc_ms DESC,";
+  sql += "draft_id LIMIT ? OFFSET ?";
   Statement page;
-  if (!page.prepare(database.get(),
-                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
-                    "recipients_to,subject,(SELECT count(*) FROM draft_attachments "
-                    "WHERE draft_id=drafts.draft_id) FROM drafts WHERE NOT EXISTS "
-                    "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id) "
-                    "ORDER BY updated_utc_ms DESC,draft_id LIMIT ? OFFSET ?") ||
+  if (!page.prepare(database.get(), sql.constData()) ||
       !bindUnsigned(page.get(), 1, limit + 1) ||
       !bindUnsigned(page.get(), 2, offset))
     return {{StorageError::StorageFailure, QStringLiteral("draft-list-failed")}};
@@ -2075,7 +2120,7 @@ DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
   Statement row;
   if (!row.prepare(database.get(),
                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
-                   "recipients_to,subject,recipients_cc,recipients_bcc,plain_body "
+                   "recipients_to,subject,created_utc_ms,recipients_cc,recipients_bcc,plain_body "
                    "FROM drafts WHERE draft_id=? AND NOT EXISTS "
                    "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
       !bindText(row.get(), 1, draftId))
@@ -2185,8 +2230,8 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
       update.prepare(
           database.get(),
           "INSERT INTO drafts(draft_id,revision,subject,plain_body,dirty,updated_utc_ms,"
-          "recipients_to,recipients_cc,recipients_bcc,interrupted) "
-          "VALUES(?,?,?,?,1,?,?,?,?,?) ON CONFLICT(draft_id) DO UPDATE SET "
+          "recipients_to,recipients_cc,recipients_bcc,interrupted,created_utc_ms) "
+          "VALUES(?,?,?,?,1,?,?,?,?,?,?5) ON CONFLICT(draft_id) DO UPDATE SET "
           "revision=excluded.revision,subject=excluded.subject,plain_body=excluded.plain_body,"
           "dirty=1,updated_utc_ms=excluded.updated_utc_ms,recipients_to=excluded.recipients_to,"
           "recipients_cc=excluded.recipients_cc,recipients_bcc=excluded.recipients_bcc,"
@@ -2237,9 +2282,22 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
 StorageResult EmailStorage::discardDraft(const DraftScope &scope,
                                          QStringView draftId,
                                          const quint64 expectedRevision) {
+  return discardDrafts(scope, {{draftId.toString(), expectedRevision}});
+}
+
+StorageResult EmailStorage::discardDrafts(
+    const DraftScope &scope, const QVector<DraftSelection> &selection) {
   QMutexLocker lock(&impl_->mutex);
-  if (!validUuid(draftId) || !expectedRevision)
-    return {StorageError::InvalidValue, QStringLiteral("invalid-draft")};
+  if (selection.isEmpty() || selection.size() > 50)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-draft-selection")};
+  QSet<QString> ids;
+  for (const auto &item : selection) {
+    if (!validUuid(item.draftId) || !item.revision ||
+        item.revision > static_cast<quint64>(std::numeric_limits<sqlite3_int64>::max()) ||
+        ids.contains(item.draftId))
+      return {StorageError::InvalidValue, QStringLiteral("invalid-draft")};
+    ids.insert(item.draftId);
+  }
   Database database;
   const auto opened = impl_->openDraftProfile(scope, database);
   if (!opened.ok())
@@ -2248,26 +2306,36 @@ StorageResult EmailStorage::discardDraft(const DraftScope &scope,
   Statement history;
   // Legacy stores do not all have cascading foreign keys. Explicitly remove
   // revisions only after the exact, unqueued draft was removed.
+  const StorageResult failed{StorageError::StorageFailure,
+                             QStringLiteral("draft-discard-failed")};
   if (!remove.prepare(database.get(),
                       "DELETE FROM drafts WHERE draft_id=? AND revision=? AND NOT EXISTS "
                       "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
-      !bindText(remove.get(), 1, draftId) ||
-      !bindUnsigned(remove.get(), 2, expectedRevision) ||
       !history.prepare(database.get(), "DELETE FROM draft_revisions WHERE draft_id=?") ||
-      !bindText(history.get(), 1, draftId) || !begin(database.get()))
-    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
-  if (sqlite3_step(remove.get()) != SQLITE_DONE) {
-    rollback(database.get());
-    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
+      !begin(database.get()))
+    return failed;
+  for (const auto &item : selection) {
+    if (sqlite3_reset(remove.get()) != SQLITE_OK ||
+        !bindText(remove.get(), 1, item.draftId) ||
+        !bindUnsigned(remove.get(), 2, item.revision) ||
+        sqlite3_step(remove.get()) != SQLITE_DONE) {
+      rollback(database.get());
+      return failed;
+    }
+    if (sqlite3_changes(database.get()) != 1) {
+      rollback(database.get());
+      return {StorageError::Conflict, QStringLiteral("draft-revision-conflict")};
+    }
+    if (sqlite3_reset(history.get()) != SQLITE_OK ||
+        !bindText(history.get(), 1, item.draftId) ||
+        sqlite3_step(history.get()) != SQLITE_DONE) {
+      rollback(database.get());
+      return failed;
+    }
   }
-  if (sqlite3_changes(database.get()) != 1) {
+  if (impl_->injectFailure(u"discard-before-commit") || !commit(database.get())) {
     rollback(database.get());
-    return {StorageError::Conflict, QStringLiteral("draft-revision-conflict")};
-  }
-  if (sqlite3_step(history.get()) != SQLITE_DONE ||
-      impl_->injectFailure(u"discard-before-commit") || !commit(database.get())) {
-    rollback(database.get());
-    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
+    return failed;
   }
   return {};
 }

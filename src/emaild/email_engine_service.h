@@ -33,6 +33,9 @@ public slots:
   [[nodiscard]] QVariantMap ListDrafts(const QString &profileId,
                                        const QString &bindingReceipt,
                                        qulonglong generation, uint offset);
+  [[nodiscard]] QVariantMap QueryDrafts(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, uint offset, const QVariantMap &query);
   [[nodiscard]] QVariantMap GetDraft(const QString &profileId,
                                      const QString &bindingReceipt,
                                      qulonglong generation,
@@ -45,6 +48,10 @@ public slots:
                                   const QString &bindingReceipt,
                                   qulonglong generation, const QString &draftId,
                                   qulonglong expectedRevision);
+  [[nodiscard]] bool DiscardDrafts(const QString &profileId,
+                                   const QString &bindingReceipt,
+                                   qulonglong generation,
+                                   const QVariantMap &revisions);
   [[nodiscard]] QVariantMap ReconcileProfile(const QString &requestId,
                                              const QVariantMap &binding);
   [[nodiscard]] QVariantMap PrepareDisable(const QString &requestId,
@@ -70,6 +77,8 @@ private:
   [[nodiscard]] bool admitConfigMutation();
   [[nodiscard]] bool authorizedCaller(QStringView wellKnownService) const;
   void fail(const QString &name, const QString &message);
+  [[nodiscard]] QVariantMap draftPage(const DraftListResult &result,
+                                      bool includeCreated);
   [[nodiscard]] QVariantMap projectSnapshot(
       const EmailStorageSnapshot &snapshot) const;
 

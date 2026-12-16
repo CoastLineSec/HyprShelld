@@ -24,6 +24,18 @@ Item {
     property string error: ""
     property bool refreshQueued: false
     property var session: null
+    readonly property bool querying: available && !editing && (!pending || pending === "list")
+    readonly property bool ready: querying && !pending && !debounce.running
+    readonly property bool filtered: !!search.text.trim() || recoveredFilter.checked || attachmentFilter.checked
+    readonly property bool confirmingDiscard: confirm.visible
+    readonly property bool discarding: pending === "discardMany"
+    readonly property bool small: height < 445
+    property bool initialized: false
+    property bool selecting: false
+    property var selected: ({})
+    readonly property int selectedCount: Object.keys(selected).length
+    property string returnId: ""
+    property int returnIndex: -1
     signal closeRequested()
 
     function finishAndClose() {
@@ -31,31 +43,127 @@ Item {
             composer.finish(true);
     }
 
-    function loadPage(start) {
-        if (editing || pending || !available || !visible)
+    function clearSelection() {
+        selecting = false;
+        selected = {};
+    }
+
+    function toggle(index) {
+        if (!ready || index < 0 || index >= rows.length)
             return;
+        list.currentIndex = index;
+        selecting = true;
+        const row = rows[index];
+        const next = Object.assign({}, selected);
+        if (next[row.draftId])
+            delete next[row.draftId];
+        else
+            next[row.draftId] = row.revision;
+        selected = next;
+    }
+
+    function pressSpace(index, modifiers) {
+        if (selecting || modifiers & Qt.ControlModifier)
+            toggle(index);
+        else
+            openDraft(index);
+    }
+
+    function selectPage() {
+        if (!ready || !rows.length)
+            return;
+        selecting = true;
+        const next = {};
+        for (const row of rows)
+            next[row.draftId] = row.revision;
+        selected = next;
+    }
+
+    function askDiscard() {
+        if (!ready || !selectedCount || confirm.visible)
+            return;
+        confirm.scope = scope;
+        confirm.revisions = selected;
+        confirm.open();
+    }
+
+    function changeQuery(delayed) {
+        if (!initialized)
+            return;
+        clearSelection();
+        returnId = "";
+        returnIndex = -1;
+        offset = 0;
+        rows = [];
+        more = false;
         error = "";
+        // Invalidate an earlier request even if it finishes before the debounce.
+        refreshQueued = !!pending;
+        if (delayed)
+            debounce.restart();
+        else {
+            debounce.stop();
+            reload();
+        }
+    }
+
+    function loadPage(start) {
+        if (!ready)
+            return;
+        clearSelection();
         offset = start;
-        pending = "list";
-        mail.requestDraft("list", scope, {offset: start});
+        reload();
     }
 
     function reload() {
-        if (!visible || editing || !available)
+        if (!visible || editing || !available || debounce.running || confirm.visible)
             return;
         if (pending) {
             refreshQueued = true;
             return;
         }
-        loadPage(0);
+        error = "";
+        pending = "list";
+        mail.requestDraft("list", scope, {offset, search: search.text.trim(),
+            recovered: recoveredFilter.checked, attachments: attachmentFilter.checked,
+            created: order.currentIndex === 1});
     }
 
-    function openDraft(id) {
-        if (pending || editing || !available)
+    function showPage(result) {
+        if (!result.drafts.length && offset > 0) {
+            loadPage(Math.max(0, offset - 50));
+            return;
+        }
+        rows = result.drafts;
+        more = result.hasMore;
+        // Only a visible, unchanged revision can stay checked after a reload.
+        const retained = {};
+        for (const row of rows) {
+            if (selected[row.draftId] === row.revision)
+                retained[row.draftId] = row.revision;
+        }
+        selected = retained;
+        const index = rows.findIndex(row => row.draftId === returnId);
+        list.currentIndex = index >= 0 ? index : Math.min(Math.max(0, returnIndex), rows.length - 1);
+        if (returnIndex >= 0 && rows.length) {
+            list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+            list.forceActiveFocus(Qt.TabFocusReason);
+        } else {
+            list.positionViewAtBeginning();
+            if (returnIndex >= 0)
+                search.forceActiveFocus(Qt.TabFocusReason);
+        }
+        returnId = "";
+        returnIndex = -1;
+    }
+
+    function openDraft(index) {
+        if (!ready || index < 0 || index >= rows.length)
             return;
         error = "";
+        list.currentIndex = index;
         pending = "get";
-        mail.requestDraft("get", scope, {draftId: id});
+        mail.requestDraft("get", scope, {draftId: rows[index].draftId});
     }
 
     function begin(draft) {
@@ -63,20 +171,54 @@ Item {
             return;
         if (draft.revision === "0" && mail.attachmentStore)
             mail.attachmentStore.begin(scope, draft.draftId);
-        session = {scope: scope, account: profile.accountName, draft: draft};
+        session = {scope, account: profile.accountName, draft};
         editor.active = true;
     }
 
-    onScopeChanged: {
-        rows = [];
-        more = false;
-        offset = 0;
-        error = "";
+    Timer {
+        id: debounce
+        interval: 200
+        onTriggered: root.reload()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: root.visible && root.querying && !confirm.visible
+        onActivated: {
+            search.forceActiveFocus(Qt.ShortcutFocusReason);
+            search.selectAll();
+        }
+    }
+
+    function resetQuery() {
+        if (!initialized)
+            return;
+        initialized = false;
+        confirm.close();
+        search.text = "";
+        recoveredFilter.checked = false;
+        attachmentFilter.checked = false;
+        order.currentIndex = 0;
+        initialized = true;
+        changeQuery(false);
+    }
+    onScopeChanged: resetQuery()
+    onAvailableChanged: {
+        if (available)
+            Qt.callLater(reload);
+        else
+            resetQuery();
+    }
+    onVisibleChanged: {
+        if (visible)
+            Qt.callLater(reload);
+        else if (initialized)
+            confirm.close();
+    }
+    Component.onCompleted: {
+        initialized = true;
         Qt.callLater(reload);
     }
-    onAvailableChanged: if (available) Qt.callLater(reload)
-    onVisibleChanged: if (visible) Qt.callLater(reload)
-    Component.onCompleted: Qt.callLater(reload)
 
     Connections {
         target: root.mail
@@ -85,29 +227,43 @@ Item {
             if (operation !== root.pending)
                 return;
             root.pending = "";
-            if (root.refreshQueued || scope !== root.scope || !root.available || !root.visible) {
+            const stale = root.refreshQueued && operation !== "discardMany";
+            root.refreshQueued = false;
+            if (stale || scope !== root.scope || !root.available || !root.visible) {
                 if (operation === "get" && root.mail.attachmentStore)
                     root.mail.attachmentStore.clear();
-                root.refreshQueued = false;
                 root.reload();
                 return;
+            }
+            if (operation === "discardMany") {
+                root.clearSelection();
+                root.rows = [];
+                root.more = false;
+                if (!error) {
+                    Qt.callLater(root.reload);
+                    return;
+                }
             }
             root.error = error;
             if (error) {
                 if (operation === "list") {
+                    root.clearSelection();
                     root.rows = [];
                     root.more = false;
                 }
                 return;
             }
-            if (operation === "get") {
+            if (operation === "get")
                 root.begin(result);
-                return;
-            }
-            root.rows = result.drafts;
-            root.more = result.hasMore;
-            list.positionViewAtBeginning();
+            else
+                root.showPage(result);
         }
+    }
+
+    component DraftButton: EmailButton {
+        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+        implicitHeight: root.small ? 36 : 42
+        horizontalPadding: root.width < 540 ? 10 : 14
     }
 
     ShellSectionBackground {
@@ -115,8 +271,8 @@ Item {
         visible: !root.editing
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: ControlMetrics.precise ? 13 : 18
-            spacing: ControlMetrics.panelGap + 6
+            anchors.margins: root.small ? 10 : ControlMetrics.precise ? 13 : 18
+            spacing: root.small ? 6 : ControlMetrics.panelGap + 3
 
             RowLayout {
                 Layout.fillWidth: true
@@ -140,19 +296,111 @@ Item {
                         color: ShellTheme.onSurfaceMuted
                     }
                 }
-                EmailButton {
+                DraftButton {
+                    objectName: "emailDraftSelect"
+                    text: root.selecting ? qsTr("Cancel") : qsTr("Select")
+                    enabled: root.ready && (root.selecting || root.rows.length > 0)
+                    onClicked: {
+                        if (root.selecting)
+                            root.clearSelection();
+                        else
+                            root.selecting = true;
+                    }
+                }
+                DraftButton {
+                    id: discardSelected
+                    objectName: "emailDraftDiscardSelected"
+                    visible: root.selecting
+                    enabled: root.ready && root.selectedCount > 0
+                    text: root.discarding ? qsTr("Discarding…") : qsTr("Discard (%1)").arg(root.selectedCount)
+                    onClicked: root.askDiscard()
+                }
+                DraftButton {
                     id: compose
                     objectName: "emailCompose"
+                    visible: !root.selecting
                     highlighted: true
                     text: qsTr("New draft")
-                    enabled: root.available && !root.pending
+                    enabled: root.ready
                     onClicked: root.begin({draftId: root.mail.newDraftId(), revision: "0"})
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width >= 760 ? 2 : 1
+                rowSpacing: root.small ? 4 : 8
+                columnSpacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    ShellSearchField {
+                        id: search
+                        objectName: "emailDraftSearch"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 100
+                        placeholderText: width < 340 ? qsTr("Search drafts") : qsTr("Subject, recipient or filename")
+                        Accessible.name: qsTr("Search drafts by subject, recipient or attachment name")
+                        maximumLength: 256
+                        enabled: root.querying
+                        onTextChanged: root.changeQuery(true)
+                        Keys.onDownPressed: if (list.count) list.forceActiveFocus(Qt.TabFocusReason)
+                        onAccepted: {
+                            if (debounce.running) {
+                                debounce.stop();
+                                root.reload();
+                            } else if (list.count) {
+                                list.forceActiveFocus(Qt.TabFocusReason);
+                            }
+                        }
+                    }
+                    ShellComboBox {
+                        id: order
+                        objectName: "emailDraftSort"
+                        implicitHeight: 44
+                        Layout.preferredWidth: 158
+                        model: [qsTr("Last modified"), qsTr("Date created")]
+                        Accessible.name: qsTr("Order drafts, newest first")
+                        enabled: root.querying
+                        onActivated: root.changeQuery(false)
+                    }
+                }
+                RowLayout {
+                    spacing: 6
+                    DraftButton {
+                        id: recoveredFilter
+                        objectName: "emailDraftRecovered"
+                        text: qsTr("Recovered")
+                        enabled: root.querying
+                        checkable: true
+                        onClicked: root.changeQuery(false)
+                    }
+                    DraftButton {
+                        id: attachmentFilter
+                        objectName: "emailDraftAttachments"
+                        text: qsTr("Attachments")
+                        enabled: root.querying
+                        checkable: true
+                        onClicked: root.changeQuery(false)
+                    }
+                    DraftButton {
+                        objectName: "emailDraftSelectPage"
+                        visible: root.selecting
+                        enabled: root.ready && root.rows.length > 0
+                        text: root.selectedCount === root.rows.length ? qsTr("Clear page") : qsTr("Select page")
+                        onClicked: {
+                            if (root.selectedCount === root.rows.length)
+                                root.selected = {};
+                            else
+                                root.selectPage();
+                        }
+                    }
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
                 visible: !!root.error || !root.available
                 Label {
+                    objectName: "emailDraftError"
                     Layout.fillWidth: true
                     text: root.error || qsTr("Local drafts are unavailable. Check the account and reload its status.")
                     textFormat: Text.PlainText
@@ -173,10 +421,11 @@ Item {
                 ColumnLayout {
                     anchors.centerIn: parent
                     width: parent.width
-                    visible: !root.rows.length && !root.error && root.available
+                    visible: !root.rows.length && !root.error && root.available && parent.height >= 24
                     spacing: 12
                     EmailIcon {
                         Layout.alignment: Qt.AlignHCenter
+                        visible: !root.small
                         name: "drafts"
                         color: ShellTheme.accentText
                         implicitWidth: 36
@@ -184,7 +433,8 @@ Item {
                     }
                     Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: root.pending ? qsTr("Loading drafts…") : qsTr("No local drafts")
+                        text: root.pending || debounce.running ? qsTr("Loading drafts…")
+                            : root.filtered ? qsTr("No matching drafts") : qsTr("No local drafts")
                         font.pixelSize: 18
                         font.weight: Font.DemiBold
                         color: ShellTheme.onSurface
@@ -197,19 +447,27 @@ Item {
                     clip: true
                     spacing: ControlMetrics.panelGap
                     model: root.rows
-                    enabled: root.available && !root.pending
-                    activeFocusOnTab: count > 0
+                    enabled: root.ready
+                    activeFocusOnTab: count > 0 || activeFocus
                     keyNavigationEnabled: true
                     boundsBehavior: Flickable.StopAtBounds
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Local drafts")
                     ScrollBar.vertical: ShellScrollBar { id: scroll }
                     Keys.onPressed: event => {
-                        if (currentIndex >= 0 && currentIndex < count
-                                && [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)) {
-                            event.accepted = true;
-                            root.openDraft(root.rows[currentIndex].draftId);
-                        }
+                        if (event.matches(StandardKey.SelectAll))
+                            root.selectPage();
+                        else if (event.key === Qt.Key_Escape && root.selecting)
+                            root.clearSelection();
+                        else if (event.key === Qt.Key_Delete && root.selectedCount)
+                            root.askDiscard();
+                        else if (event.key === Qt.Key_Space)
+                            root.pressSpace(currentIndex, event.modifiers);
+                        else if ([Qt.Key_Return, Qt.Key_Enter].includes(event.key))
+                            root.openDraft(currentIndex);
+                        else
+                            return;
+                        event.accepted = true;
                     }
                     delegate: ShellItemDelegate {
                         id: row
@@ -225,19 +483,33 @@ Item {
                         Accessible.name: [subject.text, recipient.text, stamp.text,
                             modelData.attachmentCount ? qsTr("Attachments: %1").arg(modelData.attachmentCount) : "",
                             modelData.interrupted ? recovered.text : ""].filter(Boolean).join(" · ")
-                        onClicked: root.openDraft(modelData.draftId)
+                        readonly property bool marked: root.selected[modelData.draftId] === modelData.revision
+                        Accessible.selected: marked
+                        onClicked: root.openDraft(index)
+                        Keys.onSpacePressed: event => root.pressSpace(index, event.modifiers)
                         background: EmailHighlight {
-                            selected: false
+                            selected: row.marked
                             hovered: row.hovered
                             pressed: row.down
                             focused: list.activeFocus && row.ListView.isCurrentItem
                         }
                         contentItem: RowLayout {
                             id: details
-                            spacing: 14
+                            spacing: root.width < 550 ? 6 : 14
+                            ShellCheckBox {
+                                objectName: "emailDraftCheck-" + row.index
+                                visible: root.selecting
+                                checked: row.marked
+                                focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Select %1").arg(subject.text)
+                                onClicked: {
+                                    root.toggle(row.index);
+                                    list.forceActiveFocus(Qt.MouseFocusReason);
+                                }
+                            }
                             EmailIcon {
                                 name: "drafts"
-                                visible: !root.compactRows
+                                visible: !root.selecting && !root.compactRows
                                 color: row.modelData.interrupted ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
                             }
                             ColumnLayout {
@@ -281,7 +553,8 @@ Item {
                                 Label {
                                     id: stamp
                                     Layout.alignment: Qt.AlignRight
-                                    text: ShellTime.formatDateTime(new Date(row.modelData.updatedUtcMs), false)
+                                    text: ShellTime.formatDateTime(new Date(order.currentIndex === 1
+                                        ? row.modelData.createdUtcMs : row.modelData.updatedUtcMs), false)
                                     color: ShellTheme.onSurfaceMuted
                                     font.pixelSize: 12
                                 }
@@ -302,24 +575,62 @@ Item {
                 visible: root.offset > 0 || root.more
                 Layout.fillWidth: true
                 EmailButton {
+                    objectName: "emailDraftPrevious"
                     text: qsTr("Previous")
-                    enabled: root.available && !root.pending && root.offset > 0
+                    enabled: root.ready && root.offset > 0
                     onClicked: root.loadPage(Math.max(0, root.offset - 50))
                 }
                 Item { Layout.fillWidth: true }
                 EmailButton {
+                    objectName: "emailDraftNext"
                     text: qsTr("Next")
-                    enabled: root.available && !root.pending && root.more
+                    enabled: root.ready && root.more
                     onClicked: root.loadPage(root.offset + root.rows.length)
                 }
             }
             Label {
                 Layout.fillWidth: true
+                visible: !root.small
                 text: qsTr("Drafts stay on this device. Sending and mailbox sync are unavailable.")
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
+        }
+    }
+
+    ShellAppDialog {
+        id: confirm
+        objectName: "emailDraftDiscardConfirm"
+        property string scope
+        property var revisions: ({})
+        readonly property int count: Object.keys(revisions).length
+        anchors.centerIn: parent
+        width: Math.max(300, Math.min(420, root.width - 20))
+        title: !visible ? "" : count === 1 ? qsTr("Discard this draft?")
+            : qsTr("Discard %1 drafts?").arg(count)
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        standardButtons: Dialog.Cancel | Dialog.Discard
+        contentItem: Label {
+            text: confirm.visible
+                ? qsTr("This permanently removes the selected drafts from %1, including their autosaves and attached copies. Original files stay on your device.").arg(root.profile.accountName || "")
+                : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: ShellTheme.onSurface
+        }
+        onOpened: standardButton(Dialog.Cancel).forceActiveFocus(Qt.TabFocusReason)
+        onDiscarded: {
+            if (root.visible && root.ready && scope === root.scope && count > 0) {
+                root.pending = "discardMany";
+                root.mail.requestDraft("discardMany", scope, {revisions});
+            }
+        }
+        onClosed: {
+            revisions = {};
+            if (discardSelected.visible && discardSelected.enabled)
+                discardSelected.forceActiveFocus(Qt.TabFocusReason);
         }
     }
 
@@ -334,9 +645,15 @@ Item {
             available: root.available && root.scope === session.scope
             lifecycleBlocked: root.lifecycleBlocked
             onFinished: closeWindow => {
-                root.rows = [];
-                root.more = false;
-                root.offset = 0;
+                if (root.scope === session.scope && session.draft.revision !== "0") {
+                    root.returnId = draftId;
+                    root.returnIndex = list.currentIndex;
+                    if (root.selected[draftId]) {
+                        const next = Object.assign({}, root.selected);
+                        next[draftId] = revision;
+                        root.selected = next;
+                    }
+                }
                 editor.active = false;
                 if (root.mail.attachmentStore)
                     root.mail.attachmentStore.clear();
@@ -344,8 +661,9 @@ Item {
                 if (closeWindow)
                     root.closeRequested();
                 else {
+                    if (root.returnIndex < 0)
+                        compose.forceActiveFocus(Qt.TabFocusReason);
                     root.reload();
-                    compose.forceActiveFocus(Qt.TabFocusReason);
                 }
             }
         }
