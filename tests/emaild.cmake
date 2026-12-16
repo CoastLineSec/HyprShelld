@@ -20,6 +20,16 @@ add_test(NAME emaild-authorization COMMAND
 set_tests_properties(emaild-authorization PROPERTIES TIMEOUT 45
     LABELS "email;dbus")
 
+foreach(kind IN ITEMS export pdf)
+    qt_add_executable(hyprshelld-email-attachment-${kind}-test attachment_${kind}_test.cpp)
+    target_include_directories(hyprshelld-email-attachment-${kind}-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(hyprshelld-email-attachment-${kind}-test PRIVATE
+        hyprshelld-email-client Qt6::Gui Qt6::Test)
+    add_test(NAME email-attachment-${kind} COMMAND hyprshelld-email-attachment-${kind}-test)
+    set_tests_properties(email-attachment-${kind} PROPERTIES TIMEOUT 30 LABELS email
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
+
 qt_add_executable(hyprshelld-email-drafts-test email_drafts_test.cpp)
 target_compile_definitions(hyprshelld-email-drafts-test PRIVATE
     HYPRSHELLD_DRAFT_IMPORTS="${QT_QML_OUTPUT_DIRECTORY}"

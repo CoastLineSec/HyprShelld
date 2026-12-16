@@ -1,5 +1,7 @@
 #pragma once
 
+#include "attachment_export.h"
+
 #include <QObject>
 #include <QSet>
 #include <QUrl>
@@ -15,6 +17,9 @@ class EmailAttachments final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     Q_PROPERTY(bool importing READ importing NOTIFY changed)
+    Q_PROPERTY(bool exporting READ exporting NOTIFY exportChanged)
+    Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
+    Q_PROPERTY(bool exportFailed READ exportFailed NOTIFY exportChanged)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY changed)
     Q_PROPERTY(int fileLimit READ fileLimit CONSTANT)
@@ -29,6 +34,9 @@ public:
     [[nodiscard]] int byteLimit() const;
     [[nodiscard]] int totalLimit() const;
     [[nodiscard]] bool importing() const { return importing_; }
+    [[nodiscard]] bool exporting() const { return exporting_; }
+    [[nodiscard]] QString exportStatus() const { return exportStatus_; }
+    [[nodiscard]] bool exportFailed() const { return exportFailed_; }
     [[nodiscard]] QString error() const { return error_; }
 
     bool restore(const QString &scope, const QString &draftId, const QVariantList &files);
@@ -41,14 +49,25 @@ public:
     Q_INVOKABLE void addFiles(const QList<QUrl> &urls);
     Q_INVOKABLE void remove(const QString &id);
     Q_INVOKABLE void cancelImport();
-    Q_INVOKABLE void preview(const QString &id);
+    Q_INVOKABLE void preview(const QString &id, int page = 0);
+    Q_INVOKABLE QUrl suggestedFile(const QString &id) const;
+    Q_INVOKABLE void saveFile(const QString &id, const QUrl &destination);
+    Q_INVOKABLE void saveAll(const QUrl &folder);
+    Q_INVOKABLE void resolveConflict(bool replace);
+    Q_INVOKABLE void cancelExport();
 
 signals:
     void changed();
     void edited();
     void previewReady(const QString &id, const QVariantMap &content);
+    void exportChanged();
+    void confirmExport(const QStringList &names, bool canReplace);
 
 private:
+    void startExport(const QVariantList &files, const QUrl &destination, bool folder);
+    void finishExport(const QString &status = {}, bool failed = false);
+    void resetExport();
+
     QString scope_;
     QString draftId_;
     QVariantList files_;
@@ -56,6 +75,13 @@ private:
     QString error_;
     bool importing_ = false;
     quint64 generation_ = 0;
+    quint64 previewRequest_ = 0;
+    quint64 exportRequest_ = 0;
+    std::optional<AttachmentExport> plan_;
+    bool exporting_ = false;
+    bool writing_ = false;
+    bool exportFailed_ = false;
+    QString exportStatus_;
 };
 
 } // namespace HyprShelld

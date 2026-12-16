@@ -1,3 +1,5 @@
+pkg_check_modules(PopplerCpp REQUIRED IMPORTED_TARGET poppler-cpp>=26.08)
+
 qt_add_library(hyprshelld-wall-clock STATIC time/wall_clock_timer.cpp time/wall_clock_timer.h)
 set_target_properties(hyprshelld-wall-clock PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-wall-clock PUBLIC "${PROJECT_SOURCE_DIR}/src")

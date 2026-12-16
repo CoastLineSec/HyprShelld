@@ -222,7 +222,8 @@ Item {
                         activeFocusOnTab: false
                         verticalPadding: root.compactRows ? 6 : 12
                         horizontalPadding: 10
-                        Accessible.name: [subject.text, recipient.text, stamp.text, attachmentLabel.text,
+                        Accessible.name: [subject.text, recipient.text, stamp.text,
+                            modelData.attachmentCount ? qsTr("Attachments: %1").arg(modelData.attachmentCount) : "",
                             modelData.interrupted ? recovered.text : ""].filter(Boolean).join(" · ")
                         onClicked: root.openDraft(modelData.draftId)
                         background: EmailHighlight {

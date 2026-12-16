@@ -45,12 +45,6 @@ target_compile_definitions(hyprshelld-searchd-core PRIVATE
     HYPRSHELLD_EXTRACT_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-extract"
 )
 
-pkg_check_modules(
-    PopplerCpp
-    REQUIRED
-    IMPORTED_TARGET
-    poppler-cpp>=26.08
-)
 
 pkg_check_modules(Exiv2 REQUIRED IMPORTED_TARGET GLOBAL exiv2>=0.28)
 pkg_check_modules(TagLib REQUIRED IMPORTED_TARGET taglib>=2.0)

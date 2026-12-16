@@ -1,12 +1,15 @@
 #include "email_attachments.h"
+#include "attachment_pdf.h"
 #include "email_attachment.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
 #include <QPainter>
+#include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
 
@@ -69,8 +72,11 @@ Import readFiles(const QList<QUrl> &urls, qint64 used)
     return {files, {}};
 }
 
-QVariantMap makePreview(QByteArray data)
+QVariantMap makePreview(QByteArray data, int page)
 {
+    if (data.startsWith("%PDF-"))
+        return attachmentPdfPreview(data, page);
+
     // Only decode supported raster formats. A preview never resolves links,
     // opens an external viewer or uses a path from the original file.
     QByteArray format;
@@ -114,9 +120,6 @@ QVariantMap makePreview(QByteArray data)
         return {};
     }
 
-    // A PDF can start with several pages of ASCII drawing instructions.
-    if (data.startsWith("%PDF-"))
-        return {};
     constexpr qsizetype maxPreview = 16 * 1024;
     const bool truncated = data.size() > maxPreview;
     if (truncated) {
@@ -190,6 +193,7 @@ bool EmailAttachments::restore(const QString &scope, const QString &draftId, con
     draftId_ = draftId;
     files_ = files;
     retained_ = std::move(ids);
+    resetExport();
     error_.clear();
     emit changed();
     return true;
@@ -227,6 +231,7 @@ void EmailAttachments::clear()
     draftId_.clear();
     retained_.clear();
     files_.clear();
+    resetExport();
     error_.clear();
     emit changed();
 }
@@ -238,6 +243,7 @@ void EmailAttachments::begin(const QString &scope, const QString &draftId)
 
 void EmailAttachments::copyTo(const QString &draftId)
 {
+    resetExport();
     ++generation_;
     importing_ = false;
     draftId_ = draftId;
@@ -252,8 +258,9 @@ void EmailAttachments::copyTo(const QString &draftId)
 
 void EmailAttachments::addFiles(const QList<QUrl> &urls)
 {
-    if (scope_.isEmpty() || importing_ || urls.isEmpty())
+    if (scope_.isEmpty() || importing_ || exporting_ || urls.isEmpty())
         return;
+    resetExport();
     if (urls.size() > maxFiles - files_.size()) {
         error_ = tr("A draft can have up to 10 files.");
         emit changed();
@@ -290,13 +297,14 @@ void EmailAttachments::cancelImport()
 
 void EmailAttachments::remove(const QString &id)
 {
-    if (importing_)
+    if (importing_ || exporting_)
         return;
     for (qsizetype i = 0; i < files_.size(); ++i) {
         if (files_.at(i).toMap().value(u"id"_s).toString() != id)
             continue;
         ++generation_;
         files_.removeAt(i);
+        resetExport();
         error_.clear();
         emit changed();
         emit edited();
@@ -304,7 +312,7 @@ void EmailAttachments::remove(const QString &id)
     }
 }
 
-void EmailAttachments::preview(const QString &id)
+void EmailAttachments::preview(const QString &id, int page)
 {
     for (const auto &file : files_) {
         const auto item = file.toMap();
@@ -312,14 +320,129 @@ void EmailAttachments::preview(const QString &id)
             continue;
         auto *job = new QFutureWatcher<QVariantMap>(this);
         const auto generation = generation_;
-        connect(job, &QFutureWatcher<QVariantMap>::finished, this, [this, job, generation, id] {
+        const auto request = ++previewRequest_;
+        connect(job, &QFutureWatcher<QVariantMap>::finished, this, [this, job, generation, request, id] {
             job->deleteLater();
-            if (generation == generation_)
+            if (generation == generation_ && request == previewRequest_)
                 emit previewReady(id, job->result());
         });
-        job->setFuture(QtConcurrent::run(makePreview, item.value(u"data"_s).toByteArray()));
+        job->setFuture(QtConcurrent::run(makePreview, item.value(u"data"_s).toByteArray(), page));
         return;
     }
+}
+
+QUrl EmailAttachments::suggestedFile(const QString &id) const
+{
+    for (const auto &file : files_) {
+        const auto item = file.toMap();
+        if (item.value(u"id"_s).toString() != id)
+            continue;
+        QDir folder(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+        if (!folder.isAbsolute() || !folder.exists())
+            folder = QDir::home();
+        return QUrl::fromLocalFile(folder.filePath(item.value(u"name"_s).toString()));
+    }
+    return {};
+}
+
+void EmailAttachments::saveFile(const QString &id, const QUrl &destination)
+{
+    for (const auto &file : files_) {
+        if (file.toMap().value(u"id"_s).toString() == id) {
+            startExport({file}, destination, false);
+            return;
+        }
+    }
+}
+
+void EmailAttachments::saveAll(const QUrl &folder)
+{
+    startExport(files_, folder, true);
+}
+
+void EmailAttachments::startExport(const QVariantList &files, const QUrl &destination, bool folder)
+{
+    if (scope_.isEmpty() || importing_ || exporting_ || files.isEmpty())
+        return;
+    const auto request = ++exportRequest_;
+    exporting_ = true;
+    exportFailed_ = false;
+    exportStatus_ = tr("Checking destination…");
+    auto *job = new QFutureWatcher<AttachmentExport>(this);
+    connect(job, &QFutureWatcher<AttachmentExport>::finished, this, [this, job, request] {
+        job->deleteLater();
+        if (request != exportRequest_)
+            return;
+        plan_ = job->result();
+        if (!plan_->error().isEmpty()) {
+            finishExport(plan_->error(), true);
+            return;
+        }
+        const auto names = plan_->conflicts();
+        if (names.isEmpty()) {
+            resolveConflict(false);
+            return;
+        }
+        exportStatus_.clear();
+        emit exportChanged();
+        emit confirmExport(names, plan_->canReplace());
+    });
+    job->setFuture(QtConcurrent::run(AttachmentExport::plan, files, destination, folder));
+    emit exportChanged();
+}
+
+void EmailAttachments::resolveConflict(bool replace)
+{
+    if (!plan_ || (replace && !plan_->canReplace()))
+        return;
+    const auto request = exportRequest_;
+    const auto choice = replace ? AttachmentExport::Choice::Replace : AttachmentExport::Choice::KeepBoth;
+    const auto plan = std::move(*plan_);
+    plan_.reset();
+    writing_ = true;
+    exportStatus_ = tr("Saving attachments…");
+    using Result = AttachmentExport::Result;
+    auto *job = new QFutureWatcher<Result>(this);
+    connect(job, &QFutureWatcher<Result>::finished, this, [this, job, request] {
+        job->deleteLater();
+        if (request != exportRequest_)
+            return;
+        const auto result = job->result();
+        QString status;
+        if (result.saved)
+            status = result.saved == 1 ? tr("Saved 1 file.") : tr("Saved %1 files.").arg(result.saved);
+        if (result.renamed)
+            status += u" "_s + tr("Renamed %1 to avoid duplicates.").arg(result.renamed);
+        if (!result.error.isEmpty())
+            status = status.isEmpty() ? result.error : status + u" "_s + result.error;
+        finishExport(status, !result.error.isEmpty());
+    });
+    job->setFuture(QtConcurrent::run([plan, choice] { return plan.write(choice); }));
+    emit exportChanged();
+}
+
+void EmailAttachments::finishExport(const QString &status, bool failed)
+{
+    ++exportRequest_;
+    plan_.reset();
+    exporting_ = false;
+    writing_ = false;
+    exportFailed_ = failed;
+    exportStatus_ = status;
+    emit exportChanged();
+}
+
+void EmailAttachments::resetExport()
+{
+    if (exporting_ || !exportStatus_.isEmpty())
+        finishExport();
+}
+
+void EmailAttachments::cancelExport()
+{
+    // Once committed to a write, report its real outcome, even on account pause.
+    if (!writing_)
+        resetExport();
 }
 
 } // namespace HyprShelld
