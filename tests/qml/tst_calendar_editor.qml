@@ -20,6 +20,20 @@ TestCase {
             width: 1024
             height: 850
             visible: true
+            property string style: "simple"
+            property bool highContrast: false
+            QtObject {
+                id: appearance
+                property string controlStyle: window.style
+                property string appearanceMode: "dark"
+                property string appearanceAutomationSource: "desktop"
+                property string scheduledAppearanceMode: ""
+                property bool available: false
+            }
+            Binding { target: ShellTheme; property: "appearanceProvider"; value: appearance }
+            Binding { target: ControlMetrics; property: "active"; value: true }
+            Binding { target: ControlMetrics; property: "animationsEnabled"; value: false }
+            Binding { target: ControlMetrics; property: "contrastPreference"; value: window.highContrast ? Qt.HighContrast : 0 }
             property alias editor: editor
             property alias calendar: fakeCalendar
             QtObject {
@@ -231,6 +245,8 @@ TestCase {
         const window = openWindow();
         window.editor.edit(event());
         const search = reveal(window, "calendarEventTimeZoneSearch");
+        const zones = findChild(window, "calendarEventTimeZone");
+        compare(zones.currentIndex, 2);
         search.text = "Tokyo";
         compare(window.editor.zoneChoices, ["Asia/Tokyo"]);
         compare(window.editor.draft.timeZone, "Europe/Paris");
@@ -240,6 +256,8 @@ TestCase {
         search.text = "No such zone";
         compare(window.editor.zoneChoices.length, 0);
         compare(window.editor.draft.timeZone, "Europe/Paris");
+        search.text = "";
+        compare(zones.currentIndex, 2);
     }
     function test_dragIsStagedWithExactTimesAndExplicitSave() {
         const window = openWindow();
@@ -344,5 +362,154 @@ TestCase {
         findChild(window, "calendarEventTitle").forceActiveFocus();
         keyClick(Qt.Key_Return, Qt.ControlModifier);
         compare(window.calendar.savedDraft.title, "Keyboard event");
+    }
+    function test_switchingFromWeeklyDoesNotSendHiddenWeekdays() {
+        const window = openWindow();
+        window.editor.createForDate("2026-09-24", 60);
+        window.editor.setField("title", "Recurrence");
+        window.editor.setRepeatField("frequency", "weekly");
+        window.editor.setRepeatDay(5, true);
+        window.editor.setRepeatField("frequency", "monthly");
+        window.editor.save();
+        compare(window.calendar.savedDraft.recurrence.weekdays, []);
+    }
+    function test_repeatUntilStartsFromSeriesDate() {
+        const window = openWindow();
+        const original = repeatingEvent();
+        original.seriesDraft.recurrence = recurrence({end: "never", until: ""});
+        window.editor.edit(original);
+        window.editor.selectScope("series");
+        verify(!window.editor.dirty);
+        window.editor.setRepeatField("end", "until");
+        compare(window.editor.draft.recurrence.until, "2026-09-03");
+        verify(window.editor.valid);
+    }
+    function test_detachedOccurrenceCanMovePastSeriesEnd() {
+        const window = openWindow();
+        const original = repeatingEvent({recurrence: recurrence({end: "until", until: "2026-09-24"})});
+        window.editor.edit(original);
+        window.editor.setField("startDate", "2026-09-25");
+        window.editor.setField("endDate", "2026-09-25");
+        window.editor.save();
+        compare(window.calendar.savedDraft.editScope, "occurrence");
+        compare(window.calendar.savedDraft.recurrence, original.recurrence);
+    }
+    function test_dateBoundaries() {
+        const window = openWindow();
+        window.editor.createForDate("9999-12-31", 60, 1410);
+        window.editor.setField("title", "Boundary");
+        compare(window.editor.draft.endDate, "9999-12-31");
+        compare(window.editor.draft.endTime, "23:59");
+        window.editor.setAllDay(true);
+        verify(!window.editor.valid);
+        window.editor.save();
+        verify(!window.calendar.busy);
+        window.editor.setAllDay(false);
+        verify(window.editor.valid);
+        const date = findChild(window, "calendarEventEndDate");
+        date.select(2000, 2, 31);
+        compare(window.editor.draft.endDate, "2000-02-29");
+        date.select(1900, 2, 29);
+        compare(window.editor.draft.endDate, "1900-02-28");
+    }
+    function test_midnightKeepsTheLastIncludedDay() {
+        const window = openWindow();
+        window.editor.createForDate("2026-12-31", 60, 1380);
+        window.editor.setAllDay(true);
+        compare(window.editor.draft.endDate, "2026-12-31");
+        window.editor.setAllDay(false);
+        compare(window.editor.draft.endDate, "2027-01-01");
+        verify(!window.editor.dirty);
+    }
+    function test_payloadLimitsPreserveImportedText() {
+        const window = openWindow();
+        const title = "y".repeat(1024);
+        window.editor.edit(event({title: title}));
+        compare(findChild(window, "calendarEventTitle").text, title);
+        verify(window.editor.valid);
+        window.editor.setField("notes", "x".repeat(65537));
+        verify(!window.editor.valid);
+        window.editor.save();
+        verify(!window.calendar.busy);
+        compare(window.editor.draft.notes.length, 65537);
+        window.editor.setField("notes", "Revised");
+        window.editor.save();
+        compare(window.calendar.savedDraft.title, title);
+    }
+    function test_reopenStartsAtTop() {
+        const window = openWindow({width: 480, height: 480});
+        window.editor.edit(event());
+        reveal(window, "calendarEventNotes");
+        window.editor.requestClose();
+        tryCompare(window.editor, "visible", false);
+        window.editor.createForDate("2026-01-01", 60);
+        tryCompare(window.editor, "opened", true);
+        const title = findChild(window, "calendarEventTitle");
+        waitForRendering(title);
+        const scroll = findChild(window, "calendarEventScroll");
+        const point = title.mapToItem(scroll, 0, 0);
+        verify(point.y >= 0 && point.y + title.height <= scroll.height);
+    }
+    function test_saveShortcutUsesTypedYear() {
+        const window = openWindow({width: 480, height: 480});
+        window.editor.createForDate("2026-01-01", 60);
+        window.editor.setField("title", "Year");
+        const year = reveal(window, "calendarEventEndDateYear").contentItem;
+        year.forceActiveFocus();
+        year.selectAll();
+        keyClick(Qt.Key_2);
+        verify(!window.editor.valid);
+        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        verify(!window.calendar.busy);
+        compare(window.editor.draft.endDate, "2026-01-01");
+        year.selectAll();
+        for (const key of [Qt.Key_2, Qt.Key_0, Qt.Key_2, Qt.Key_8])
+            keyClick(key);
+        compare(year.text, "2028");
+        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        compare(window.calendar.savedDraft.endDate, "2028-01-01");
+    }
+    function test_saveShortcutUsesTypedRepeatCount() {
+        const window = openWindow();
+        window.editor.edit(repeatingEvent());
+        window.editor.selectScope("series");
+        const count = reveal(window, "calendarEventRepeatCount").contentItem;
+        count.forceActiveFocus();
+        count.selectAll();
+        for (const key of [Qt.Key_1, Qt.Key_9, Qt.Key_2])
+            keyClick(key);
+        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        compare(window.calendar.savedDraft.recurrence.count, 192);
+    }
+    function test_compactStyleChangesPreserveEditing() {
+        const window = openWindow({width: 480, height: 480});
+        window.editor.edit(repeatingEvent());
+        tryVerify(() => findChild(window, "calendarEventTitle").activeFocus);
+        const notes = findChild(window, "calendarEventNotes");
+        const scroll = findChild(window, "calendarEventScroll");
+        const save = findChild(window, "calendarEventSave");
+        window.editor.setField("notes", "Unsaved changes");
+        notes.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(() => notes.mapToItem(scroll, 0, 0).y >= 0
+            && notes.mapToItem(scroll, 0, notes.height).y <= scroll.availableHeight + 1);
+        // Programmatic replacements must not be handled as fresh user edits.
+        window.editor.setField("notes", "Updated notes");
+        for (const style of ["fluid", "structured", "precise", "simple"]) {
+            window.style = style;
+            window.highContrast = style === "precise";
+            tryVerify(() => scroll.ScrollBar.vertical.visible);
+            compare(scroll.ScrollBar.vertical.height, scroll.availableHeight);
+            compare(ControlMetrics.highContrast, window.highContrast);
+            compare(ShellTheme.controlStyle, style);
+            if (window.highContrast)
+                compare(window.editor.background.border.color, ShellTheme.onSurface);
+            verify(notes.activeFocus);
+            compare(notes.text, "Updated notes");
+            verify(window.editor.dirty);
+            verify(save.enabled);
+            const pos = save.mapToItem(window.contentItem, 0, 0);
+            verify(pos.y >= 0 && pos.y + save.height <= window.height);
+            verify(pos.x >= 0 && pos.x + save.width <= window.width);
+        }
     }
 }

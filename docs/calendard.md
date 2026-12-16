@@ -27,17 +27,27 @@ The application starts independently; opening it does not start HyprShelld's bar
 wallpaper management or automatic locking. The user session needs a working
 systemd user manager and the installed HyprShelld configuration/component services.
 
-Choose **Month**, **Week**, **Day** or **Agenda** in the toolbar. Use the arrows
-to browse dates and **Today** to return to the current date. Month includes a
-selected-day agenda; Week and Day place timed events on a timeline, with all-day
-events above it. Overlapping events appear alongside one another. On smaller
-windows, the menu button opens the calendar sidebar.
+Choose **Month**, **Week**, **Day** or **Agenda** using the tabs above the calendar.
+In a smaller window, choose the view from the dropdown and use the menu button to
+open the sidebar. Use the arrows to browse dates and **Today** to return to today.
+
+In **Month**, a count such as **+3** beside a date means three more events are
+scheduled. Select the day to see the list below the grid. With the grid focused,
+use the arrow keys to move between days.
+
+**Week** and **Day** show all-day events above the timeline. Overlapping
+appointments appear side by side. If too many overlap to fit, choose
+**Busy calendar · view all events in Agenda** to read the full list.
+In the timeline, move between time slots with the arrow keys and press Enter
+to start an event at the selected time.
 
 Search matches event titles, locations and calendar names in the displayed date
 range. The result list identifies that range; browse another range to look
 elsewhere. This is a local search of loaded calendar events, not a search of
-your files, email or every historical event. Clearing the search returns to the
-selected view. Account errors and retained-data warnings still apply to results.
+your files, email or every historical event. Choose a date heading in the results
+to clear the search and open that day. Press Esc in the search field to clear
+it and return to the selected view. Account errors and retained-data warnings
+still apply to results.
 
 The sidebar groups calendars by account, with a separate **On this computer**
 group. Calendar colors and names also identify events in the agenda. Each source
@@ -71,7 +81,7 @@ or your preferred calendar app to manage those events.
    writable. Editing an existing event keeps its original calendar.
 3. Choose **All day** for an event that belongs to dates rather than a time.
    **Last day** includes that date: a one-day event has the same first and last day.
-4. Choose **Save**. The editor closes after the calendar service accepts the save.
+4. Choose **Save** or press Ctrl+Enter. The editor closes after the calendar service accepts the save.
    For an online calendar, that is not a separate confirmation of provider upload.
 
 Select an agenda event to edit it or choose **Delete** and confirm removal.
@@ -84,8 +94,8 @@ The editor's **Event time zone** controls the zone in which the event's times
 are entered. Search the zone list by city or region, or choose UTC. This does not
 change the computer's time zone. All-day events belong to dates, not a time zone.
 A time skipped or repeated during a daylight-saving change cannot be entered
-unambiguously here; choose another time. Changing only an event's title or notes
-preserves its existing precise times.
+unambiguously here. This also applies when you drag an event. Choose another
+time or keep the original times and edit just the title or notes.
 
 If another client has changed the event since you opened it, Calendard asks you to
 reload before saving. This catches detected stale edits; it is not an exclusive
@@ -96,7 +106,8 @@ refresh and check the event before retrying, because the service may have saved 
 
 Use **Repeat** to choose daily, weekly, monthly or yearly repetition and its
 interval. Weekly events let you select the repeat days. Choose whether repetition
-ends after a number of events, on a date, or never.
+ends after a number of events, on a date, or never. If the calendar cannot
+store the chosen end date in the event's time zone, choose an earlier date.
 
 When opening a repeating event, choose whether to edit **Only this occurrence**
 or **The entire series**. Switching scope with an unsaved draft asks before
@@ -147,8 +158,9 @@ choose **Save** to keep those choices.
 
 The 12/24-hour format and regional formatting belong to
 [Settings → Time](time.md), not a separate calendar-specific clock setting.
-Appearance follows the same [Colors](colors.md) and desktop typography used by
-Settings.
+Calendard uses the desktop [control style](appearance.md#choose-a-control-style),
+[colors](colors.md) and typography. Change the style in **Settings → Appearance**
+to update the calendar, event list and dialogs together.
 
 ## Turn Calendard off
 

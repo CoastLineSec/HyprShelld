@@ -156,7 +156,7 @@ FocusScope {
         contentWidth: availableWidth
         contentHeight: body.height
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        reserveScrollBar: true
+        stableGutter: true
 
         ColumnLayout {
             id: body

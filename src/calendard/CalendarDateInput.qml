@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
@@ -9,6 +8,7 @@ FocusScope {
     id: root
     property string value: "2026-01-01"
     property string accessibleLabel: qsTr("Date")
+    readonly property bool acceptableInput: !year.activeFocus || (year.contentItem as TextInput)?.acceptableInput === true
     readonly property var regionalLocale: Qt.locale(ShellTime.localeName)
     readonly property var parts: value.split("-").map(Number)
     readonly property int daysInMonth: {
@@ -33,7 +33,7 @@ FocusScope {
     RowLayout {
         id: fields
         anchors.fill: parent
-        spacing: 6
+        spacing: ControlMetrics.precise ? 4 : ControlMetrics.fluid ? 8 : 6
         ShellComboBox {
             objectName: root.objectName + "Month"
             Layout.fillWidth: true
@@ -56,6 +56,7 @@ FocusScope {
             onActivated: root.select(root.parts[0], root.parts[1], currentIndex + 1)
         }
         ShellSpinBox {
+            id: year
             objectName: root.objectName + "Year"
             Layout.preferredWidth: 116
             implicitHeight: 44
@@ -63,11 +64,19 @@ FocusScope {
             to: 9999
             value: root.parts[0]
             editable: true
+            live: activeFocus
             locale: root.regionalLocale
             textFromValue: (value, locale) => ShellTime.formatter.localizedNumber(value, 1)
-            valueFromText: (text, locale) => Number.fromLocaleString(locale, text)
+            valueFromText: (text, locale) => {
+                const typed = Number.fromLocaleString(locale, text);
+                return typed >= from && typed <= to ? typed : root.parts[0];
+            }
             Accessible.name: root.accessibleLabel + qsTr(" · Year")
-            onValueModified: root.select(value, root.parts[1], root.parts[2])
+            // Ctrl+Return can save before focus leaves a typed year.
+            onValueChanged: if (activeFocus && root.parts[0] !== value)
+                root.select(value, root.parts[1], root.parts[2])
+            onValueModified: if (root.parts[0] !== value)
+                root.select(value, root.parts[1], root.parts[2])
         }
     }
 }

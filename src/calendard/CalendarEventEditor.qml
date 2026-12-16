@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+ShellAppDialog {
     id: root
     required property var calendar
     property bool lifecycleBlocked: false
@@ -38,12 +38,16 @@ ShellDialog {
         {value: "yearly", name: qsTr("Yearly")}]
     readonly property var endingChoices: [{value: "never", name: qsTr("Never")},
         {value: "count", name: qsTr("After a number of events")}, {value: "until", name: qsTr("On a date")}]
+    // Editing an unrelated field replaces the draft. Keep the time zone
+    // model stable unless the selection or search actually changes.
+    readonly property string selectedZone: draft.timeZone
     readonly property var zoneChoices: {
         const available = calendar.timeZones || [];
         const result = Array.from(available);
-        if (draft.timeZone && result.indexOf(draft.timeZone) < 0)
-            result.unshift(draft.timeZone);
-        return result.filter(zone => zone.replace(/_/g, " ").toLowerCase().indexOf(zoneSearch.text.trim().replace(/_/g, " ").toLowerCase()) >= 0);
+        if (selectedZone && result.indexOf(selectedZone) < 0)
+            result.unshift(selectedZone);
+        const query = zoneSearch.text.trim().replace(/_/g, " ").toLowerCase();
+        return !query ? result : result.filter(zone => zone.replace(/_/g, " ").toLowerCase().includes(query));
     }
     readonly property var sources: calendar.calendars.filter(source => source.writable === true)
     readonly property var sourceChoices: sources.map(source => ({name: sourceLabel(source), sourceId: source.sourceId}))
@@ -70,14 +74,24 @@ ShellDialog {
         && draft.startTime === stagedTiming.startTime && draft.endTime === stagedTiming.endTime
         && draft.timeZone === stagedTiming.timeZone
         && new Date(draft.exactEnd).getTime() > new Date(draft.exactStart).getTime()
-    readonly property bool recurrenceValid: draft.recurrence.frequency === "none"
-        || ((!repeatEditable || draft.recurrence.frequency !== "weekly" || draft.recurrence.weekdays.length > 0)
+    // A detached occurrence can move beyond the final date of its parent series.
+    readonly property bool recurrenceValid: !repeatEditable || draft.recurrence.frequency === "none"
+        || ((draft.recurrence.frequency !== "weekly" || draft.recurrence.weekdays.length > 0)
             && (draft.recurrence.end !== "until" || draft.recurrence.until >= draft.startDate))
-    readonly property bool valid: draft.title.trim().length > 0 && draft.title.length <= 512
-        && recurrenceValid
+    readonly property bool numericInputValid: startDateInput.acceptableInput && endDateInput.acceptableInput
+        && repeatUntil.acceptableInput && repeatInterval.acceptableInput && repeatCount.acceptableInput
+    readonly property bool lastDayOverflow: draft.allDay && draft.endDate === "9999-12-31"
+    readonly property bool valid: draft.title.trim().length > 0 && draft.title.length <= 1024
+        && draft.location.length <= 4096 && draft.notes.length <= 65536
+        && recurrenceValid && !lastDayOverflow && numericInputValid
         && (draft.allDay ? draft.endDate >= draft.startDate
             : preservesPreciseTiming || preservesStagedTiming || draft.endDate + "T" + draft.endTime > draft.startDate + "T" + draft.startTime)
     readonly property string validationMessage: !draft.title.trim().length ? qsTr("Give this event a title.")
+        : draft.title.length > 1024 ? qsTr("Shorten the title to 1,024 characters or fewer.")
+        : draft.location.length > 4096 ? qsTr("Shorten the location to 4,096 characters or fewer.")
+        : draft.notes.length > 65536 ? qsTr("Shorten the notes to 65,536 characters or fewer.")
+        : !numericInputValid ? qsTr("Complete the highlighted year or repeat number.")
+        : lastDayOverflow ? qsTr("Choose an earlier last day or enter times on December 31, 9999.")
         : !recurrenceValid ? qsTr("Choose at least one repeat day and an ending date on or after the first event.")
         : !valid ? qsTr("The end must be after the start.") : ""
     signal discardConfirmed()
@@ -88,17 +102,14 @@ ShellDialog {
     height: Math.min(740, parent ? parent.height - 24 : 740)
     x: parent && parent.width >= 900 ? (mirroredLayout ? 12 : parent.width - width - 12) : Math.max(12, (parent.width - width) / 2)
     y: Math.max(12, (parent.height - height) / 2)
-    padding: 20
     title: readOnly ? qsTr("Event details") : original.uid ? qsTr("Edit event") : qsTr("New event")
-    background: Rectangle { color: ShellTheme.floating; radius: 20; border.color: ShellTheme.outline; border.width: 1 }
-    header: Label {
-        text: root.title
-        padding: 20
-        bottomPadding: 8
-        font.pixelSize: 22
-        font.weight: Font.DemiBold
-        color: ShellTheme.onSurface
-        horizontalAlignment: root.mirroredLayout ? Text.AlignRight : Text.AlignLeft
+    component FieldLabel: Label {
+        Layout.fillWidth: true
+        color: ControlMetrics.highContrast || ControlMetrics.simple ? ShellTheme.onSurface
+            : ControlMetrics.structured ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+        font.pixelSize: ControlMetrics.precise ? 12 : 13
+        font.weight: ControlMetrics.structured ? Font.DemiBold : Font.Medium
+        wrapMode: Text.Wrap
     }
 
     function dayOffset(key, amount) {
@@ -115,12 +126,32 @@ ShellDialog {
         next[name] = value;
         draft = next;
     }
+    function setAllDay(allDay) {
+        // Timed events ending at midnight exclude the following day. The
+        // all-day editor displays the last included day instead.
+        const next = Object.assign({}, draft, {allDay: allDay});
+        if (draft.endTime === "00:00") {
+            const precise = draft.exactEnd || activeRecord.end;
+            const subMinute = precise && !activeRecord.allDay && new Date(precise).getSeconds() > 0
+                && draft.endDate === (stagedTiming.endDate || activeRecord.eventEndDate)
+                && draft.endTime === (stagedTiming.endTime || activeRecord.eventEndTime);
+            if (!subMinute && allDay && draft.endDate > draft.startDate)
+                next.endDate = dayOffset(draft.endDate, -1);
+            else if (!subMinute && !allDay && draft.endDate < "9999-12-31")
+                next.endDate = dayOffset(draft.endDate, 1);
+        }
+        draft = next;
+    }
     function defaultRecurrence(key) {
         return {frequency: "none", interval: 1, weekdays: [], end: "never", count: 1, until: key};
     }
     function setRepeatField(name, value) {
         const repeat = Object.assign({}, draft.recurrence);
         repeat[name] = value;
+        if (name === "end" && value === "until" && !repeat.until)
+            repeat.until = draft.startDate;
+        if (name === "frequency" && value !== "weekly")
+            repeat.weekdays = [];
         if (name === "frequency" && value === "weekly" && !repeat.weekdays.length) {
             const parts = draft.startDate.split("-").map(Number);
             const date = new Date(2000, 0, 1, 12);
@@ -143,7 +174,7 @@ ShellDialog {
         original = {};
         const source = sources.find(candidate => candidate.local) || sources[0];
         const firstMinute = startMinutes === undefined ? 540 : Math.max(0, Math.min(1439, Math.floor(startMinutes)));
-        const endMinute = firstMinute + duration;
+        const endMinute = key === "9999-12-31" ? Math.min(1439, firstMinute + duration) : firstMinute + duration;
         draft = {sourceId: source ? source.sourceId : "", title: "", location: "", notes: "", allDay: allDay === true, startDate: key,
             endDate: allDay ? key : dayOffset(key, Math.floor(endMinute / 1440)), startTime: minuteText(firstMinute),
             endTime: minuteText(endMinute), timeZone: calendar.systemTimeZone || "", editScope: "series", recurrence: defaultRecurrence(key)};
@@ -213,7 +244,13 @@ ShellDialog {
         zoneSearch.text = "";
         calendar.clearError();
         open();
-        Qt.callLater(() => titleInput.forceActiveFocus());
+        Qt.callLater(() => {
+            if (!root.visible)
+                return;
+            titleInput.forceActiveFocus();
+            const viewport = scroll.contentItem as Flickable;
+            viewport.contentY = viewport.originY;
+        });
     }
     function requestClose() {
         if (working || lifecycleBlocked)
@@ -264,8 +301,26 @@ ShellDialog {
         }
     }
 
-    contentItem: ScrollView {
+    component RepeatNumber: ShellSpinBox {
+        required property string field
+        readonly property bool acceptableInput: !activeFocus || (contentItem as TextInput)?.acceptableInput === true
+        implicitHeight: 44
+        from: 1
+        editable: true
+        live: activeFocus
+        enabled: root.repeatEditable
+        value: root.draft.recurrence[field]
+        onValueChanged: if (activeFocus && value !== root.draft.recurrence[field])
+            root.setRepeatField(field, value)
+        onValueModified: if (value !== root.draft.recurrence[field])
+            root.setRepeatField(field, value)
+    }
+
+    contentItem: ShellScrollView {
         id: scroll
+        revealFocus: true
+        stableGutter: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         LayoutMirroring.enabled: root.mirroredLayout
         LayoutMirroring.childrenInherit: true
         objectName: "calendarEventScroll"
@@ -273,17 +328,17 @@ ShellDialog {
         contentWidth: availableWidth
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: 10
+            spacing: ControlMetrics.panelGap + 2
             Label {
                 Layout.fillWidth: true
                 visible: !!root.original.uid
                 text: root.selectedSource ? root.sourceLabel(root.selectedSource) : root.original.sourceName || qsTr("Calendar unavailable")
                 textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
-            Label { visible: !root.original.uid; text: qsTr("Calendar"); color: ShellTheme.onSurface }
+            FieldLabel { visible: !root.original.uid; text: qsTr("Calendar") }
             ShellComboBox {
                 id: sourceSelector
                 objectName: "calendarEventSource"
@@ -303,7 +358,7 @@ ShellDialog {
                 visible: !root.readOnly && root.sourceMessage.length > 0
                 text: root.sourceMessage
                 textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: root.sourceWritable ? ShellTheme.onSurfaceMuted : ShellTheme.error
                 font.pixelSize: 12
             }
@@ -311,10 +366,10 @@ ShellDialog {
                 Layout.fillWidth: true
                 visible: root.stagedMessage.length > 0
                 text: root.stagedMessage
-                wrapMode: Text.WordWrap
-                color: ShellTheme.primary
+                wrapMode: Text.Wrap
+                color: ShellTheme.accentText
             }
-            Label { visible: root.scopeAvailable; text: qsTr("Edit"); color: ShellTheme.onSurface }
+            FieldLabel { visible: root.scopeAvailable; text: qsTr("Edit") }
             ShellComboBox {
                 objectName: "calendarEventScope"
                 Layout.fillWidth: true
@@ -337,18 +392,17 @@ ShellDialog {
                     : root.draft.editScope === "series"
                     ? qsTr("You are editing the series starting on its original date. Existing exceptions are retained.")
                     : qsTr("Only this occurrence will change. Choose the entire series to change its repeat pattern.")
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
-            Label { text: qsTr("Title"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Title") }
             ShellTextField {
                 id: titleInput
                 objectName: "calendarEventTitle"
                 Layout.fillWidth: true
                 implicitHeight: 44
                 text: root.draft.title
-                maximumLength: 512
                 enabled: root.editable
                 placeholderText: qsTr("What are you planning?")
                 Accessible.name: qsTr("Event title")
@@ -360,10 +414,11 @@ ShellDialog {
                 checked: root.draft.allDay
                 enabled: root.scheduleEditable
                 implicitHeight: 44
-                onToggled: root.setField("allDay", checked)
+                onToggled: root.setAllDay(checked)
             }
-            Label { text: qsTr("Starts"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Starts") }
             CalendarDateInput {
+                id: startDateInput
                 objectName: "calendarEventStartDate"
                 Layout.fillWidth: true
                 value: root.draft.startDate
@@ -380,8 +435,9 @@ ShellDialog {
                 enabled: root.scheduleEditable
                 onTextEdited: canonical => root.setField("startTime", canonical)
             }
-            Label { text: root.draft.allDay ? qsTr("Last day") : qsTr("Ends"); color: ShellTheme.onSurface }
+            FieldLabel { text: root.draft.allDay ? qsTr("Last day") : qsTr("Ends") }
             CalendarDateInput {
+                id: endDateInput
                 objectName: "calendarEventEndDate"
                 Layout.fillWidth: true
                 value: root.draft.endDate
@@ -401,12 +457,12 @@ ShellDialog {
             Label {
                 Layout.fillWidth: true
                 text: root.draft.allDay ? qsTr("Includes every day from the start through the last day.")
-                    : qsTr("Enter times in the event’s time zone. Calendar views use the computer’s zone; display format follows Settings → Time.")
+                    : qsTr("Enter times in the event’s time zone. Calendar views use your computer’s time zone.")
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
             }
-            Label { visible: !root.draft.allDay; text: qsTr("Event time zone"); color: ShellTheme.onSurface }
+            FieldLabel { visible: !root.draft.allDay; text: qsTr("Event time zone") }
             ShellTextField {
                 id: zoneSearch
                 objectName: "calendarEventTimeZoneSearch"
@@ -425,18 +481,12 @@ ShellDialog {
                 implicitHeight: 44
                 visible: !root.draft.allDay
                 enabled: root.scheduleEditable && root.zoneChoices.length > 0
-                model: root.zoneChoices
-                currentIndex: root.zoneChoices.indexOf(root.draft.timeZone)
+                model: root.zoneChoices.map(zone => zone === "floating" ? qsTr("Floating local time") : zone.replace(/_/g, " "))
+                currentIndex: root.zoneChoices.indexOf(root.selectedZone)
+                onModelChanged: currentIndex = Qt.binding(() => root.zoneChoices.indexOf(root.selectedZone))
                 displayText: root.draft.timeZone === "floating" ? qsTr("Floating local time")
                     : root.draft.timeZone.replace(/_/g, " ") || qsTr("Computer time zone")
                 Accessible.name: qsTr("Event time zone")
-                delegate: ShellItemDelegate {
-                    required property string modelData
-                    required property int index
-                    width: parent ? parent.width : 200
-                    text: modelData === "floating" ? qsTr("Floating local time") : modelData.replace(/_/g, " ")
-                    highlighted: zoneSelector.highlightedIndex === index
-                }
                 onActivated: index => root.setField("timeZone", root.zoneChoices[index])
             }
             Label {
@@ -444,9 +494,9 @@ ShellDialog {
                 visible: !root.draft.allDay && zoneSearch.text.length > 0 && root.zoneChoices.length === 0
                 text: qsTr("No matching time zones. Try a city, region or UTC.")
                 color: ShellTheme.onSurfaceMuted
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
             }
-            Label { text: qsTr("Repeat"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Repeat") }
             ShellComboBox {
                 objectName: "calendarEventRepeat"
                 Layout.fillWidth: true
@@ -463,23 +513,20 @@ ShellDialog {
                 Layout.fillWidth: true
                 visible: root.draft.recurrence.frequency !== "none" && root.draft.recurrence.frequency !== "custom"
                 Label { text: qsTr("Every"); color: ShellTheme.onSurface }
-                ShellSpinBox {
+                RepeatNumber {
+                    id: repeatInterval
+                    field: "interval"
                     objectName: "calendarEventRepeatInterval"
                     Layout.preferredWidth: 120
-                    implicitHeight: 44
-                    from: 1; to: 99
-                    value: root.draft.recurrence.interval
-                    editable: true
-                    enabled: root.repeatEditable
+                    to: 99
                     Accessible.name: qsTr("Repeat interval")
-                    onValueModified: root.setRepeatField("interval", value)
                 }
                 Label {
                     Layout.fillWidth: true
                     text: root.draft.recurrence.frequency === "daily" ? qsTr("day(s)")
                         : root.draft.recurrence.frequency === "weekly" ? qsTr("week(s)")
                         : root.draft.recurrence.frequency === "monthly" ? qsTr("month(s)") : qsTr("year(s)")
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
                     color: ShellTheme.onSurfaceMuted
                 }
             }
@@ -501,10 +548,9 @@ ShellDialog {
                     }
                 }
             }
-            Label {
+            FieldLabel {
                 visible: root.draft.recurrence.frequency !== "none" && root.draft.recurrence.frequency !== "custom"
                 text: qsTr("Repeat ends")
-                color: ShellTheme.onSurface
             }
             ShellComboBox {
                 objectName: "calendarEventRepeatEnd"
@@ -518,39 +564,36 @@ ShellDialog {
                 Accessible.name: qsTr("When the event stops repeating")
                 onActivated: index => root.setRepeatField("end", root.endingChoices[index].value)
             }
-            ShellSpinBox {
+            RepeatNumber {
+                id: repeatCount
+                field: "count"
                 objectName: "calendarEventRepeatCount"
                 Layout.fillWidth: true
-                implicitHeight: 44
+                to: 999
                 visible: root.draft.recurrence.frequency !== "none" && root.draft.recurrence.end === "count"
-                from: 1; to: 999
-                value: root.draft.recurrence.count
-                editable: true
-                enabled: root.repeatEditable
                 Accessible.name: qsTr("Total number of occurrences")
-                onValueModified: root.setRepeatField("count", value)
             }
             CalendarDateInput {
+                id: repeatUntil
                 objectName: "calendarEventRepeatUntil"
                 Layout.fillWidth: true
                 visible: root.draft.recurrence.frequency !== "none" && root.draft.recurrence.end === "until"
-                value: root.draft.recurrence.until
+                value: root.draft.recurrence.until || root.draft.startDate
                 enabled: root.repeatEditable
                 accessibleLabel: qsTr("Last repeat date")
                 onEdited: value => root.setRepeatField("until", value)
             }
-            Label { text: qsTr("Location"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Location") }
             ShellTextField {
                 objectName: "calendarEventLocation"
                 Layout.fillWidth: true
                 implicitHeight: 44
                 text: root.draft.location
                 enabled: root.editable
-                maximumLength: 4096
                 Accessible.name: qsTr("Event location")
                 onTextEdited: root.setField("location", text)
             }
-            Label { text: qsTr("Notes"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Notes") }
             ShellTextArea {
                 objectName: "calendarEventNotes"
                 Layout.fillWidth: true
@@ -560,13 +603,14 @@ ShellDialog {
                 enabled: root.editable
                 wrapMode: TextEdit.Wrap
                 Accessible.name: qsTr("Event notes")
-                onTextChanged: if (activeFocus && root.editable) root.setField("notes", text)
+                onTextChanged: if (activeFocus && root.editable && text !== root.draft.notes) root.setField("notes", text)
             }
             Label {
                 Layout.fillWidth: true
                 visible: root.readOnly
+                textFormat: Text.PlainText
                 text: root.activeRecord.readOnlyReason || root.original.readOnlyReason || qsTr("This event cannot be changed here.")
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
             }
         }
@@ -578,20 +622,23 @@ ShellDialog {
         Label {
             objectName: "calendarEventError"
             Layout.fillWidth: true
-            Layout.leftMargin: 20; Layout.rightMargin: 20
+            Layout.leftMargin: root.padding; Layout.rightMargin: root.padding
             visible: text.length > 0
             text: root.calendar.errorMessage || (!root.configurationAvailable
                 ? qsTr("Calendard preferences are unavailable. Your draft is retained; saving is paused until the connection returns.")
                 : !root.readOnly ? root.validationMessage : "")
             textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            Accessible.name: text
             color: root.calendar.errorMessage ? ShellTheme.error : ShellTheme.onSurfaceMuted
             Accessible.role: Accessible.AlertMessage
         }
         RowLayout {
             Layout.fillWidth: true
-            Layout.margins: 16
-            spacing: 8
+            Layout.margins: root.padding
+            spacing: ControlMetrics.panelGap
             CalendarButton {
                 objectName: "calendarEventDelete"
                 visible: !!root.original.uid && !root.readOnly
@@ -621,7 +668,7 @@ ShellDialog {
     }
     Shortcut { sequence: "Escape"; enabled: root.visible && !discardDialog.visible && !deleteDialog.visible && !scopeDialog.visible; onActivated: root.requestClose() }
     Shortcut { sequence: "Ctrl+Return"; enabled: root.visible && !discardDialog.visible && !deleteDialog.visible && !scopeDialog.visible; onActivated: root.save() }
-    ShellDialog {
+    ShellAppDialog {
         id: scopeDialog
         objectName: "calendarEventScopeDialog"
         parent: root.parent
@@ -640,7 +687,7 @@ ShellDialog {
         onDiscarded: { root.applyScope(root.pendingScope); root.pendingScope = ""; }
         onRejected: root.pendingScope = ""
     }
-    ShellDialog {
+    ShellAppDialog {
         id: discardDialog
         objectName: "calendarDiscardDialog"
         parent: root.parent
@@ -654,7 +701,7 @@ ShellDialog {
         contentItem: Label { text: qsTr("Your unsaved changes will be lost."); wrapMode: Text.WordWrap; color: ShellTheme.onSurface }
         onDiscarded: { root.close(); root.discardConfirmed(); }
     }
-    ShellDialog {
+    ShellAppDialog {
         id: deleteDialog
         objectName: "calendarDeleteDialog"
         parent: root.parent
@@ -681,14 +728,14 @@ ShellDialog {
                 text: root.recurring && root.deleteScope === "series" ? qsTr("This removes every event in the series, including its exceptions.")
                     : root.recurring ? qsTr("This occurrence will be removed. The rest of the series stays in your calendar.")
                     : qsTr("This removes the event from this calendar.")
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurface
             }
             Label {
                 Layout.fillWidth: true
                 visible: root.selectedSource !== null && !root.selectedSource.local
                 text: qsTr("An offline change can reach the provider when sharing resumes. A failed response may leave the remote outcome uncertain.")
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
             }
             Item { Layout.fillHeight: true }

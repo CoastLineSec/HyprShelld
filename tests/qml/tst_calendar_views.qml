@@ -142,7 +142,7 @@ TestCase {
         search.text = "No matching title";
         tryCompare(window.view, "searchQuery", "No matching title");
         compare(window.view.agendaCalendar.rows.length, 0);
-        mouseClick(findChild(window, "calendarClearSearch"));
+        mouseClick(findChild(window, "calendarSearchClear"));
         compare(window.view.searchQuery, "");
         compare(window.calendar.saveCount, 0);
     }
@@ -349,5 +349,177 @@ TestCase {
         const point = hour.mapToItem(timeline, 0, 0);
         verify(point.x >= 0 && point.x + hour.width <= timeline.width);
         verify(point.y >= 0 && point.y + hour.height <= timeline.height);
+    }
+    function test_searchDayLeavesResults() {
+        const window = openWindow();
+        window.calendar.events = window.sampleEvents();
+        const view = window.view;
+        const search = findChild(window, "calendarSearch");
+        search.text = "Friday";
+        tryCompare(view, "searchQuery", "Friday");
+        const heading = visualChild(view, "calendarAgendaDay-2026-09-25");
+        verify(heading && heading.visible);
+        mouseClick(heading);
+        tryCompare(view, "viewMode", "day");
+        compare(view.selectedDate, "2026-09-25");
+        compare(search.text, "");
+        compare(view.searchQuery, "");
+        verify(view.timelineCalendar.visible);
+    }
+
+    function test_sameWeekSelectsDraftDate() {
+        const window = openWindow();
+        const view = window.view;
+        view.setView("week");
+        const timeline = view.timelineCalendar;
+        waitForRendering(timeline);
+        mouseClick(visualChild(timeline, "calendarTimelineDay-2026-09-25"));
+        compare(view.selectedDate, "2026-09-25");
+        compare(timeline.selectedDay, 4);
+        timeline.timelineFlickable.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryCompare(view.eventEditor, "opened", true);
+        compare(view.eventEditor.draft.startDate, "2026-09-25");
+    }
+
+    function test_invalidDatesAndLastSupportedRange() {
+        const window = openWindow();
+        const view = window.view;
+        for (const key of ["2026-02-29", "2026-11-31", "not-a-day", "1899-12-31", "10000-01-01"]) {
+            view.selectDay(key);
+            compare(view.selectedDate, "2026-09-24");
+        }
+        view.selectDay("9999-12-31");
+        for (const mode of ["month", "week", "agenda", "day"]) {
+            view.setView(mode);
+            compare(view.rangeEnd.getFullYear(), 10000);
+            compare(view.rangeEnd.getMonth(), 0);
+            compare(view.rangeEnd.getDate(), 1);
+            verify(view.rangeDays > 0);
+        }
+        compare(CalendarLayout.eventsInRange([{allDay: true, startDate: "9999-12-29", endDate: "9999-12-31"}],
+            new Date(9999, 11, 28), 4).length, 1);
+    }
+
+    function test_monthOverflowFitsCell() {
+        const window = openWindow();
+        window.calendar.events = window.sampleEvents();
+        const cell = visualChild(window.view.monthCalendar, "calendarDay-2026-09-24");
+        waitForRendering(cell);
+        const more = visualChild(cell, "calendarOverflow-2026-09-24");
+        verify(more && more.visible);
+        compare(more.text, "+" + (cell.dayEvents.length - cell.chipLimit));
+        verify(more.mapToItem(cell, 0, more.height).y <= cell.height);
+    }
+
+    function test_denseWeekCanReachAllEvents() {
+        const window = openWindow({width: 480, height: 620});
+        const events = [];
+        for (let i = 0; i < 64; ++i)
+            events.push(window.event({key: "parallel-" + i, uid: String(i), title: "Parallel " + i}));
+        window.view.setView("week");
+        window.calendar.events = events;
+        const timeline = window.view.timelineCalendar;
+        waitForRendering(timeline);
+        verify(timeline.overflow);
+        timeline.overflowRequested();
+        compare(window.view.agendaCalendar.rows.length, 64);
+    }
+
+    function test_navigateWithoutLosingDraft() {
+        const window = openWindow();
+        const view = window.view;
+        view.newEvent();
+        tryCompare(view.eventEditor, "opened", true);
+        view.eventEditor.setField("title", "Unsaved");
+        const draft = JSON.stringify(view.eventEditor.draft);
+        const reads = window.calendar.refreshCount;
+        for (let i = 0; i < 300; ++i)
+            view.requestedDate = CalendarLayout.dateKey(CalendarLayout.addDays(new Date(2026, 0, 1), i));
+        compare(window.calendar.refreshCount, reads);
+        compare(window.calendar.saveCount, 0);
+        compare(JSON.stringify(view.eventEditor.draft), draft);
+        view.eventEditor.close();
+        tryCompare(view, "selectedDate", "2026-10-27");
+        tryCompare(view, "viewMode", "day");
+        tryVerify(() => window.calendar.refreshCount > reads);
+        compare(window.calendar.refreshCount, reads + 1);
+    }
+
+    Component {
+        id: styledCalendar
+        CalendarViewsHarness {
+            id: window
+            property bool contrast: false
+            property string controlStyle: "simple"
+            property string appearanceMode: "dark"
+            property string appearanceAutomationSource: "desktop"
+            property string scheduledAppearanceMode: ""
+            property bool available: false
+            Binding { target: ShellTheme; property: "appearanceProvider"; value: window }
+            Binding { target: ControlMetrics; property: "active"; value: true }
+            Binding { target: ControlMetrics; property: "animationsEnabled"; value: false }
+            Binding { target: ControlMetrics; property: "contrastPreference"; value: window.contrast ? Qt.HighContrast : 0 }
+        }
+    }
+    function test_liveStyleNavigation() {
+        const window = createTemporaryObject(styledCalendar, testCase);
+        const view = window.view;
+        const tabs = findChild(window, "calendarViewTabs");
+        const picker = findChild(window, "calendarViewSelector");
+        const search = findChild(window, "calendarSearch");
+        window.calendar.events = window.sampleEvents();
+        waitForRendering(view);
+        for (const style of ["fluid", "structured", "precise", "simple"]) {
+            window.controlStyle = style;
+            compare(ShellTheme.controlStyle, style);
+            for (const mode of ["agenda", "week", "day", "month"]) {
+                const tab = visualChild(view, "calendarMode-" + mode);
+                verify(tab && tab.visible);
+                mouseClick(tab);
+                compare(view.viewMode, mode);
+                verify(tab.checked);
+            }
+            view.setView("week");
+            compare(tabs.currentIndex, 1);
+            window.width = 480;
+            tryVerify(() => !tabs.visible && picker.visible && search.visible);
+            compare(picker.currentIndex, 1);
+            search.forceActiveFocus(Qt.ShortcutFocusReason);
+            search.text = "review";
+            tryCompare(view, "searchQuery", "review");
+            window.width = 1160;
+            tryVerify(() => tabs.visible && !picker.visible);
+            compare(search.text, "review");
+            compare(view.agendaCalendar.rows.length, 1);
+            window.contrast = true;
+            compare(ControlMetrics.focusWidth, 3);
+            window.appearanceMode = "light";
+            compare(view.selectedDate, "2026-09-24");
+            search.forceActiveFocus();
+            keyClick(Qt.Key_Escape);
+            compare(view.searchQuery, "");
+            verify(view.timelineCalendar.visible);
+            window.appearanceMode = "dark";
+            window.contrast = false;
+        }
+        compare(window.calendar.saveCount, 0);
+    }
+
+    function test_rapidViewReplacements() {
+        const window = openWindow();
+        const view = window.view;
+        const reads = window.calendar.refreshCount;
+        window.calendar.busy = true;
+        for (let index = 0; index < 100; ++index) {
+            view.setView(["week", "day", "agenda", "month"][index % 4]);
+            view.selectDay(CalendarLayout.dateKey(CalendarLayout.addDays(new Date(2024, 1, 28), index * 5)));
+        }
+        window.calendar.busy = false;
+        view.newEventAt("2024-02-30", 540, false);
+        verify(!view.eventEditor.visible);
+        tryCompare(window.calendar, "refreshCount", reads + 1);
+        compare(CalendarLayout.dateKey(window.calendar.rangeStart), CalendarLayout.dateKey(view.monthCalendar.firstCell));
+        compare(window.calendar.saveCount, 0);
     }
 }

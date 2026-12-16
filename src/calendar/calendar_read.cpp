@@ -126,6 +126,22 @@ bool sourceMatches(ESource *source, const QVariantMap &descriptor) {
         && actualUri == canonicalUri(descriptor.value(QStringLiteral("uri")).toString());
 }
 
+EClient *connectCalendar(ESource *source, GCancellable *cancellable, GError **error) {
+    // Cache clients must not wait for remote connectivity or credentials.
+    auto *client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
+                                             static_cast<guint32>(-1), cancellable, error);
+    if (!client || !matchesLocalSource(source)) return client;
+    // EDS queues the proxy's initial writable flag before opening the file.
+    // Dispatch it before refreshing, or it can overwrite the newer reply.
+    g_autoptr(GMainContext) context = e_client_ref_main_context(client);
+    for (int pass = 0; pass < 32; ++pass) {
+        if (!g_main_context_iteration(context, false)) break;
+    }
+    if (e_client_is_readonly(client) && !e_client_retrieve_properties_sync(client, cancellable, error))
+        g_clear_object(&client);
+    return client;
+}
+
 bool backendAdmitted(ECalClient *client, const QVariantMap &descriptor) {
     if (descriptor.value(QStringLiteral("local")).toBool()) return true;
     const auto receipt = receiptForState(descriptor.value(QStringLiteral("syncState")).toString()).toUtf8();

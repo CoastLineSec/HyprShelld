@@ -180,7 +180,9 @@ TestCase {
         tryVerify(() => bar.visible && bar.height === scroll.availableHeight);
         compare(bar.x + bar.width, scroll.width);
         verify(bar.x >= scroll.leftPadding + scroll.availableWidth);
+        const gridWidth = scroll.availableWidth;
         panel.height = FrameGeometry.calendarPanelHeight;
         tryVerify(() => !bar.visible);
+        compare(scroll.availableWidth, gridWidth);
     }
 }

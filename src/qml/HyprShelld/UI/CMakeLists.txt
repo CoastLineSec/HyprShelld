@@ -59,9 +59,13 @@ qt_add_qml_module(
         ShellRadioButton.qml
         ShellSpinBox.qml
         ShellTextArea.qml
-        ShellTabButton.qml
         ShellToolButton.qml
         ShellItemDelegate.qml
+        ShellSearchField.qml
+        ShellTabButton.qml
+        ShellTabBar.qml
+        ShellAppDialog.qml
+        ShellSectionBackground.qml
         ShellDialog.qml
         ShellPalette.qml
         ShellTheme.qml

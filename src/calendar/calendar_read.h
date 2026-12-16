@@ -15,6 +15,7 @@ namespace HyprShelld::Calendar {
 bool validAccountSources(const QVariantList &sources);
 bool validSharedAgendaSource(const QVariantMap &descriptor);
 bool sourceMatches(ESource *source, const QVariantMap &descriptor);
+EClient *connectCalendar(ESource *source, GCancellable *cancellable, GError **error);
 bool backendAdmitted(ECalClient *client, const QVariantMap &descriptor);
 QString sourceColor(ESource *source, const QVariantMap &descriptor);
 bool isSelectedCalendar(ESourceRegistry *registry, ESource *source);

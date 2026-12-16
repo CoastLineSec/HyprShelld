@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+ShellAppDialog {
     id: root
     required property var preferences
     property bool lifecycleBlocked: false
@@ -28,16 +28,13 @@ ShellDialog {
     width: Math.min(460, parent ? parent.width - 24 : 460)
     height: Math.min(620, parent ? parent.height - 24 : 620)
     anchors.centerIn: parent
-    padding: 20
-    background: Rectangle { color: ShellTheme.floating; radius: 20; border.color: ShellTheme.outline }
-    header: Label {
-        text: root.title
-        padding: 20
-        bottomPadding: 8
-        font.pixelSize: 22
-        font.weight: Font.DemiBold
-        color: ShellTheme.onSurface
-        horizontalAlignment: root.mirroredLayout ? Text.AlignRight : Text.AlignLeft
+    component FieldLabel: Label {
+        Layout.fillWidth: true
+        color: ControlMetrics.highContrast || ControlMetrics.simple ? ShellTheme.onSurface
+            : ControlMetrics.structured ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+        font.pixelSize: ControlMetrics.precise ? 12 : 13
+        font.weight: ControlMetrics.structured ? Font.DemiBold : Font.Medium
+        wrapMode: Text.Wrap
     }
 
     function showPreferences() {
@@ -49,6 +46,8 @@ ShellDialog {
         draftDuration = originalDuration;
         awaitingSave = false;
         open();
+        const viewport = scroll.contentItem as Flickable;
+        viewport.contentY = viewport.originY;
     }
     function requestClose() {
         if (preferences.busy || awaitingSave || lifecycleBlocked)
@@ -68,16 +67,19 @@ ShellDialog {
         }
         function onSaveFailed() { root.awaitingSave = false; }
     }
-    contentItem: ScrollView {
+    contentItem: ShellScrollView {
         id: scroll
+        revealFocus: true
+        stableGutter: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         LayoutMirroring.enabled: root.mirroredLayout
         LayoutMirroring.childrenInherit: true
         clip: true
         contentWidth: availableWidth
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: 12
-            Label { text: qsTr("Default view"); color: ShellTheme.onSurface }
+            spacing: ControlMetrics.panelGap + 2
+            FieldLabel { text: qsTr("Default view") }
             ShellComboBox {
                 objectName: "calendarDefaultView"
                 Layout.fillWidth: true
@@ -88,7 +90,7 @@ ShellDialog {
                 Accessible.name: qsTr("Default calendar view")
                 onActivated: root.draftView = root.viewIds[currentIndex]
             }
-            Label { text: qsTr("Week starts on"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Week starts on") }
             ShellComboBox {
                 objectName: "calendarWeekStart"
                 Layout.fillWidth: true
@@ -99,7 +101,7 @@ ShellDialog {
                 Accessible.name: qsTr("Week starts on")
                 onActivated: root.draftWeekStart = root.weekIds[currentIndex]
             }
-            Label { text: qsTr("Default event length"); color: ShellTheme.onSurface }
+            FieldLabel { text: qsTr("Default event length") }
             ShellComboBox {
                 objectName: "calendarDefaultDuration"
                 Layout.fillWidth: true
@@ -113,7 +115,7 @@ ShellDialog {
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Colors, fonts and time format are shared with your desktop. Change them in HyprShelld Settings.")
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
@@ -138,16 +140,20 @@ ShellDialog {
         LayoutMirroring.childrenInherit: true
         Label {
             Layout.fillWidth: true
-            Layout.leftMargin: 20; Layout.rightMargin: 20
+            Layout.leftMargin: root.padding; Layout.rightMargin: root.padding
             visible: text.length > 0
             text: root.preferences.errorMessage || (!root.preferences.available ? qsTr("Preferences are unavailable. Your changes have not been saved.") : "")
             textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
             color: ShellTheme.error
         }
         RowLayout {
             Layout.fillWidth: true
-            Layout.margins: 16
+            Layout.margins: root.padding
             Item { Layout.fillWidth: true }
             CalendarButton {
                 objectName: "calendarPreferencesCancel"
@@ -170,7 +176,7 @@ ShellDialog {
         }
     }
     Shortcut { sequence: "Escape"; enabled: root.visible && !discardDialog.visible; onActivated: root.requestClose() }
-    ShellDialog {
+    ShellAppDialog {
         id: discardDialog
         parent: root.parent
         anchors.centerIn: parent

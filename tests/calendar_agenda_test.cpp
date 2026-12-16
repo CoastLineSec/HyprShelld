@@ -96,7 +96,16 @@ private slots:
         QVERIFY(!write(invalid, allow).isEmpty());
         QCOMPARE(read(day)["status"].toString(), "no-source");
         QCOMPARE(write(timed, allow), QString{});
-        QCOMPARE(write(timed, allow), QString{}); // lost confirmation and retry of the same draft
+        // Reconnect immediately after a lost confirmation. Each retry must
+        // resolve to the original event and keep edit controls available.
+        for (int retry = 0; retry < 4; ++retry) {
+            QCOMPARE(write(timed, allow), QString{});
+            const auto snapshot = read(day);
+            QVERIFY(snapshot["writable"].toBool());
+            const auto events = snapshot["events"].toArray();
+            QCOMPARE(events.size(), 1);
+            QCOMPARE(events.first().toObject()["deleteToken"].toString().size(), 64);
+        }
         auto changed = timed;
         changed["title"] = "Changed retry";
         QVERIFY(!write(changed, allow).isEmpty());
@@ -122,7 +131,7 @@ private slots:
         QVERIFY(registry);
         g_autoptr(ESource) source = e_source_registry_ref_source(registry, LocalSourceUid);
         QVERIFY(source);
-        g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS, 10, nullptr, nullptr);
+        g_autoptr(EClient) client = connectCalendar(source, nullptr, nullptr);
         QVERIFY(client);
         auto *cal = E_CAL_CLIENT(client);
         QVERIFY(insert(cal, "UID:quick-r\r\nDTSTART:20260311T180000Z\r\nDTEND:20260311T183000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Lunch\r\n"));
@@ -199,7 +208,7 @@ private slots:
         g_autoptr(ESource) source = e_source_registry_ref_source(registry, LocalSourceUid);
         QVERIFY(source);
         auto *extension = E_SOURCE_SELECTABLE(e_source_get_extension(source, E_SOURCE_EXTENSION_CALENDAR));
-        g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS, 10, nullptr, nullptr);
+        g_autoptr(EClient) client = connectCalendar(source, nullptr, nullptr);
         QVERIFY(client);
         auto *cal = E_CAL_CLIENT(client);
         QVERIFY(insert(cal, "UID:overnight\r\nDTSTART:20260308T043000Z\r\nDTEND:20260308T073000Z\r\nSUMMARY:Late shift\r\n"));
