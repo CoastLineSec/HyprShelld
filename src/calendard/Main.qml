@@ -27,6 +27,12 @@ ApplicationWindow {
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
+    Binding { target: ControlMetrics; property: "active"; value: true }
+    Binding {
+        target: ControlMetrics
+        property: "animationsEnabled"
+        value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
+    }
     CalendarView {
         id: view
         anchors.fill: parent

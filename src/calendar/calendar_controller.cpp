@@ -82,6 +82,7 @@ void sortEvents(QVariantList *events) {
 struct CalendarController::Cancellation {
     GCancellable *value = g_cancellable_new();
     std::atomic<bool> accountAuthorityValid {true};
+    std::atomic<bool> mutationAllowed {true};
     ~Cancellation() { g_object_unref(value); }
 };
 struct CalendarController::Request {
@@ -362,7 +363,11 @@ void CalendarController::invalidateAccountRows() {
     emit calendarsChanged();
 }
 
-void CalendarController::setMutationsAllowed(bool allowed) { m_mutationsAllowed = allowed; }
+void CalendarController::setMutationsAllowed(bool allowed) {
+    m_mutationsAllowed = allowed;
+    // Re-enabling the application must not revive a revoked request.
+    if (!allowed && m_cancellation) m_cancellation->mutationAllowed = false;
+}
 void CalendarController::clearError() { m_mutationError = false; setError({}); }
 void CalendarController::setError(const QString &message) {
     if (m_error == message) return;
@@ -378,10 +383,10 @@ void CalendarController::setNotice(const QString &message) {
 void CalendarController::submit(int operation, const QVariantMap &draft) {
     if (m_busy) { if (operation == Read) m_refreshPending = true; return; }
     if (operation == Read) m_refreshPending = false;
+    m_cancellation = std::make_shared<Cancellation>();
     m_busy = true;
     emit busyChanged();
     if (operation != Read) { clearError(); setNotice({}); }
-    m_cancellation = std::make_shared<Cancellation>();
     m_deadline.start();
     QVariantList sources {localDescriptor()};
     sources.append(m_accountSources);
@@ -502,7 +507,8 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 fail(QStringLiteral("The local calendar is unavailable. Refresh before adding the event.")); continue;
             }
         }
-        if (!source && local && (!request.agendaAuthority || request.operation == Save)) {
+        const bool creatingLocal = !source && local && (!request.agendaAuthority || request.operation == Save);
+        if (creatingLocal) {
             source = owned(e_source_new_with_uid(Calendar::LocalSourceUid, state->context, &error));
             if (!source) { fail(operationError(error, mutation)); continue; }
             e_source_set_parent(source.get(), "local-stub");
@@ -515,6 +521,8 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             if (!e_source_registry_commit_source_sync(state->registry.get(), source.get(), cancellation->value, &error)) {
                 fail(operationError(error, mutation)); continue;
             }
+            state->dispatch();
+            source = owned(e_source_registry_ref_source(state->registry.get(), Calendar::LocalSourceUid));
         }
         if (!source) { fail(QStringLiteral("This calendar is unavailable. Its downloaded events have been kept.")); continue; }
         if (request.agendaAuthority && !Calendar::isSelectedLocalCalendar(state->registry.get(), source.get())) {
@@ -527,9 +535,14 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             continue;
         }
         if (!local) row.insert(QStringLiteral("color"), Calendar::sourceColor(source.get(), descriptor));
-        // A cache client must not wait for remote connectivity or credentials.
-        auto client = owned(E_CAL_CLIENT(e_cal_client_connect_sync(source.get(), E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
-                                                                  static_cast<guint32>(-1), cancellation->value, &error)));
+        auto client = owned(E_CAL_CLIENT(Calendar::connectCalendar(source.get(), cancellation->value, &error)));
+        // The EDS calendar factory can receive a new source just after the
+        // registry confirms it. Retry only this initial open, never a write.
+        if (!client && creatingLocal && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)
+            && !g_cancellable_is_cancelled(cancellation->value)) {
+            g_clear_error(&error);
+            client = owned(E_CAL_CLIENT(Calendar::connectCalendar(source.get(), cancellation->value, &error)));
+        }
         if (!client) { fail(operationError(error, mutation)); continue; }
         state->dispatch();
         const bool admitted = Calendar::backendAdmitted(client.get(), descriptor);
@@ -550,7 +563,8 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         result.connected = true;
         if (mutation) {
             const auto deny = [&] {
-                return !Calendar::sourceMatches(source.get(), descriptor) || !Calendar::backendAdmitted(client.get(), descriptor)
+                return !cancellation->mutationAllowed.load()
+                    || !Calendar::sourceMatches(source.get(), descriptor) || !Calendar::backendAdmitted(client.get(), descriptor)
                     || !mayWrite(descriptor, request.accountsAvailable, client.get())
                     || (!local && !cancellation->accountAuthorityValid.load());
             };
@@ -634,7 +648,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 if (!projected.error.isEmpty() || !projected.event.value(QStringLiteral("editable")).toBool()) {
                     fail(QStringLiteral("This event cannot be deleted in this version.")); continue;
                 }
-                if (!agendaWriteAllowed()) {
+                if (deny() || !agendaWriteAllowed()) {
                     fail(QStringLiteral("The local calendar or default application changed. Refresh before deleting.")); continue;
                 }
                 if (request.agendaAuthority) {

@@ -52,8 +52,7 @@ QJsonObject readAgenda(QDate first, QDate last, QDate selected, bool editable, c
         return emptyResult(QStringLiteral("unavailable"));
     if (!isSelectedCalendar(registry, source))
         return emptyResult(QStringLiteral("no-calendars"));
-    g_autoptr(EClient) client = e_cal_client_connect_sync(source, E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
-                                                          static_cast<guint32>(-1), cancellation, nullptr);
+    g_autoptr(EClient) client = connectCalendar(source, cancellation, nullptr);
     if (!client) return emptyResult(QStringLiteral("unavailable"));
 
     // Recheck the registry and policy receipt after connecting and before

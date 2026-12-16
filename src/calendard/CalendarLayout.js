@@ -133,7 +133,7 @@ function allDaySegments(events, start, dayCount) {
     const keys = [];
     for (let day = 0; day <= dayCount; ++day)
         keys.push(dateKey(addDays(start, day)));
-    const spans = events.filter(event => event.allDay && event.startDate < keys[dayCount] && event.endDate > keys[0])
+    const spans = events.filter(event => event.allDay && event.startDate <= keys[dayCount - 1] && event.endDate > keys[0])
         .map(event => {
             let first = 0;
             while (first < dayCount && keys[first] < event.startDate)
@@ -171,9 +171,9 @@ function agendaGroups(events, start, dayCount, query) {
 function agendaRows(events, start, dayCount, query) {
     const first = dateKey(start);
     const end = midnight(addDays(start, dayCount));
-    const last = dateKey(end);
+    const last = dateKey(addDays(start, dayCount - 1));
     const filtered = events.filter(event => matches(event, query) && (event.allDay
-        ? event.startDate < last && event.endDate > first
+        ? event.startDate <= last && event.endDate > first
         : new Date(event.start) < end && new Date(event.end) > midnight(start)));
     const rows = filtered.map(event => ({event: event, key: event.allDay
         ? (event.startDate < first ? first : event.startDate)
@@ -187,7 +187,7 @@ function agendaRows(events, start, dayCount, query) {
 function eventsInRange(events, start, dayCount) {
     const first = dateKey(start);
     const end = midnight(addDays(start, dayCount));
-    const last = dateKey(end);
-    return events.filter(event => event.allDay ? event.startDate < last && event.endDate > first
+    const last = dateKey(addDays(start, dayCount - 1));
+    return events.filter(event => event.allDay ? event.startDate <= last && event.endDate > first
         : new Date(event.start) < end && new Date(event.end) > midnight(start));
 }

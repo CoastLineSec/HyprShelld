@@ -19,9 +19,10 @@ QDate date(ICalTime *value) {
     return {i_cal_time_get_year(value), i_cal_time_get_month(value), i_cal_time_get_day(value)};
 }
 QDateTime dateTime(ICalComponent *component, ICalPropertyKind kind, ICalTime *value, const QTimeZone &fallback) {
-    const auto local = QDateTime(date(value), {i_cal_time_get_hour(value), i_cal_time_get_minute(value),
-                                             i_cal_time_get_second(value)}, fallback);
-    if (i_cal_time_is_utc(value)) return QDateTime(local.date(), local.time(), QTimeZone::UTC).toTimeZone(fallback);
+    // Resolving a foreign wall time in the viewer's zone first would shift it
+    // when the viewer skips that hour, even if the event is in UTC.
+    const QTime time(i_cal_time_get_hour(value), i_cal_time_get_minute(value), i_cal_time_get_second(value));
+    if (i_cal_time_is_utc(value)) return QDateTime(date(value), time, QTimeZone::UTC).toTimeZone(fallback);
     if (auto *zone = i_cal_time_get_timezone(value))
         return QDateTime::fromSecsSinceEpoch(i_cal_time_as_timet_with_zone(value, zone), fallback);
     auto property = owned(i_cal_component_get_first_property(component, kind));
@@ -30,9 +31,9 @@ QDateTime dateTime(ICalComponent *component, ICalPropertyKind kind, ICalTime *va
         const auto id = string(i_cal_parameter_get_tzid(parameter.get())).toUtf8();
         const QTimeZone named(id);
         if (!named.isValid()) return {};
-        return QDateTime(local.date(), local.time(), named).toTimeZone(fallback);
+        return QDateTime(date(value), time, named).toTimeZone(fallback);
     }
-    return local;
+    return QDateTime(date(value), time, fallback);
 }
 bool has(ICalComponent *value, ICalPropertyKind kind) {
     return i_cal_component_count_properties(value, kind) != 0;
@@ -510,6 +511,9 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                               : QDateTime(endDate, endTime, eventZone, QDateTime::TransitionResolution::Reject);
         if (!unchangedDates) {
             const auto exact = [&](const QString &key, QDate wantedDate, QTime wantedTime, QDateTime ordinary) {
+                // A drag can supply exact seconds, but a TZID wall time cannot
+                // retain the distinction between the two sides of a clock fold.
+                if (!ordinary.isValid()) return ordinary;
                 const auto candidate = draft.value(key).toDateTime().toTimeZone(eventZone);
                 return candidate.isValid() && candidate.date() == wantedDate && candidate.time().hour() == wantedTime.hour()
                     && candidate.time().minute() == wantedTime.minute() && candidate.time().msec() == 0 ? candidate : ordinary;
@@ -587,6 +591,10 @@ ICalComponent *buildEvent(const QVariantMap &draft, ICalComponent *original,
                     : id == QStringLiteral("floating") ? untilInstant.toString(QStringLiteral("yyyyMMdd'T'HHmmss"))
                     : untilInstant.toUTC().toString(QStringLiteral("yyyyMMdd'T'HHmmss'Z'"));
                 auto untilTime = owned(i_cal_time_new_from_string(text.toUtf8().constData()));
+                // The last local day of 9999 can end in year 10000 UTC. A null
+                // UNTIL would silently turn a bounded series into an endless one.
+                if (!untilTime || i_cal_time_is_null_time(untilTime.get()) || !i_cal_time_is_valid_time(untilTime.get()))
+                    return fail(QStringLiteral("The repeat end date cannot be stored in this time zone. Choose an earlier date."));
                 i_cal_recurrence_set_until(rule.get(), untilTime.get());
             } else if (ending != QStringLiteral("never")) return fail(QStringLiteral("Choose a valid repeat ending."));
             auto *property = oldProperty ? i_cal_property_clone(oldProperty.get()) : i_cal_property_new_rrule(rule.get());

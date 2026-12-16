@@ -41,6 +41,10 @@ and Email. Settings also uses the style for its layout, sliders, search fields,
 dropdown lists, scrollbars and dialogs. Open **Input** to compare the sidebar,
 tabs and keyboard controls together.
 
+In [Calendard](calendard.md), try switching between **Month** and **Week**.
+The same style carries through the view tabs, selected date, event rows,
+timeline and editor. Calendar colors still identify each event's source.
+
 On the bar, open **Volume** or the calendar to compare the styles. Simple
 uses a soft highlight. Fluid adds tinted capsules and rounder panel corners.
 Structured marks the selected widget with a short line and adds an accent
@@ -58,7 +62,7 @@ space allows and responds immediately. Dragging a slider always follows the
 pointer. Closing a dialog takes effect immediately in every style.
 
 Turn off **Animations** in **Appearance** and save the change to skip these
-control transitions. Settings and bar popouts also skip them when Qt reports
+control transitions. Settings, Calendard and bar popouts also skip them when Qt reports
 a preference for reduced motion. In a search field, use the clear button or press **Esc**
 to empty a query without leaving the field.
 

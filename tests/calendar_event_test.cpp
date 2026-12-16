@@ -211,6 +211,47 @@ private slots:
         event["startTime"] = QStringLiteral("01:30"); event["endTime"] = QStringLiteral("04:00");
         QVERIFY(!buildEvent(event, nullptr, QTimeZone("America/New_York"), &error));
     }
+    void projectionAcrossViewerClockChange_data() {
+        QTest::addColumn<QByteArray>("id");
+        QTest::newRow("utc") << QByteArray("UTC");
+        QTest::newRow("named-zone") << QByteArray("Asia/Kolkata");
+    }
+    void projectionAcrossViewerClockChange() {
+        QFETCH(QByteArray, id);
+        const QTimeZone viewer("America/New_York");
+        const QTimeZone eventZone(id);
+        auto event = draft();
+        event["timeZone"] = QString::fromUtf8(id);
+        event["startDate"] = event["endDate"] = QStringLiteral("2026-03-08");
+        event["startTime"] = QStringLiteral("02:30");
+        event["endTime"] = QStringLiteral("03:15");
+        QString error;
+        g_autoptr(ICalComponent) component = buildEvent(event, nullptr, viewer, &error);
+        QVERIFY2(component, qPrintable(error));
+        const auto projected = projectEvent(component, viewer);
+        QVERIFY2(projected.error.isEmpty(), qPrintable(projected.error));
+        QCOMPARE(projected.event.value("start").toDateTime(), QDateTime({2026, 3, 8}, {2, 30}, eventZone));
+        QVERIFY(projected.event.value("editable").toBool());
+        const auto expanded = expandSeries({component}, {2026, 3, 7}, {2026, 3, 9}, viewer, nullptr, nullptr);
+        QCOMPARE(expanded.events.size(), 1);
+        QCOMPARE(expanded.events.first().toMap().value("start"), projected.event.value("start"));
+    }
+    void exactMoveCannotLoseFold() {
+        const QTimeZone zone("America/New_York");
+        auto event = draft();
+        event["startDate"] = event["endDate"] = QStringLiteral("2026-11-01");
+        event["startTime"] = QStringLiteral("01:30");
+        event["endTime"] = QStringLiteral("04:00");
+        // A local TZID serializes both occurrences of 01:30 identically.
+        // Ask for a different time so the saved instant stays unambiguous.
+        QString error;
+        for (int hour : {5, 6}) {
+            event["exactStart"] = QDateTime({2026, 11, 1}, {hour, 30}, QTimeZone::UTC).toTimeZone(zone);
+            g_autoptr(ICalComponent) moved = buildEvent(event, nullptr, zone, &error);
+            QVERIFY(!moved);
+            QVERIFY(error.contains("daylight saving"));
+        }
+    }
     void boundedRange() {
         QVERIFY(validRange({2026, 9, 1}, {2026, 10, 15}));
         QVERIFY(validRange({9999, 12, 31}, {10000, 1, 1}));
@@ -297,6 +338,19 @@ private slots:
         const auto expanded = expandSeries({component}, {2026, 9, 1}, {2026, 10, 1}, QTimeZone::UTC, nullptr, nullptr);
         QVERIFY2(expanded.error.isEmpty(), qPrintable(expanded.error));
         QCOMPARE(expanded.events.size(), expected);
+    }
+    void recurrenceEndOutsideUtcRange() {
+        auto event = draft();
+        event["timeZone"] = QStringLiteral("America/New_York");
+        event["recurrence"] = QVariantMap{{"frequency", "daily"}, {"end", "until"}, {"until", "9999-12-31"}};
+        QString error;
+        g_autoptr(ICalComponent) overflow = buildEvent(event, nullptr, QTimeZone::UTC, &error);
+        QVERIFY(!overflow);
+        QVERIFY(error.contains("repeat end date"));
+        event["timeZone"] = QStringLiteral("UTC");
+        g_autoptr(ICalComponent) lastDay = buildEvent(event, nullptr, QTimeZone::UTC, &error);
+        QVERIFY2(lastDay, qPrintable(error));
+        QCOMPARE(recurrenceSettings(lastDay, QTimeZone::UTC).value("until").toString(), QStringLiteral("9999-12-31"));
     }
     void cachedRecurrenceEndDoesNotChangeRevision() {
         const QByteArray original = "BEGIN:VEVENT\r\nUID:standup\r\nDTSTART:20261207T090000Z\r\n"
@@ -686,6 +740,44 @@ private slots:
         QSignalSpy removed(&controller, &CalendarController::eventDeleted);
         controller.deleteEvent(QString::fromUtf8(eventUid), controller.events().first().toMap().value("revision").toString());
         QTRY_COMPARE_WITH_TIMEOUT(removed.size(), 1, 25000);
+    }
+    void rangeBurstCoalesces() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")
+            QSKIP("Run through the isolated EDS test wrapper.");
+        CalendarController controller;
+        QSignalSpy activity(&controller, &CalendarController::busyChanged);
+        QSignalSpy ranges(&controller, &CalendarController::eventsChanged);
+        controller.refreshRange({2026, 1, 1}, {2026, 1, 2});
+        controller.initialize();
+        for (int i = 0; i < 10000; ++i) {
+            const auto day = QDate(2026, 3, 1).addDays(i % 281);
+            controller.refreshRange(day, day.addDays(1 + i % 93));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(activity.size(), 4, 25000);
+        QCOMPARE(ranges.size(), 1);
+        QVERIFY(controller.ready());
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+    }
+    void disableDuringSaveDispatch() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")
+            QSKIP("Run through the isolated EDS test wrapper.");
+        CalendarController controller;
+        controller.refreshRange({2026, 9, 1}, {2026, 10, 1});
+        controller.initialize();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QVERIFY(controller.ready());
+        QSignalSpy saved(&controller, &CalendarController::eventSaved);
+        connect(&controller, &CalendarController::busyChanged, &controller, [&] {
+            if (controller.busy()) controller.setMutationsAllowed(false);
+        }, Qt::SingleShotConnection);
+        controller.saveEvent(draft());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QCOMPARE(saved.size(), 0);
+        QVERIFY(!controller.errorMessage().isEmpty());
+        controller.setMutationsAllowed(true);
+        controller.refreshRange({2026, 9, 1}, {2026, 10, 1});
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QVERIFY(controller.events().isEmpty());
     }
     void rangeRefreshReentrancy() {
         if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")

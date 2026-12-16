@@ -14,6 +14,7 @@ Item {
     property var occupiedDays: []
     property bool miniature: false
     property bool panelStyle: false
+    property bool applicationStyle: false
     property bool singleTabStop: false
     property bool singleClickActivates: false
     property int weekdayFontSize: miniature ? 10 : 11
@@ -25,7 +26,7 @@ Item {
         date.setDate(1 - ((date.getDay() - (firstDayOfWeek % 7) + 7) % 7));
         return date;
     }
-    readonly property int cellHeight: miniature ? 30 : Math.max(66, Math.floor((height - 30) / 6))
+    readonly property int cellHeight: miniature ? 30 : Math.max(44, Math.floor((height - 40) / 6))
     signal daySelected(string date)
     signal dayActivated(string date)
     implicitWidth: miniature ? 210 : 540
@@ -107,16 +108,19 @@ Item {
                     readonly property string key: root.dateKey(cellDate)
                     readonly property bool currentMonth: cellDate.getMonth() === root.month.getMonth()
                     readonly property bool selected: key === root.selectedDate
-                    readonly property bool filled: root.panelStyle && selected && ControlMetrics.fluid && !ControlMetrics.highContrast
+                    readonly property bool filled: (root.panelStyle || root.applicationStyle) && selected && ControlMetrics.fluid && !ControlMetrics.highContrast
                     readonly property color selectedInk: filled ? ShellTheme.primaryForeground : ShellTheme.primaryContainerForeground
                     readonly property var dayEvents: root.miniature ? [] : root.eventsForDay(key)
+                    // Keep the overflow count beside the date even when the row only fits one chip.
+                    readonly property int chipLimit: availableHeight >= 55 && width >= 74 ? 2 : availableHeight >= 36 ? 1 : 0
                     readonly property bool marked: root.occupiedDays.includes(key)
                     objectName: (root.miniature ? "miniDay-" : "calendarDay-") + key
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.preferredWidth: 1
                     Layout.preferredHeight: root.cellHeight
-                    padding: root.miniature ? 2 : 6
+                    padding: root.miniature ? 2 : ControlMetrics.precise ? 3 : 4
+                    clip: !root.miniature
                     hoverEnabled: true
                     activeFocusOnTab: !root.singleTabStop || selected || activeFocus
                     enabled: cellDate.getFullYear() >= 1900 && cellDate.getFullYear() <= 9999
@@ -130,10 +134,13 @@ Item {
                         radius: root.miniature ? ControlMetrics.radius(height) : ControlMetrics.menuRadius
                         color: dayCell.filled ? ShellTheme.primary : dayCell.selected ? ShellTheme.primaryContainer
                             : dayCell.hovered ? ShellTheme.surfaceHover : root.panelStyle ? "transparent" : ShellTheme.card
-                        border.width: root.panelStyle && dayCell.activeFocus ? ControlMetrics.focusWidth
+                        border.width: (root.panelStyle || root.applicationStyle) && dayCell.activeFocus ? ControlMetrics.focusWidth
                             : dayCell.activeFocus || dayCell.key === root.today
+                            || (root.applicationStyle && !root.miniature && (ControlMetrics.precise || ControlMetrics.highContrast))
                             || (ControlMetrics.precise && dayCell.hovered) ? 1 : 0
-                        border.color: !root.panelStyle ? ShellTheme.primary
+                        border.color: root.applicationStyle && !dayCell.activeFocus && dayCell.key !== root.today && !dayCell.hovered
+                            ? (ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline)
+                            : !root.panelStyle && !root.applicationStyle ? ShellTheme.primary
                             : dayCell.filled ? dayCell.selectedInk : ControlMetrics.focusColor
                         opacity: dayCell.currentMonth ? 1 : 0.55
                         Rectangle {
@@ -148,7 +155,7 @@ Item {
                         }
                     }
                     contentItem: ColumnLayout {
-                        spacing: 3
+                        spacing: 2
                         Label {
                             Layout.fillWidth: true
                             horizontalAlignment: root.miniature ? Text.AlignHCenter : Text.AlignLeft
@@ -160,16 +167,25 @@ Item {
                                 : dayCell.currentMonth ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                         }
                         Repeater {
-                            model: root.miniature ? [] : dayCell.dayEvents.slice(0, root.width < 530 ? 1 : 2)
+                            model: root.miniature ? [] : dayCell.dayEvents.slice(0, dayCell.chipLimit)
                             Rectangle {
                                 id: eventChip
                                 required property var modelData
                                 readonly property color sourceColor: modelData.color || ShellTheme.primary
                                 objectName: "calendarChip-" + modelData.key
                                 Layout.fillWidth: true
-                                implicitHeight: 18
-                                radius: 4
+                                implicitHeight: 17
+                                radius: ControlMetrics.fluid ? 8 : ControlMetrics.simple ? 4 : 2
+                                border.width: ControlMetrics.highContrast || ControlMetrics.precise ? 1 : 0
+                                border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : sourceColor
                                 color: ShellTheme.overlay(sourceColor, 0.12, ShellTheme.card)
+                                Rectangle {
+                                    visible: ControlMetrics.structured
+                                    width: 3
+                                    height: parent.height
+                                    anchors.left: parent.left
+                                    color: ControlMetrics.highContrast ? ShellTheme.onSurface : eventChip.sourceColor
+                                }
                                 Label {
                                     anchors.fill: parent
                                     anchors.leftMargin: 4
@@ -183,15 +199,19 @@ Item {
                                 }
                             }
                         }
-                        Label {
-                            visible: !root.miniature && dayCell.dayEvents.length > (root.width < 530 ? 1 : 2)
-                            Layout.fillWidth: true
-                            text: qsTr("+%1 more").arg(dayCell.dayEvents.length - (root.width < 530 ? 1 : 2))
-                            font.pixelSize: 10
-                            color: ShellTheme.onSurfaceMuted
-                            elide: Text.ElideRight
-                        }
                         Item { Layout.fillHeight: true; visible: !root.miniature }
+                    }
+                    Label {
+                        objectName: "calendarOverflow-" + dayCell.key
+                        visible: !root.miniature && dayCell.dayEvents.length > dayCell.chipLimit
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: dayCell.padding
+                        text: qsTr("+%1").arg(dayCell.dayEvents.length - dayCell.chipLimit)
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                        color: dayCell.selected ? dayCell.selectedInk : ShellTheme.accentText
+                        Accessible.ignored: true
                     }
                     onClicked: root.singleClickActivates ? root.dayActivated(key) : root.daySelected(key)
                     onDoubleClicked: if (!root.miniature) root.dayActivated(key)
