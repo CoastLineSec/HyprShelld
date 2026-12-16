@@ -638,6 +638,8 @@ messages and Files never enumerates or transfers content.
 | Server unavailable · account retained | The check could not complete. The saved account and credential were not deleted. |
 | Keyring locked | Retry the action and unlock the keyring when prompted. |
 | Reconnect required | Authorize a replacement credential using **Reconnect**. |
+| No drive available | Microsoft returned no OneDrive. Check again when a drive is available. |
+| Drive changed | Microsoft returned a different drive. The saved connection still points to the original drive. |
 | Credential cleanup required | Retry **Check connection** to clean obsolete local credentials, or remove the connection. |
 | Removal pending | Local deletion could not finish. Choose **Retry removal**; account access remains disabled. |
 | Account storage needs attention | The local record could not be safely read or saved. Follow the storage troubleshooting below. |
@@ -648,6 +650,10 @@ the original account.
 Choosing a different account or CalDAV principal is rejected as a replacement; use **Add
 account** instead. A failed reconnection preserves the previous saved credential
 until a same-identity replacement is verified and securely committed.
+
+If a Google or Microsoft Calendar check cannot read its credential, use the
+Calendar card to retry or reauthorize that service. Cancelling the keyring
+prompt keeps the previous calendar status. You can still manage other accounts.
 
 Nextcloud app passwords do not use OAuth refresh tokens. A saved credential
 remains usable only while the server accepts it. Revocation or server policy
@@ -669,6 +675,13 @@ you to Microsoft; it cannot override an administrator's restrictions. Replacemen
 refresh credentials are securely saved before local success is reported.
 Deleting an old local credential does not revoke it at Microsoft.
 
+**Connect Files** requires a OneDrive identifier. If Microsoft returns no
+drive, retry **Connect Files** later. For an existing connection, use **Check
+files** to retry discovery. Older connections that saved permission without
+a drive identifier can acquire one this way. Once a drive is identified,
+checks and reauthorization must return that same drive. To switch drives,
+disconnect Files, then connect it again. This leaves remote files untouched.
+
 Fastmail browser-account checks renew authorization and validate the core session's personal
 account ID. Each renewal replaces its refresh credential. If that renewal is
 interrupted or cannot be confirmed and saved, **Reconnect** is required: the old
@@ -677,10 +690,18 @@ network outage or cancellation. A successful reconnection keeps the local accoun
 ID; a different personal account cannot replace it. This conservative recovery
 does not claim that a remote grant has been revoked.
 
-Fastmail JMAP Email renewal follows the same single-use refresh-credential rule
-as its core account authorization. Dropbox Files checks validate the same
-`dbid:` identity and root namespace before accepting renewed authorization.
-Neither check lists content.
+For Fastmail, **Reauthorize Email** uses the saved connection method. An
+IMAP/SMTP connection asks for an app password and works without browser
+registration. A JMAP connection opens the browser and follows the same
+single-use refresh rule as the core account.
+
+For Dropbox, select **Reauthorize Files**, review access and continue in
+your browser with the same Dropbox account. The check verifies the account
+identifier and reads root metadata without listing files.
+
+For Proton, choosing **Connect Files** from a Bridge account or **Connect
+Email** from a Drive account creates a separate link for the other companion.
+Use **Relink Bridge** or **Relink CLI** to update an existing link.
 
 Proton companion checks never create or renew a Proton session. Bridge checks
 qualify its fixed executable and version, then authenticate to the exact pinned

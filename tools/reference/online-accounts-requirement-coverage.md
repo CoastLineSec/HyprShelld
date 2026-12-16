@@ -169,7 +169,7 @@ and Custom/WebDAV roots.
 | Credential owner / type | HyprShelld Secret Service refresh credential |
 | Endpoint trust | Fixed global endpoints and loopback callback; exact state, tenant, issuer, audience, and JWKS validation |
 | Identity / scopes | Stable subject and verified tenant/client. Identity scopes plus exactly `Calendars.ReadWrite`, `Mail.ReadWrite` + `Mail.Send`, or `Files.ReadWrite`. |
-| Renewal / reconnect | Staged refresh/rotation; same tenant and subject required. |
+| Renewal / reconnect | Require the same tenant and subject. Files also requires a nonempty drive ID matching the saved ID, if present. An empty or changed drive leaves the previous grant intact. |
 | Pause / removal | Emaild can retain a non-secret Graph Mail profile, but native API credential leasing and mailbox access remain fail-closed. Email removal requires safe Emaild pause/retirement. No Calendar EDS or Files consumer exists. |
 | Automated evidence | `microsoft-crypto`, `google-callback`, `microsoft-provider`, and Microsoft transaction cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no tenant policy, registration, consent, MFA, or refresh was exercised. |

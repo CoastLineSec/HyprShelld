@@ -110,6 +110,7 @@ struct CalendarBridge::Worker {
     QSet<QString> authenticate;
     QSet<QString> requestedAuthentication;
     QSet<QString> rejected;
+    QSet<QString> awaitingFirstConnection;
     QHash<QString, QString> reported;
     QHash<QString, QString> writtenStates;
     QHash<QString, QString> suppliedStates;
@@ -166,6 +167,7 @@ struct CalendarBridge::Worker {
         worker.deadClients.insert(client);
         const auto uid = text(e_source_get_uid(e_client_get_source(client)));
         worker.suppliedStates.remove(uid);
+        worker.awaitingFirstConnection.remove(uid);
         worker.reopenSources.insert(uid);
         CalendarSourceBinding binding;
         bool found = false;
@@ -235,7 +237,7 @@ struct CalendarBridge::Worker {
         value.credential.password.fill('\0');
     }
     static void credentialsRequired(ESourceRegistry *, ESource *source, ESourceCredentialsReason reason,
-                                    const gchar *, GTlsCertificateFlags, const GError *, gpointer data) {
+                                    const gchar *, GTlsCertificateFlags, const GError *error, gpointer data) {
         auto &worker = *static_cast<Worker *>(data);
         const auto uid = text(e_source_get_uid(source));
         bool admitted = false;
@@ -250,7 +252,14 @@ struct CalendarBridge::Worker {
         // Accountsd supplied any credential. They do not prove a bad password.
         if (reason == E_SOURCE_CREDENTIALS_REASON_REJECTED
             && worker.suppliedStates.contains(uid)
-            && worker.suppliedStates.value(uid) == state(source)) worker.rejected.insert(uid);
+            && worker.suppliedStates.value(uid) == state(source)) {
+            worker.rejected.insert(uid);
+            // A newly opened CalDAV backend can deliver the anonymous HTTP
+            // challenge after accepting our credentials. Keep blocking reads
+            // unless that same connection subsequently succeeds.
+            if (!g_error_matches(error, E_SOUP_SESSION_ERROR, SOUP_STATUS_UNAUTHORIZED))
+                worker.awaitingFirstConnection.remove(uid);
+        }
         worker.authenticate.insert(uid);
     }
     static void connectionStatusChanged(ESource *source, GParamSpec *, gpointer data) {
@@ -267,8 +276,12 @@ struct CalendarBridge::Worker {
                     binding = candidate; admitted = true; break;
                 }
         }
-        if (!admitted || worker.rejected.contains(uid)) return;
+        if (!admitted) return;
         const auto status = e_source_get_connection_status(source);
+        if (status == E_SOURCE_CONNECTION_STATUS_CONNECTED && worker.awaitingFirstConnection.remove(uid)
+            && worker.rejected.remove(uid))
+            worker.authenticate.remove(uid);
+        if (worker.rejected.contains(uid)) return;
         if (status == E_SOURCE_CONNECTION_STATUS_CONNECTED) worker.report(binding, "active");
         else if (status == E_SOURCE_CONNECTION_STATUS_DISCONNECTED || status == E_SOURCE_CONNECTION_STATUS_SSL_FAILED
                  || status == E_SOURCE_CONNECTION_STATUS_AWAITING_CREDENTIALS) worker.report(binding, "offline");
@@ -343,6 +356,7 @@ struct CalendarBridge::Worker {
                 report(binding, active ? "offline" : "pause-unconfirmed"); return;
             }
             rejected.remove(binding.sourceUid);
+            awaitingFirstConnection.remove(binding.sourceUid);
         }
         writtenStates[binding.sourceUid] = binding.syncState;
         auto client = clients.find(binding.sourceUid);
@@ -359,6 +373,7 @@ struct CalendarBridge::Worker {
             if (!opened) { report(binding, active ? "backend-unavailable" : "pause-unconfirmed"); return; }
             g_signal_connect(opened.get(), "backend-died", G_CALLBACK(backendDied), this);
             client = clients.emplace(binding.sourceUid, std::move(opened)).first;
+            if (active && !rejected.contains(binding.sourceUid)) awaitingFirstConnection.insert(binding.sourceUid);
         }
         if (!receipt(client->second.get(), binding, cancel)) {
             report(binding, active ? "backend-unavailable" : "pause-unconfirmed"); return;

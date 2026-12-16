@@ -59,6 +59,7 @@ add_test(NAME email-consumer-bridge-activation-failure COMMAND
 set_tests_properties(email-consumer-bridge-activation-failure PROPERTIES TIMEOUT 15
     ENVIRONMENT "HYPRSHELLD_EMAIL_CONSUMER_ACTIVATION=failure")
 set_tests_properties(accounts-service PROPERTIES TIMEOUT 90)
+target_link_options(hyprshelld-account-store-test PRIVATE "-Wl,--wrap=fsync")
 target_link_options(hyprshelld-accounts-service-test PRIVATE "-Wl,--wrap=fsync")
 target_link_libraries(hyprshelld-google-crypto-test PRIVATE hyprshelld-jwt-cpp)
 target_link_libraries(hyprshelld-google-provider-test PRIVATE hyprshelld-jwt-cpp)

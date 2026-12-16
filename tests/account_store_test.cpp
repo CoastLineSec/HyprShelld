@@ -4,14 +4,31 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopedValueRollback>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+#include <cerrno>
 #include <limits>
 #include <sys/stat.h>
 #include <unistd.h>
 
 using namespace HyprShelld::Accounts;
+
+namespace {
+thread_local mode_t failSyncType = 0;
+}
+
+extern "C" int __real_fsync(int fd);
+extern "C" int __wrap_fsync(int fd) {
+    struct stat state {};
+    if (failSyncType && ::fstat(fd, &state) == 0 && (state.st_mode & S_IFMT) == failSyncType) {
+        failSyncType = 0;
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
 
 class AccountStoreTest final : public QObject {
     Q_OBJECT
@@ -456,6 +473,41 @@ private slots:
         QVERIFY(!bytes.contains("passwordBase64"));
         QVERIFY(!bytes.contains("accessToken"));
         QVERIFY(!bytes.contains("refreshToken"));
+    }
+
+    void fileSyncFailurePreservesPreviousRegistry() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
+        const AccountStore store(path);
+        const auto original = nextcloud();
+        QCOMPARE(store.save(original), StoreStatus::Ready);
+        const auto bytes = read(path);
+        auto updated = original;
+        updated.grants[0].credential.generation = uuid();
+        {
+            QScopedValueRollback<mode_t> inject(failSyncType, S_IFREG);
+            QCOMPARE(store.save(updated), StoreStatus::IoError);
+            QCOMPARE(failSyncType, mode_t(0));
+        }
+        QCOMPARE(read(path), bytes);
+        QCOMPARE(AccountStore(path).load().snapshot, original);
+        QCOMPARE(store.save(updated), StoreStatus::Ready);
+        QCOMPARE(AccountStore(path).load().snapshot, updated);
+    }
+
+    void directorySyncFailureReportsUncertainCommit() {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("accounts/accounts.json"));
+        const AccountStore store(path);
+        auto snapshot = nextcloud();
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        snapshot.accounts[0].removalPending = true;
+        {
+            QScopedValueRollback<mode_t> inject(failSyncType, S_IFDIR);
+            QCOMPARE(store.save(snapshot), StoreStatus::DurabilityUnknown);
+            QCOMPARE(failSyncType, mode_t(0));
+        }
+        QCOMPARE(AccountStore(path).load().snapshot, snapshot);
     }
 
     void preservesDamagedAndFutureFiles_data() {

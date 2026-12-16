@@ -187,16 +187,22 @@ private slots:
         e_source_webdav_update_ssl_trust(dav, "127.0.0.1", certificate.get(), E_TRUST_PROMPT_RESPONSE_ACCEPT);
         QVERIFY(e_source_write_sync(native.get(), nullptr, &error)); g_clear_error(&error);
         vault_->locked = false;
-        const int lookupCalls = endpoint_.calls;
-        QVERIFY(e_source_invoke_credentials_required_sync(native.get(), E_SOURCE_CREDENTIALS_REASON_REQUIRED,
-            nullptr, static_cast<GTlsCertificateFlags>(0), nullptr, nullptr, &error));
-        g_clear_error(&error);
-        QTRY_VERIFY_WITH_TIMEOUT(endpoint_.calls > lookupCalls, 15000);
+        QVERIFY(service_->RequestCalendarAuthentication(uid_));
         QTRY_COMPARE_WITH_TIMEOUT(status(), QString("active"), 15000);
         client_ = owned(E_CAL_CLIENT(e_cal_client_connect_sync(native.get(), E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
             static_cast<guint32>(-1), nullptr, &error)));
         QVERIFY2(client_, error ? error->message : "client unavailable"); g_clear_error(&error);
         QTRY_VERIFY_WITH_TIMEOUT(hasCachedEvent(), 15000);
+        // EDS cancels pending provider lookups on each new challenge. Exercise
+        // delegation separately once initial authentication has completed.
+        const int lookupCalls = endpoint_.calls;
+        const int readsBeforeLookup = vault_->backgroundReads;
+        QVERIFY(e_source_invoke_credentials_required_sync(native.get(), E_SOURCE_CREDENTIALS_REASON_REQUIRED,
+            nullptr, static_cast<GTlsCertificateFlags>(0), nullptr, nullptr, &error));
+        g_clear_error(&error);
+        QTRY_VERIFY_WITH_TIMEOUT(endpoint_.calls > lookupCalls, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(vault_->backgroundReads > readsBeforeLookup, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(status(), QString("active"), 15000);
         // Rechecking account/discovery metadata keeps the exact source/cache
         // mapping and explicit sharing grant rather than replacing either.
         for (bool accountCheck : {false, true}) {
@@ -244,6 +250,11 @@ private slots:
         client_ = owned(E_CAL_CLIENT(e_cal_client_connect_sync(native.get(), E_CAL_CLIENT_SOURCE_TYPE_EVENTS,
             static_cast<guint32>(-1), nullptr, &error)));
         QVERIFY2(client_, error ? error->message : "restarted client unavailable"); g_clear_error(&error);
+        // "active" is first reported when EDS accepts the handoff. Let the
+        // restarted backend finish connecting and drain queued challenges.
+        QTRY_COMPARE_WITH_TIMEOUT(e_source_get_connection_status(native.get()), E_SOURCE_CONNECTION_STATUS_CONNECTED, 15000);
+        QTest::qWait(220);
+        QCOMPARE(status(), QString("active"));
         QVERIFY(hasCachedEvent());
         QVERIFY(!service_->GetSnapshot().contains("synthetic-calendar-password"));
         QVERIFY(!service_->GetSnapshot().contains(vault_->reference.generation));

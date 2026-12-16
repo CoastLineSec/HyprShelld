@@ -151,7 +151,7 @@ TestCase {
                     validation: "valid", lastValidated: "2026-09-20T16:30:00.000Z", consumerState: "off"}),
                 service({providerCapability: emailCapability,
                     implementation: emailImplemented ? "implemented" : "not-implemented",
-                    readiness: emailImplemented ? (provider === "fastmail" ? "registration-unavailable" : "ready") : "not-applicable",
+                    readiness: emailImplemented ? "ready" : "not-applicable",
                     authorization: emailImplemented ? "not-authorized" : "not-applicable", consumerState: "off"}),
                 service({providerCapability: filesCapability,
                     implementation: filesImplemented ? "implemented" : provider === "icloud" ? "experimental" : "not-implemented",
@@ -984,14 +984,15 @@ TestCase {
             for (const kind of ["calendar", "email", "files"])
                 rows.push({tag: provider + "-" + kind, provider, kind});
         rows.push({tag: "fastmail-email", provider: "fastmail", kind: "email"});
-        rows.push({tag: "dropbox-files", provider: "dropbox", kind: "files"});
+        rows.push({tag: "fastmail-reauthorize", provider: "fastmail", kind: "email", connected: true});
+        rows.push({tag: "dropbox-reauthorize", provider: "dropbox", kind: "files", connected: true});
         return rows;
     }
     function test_registeredServiceConsent(data) {
         const window = make(); window.page.serviceModelVersion = 3;
         window.page.googleAvailable = true; window.page.microsoftAvailable = true;
         window.page.fastmailAvailable = true; window.page.dropboxAvailable = true;
-        window.page.accounts = [registeredAccount(data.provider, data.kind)];
+        window.page.accounts = [registeredAccount(data.provider, data.kind, data.connected)];
         const action = data.kind === "calendar" ? "onlineAccountsCalendarConnect"
             : data.kind === "email" ? "onlineAccountsEmailConnect" : "onlineAccountsFilesOpen";
         clickPage(window, action);
@@ -1002,9 +1003,15 @@ TestCase {
         verify(access.indexOf(data.kind === "calendar" ? "calendars" : data.kind === "email" ? "mail" : "files") >= 0);
         tryVerify(() => control(window, "onlineAccountsServiceAuthorizationCancel").activeFocus);
         keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false);
-        compare(serviceAuthorizationSpy.count, 0);
+        compare(serviceAuthorizationSpy.count + dropboxAddSpy.count, 0);
         clickPage(window, action); tryCompare(dialog, "opened", true);
         mouseClick(control(window, "onlineAccountsServiceAuthorizationContinue"));
+        if (data.provider === "dropbox") {
+            compare(dropboxAddSpy.count, 1);
+            compare(dropboxAddSpy.signalArguments[0][0], "registered");
+            compare(serviceAuthorizationSpy.count + filesConnectSpy.count, 0);
+            return;
+        }
         compare(serviceAuthorizationSpy.count, 1);
         compare(serviceAuthorizationSpy.signalArguments[0][0], "registered");
         compare(serviceAuthorizationSpy.signalArguments[0][1], data.kind);
@@ -1013,6 +1020,81 @@ TestCase {
             compare(control(window, "onlineAccountsSharingStatus").visible, false);
             compare(control(window, "onlineAccountsSharingEnable").visible, false);
         }
+    }
+    function test_fastmailPasswordRoute_data() {
+        return [{tag: "unregistered"}, {tag: "registered", registered: true},
+            {tag: "mail-attached-to-browser", browser: true, registered: true},
+            {tag: "calendar-account", calendar: true, registered: true},
+            {tag: "security-reconnect", shortcut: true}];
+    }
+    function test_fastmailPasswordRoute(data) {
+        const window = make(); window.page.serviceModelVersion = 6;
+        window.page.fastmailAvailable = Boolean(data.registered);
+        const record = data.calendar ? caldavAccount("fastmail") : standardsAccount("fastmail", true);
+        if (!data.calendar) {
+            record.email.incoming.host = "imap.fastmail.com";
+            record.email.outgoing.host = "smtp.fastmail.com";
+            delete record.files;
+            record.services.files = standardsAccount("fastmail").services.files;
+            if (data.browser) record.server = fastmailAccount().server;
+        }
+        window.page.accounts = [record];
+        const action = data.shortcut ? "onlineAccountsReconnect" : "onlineAccountsEmailConnect";
+        verify(control(window, action).enabled && control(window, action).visible);
+        clickPage(window, action);
+        const dialog = control(window, "onlineAccountsMailDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.accountId, record.id);
+        compare(control(window, "onlineAccountsIncomingHost").text, "imap.fastmail.com");
+        compare(control(window, "onlineAccountsOutgoingHost").text, "smtp.fastmail.com");
+        control(window, "onlineAccountsIncomingPassword").text = "synthetic-app-password";
+        mouseClick(control(window, "onlineAccountsMailConnect"));
+        compare(mailConnectSpy.count, 1);
+        compare(mailConnectSpy.signalArguments[0][0], record.id);
+        compare(mailConnectSpy.signalArguments[0][1], "fastmail");
+        compare(serviceAuthorizationSpy.count + fastmailAddSpy.count, 0);
+    }
+    function test_fastmailBrowserReconnectStaysBrowserWhenRegistrationMissing() {
+        const window = make(); window.page.serviceModelVersion = 6;
+        window.page.caldavAvailable = true;
+        const record = registeredAccount("fastmail", "email", true);
+        record.services.email.readiness = "registration-unavailable";
+        window.page.accounts = [record];
+        verify(!control(window, "onlineAccountsEmailConnect").enabled);
+        clickPage(window, "onlineAccountsReconnect");
+        const dialog = control(window, "onlineAccountsAddDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.selectedKind, "account");
+        verify(control(window, "onlineAccountsFastmailUnavailable").visible);
+        verify(!control(window, "onlineAccountsContinue").enabled);
+    }
+    function test_microsoftFilesReadiness_data() {
+        return [{tag: "legacy-empty-root", empty: true, status: "No drive available"},
+            {tag: "first-connection", newGrant: true, error: "discovery-unavailable", status: "No drive available"},
+            {tag: "drive-unavailable", error: "discovery-unavailable", status: "No drive available"},
+            {tag: "drive-changed", error: "identity-mismatch", status: "Drive changed"},
+            {tag: "registration-missing", empty: true, unavailable: true, status: "Provider setup unavailable"}];
+    }
+    function test_microsoftFilesReadiness(data) {
+        const window = make(); window.page.serviceModelVersion = 6;
+        const record = registeredAccount("microsoft", "files", !data.newGrant);
+        if (data.empty) record.files.resourceId = "";
+        if (data.unavailable) record.services.files.readiness = "registration-unavailable";
+        if (data.error) {
+            record.services.files.connectionErrorCode = data.error;
+            record.services.files.validation = "failed";
+        }
+        window.page.accounts = [record];
+        const status = control(window, "onlineAccountsFilesServiceStatus");
+        compare(status.text, data.status);
+        verify(!control(window, "onlineAccountsFilesRoot").visible);
+        verify(!control(window, "onlineAccountsFilesCapabilities").visible);
+        const summary = control(window, "onlineAccountsFilesServiceSummary").text;
+        verify(summary.indexOf(data.tag === "drive-changed" ? "Disconnect Files" : "OneDrive") >= 0);
+        compare(control(window, "onlineAccountsFilesDisconnect").visible, !data.newGrant);
+        window.page.accounts = [registeredAccount("microsoft", "files", true)];
+        compare(status.text, "Connected");
+        verify(control(window, "onlineAccountsFilesRoot").visible);
     }
     function test_registeredProviderApiProjection_data() {
         return [{tag: "google-calendar", provider: "google", kind: "calendar"},
@@ -1181,6 +1263,31 @@ TestCase {
         tryCompare(dialog, "opened", false);
         compare(mailbox.text, ""); compare(password.text, ""); compare(certificate.text, "");
         compare(protonMailConnectSpy.count, 0); compare(protonDriveConnectSpy.count, 0);
+    }
+    function test_protonSecondServiceStartsSeparateLink_data() {
+        return [{tag: "add-mail", mail: true}, {tag: "add-drive", mail: false}];
+    }
+    function test_protonSecondServiceStartsSeparateLink(data) {
+        const window = make(); window.page.serviceModelVersion = 6;
+        window.page.protonMailAvailable = true; window.page.protonDriveAvailable = true;
+        window.page.accounts = [protonAccount(data.mail ? "files" : "email")];
+        const summary = control(window, data.mail ? "onlineAccountsEmailServiceSummary" : "onlineAccountsFilesServiceSummary");
+        verify(summary.text.indexOf("separate account") >= 0);
+        clickPage(window, data.mail ? "onlineAccountsEmailConnect" : "onlineAccountsFilesOpen");
+        const dialog = control(window, "onlineAccountsProtonDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.reconnectAccountId, "");
+        compare(dialog.serviceKind, data.mail ? "email" : "files");
+        if (data.mail) {
+            control(window, "onlineAccountsProtonMailbox").text = "sample@example.invalid";
+            control(window, "onlineAccountsProtonBridgePassword").text = "synthetic-bridge-password";
+            control(window, "onlineAccountsProtonCertificate").text = "aa".repeat(32);
+        }
+        mouseClick(control(window, "onlineAccountsProtonConnect"));
+        const spy = data.mail ? protonMailConnectSpy : protonDriveConnectSpy;
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "");
+        compare(mailConnectSpy.count + filesConnectSpy.count, 0);
     }
     function test_protonCompanionDetailsAndScopedActions_data() {
         return [{tag: "mail", kind: "email"}, {tag: "drive", kind: "files"}];
