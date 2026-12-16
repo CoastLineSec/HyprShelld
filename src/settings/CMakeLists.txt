@@ -87,6 +87,7 @@ qt_add_qml_module(
         NetworkIpPage.qml
         PowerSettingsPage.qml
         BluetoothSettingsPage.qml
+        ScreenSharingPage.qml
         NetworkPerformancePage.qml
         NetworkSharingPage.qml
         BarNetworkSample.qml

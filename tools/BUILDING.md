@@ -62,6 +62,11 @@ The build and checks require:
   does not open or qualify a permission prompt. Read the
   [permission safety guidance](../docs/permissions.md#before-enabling-enforcement)
   before enabling enforcement.
+- For [screen sharing and capture](../docs/settings.md#check-screen-sharing-and-capture),
+  install `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`,
+  `xdg-desktop-portal-gtk`, `pipewire`, a PipeWire session manager, `grim` and
+  `slurp`. The isolated screen-portal test checks for both capture helpers
+  without running either one.
 - Install `hyprshutdown` 0.1.2 or newer on the target desktop for the Power widget’s logout, restart and shutdown actions.
 - Python with `jsonschema` (`python-jsonschema`), Node.js (`nodejs`), the Lua
   interpreter/compiler (`lua` and `luac`, from `lua`), and

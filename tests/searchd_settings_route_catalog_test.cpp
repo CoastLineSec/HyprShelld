@@ -81,6 +81,7 @@ private slots:
         QStringLiteral("settings.network.vpn|vpn"),
         QStringLiteral("settings.network.hotspot|hotspot"),
         QStringLiteral("settings.bluetooth|"),
+        QStringLiteral("settings.screen-sharing|"),
         QStringLiteral("settings.power|"),
         QStringLiteral("settings.audio|"),
         QStringLiteral("settings.searchd|"),
@@ -173,7 +174,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 79);
+    QCOMPARE(catalog.entries().size(), 80);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -360,6 +361,12 @@ private slots:
              QStringLiteral("settings.searchd.open-search-bar"));
     QCOMPARE(result.matches.first().matchClass,
              SettingsRouteMatchClass::ExactTitle);
+
+    for (const auto *keyword : {"desktop portal", "screenshot", "screen capture", "screencast", "file chooser"}) {
+      result = catalog.query(QString::fromLatin1(keyword), 10);
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.screen-sharing"));
+    }
 
     for (const auto *keyword : {"charging threshold", "battery warnings", "power saver",
                                 "battery health", "design capacity", "cycle count", "display brightness", "backlight"}) {

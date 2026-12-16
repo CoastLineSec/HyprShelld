@@ -79,6 +79,8 @@ qt_add_qml_module(
         color_client.h
         screen_color_picker.cpp
         screen_color_picker.h
+        screen_portal.cpp
+        screen_portal.h
         component_config_client.cpp
         component_config_client.h
         component_manager_client.cpp

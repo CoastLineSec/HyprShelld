@@ -494,6 +494,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PowerSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BluetoothSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/ScreenSharingPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkSharingPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkPerformancePage.qml"
@@ -2493,6 +2494,13 @@ add_test(NAME system-time-zone COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     -- "$<TARGET_FILE:hyprshelld-system-time-zone-test>")
 set_tests_properties(system-time-zone PROPERTIES TIMEOUT 60)
 
+qt_add_executable(hyprshelld-screen-portal-test screen_portal_test.cpp)
+target_link_libraries(hyprshelld-screen-portal-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Test)
+add_test(NAME screen-portal COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-screen-portal-test>")
+set_tests_properties(screen-portal PROPERTIES TIMEOUT 60)
+
 qt_add_executable(hyprshelld-clock-sync-test clock_sync_test.cpp)
 target_link_libraries(hyprshelld-clock-sync-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Test)
 add_test(NAME clock-sync COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
@@ -3066,7 +3074,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget screen_sharing power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"

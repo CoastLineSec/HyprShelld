@@ -38,6 +38,11 @@ class ArchPackageContract(unittest.TestCase):
                     "src/settings/Main.qml",
                     "src/settings/TimeZoneMap.qml",
                     "src/settings/ClockSyncCard.qml",
+                    "src/settings/ScreenSharingPage.qml",
+                    "src/qml/HyprShelld/Client/screen_portal.cpp",
+                    "src/qml/HyprShelld/Client/screen_portal.h",
+                    "tests/screen_portal_test.cpp",
+                    "tests/qml/tst_screen_sharing.qml",
                     "src/settings/ManualClockEditor.qml",
                     "src/settings/SystemTimeLocaleCard.qml",
                     "src/settings/TimeFormatSharingRow.qml",
@@ -145,7 +150,12 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("pipewire", "pipewire-pulse", "wireplumber"):
+        runtime = recipe.split("depends=(", 1)[1].split(")", 1)[0]
+        for dependency in ("xdg-desktop-portal", "xdg-desktop-portal-hyprland",
+                           "xdg-desktop-portal-gtk", "pipewire", "pipewire-session-manager", "grim", "slurp"):
+            self.assertIn(f"'{dependency}'", runtime)
+            self.assertNotIn(f"'{dependency}:", optional)
+        for dependency in ("pipewire-pulse", "wireplumber"):
             self.assertIn(f"'{dependency}'", checks)
         for dependency in ("tzdata", "polkit", "libpulse"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
@@ -170,6 +180,8 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)
+        self.assertIn("|screen-portal|", recipe)
+        self.assertIn("|qml-screen-sharing-basic|", recipe)
 
     def test_permission_prompt_dependency_is_required_without_running_it(self):
         configuration = (ROOT / "CMakeLists.txt").read_text()

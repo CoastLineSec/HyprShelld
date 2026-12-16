@@ -379,6 +379,7 @@ ApplicationWindow {
             return true;
         case "power":
         case "bluetooth":
+        case "screen-sharing":
         case "audio":
         case "notifications":
         case "dock":
@@ -1053,7 +1054,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "power"]
+                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "screen-sharing", "power"]
                             delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1071,6 +1072,7 @@ ApplicationWindow {
                                 readonly property string pageTitle: modelData === "power" ? qsTr("Power")
                                     : modelData === "network" ? qsTr("Network")
                                     : modelData === "bluetooth" ? qsTr("Bluetooth")
+                                    : modelData === "screen-sharing" ? qsTr("Screen sharing")
                                     : modelData === "audio" ? qsTr("Audio")
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
@@ -1113,6 +1115,15 @@ ApplicationWindow {
                                             color: "transparent"
                                             border.color: root.palette.text
                                             border.width: layoutItem.modelData === "frame" ? 2 : 1
+                                            Label {
+                                                visible: layoutItem.modelData === "screen-sharing"
+                                                anchors.centerIn: parent
+                                                text: "↑"
+                                                color: root.palette.text
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
+                                                Accessible.ignored: true
+                                            }
                                             Rectangle {
                                                 visible: layoutItem.modelData === "notifications"
                                                 anchors.top: parent.top
@@ -2375,7 +2386,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3703,6 +3714,13 @@ ApplicationWindow {
                     sourceComponent: BluetoothSettingsPage {
                         bluetooth: BluetoothClient { active: SessionLockState.desktopVisible }
                         preferences: ConfigClient
+                    }
+                }
+
+                Loader {
+                    active: root.visible && root.currentPage === "screen-sharing"
+                    sourceComponent: ScreenSharingPage {
+                        portal: ScreenPortal { active: SessionLockState.desktopVisible }
                     }
                 }
             }
