@@ -1,9 +1,11 @@
 #include "email/email_client.h"
 #include "emaild/email_engine_service.h"
 
+#include <QClipboard>
 #include <QDBusConnection>
 #include <QDragEnterEvent>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
 #include <QQmlComponent>
@@ -190,6 +192,9 @@ void EmailDraftsTest::recoverAcrossWindows()
     QVERIFY(frontend.registerService(u"org.hyprshelld.EmailApp1"_s));
 
     const auto original = u"First line\n\n<hello> ☕"_s;
+    const auto recipients = u"\"Brooks, Theo\" <theo@example.test>, writer@example.test, mara@"_s;
+    const auto cc = u"Writer <WRITER@example.test>; guest@"_s;
+    const auto bcc = u"private@example.test, unfinished@"_s;
     QString draftId;
     quint64 revision = 0;
     QFile notes(temporary.filePath(u"notes.txt"_s));
@@ -232,6 +237,23 @@ void EmailDraftsTest::recoverAcrossWindows()
         QVERIFY(files);
         if (!reopening) {
             QVERIFY(QMetaObject::invokeMethod(compose, "click"));
+            auto *to = control("emailDraftTo");
+            auto *input = control("emailDraftToInput");
+            QVERIFY(to && input);
+            // Only the offscreen plugin's process-local clipboard may be touched.
+            if (QGuiApplication::platformName() == u"offscreen") {
+                window.requestActivate();
+                input->forceActiveFocus();
+                QTRY_VERIFY(input->hasActiveFocus());
+                auto *clipboard = QGuiApplication::clipboard();
+                QVERIFY(clipboard);
+                clipboard->setText(u"\"Brooks, Theo\" <theo@example.test>\r\nwriter@example.test;mara@"_s);
+                QTest::keyClick(&window, Qt::Key_V, Qt::ControlModifier);
+                clipboard->clear();
+            } else {
+                QVERIFY(to->setProperty("text", recipients));
+            }
+            QTRY_COMPARE(to->property("text").toString(), recipients);
             auto *picker = view->findChild<QObject *>(u"emailAttachmentPicker"_s);
             QVERIFY(picker);
             QVERIFY(picker->setProperty("currentFolder", QUrl::fromLocalFile(temporary.path())));
@@ -261,10 +283,14 @@ void EmailDraftsTest::recoverAcrossWindows()
             QVERIFY(drop.isAccepted());
             QTRY_COMPARE(files->items().size(), 2);
             QVERIFY(QFile::remove(photo));
-            auto *to = control("emailDraftTo");
+            QVERIFY(QMetaObject::invokeMethod(control("emailDraftCopies"), "click"));
+            auto *ccField = control("emailDraftCc");
+            auto *bccField = control("emailDraftBcc");
             auto *body = control("emailDraftBody");
-            QVERIFY(to && body);
-            QVERIFY(to->setProperty("text", u"writer@example.test"_s));
+            QVERIFY(ccField && bccField && body);
+            // Plain strings from older drafts can contain noncanonical separators.
+            QVERIFY(ccField->setProperty("text", cc));
+            QVERIFY(bccField->setProperty("text", bcc));
             QVERIFY(body->setProperty("text", original));
             QTRY_VERIFY(!view->property("unsavedChanges").toBool());
             const auto page = storage.listDrafts(scope, 0, 50);
@@ -272,6 +298,9 @@ void EmailDraftsTest::recoverAcrossWindows()
             QCOMPARE(page.drafts.size(), 1);
             draftId = page.drafts.front().draftId;
             revision = page.drafts.front().revision;
+            QCOMPARE(page.drafts.front().to, recipients);
+            QVERIFY(page.drafts.front().cc.isEmpty());
+            QVERIFY(page.drafts.front().bcc.isEmpty());
             QCOMPARE(page.drafts.front().attachmentCount, 2);
             QVERIFY(page.drafts.front().interrupted);
             // Destroy the first window without its normal Save and close.
@@ -283,7 +312,11 @@ void EmailDraftsTest::recoverAcrossWindows()
             QTRY_VERIFY(control("emailDraftBody"));
             auto *body = control("emailDraftBody");
             QCOMPARE(body->property("text").toString(), original);
-            QCOMPARE(control("emailDraftTo")->property("text").toString(), u"writer@example.test"_s);
+            QCOMPARE(control("emailDraftTo")->property("text").toString(), recipients);
+            QCOMPARE(control("emailDraftCc")->property("text").toString(), cc);
+            QCOMPARE(control("emailDraftBcc")->property("text").toString(), bcc);
+            QVERIFY(control("emailDraftCc")->isVisible());
+            QVERIFY(control("emailDraftBcc")->isVisible());
             QCOMPARE(files->items().size(), 2);
             QTemporaryDir exports;
             QVERIFY(exports.isValid());
@@ -309,6 +342,9 @@ void EmailDraftsTest::recoverAcrossWindows()
             const auto saved = storage.readDraft(scope, draftId);
             QVERIFY(saved.ok());
             QCOMPARE(saved.draft.plainBody, u"Completed edit"_s);
+            QCOMPARE(saved.draft.to, recipients);
+            QCOMPARE(saved.draft.cc, cc);
+            QCOMPARE(saved.draft.bcc, bcc);
             QVERIFY(!saved.draft.interrupted);
             QCOMPARE(saved.draft.revision, revision + 1);
             QCOMPARE(saved.draft.attachmentCount, 1);

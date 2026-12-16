@@ -32,12 +32,61 @@ Item {
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
     readonly property bool locked: lifecycleBlocked || finishing || pending === "discard" || !available
-    readonly property bool small: height < 570 || width < 600
+    readonly property bool small: height < 630 || width < 600
+    readonly property var fields: [toField, ccField, bccField]
+    readonly property var editingField: fields.find(field => field.editing) || null
+    readonly property var review: reviewAddresses()
+    property int nextIssue: 0
     readonly property bool empty: !toField.length && !ccField.length && !bccField.length
         && !subjectField.length && !message.length && !attachments.count
     readonly property bool leaveOnly: conflict || !available
     readonly property var inputMethod: Qt.inputMethod
     signal finished(bool closeWindow)
+
+    function reviewAddresses() {
+        const seen = new Set();
+        const warnings = [[], [], []];
+        const issues = [];
+        let invalid = 0;
+        let repeated = 0;
+        let entryError = "";
+        for (let i = 0; i < fields.length; ++i) {
+            const field = fields[i];
+            if (field.entryError) {
+                entryError = entryError || field.entryError;
+                issues.push({field, index: field.chipCount});
+            }
+            field.recipients.forEach((item, index) => {
+                if (item.key && seen.has(item.key)) {
+                    warnings[i][index] = qsTr("Duplicate recipient");
+                    ++repeated;
+                } else if (item.key) {
+                    seen.add(item.key);
+                } else if (item.raw && (index < field.chipCount || field.checkingTail)) {
+                    warnings[i][index] = qsTr("Check this address");
+                    ++invalid;
+                } else {
+                    return;
+                }
+                if (warnings[i][index])
+                    issues.push({field, index});
+            });
+        }
+        const summary = entryError || [invalid ? (invalid === 1 ? qsTr("Check 1 address") : qsTr("Check %1 addresses").arg(invalid)) : "",
+               repeated ? (repeated === 1 ? qsTr("1 duplicate") : qsTr("%1 duplicates").arg(repeated)) : ""]
+                .filter(Boolean).join(" · ");
+        return {warnings, issues, summary};
+    }
+
+    function reviewNext() {
+        if (!review.issues.length)
+            return;
+        const issue = review.issues[nextIssue % review.issues.length];
+        ++nextIssue;
+        if (issue.field !== toField)
+            copies = true;
+        issue.field.focusAt(issue.index);
+    }
 
     Component.onCompleted: {
         initialized = true;
@@ -187,17 +236,14 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy
-        onActivated: root.finish(false)
+        enabled: !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible
+            && !attachments.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
+        onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
 
-    component AddressField: ShellTextField {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        implicitHeight: root.small ? 34 : 42
+    component AddressField: EmailRecipientField {
+        compact: root.small
         readOnly: root.locked
-        selectByMouse: true
-        font.pixelSize: 15
         onTextChanged: root.edited()
     }
 
@@ -278,7 +324,8 @@ Item {
                     objectName: "emailDraftTo"
                     text: root.session.draft.to || ""
                     placeholderText: qsTr("Recipients")
-                    Accessible.name: qsTr("To")
+                    caption: qsTr("To")
+                    warnings: root.review.warnings[0]
                 }
                 EmailButton {
                     objectName: "emailDraftCopies"
@@ -298,7 +345,8 @@ Item {
                     id: ccField
                     objectName: "emailDraftCc"
                     text: root.session.draft.cc || ""
-                    Accessible.name: qsTr("Cc")
+                    caption: qsTr("Cc")
+                    warnings: root.review.warnings[1]
                 }
             }
             RowLayout {
@@ -309,14 +357,57 @@ Item {
                     id: bccField
                     objectName: "emailDraftBcc"
                     text: root.session.draft.bcc || ""
-                    Accessible.name: qsTr("Bcc")
+                    caption: qsTr("Bcc")
+                    warnings: root.review.warnings[2]
+                }
+            }
+            EmailButton {
+                id: reviewButton
+                objectName: "emailRecipientReview"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: root.small ? 26 : 32
+                verticalPadding: 0
+                horizontalPadding: 10
+                visible: root.review.issues.length > 0
+                enabled: !root.locked
+                text: root.review.summary
+                Accessible.name: qsTr("Review recipients · %1").arg(text)
+                onClicked: root.reviewNext()
+                background: ControlSurface {
+                    restingColor: ShellTheme.warningContainer
+                    focused: reviewButton.visualFocus
+                    radius: ControlMetrics.fieldRadius
+                }
+                contentItem: RowLayout {
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.review.summary
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                        color: ShellTheme.warningContainerForeground
+                    }
+                    Label {
+                        text: qsTr("Review")
+                        font.weight: Font.DemiBold
+                        font.pixelSize: 13
+                        color: ShellTheme.warningContainerForeground
+                    }
                 }
             }
             RowLayout {
                 Layout.fillWidth: true
                 Caption { text: qsTr("Subject") }
-                AddressField {
+                ShellTextField {
                     id: subjectField
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    implicitHeight: root.small ? 34 : 42
+                    readOnly: root.locked
+                    selectByMouse: true
+                    font.pixelSize: 15
+                    onTextChanged: root.edited()
                     objectName: "emailDraftSubject"
                     text: root.session.draft.subject || ""
                     font.weight: Font.DemiBold
