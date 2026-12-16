@@ -122,7 +122,7 @@ Page {
     required property int borderWidth
     required property int cornerRadius
     property string errorText: ""
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     readonly property real viewportHeight: Window.window?.height ?? 480
     readonly property bool controlsEnabled: serviceAvailable && preferenceSupported && !busy
     readonly property bool savedValue: framePage ? connectedFrameEnabled : dockEnabled
@@ -144,13 +144,13 @@ Page {
 
             width: Math.min(parent.width, 1028)
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: root.viewportHeight < 540 ? 8 : 14
+            spacing: root.viewportHeight < 540 ? 8 : SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: root.viewportHeight < 540 ? Math.min(12, root.contentTopMargin) : root.contentTopMargin
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
 
                 Label {
                     Layout.fillWidth: true
@@ -161,8 +161,8 @@ Page {
                         ? qsTr("%1 · Preview on %2").arg(title).arg(root.previewOutputName) : title
                     elide: Text.ElideRight
                     color: ShellTheme.onBackground
-                    font.pixelSize: 28
-                    font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
                     Accessible.role: Accessible.Heading
                 }
 
@@ -179,8 +179,8 @@ Page {
                 objectName: "frameLayoutDesktopPreview"
 
                 Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 implicitHeight: root.viewportHeight < 540 ? Math.max(64, Math.round(root.viewportHeight * 0.22)) : 160
                 readonly property real desktopScale: 0.5
                 color: Qt.tint(ShellTheme.well, Qt.rgba(ShellTheme.primary.r,
@@ -288,18 +288,14 @@ Page {
         ColumnLayout {
             width: Math.min(scroll.availableWidth, 1028)
             x: (scroll.availableWidth - width) / 2
-            spacing: 14
+            spacing: SettingsMetrics.sectionGap
 
             Frame {
                 Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                padding: 18
-                background: Rectangle {
-                    color: ShellTheme.card
-                    border.color: ShellTheme.outline
-                    radius: 16
-                }
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -547,15 +543,11 @@ Page {
             Frame {
                 visible: !root.framePage
                 Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 Layout.bottomMargin: 14
-                padding: 18
-                background: Rectangle {
-                    color: ShellTheme.card
-                    border.color: ShellTheme.outline
-                    radius: 16
-                }
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
 
                 contentItem: ColumnLayout {
                     id: pinList
@@ -716,14 +708,10 @@ Page {
             Frame {
                 visible: root.framePage && root.connectedFrameEnabled
                 Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                padding: 18
-                background: Rectangle {
-                    color: ShellTheme.card
-                    border.color: ShellTheme.outline
-                    radius: 16
-                }
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent

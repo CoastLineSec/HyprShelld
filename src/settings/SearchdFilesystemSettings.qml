@@ -1009,15 +1009,9 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemConsentCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: root.draftEnabled
-                ? ShellTheme.primary : ShellTheme.outline
-        }
+        background: SettingsSectionBackground { emphasis: root.draftEnabled ? ShellTheme.primary : "transparent" }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1152,18 +1146,13 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemRootsCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: ShellTheme.outline
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 14
+            spacing: Math.min(14, SettingsMetrics.rowGap)
 
             GridLayout {
                 Layout.fillWidth: true
@@ -1179,7 +1168,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: qsTr("Selected folders")
                         color: ShellTheme.onSurface
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.Heading
@@ -1404,24 +1393,19 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemPrivacyCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: ShellTheme.outline
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 14
+            spacing: Math.min(14, SettingsMetrics.rowGap)
 
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Traversal and privacy")
                 color: ShellTheme.onSurface
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
@@ -1500,7 +1484,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Content indexing is private and optional")
                 color: ShellTheme.warningContainerForeground
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
@@ -1531,15 +1515,9 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemContentCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: root.hasDraftExtractedSource
-                ? ShellTheme.primary : ShellTheme.outline
-        }
+        background: SettingsSectionBackground { emphasis: root.hasDraftExtractedSource ? ShellTheme.primary : "transparent" }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1549,7 +1527,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Searchable file contents")
                 color: ShellTheme.onSurface
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
@@ -1635,24 +1613,19 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemDocumentDetailsCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: ShellTheme.outline
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 14
+            spacing: Math.min(14, SettingsMetrics.rowGap)
 
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Document properties and result details")
                 color: ShellTheme.onSurface
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
@@ -1733,14 +1706,10 @@ ColumnLayout {
     Frame {
         objectName: "searchdFilesystemMetadataCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: root.draftSearchEmbeddedGpsLocation
-                ? ShellTheme.warningOutline : ShellTheme.outline
+        background: SettingsSectionBackground {
+            emphasis: root.draftSearchEmbeddedGpsLocation ? ShellTheme.warningOutline : "transparent"
         }
 
         ColumnLayout {
@@ -1751,7 +1720,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Media metadata, location, and file tags")
                 color: ShellTheme.onSurface
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading
@@ -1898,14 +1867,9 @@ ColumnLayout {
 
         objectName: "searchdFilesystemExtractionLimitsCard"
         Layout.fillWidth: true
-        padding: root.compact ? 16 : 20
+        padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            radius: 18
-            color: ShellTheme.card
-            border.width: 1
-            border.color: ShellTheme.outline
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -1915,7 +1879,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Fixed local extraction limits")
                 color: ShellTheme.onSurface
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.Heading

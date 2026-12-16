@@ -30,6 +30,11 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        SettingsNavigationItem.qml
+        SettingsRow.qml
+        SettingsSectionBackground.qml
+        SettingsTabBar.qml
+        SettingsTabButton.qml
         AccountFilesDialog.qml
         AccountICloudDriveDialog.qml
         AccountMailDialog.qml

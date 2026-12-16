@@ -98,7 +98,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Gesture bindings")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.Heading

@@ -13,7 +13,7 @@ Page {
     required property bool serviceAvailable
     required property bool busy
     property string errorText: ""
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     signal historyRequested(bool enabled)
 
     objectName: "notificationsPage"
@@ -27,27 +27,23 @@ Page {
         ColumnLayout {
             width: Math.min(scroll.availableWidth, 1028)
             x: (scroll.availableWidth - width) / 2
-            spacing: 18
+            spacing: SettingsMetrics.sectionGap
             Label {
                 Layout.topMargin: root.contentTopMargin
-                Layout.leftMargin: 24
+                Layout.leftMargin: SettingsMetrics.pageInset
                 text: qsTr("Notifications")
                 color: ShellTheme.onBackground
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             Pane {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                padding: 18
-                background: Rectangle {
-                    color: ShellTheme.card
-                    border.color: ShellTheme.outline
-                    radius: 16
-                }
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 10

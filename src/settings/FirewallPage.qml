@@ -54,7 +54,7 @@ Page {
         wrapMode: Text.Wrap
     }
     component Heading: Caption {
-        font.pixelSize: 18
+        font.pixelSize: SettingsMetrics.headingSize
         font.weight: Font.DemiBold
         Accessible.role: Accessible.Heading
     }
@@ -67,19 +67,24 @@ Page {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         ColumnLayout {
-            width: Math.max(0, Math.min(scroll.availableWidth, 1028) - 48)
+            width: Math.max(0, Math.min(scroll.availableWidth, 1028) - 2 * SettingsMetrics.pageInset)
             x: (scroll.availableWidth - width) / 2
-            spacing: 12
+            spacing: SettingsMetrics.sectionGap
 
             ShellButton {
-                Layout.topMargin: 20
+                Layout.topMargin: SettingsMetrics.pageTop
                 objectName: "firewallBack"
                 text: qsTr("Back to Network")
                 onClicked: root.networkRequested()
             }
             RowLayout {
                 Layout.fillWidth: true
-                Heading { color: ShellTheme.onBackground; text: qsTr("Firewall"); font.pixelSize: 28 }
+                Heading {
+                    text: qsTr("Firewall")
+                    color: ShellTheme.onBackground
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
+                }
                 ShellButton {
                     objectName: "firewallRefresh"
                     text: qsTr("Refresh")

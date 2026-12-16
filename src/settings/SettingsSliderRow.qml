@@ -5,11 +5,9 @@ import QtQuick.Controls
 import HyprShelld.UI
 import QtQuick.Layouts
 
-RowLayout {
+SettingsRow {
     id: root
 
-    property string title: ""
-    property string description: ""
     property real from: 0
     property real to: 1
     property real value: 0
@@ -17,14 +15,9 @@ RowLayout {
     property int decimals: 1
     property string valueSuffix: ""
     property real controlWidth: 190
-    property string controlObjectName: ""
     property string valueObjectName: ""
-    property string accessibleName: title
-    property real minimumTargetSize: 44
 
     signal valueModified(real value)
-
-    spacing: 16
 
     function formattedValue() {
         const numericValue = Number(root.value);
@@ -36,31 +29,6 @@ RowLayout {
             ? String(numericValue)
             : numericValue.toFixed(root.decimals);
         return text + root.valueSuffix;
-    }
-
-    ColumnLayout {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        spacing: 2
-
-        Label {
-            Layout.fillWidth: true
-            text: root.title
-            color: root.palette.text
-            font.pixelSize: 14
-            font.weight: Font.Medium
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
-
-        Label {
-            Layout.fillWidth: true
-            text: root.description
-            color: root.palette.placeholderText
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
     }
 
     ColumnLayout {

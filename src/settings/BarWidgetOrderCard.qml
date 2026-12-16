@@ -172,12 +172,8 @@ Frame {
     }
 
     objectName: "barWidgetOrderCard"
-    padding: 22
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     contentItem: ColumnLayout {
         spacing: 8

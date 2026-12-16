@@ -174,11 +174,7 @@ Frame {
     palette.toolTipBase: ShellTheme.floating
     palette.toolTipText: ShellTheme.onSurface
 
-    background: Rectangle {
-        color: ShellTheme.card
-        radius: 16
-        border.color: ShellTheme.outline
-    }
+    background: SettingsSectionBackground {}
 
     function minuteText(value) {
         const safe = Number.isInteger(value)
@@ -396,7 +392,7 @@ Frame {
                     Layout.fillWidth: true
                     text: qsTr("Automatic switching")
                     color: root.palette.text
-                    font.pixelSize: 17
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.Heading

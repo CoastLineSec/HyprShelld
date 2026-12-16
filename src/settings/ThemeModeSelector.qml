@@ -36,17 +36,13 @@ Frame {
     ]
 
     objectName: "themeModeSelector"
-    padding: 18
+    padding: SettingsMetrics.sectionPadding
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    background: SettingsSectionBackground {}
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 14
+        spacing: Math.min(14, SettingsMetrics.rowGap)
 
         RowLayout {
             Layout.fillWidth: true
@@ -61,7 +57,7 @@ Frame {
                     Layout.fillWidth: true
                     text: qsTr("Color mode")
                     color: root.palette.text
-                    font.pixelSize: 17
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
@@ -108,6 +104,8 @@ Frame {
 
             Layout.fillWidth: true
             columns: 3
+            uniformCellWidths: true
+            uniformCellHeights: true
             columnSpacing: 10
             rowSpacing: 10
 
@@ -123,8 +121,8 @@ Frame {
 
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.preferredHeight: 164
-                    implicitHeight: 164
+                    padding: 10
+                    implicitHeight: implicitContentHeight + topPadding + bottomPadding
                     // The service-backed mode is authoritative. Keeping this
                     // non-checkable prevents AbstractButton from replacing the
                     // checked binding while a request is still pending.
@@ -202,7 +200,7 @@ Frame {
                             Rectangle {
                                 id: modePreview
                                 anchors.fill: parent
-                                radius: 9
+                                radius: ControlMetrics.fieldRadius
                                 clip: true
                                 color: modeButton.modelData.mode === "automatic"
                                     ? "transparent"
@@ -423,9 +421,9 @@ Frame {
                             Layout.fillWidth: true
                             text: modeButton.modelData.description
                             color: root.palette.placeholderText
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                             horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
                         }
                     }
                 }

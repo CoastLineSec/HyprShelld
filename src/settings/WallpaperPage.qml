@@ -14,7 +14,7 @@ Page {
     required property var library
     property bool active: false
     property int layoutDirection: Application.layoutDirection
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property bool animationsEnabled: true
     property var draft: ({
             enabled: false,
@@ -182,12 +182,8 @@ Page {
 
     component Card: Frame {
         Layout.fillWidth: true
-        padding: 19
-        background: Rectangle {
-            radius: 16
-            color: ShellTheme.card
-            border.color: ShellTheme.outline
-        }
+        padding: SettingsMetrics.sectionPadding
+        background: SettingsSectionBackground {}
     }
 
     component AppearanceImageCard: Frame {
@@ -893,18 +889,19 @@ Page {
 
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: 18
+            spacing: SettingsMetrics.sectionGap
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 22
-                Layout.rightMargin: 22
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 Layout.topMargin: root.contentTopMargin
                 spacing: 6
                 Label {
                     text: qsTr("Wallpaper")
-                    font.pixelSize: 28
-                    font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
+                    Accessible.role: Accessible.Heading
                     color: ShellTheme.onBackground
                 }
                 Label {
@@ -917,9 +914,9 @@ Page {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 22
-                Layout.rightMargin: 22
-                spacing: 16
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                spacing: SettingsMetrics.sectionGap
 
                 Card {
                     visible: !root.configAvailable || root.externalChangeWhileEditing || root.localError.length > 0 || root.serviceError.length > 0

@@ -23,12 +23,8 @@ Frame {
 
     objectName: "hyprtoolkitCard"
     visible: personal || !!issue || pending
-    padding: 16
-    background: Rectangle {
-        color: ShellTheme.card
-        border.color: root.issue ? ShellTheme.warningOutline : ShellTheme.outline
-        radius: ControlMetrics.menuRadius
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground { emphasis: root.issue ? ShellTheme.warningOutline : "transparent" }
     contentItem: ColumnLayout {
         spacing: 10
 
@@ -37,7 +33,7 @@ Frame {
             Layout.minimumWidth: 0
             text: root.personal ? qsTr("Personal Hyprtoolkit settings") : qsTr("Hyprland dialogs")
             color: ShellTheme.onSurface
-            font.pixelSize: 16
+            font.pixelSize: SettingsMetrics.headingSize
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             Accessible.role: Accessible.Heading

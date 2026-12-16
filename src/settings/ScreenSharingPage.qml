@@ -24,19 +24,15 @@ ScrollView {
     }
     component Heading: Caption {
         color: ShellTheme.onSurface
-        font.pixelSize: 18
+        font.pixelSize: SettingsMetrics.headingSize
         font.weight: Font.DemiBold
         Accessible.role: Accessible.Heading
     }
     component Card: Pane {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        padding: 16
-        background: Rectangle {
-            color: ShellTheme.card
-            border.color: ShellTheme.outline
-            radius: 16
-        }
+        padding: SettingsMetrics.sectionPadding
+        background: SettingsSectionBackground {}
     }
     component StatusRow: RowLayout {
         id: row
@@ -64,18 +60,19 @@ ScrollView {
 
     ColumnLayout {
         id: column
-        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
         x: (root.availableWidth - width) / 2
-        spacing: 14
+        spacing: SettingsMetrics.sectionGap
 
         GridLayout {
             Layout.fillWidth: true
-            Layout.topMargin: 24
+            Layout.topMargin: SettingsMetrics.pageTop
             columns: column.width < 360 ? 1 : 2
             Heading {
                 text: qsTr("Screen sharing")
                 color: ShellTheme.onBackground
-                font.pixelSize: 28
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
             }
             ShellButton {
                 objectName: "refreshScreenPortal"

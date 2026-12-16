@@ -25,7 +25,7 @@ Page {
     property string errorMessage: ""
     property var allOptions: []
     property var allValues: ({})
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var synchronizedValues: ({})
     property var draftValues: ({})
@@ -297,11 +297,11 @@ Page {
         anchors {
             fill: parent
             topMargin: root.contentTopMargin
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: SettingsMetrics.pageInset
+            rightMargin: SettingsMetrics.pageInset
             bottomMargin: 20
         }
-        spacing: 14
+        spacing: root.height < 540 ? Math.min(14, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
         RowLayout {
             Layout.fillWidth: true
@@ -325,8 +325,8 @@ Page {
                     Layout.fillWidth: true
                     text: root.categoryTitle(root.categoryId)
                     color: root.palette.windowText
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading

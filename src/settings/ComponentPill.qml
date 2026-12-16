@@ -70,13 +70,9 @@ Frame {
     }
 
     objectName: "componentPill-" + root.componentId
-    padding: 18
+    padding: SettingsMetrics.sectionPadding
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    background: SettingsSectionBackground {}
 
     contentItem: RowLayout {
         spacing: 18

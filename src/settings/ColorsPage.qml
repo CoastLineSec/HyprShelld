@@ -373,12 +373,12 @@ Page {
 
     component Card: Frame {
         Layout.fillWidth: true
-        padding: 18
-        background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+        padding: SettingsMetrics.sectionPadding
+        background: SettingsSectionBackground {}
     }
     component Heading: Label {
         Layout.fillWidth: true
-        font.pixelSize: 18
+        font.pixelSize: SettingsMetrics.headingSize
         font.weight: Font.DemiBold
         color: ShellTheme.onSurface
         wrapMode: Text.Wrap
@@ -435,11 +435,23 @@ Page {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
             id: contentColumn
-            width: scroll.availableWidth
-            spacing: 16
-            Item { Layout.preferredHeight: 12 }
-            ShellButton { objectName: "colorsBackButton"; text: qsTr("Back to Appearance"); implicitHeight: 44; onClicked: root.backRequested() }
-            Heading { color: ShellTheme.onBackground; text: qsTr("Colors"); font.pixelSize: 27 }
+            width: Math.max(0, Math.min(scroll.availableWidth - 2 * SettingsMetrics.pageInset, 980))
+            x: (scroll.availableWidth - width) / 2
+            spacing: SettingsMetrics.sectionGap
+            ShellButton {
+                Layout.topMargin: SettingsMetrics.pageTop
+                objectName: "colorsBackButton"
+                text: qsTr("Back to Appearance")
+                implicitHeight: 44
+                onClicked: root.backRequested()
+            }
+            Heading {
+                text: qsTr("Colors")
+                color: ShellTheme.onBackground
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
+                Accessible.role: Accessible.Heading
+            }
             Description { text: qsTr("Generate your palette from a wallpaper, choose a preset, or make it your own. Colors are shared by the shell; theme layouts and light/dark schedules stay separate.") }
             Card {
                 id: statusCard

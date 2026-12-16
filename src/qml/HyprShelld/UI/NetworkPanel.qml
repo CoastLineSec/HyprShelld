@@ -50,10 +50,10 @@ FocusScope {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.topMargin: root.settingsPage ? 28 : 14
-        anchors.bottomMargin: root.settingsPage ? 24 : 14
+        anchors.topMargin: root.settingsPage ? SettingsMetrics.pageTop : 14
+        anchors.bottomMargin: root.settingsPage ? SettingsMetrics.pageInset : 14
         width: Math.max(0, Math.min(root.width, root.settingsPage ? 1028 : root.width)
-            - (root.settingsPage ? 48 : 28))
+            - (root.settingsPage ? 2 * SettingsMetrics.pageInset : 28))
         spacing: 8
         WifiChooser {
             Layout.fillWidth: true
@@ -126,8 +126,8 @@ FocusScope {
             PanelLabel {
                 text: qsTr("Network")
                 color: root.settingsPage ? ShellTheme.onBackground : ShellTheme.onSurface
-                font.pixelSize: root.settingsPage ? 28 : 18
-                font.weight: Font.DemiBold
+                font.pixelSize: root.settingsPage ? SettingsMetrics.titleSize : 18
+                font.weight: root.settingsPage ? SettingsMetrics.titleWeight : Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
             RowLayout {

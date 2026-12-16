@@ -178,13 +178,9 @@ ColumnLayout {
     Frame {
         objectName: "animationRuleIdentityCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -194,7 +190,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Animation target")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -275,13 +271,9 @@ ColumnLayout {
     Frame {
         objectName: "animationRuleTimingCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -291,7 +283,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Timing")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 textFormat: Text.PlainText
                 Accessible.role: Accessible.Heading
@@ -369,13 +361,9 @@ ColumnLayout {
     Frame {
         objectName: "animationRuleStyleCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -385,7 +373,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Leaf-specific style")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -513,13 +501,9 @@ ColumnLayout {
     Frame {
         objectName: "animationRuleActionsCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ShellButton {
             objectName: "removeEditedAnimationRuleButton"

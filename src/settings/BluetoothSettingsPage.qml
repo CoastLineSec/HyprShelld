@@ -21,25 +21,21 @@ ScrollView {
     }
 
     ColumnLayout {
-        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
         x: (root.availableWidth - width) / 2
-        spacing: 16
+        spacing: SettingsMetrics.sectionGap
         Label {
-            Layout.topMargin: 24
+            Layout.topMargin: SettingsMetrics.pageTop
             text: qsTr("Bluetooth")
             color: ShellTheme.onBackground
-            font.pixelSize: 28
-            font.weight: Font.DemiBold
+            font.pixelSize: SettingsMetrics.titleSize
+            font.weight: SettingsMetrics.titleWeight
             Accessible.role: Accessible.Heading
         }
         Pane {
             Layout.fillWidth: true
-            padding: 18
-            background: Rectangle {
-                color: ShellTheme.card
-                border.color: ShellTheme.outline
-                radius: 16
-            }
+            padding: SettingsMetrics.sectionPadding
+            background: SettingsSectionBackground {}
             contentItem: BluetoothControls {
                 id: controls
                 allowRename: true

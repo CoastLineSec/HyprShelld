@@ -31,8 +31,8 @@ Frame {
 
     objectName: "systemTimeLocaleCard"
     implicitWidth: 560
-    padding: compact ? 14 : 22
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     Connections {
         target: root.service
@@ -47,7 +47,7 @@ Frame {
             Layout.fillWidth: true
             text: qsTr("System date and time format")
             color: ShellTheme.onSurface
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             Accessible.role: Accessible.Heading

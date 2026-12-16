@@ -17,8 +17,8 @@ Frame {
 
     objectName: "clockSyncCard"
     implicitWidth: 560
-    padding: compact ? 14 : 22
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     contentItem: ColumnLayout {
         spacing: 10
@@ -34,7 +34,7 @@ Frame {
                     id: title
                     Layout.fillWidth: true
                     text: qsTr("Set time automatically")
-                    font.pixelSize: 18
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap

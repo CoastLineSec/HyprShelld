@@ -18,8 +18,8 @@ Frame {
     property string confirmationRevision: ""
     readonly property bool confirmationCurrent: available && confirmationRevision === runtime.revisionToken
     objectName: "loginSettingsCard"
-    padding: 16
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     function confirm(action, mode) {
         if (!available || busy) return;
@@ -52,7 +52,7 @@ Frame {
         Label {
             Layout.fillWidth: true
             text: qsTr("Login appearance")
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             color: ShellTheme.onSurface
             Accessible.role: Accessible.Heading
         }
@@ -167,7 +167,7 @@ Frame {
         Label {
             Layout.fillWidth: true
             text: qsTr("Login at startup")
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             color: ShellTheme.onSurface
             Accessible.role: Accessible.Heading
         }

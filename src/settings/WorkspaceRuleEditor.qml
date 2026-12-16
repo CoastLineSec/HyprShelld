@@ -157,23 +157,19 @@ ScrollView {
         Frame {
             objectName: "workspaceRuleTargetCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: root.palette.base
-                radius: 16
-                border.color: root.palette.mid
-            }
+            background: SettingsSectionBackground {}
 
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 14
+                spacing: Math.min(14, SettingsMetrics.rowGap)
 
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Workspace target")
                     color: root.palette.text
-                    font.pixelSize: 18
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading
@@ -277,23 +273,19 @@ ScrollView {
         Frame {
             objectName: "workspaceRuleBehaviorCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: root.palette.base
-                radius: 16
-                border.color: root.palette.mid
-            }
+            background: SettingsSectionBackground {}
 
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 14
+                spacing: Math.min(14, SettingsMetrics.rowGap)
 
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Assignment and behavior")
                     color: root.palette.text
-                    font.pixelSize: 18
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading
@@ -440,13 +432,9 @@ ScrollView {
                     + modelData.key.charAt(0).toUpperCase()
                     + modelData.key.slice(1) + "OverridesCard"
                 Layout.fillWidth: true
-                padding: root.compact ? 14 : 18
+                padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -456,7 +444,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: overrideCard.modelData.title
                         color: root.palette.text
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
@@ -513,14 +501,9 @@ ScrollView {
         Frame {
             objectName: "workspaceRuleEditorActionsCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: root.palette.base
-                radius: 16
-                border.color: root.ruleIssue.length === 0
-                    ? root.palette.highlight : root.palette.mid
-            }
+            background: SettingsSectionBackground { emphasis: root.ruleIssue.length === 0 ? ShellTheme.primary : "transparent" }
 
             ColumnLayout {
                 anchors.fill: parent

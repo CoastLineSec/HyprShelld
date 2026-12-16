@@ -21,9 +21,9 @@ Page {
         KeyboardShortcutReferenceModel.rowCount
     property var sourceRows: KeyboardShortcutReferenceModel.rows
     property string searchQuery: ""
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
-    readonly property real horizontalPageMargin: width < 520 ? 12 : 28
+    readonly property real horizontalPageMargin: width < 520 ? 12 : SettingsMetrics.pageInset
     readonly property var filteredRows:
         filteredShortcutRows(sourceRows, searchQuery)
     readonly property int visibleRowCount: filteredRows.length
@@ -110,7 +110,7 @@ Page {
             topMargin: root.contentTopMargin
             bottomMargin: 20
         }
-        spacing: 12
+        spacing: root.height < 540 ? Math.min(12, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
         Label {
             objectName: "keyboardShortcutsTitle"
@@ -119,8 +119,8 @@ Page {
             text: qsTr("Keyboard Shortcuts")
             textFormat: Text.PlainText
             color: root.palette.windowText
-            font.pixelSize: root.width < 520 ? 24 : 30
-            font.weight: Font.DemiBold
+            font.pixelSize: root.width < 520 ? 24 : SettingsMetrics.titleSize
+            font.weight: SettingsMetrics.titleWeight
             wrapMode: Text.Wrap
             Accessible.role: Accessible.Heading
         }

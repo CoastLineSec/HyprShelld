@@ -155,13 +155,10 @@ ScrollView {
         Frame {
             objectName: "inputDeviceIdentityCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: root.palette.base
-                radius: 16
-                border.color: root.deviceIssue.length === 0
-                    ? root.palette.mid : ShellTheme.errorOutline
+            background: SettingsSectionBackground {
+                emphasis: root.deviceIssue.length === 0 ? "transparent" : ShellTheme.errorOutline
             }
 
             ColumnLayout {
@@ -172,7 +169,7 @@ ScrollView {
                     Layout.fillWidth: true
                     text: qsTr("Device identity")
                     color: root.palette.text
-                    font.pixelSize: 18
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
@@ -288,13 +285,9 @@ ScrollView {
         Frame {
             objectName: "inputDeviceOverrideExplanationCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: ShellTheme.card
-                radius: 16
-                border.color: ShellTheme.outlineStrong
-            }
+            background: SettingsSectionBackground { emphasis: ShellTheme.outlineStrong }
 
             ColumnLayout {
                 anchors.fill: parent
@@ -332,13 +325,9 @@ ScrollView {
                 objectName: "inputDeviceOverridesGroup_"
                     + String(groupCard.modelData.key)
                 Layout.fillWidth: true
-                padding: root.compact ? 12 : 16
+                padding: root.compact ? Math.min(12, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -348,7 +337,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: String(groupCard.modelData.title)
                         color: root.palette.text
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
@@ -400,13 +389,10 @@ ScrollView {
         Frame {
             objectName: "inputDeviceEditorActionsCard"
             Layout.fillWidth: true
-            padding: root.compact ? 14 : 18
+            padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-            background: Rectangle {
-                color: ShellTheme.card
-                radius: 16
-                border.color: root.deviceIssue.length === 0
-                    ? ShellTheme.primary : ShellTheme.errorOutline
+            background: SettingsSectionBackground {
+                emphasis: root.deviceIssue.length === 0 ? ShellTheme.primary : ShellTheme.errorOutline
             }
 
             ColumnLayout {

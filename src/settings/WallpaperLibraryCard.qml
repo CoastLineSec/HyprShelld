@@ -12,12 +12,8 @@ Frame {
     readonly property bool folderSelected: editor.libraryFolderSelected
     readonly property int columns: Math.max(1, Math.min(4, Math.floor((availableWidth + 12) / 172)))
     objectName: "wallpaperLibraryCard"
-    padding: 19
-    background: Rectangle {
-        radius: 16
-        color: ShellTheme.card
-        border.color: ShellTheme.outline
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
     contentItem: ColumnLayout {
         spacing: 12
         Label {

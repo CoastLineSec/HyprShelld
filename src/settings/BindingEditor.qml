@@ -98,13 +98,10 @@ Frame {
         root.deviceIssue = "";
     }
 
-    padding: 18
+    padding: SettingsMetrics.sectionPadding
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.width: 1
-        border.color: root.issue.length > 0 || root.argumentsIssue.length > 0 || root.deviceIssue.length > 0 ? ShellTheme.errorOutline : root.palette.mid
+    background: SettingsSectionBackground {
+        emphasis: root.issue.length > 0 || root.argumentsIssue.length > 0 || root.deviceIssue.length > 0 ? ShellTheme.errorOutline : "transparent"
     }
 
     function clone(value) {
@@ -328,7 +325,7 @@ Frame {
                     Layout.fillWidth: true
                     text: root.bindingOrigin === "default" ? qsTr("Edit shipped default") : root.bindingOrigin === "override" ? qsTr("Edit user override") : root.bindingOrigin === "disabled" ? qsTr("Default shortcut disabled") : qsTr("Edit custom shortcut")
                     color: root.palette.text
-                    font.pixelSize: 18
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading

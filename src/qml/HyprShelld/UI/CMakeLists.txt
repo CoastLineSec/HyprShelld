@@ -1,5 +1,6 @@
 set_source_files_properties(
     ControlMetrics.qml
+    SettingsMetrics.qml
     ShellTheme.qml
     ShellTime.qml
     FrameGeometry.qml
@@ -40,6 +41,7 @@ qt_add_qml_module(
         time_clock.h
     QML_FILES
         ControlMetrics.qml
+        SettingsMetrics.qml
         ShellChoice.qml
         ControlSurface.qml
         ChoiceIndicator.qml

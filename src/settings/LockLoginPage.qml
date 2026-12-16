@@ -138,7 +138,8 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.width < 560 ? 16 : 28
+        anchors.margins: root.width < 560 ? 16 : SettingsMetrics.pageInset
+        anchors.topMargin: root.width < 560 ? 16 : SettingsMetrics.pageTop
         spacing: 10
         RowLayout {
             Layout.fillWidth: true
@@ -146,8 +147,8 @@ Page {
                 Layout.fillWidth: true
                 text: qsTr("Lock & Login")
                 color: ShellTheme.onBackground
-                font.pixelSize: root.width < 560 ? 23 : 28
-                font.weight: Font.DemiBold
+                font.pixelSize: root.width < 560 ? 23 : SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             ShellButton {
@@ -162,7 +163,7 @@ Page {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(286, Math.max(146, root.height * 0.36))
             padding: 8
-            background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+            background: SettingsSectionBackground {}
             contentItem: ColumnLayout {
                 spacing: 4
                 RowLayout {
@@ -229,7 +230,7 @@ Page {
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ColumnLayout {
                 width: options.availableWidth
-                spacing: 14
+                spacing: SettingsMetrics.sectionGap
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("One layout for lock and login. Saved changes apply to your next lock screen. Login uses a separately published public copy; the login draft is personal until shared.")
@@ -308,7 +309,7 @@ Page {
                     runtime: root.loginRuntime
                     unsavedLayout: root.draftDirty || root.externalChangeWhileEditing || root.saving
                 }
-                Label { text: qsTr("Element placement"); font.pixelSize: 18; color: ShellTheme.onSurface }
+                Label { text: qsTr("Element placement"); font.pixelSize: SettingsMetrics.headingSize; color: ShellTheme.onSurface }
                 ShellComboBox {
                     objectName: "lockElementChoice"
                     Layout.fillWidth: true
@@ -372,7 +373,7 @@ Page {
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
-                Label { text: qsTr("Background"); font.pixelSize: 18; color: ShellTheme.onSurface }
+                Label { text: qsTr("Background"); font.pixelSize: SettingsMetrics.headingSize; color: ShellTheme.onSurface }
                 RowLayout {
                     Layout.fillWidth: true
                     Label { Layout.fillWidth: true; text: qsTr("Dim wallpaper (%)"); color: ShellTheme.onSurface; wrapMode: Text.Wrap }
@@ -434,7 +435,7 @@ Page {
                         onClicked: root.draft = LockLayout.defaults()
                     }
                 }
-                Label { text: qsTr("Shared with your shell"); color: ShellTheme.onSurface; font.pixelSize: 18 }
+                Label { text: qsTr("Shared with your shell"); color: ShellTheme.onSurface; font.pixelSize: SettingsMetrics.headingSize }
                 Repeater {
                     model: [{page: "time", label: qsTr("Time format & seconds")},
                         {page: "colors", label: qsTr("Colors")}, {page: "wallpaper", label: qsTr("Wallpaper")},

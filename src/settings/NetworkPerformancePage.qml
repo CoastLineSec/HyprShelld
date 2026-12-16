@@ -12,11 +12,11 @@ ScrollView {
     contentWidth: availableWidth
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     ColumnLayout {
-        width: Math.max(0, Math.min(root.availableWidth, 1028) - 48)
+        width: Math.max(0, Math.min(root.availableWidth, 1028) - 2 * SettingsMetrics.pageInset)
         x: (root.availableWidth - width) / 2
-        spacing: 14
+        spacing: SettingsMetrics.sectionGap
         ShellButton {
-            Layout.topMargin: 20
+            Layout.topMargin: SettingsMetrics.pageTop
             text: qsTr("Back to Network")
             onClicked: root.backRequested()
         }

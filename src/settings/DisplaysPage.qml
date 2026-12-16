@@ -32,7 +32,7 @@ Page {
     property bool confirmationOwned: false
     property string errorName: ""
     property string errorMessage: ""
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftOutputs: []
     property var synchronizedOutputs: []
@@ -460,10 +460,10 @@ Page {
         clip: true
 
         ColumnLayout {
-            x: Math.max(24, (root.width - width) / 2)
+            x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
             y: root.contentTopMargin
-            width: Math.max(0, Math.min(root.width - 48, 980))
-            spacing: 20
+            width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+            spacing: SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
@@ -476,8 +476,8 @@ Page {
                     Label {
                         text: qsTr("Displays")
                         color: root.palette.windowText
-                        font.pixelSize: 28
-                        font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
                     }
@@ -595,7 +595,7 @@ Page {
                         Layout.fillWidth: true
                         text: qsTr("Layout preview")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -663,13 +663,9 @@ Page {
 
             Frame {
                 Layout.fillWidth: true
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.previewEnabled ? root.palette.highlight : root.palette.mid
-                }
+                background: SettingsSectionBackground { emphasis: root.previewEnabled ? ShellTheme.primary : "transparent" }
 
                 RowLayout {
                     anchors.fill: parent

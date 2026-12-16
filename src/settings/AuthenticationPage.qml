@@ -84,19 +84,19 @@ ScrollView {
 
     ColumnLayout {
         id: column
-        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
         x: (root.availableWidth - width) / 2
-        spacing: 14
+        spacing: SettingsMetrics.sectionGap
 
         GridLayout {
             Layout.fillWidth: true
-            Layout.topMargin: 24
+            Layout.topMargin: SettingsMetrics.pageTop
             columns: column.width < 420 ? 1 : 2
             Caption {
                 text: qsTr("Authentication")
                 color: ShellTheme.onBackground
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             ShellButton {
@@ -112,12 +112,8 @@ ScrollView {
         Pane {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            padding: 16
-            background: Rectangle {
-                color: ShellTheme.card
-                border.color: ShellTheme.outline
-                radius: 16
-            }
+            padding: SettingsMetrics.sectionPadding
+            background: SettingsSectionBackground {}
             contentItem: ColumnLayout {
                 spacing: 20
                 Check {

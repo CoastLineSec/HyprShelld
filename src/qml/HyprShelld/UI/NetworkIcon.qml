@@ -9,7 +9,7 @@ Shape {
     required property string kind
     property int strength: -1
     readonly property bool connected: kind === "wifi" || kind === "ethernet" || kind === "other"
-    readonly property color ink: connected ? ShellTheme.primary : ShellTheme.onSurfaceMuted
+    property color ink: connected ? ShellTheme.primary : ShellTheme.onSurfaceMuted
     readonly property string statusText: {
         switch (kind) {
         case "wifi": return qsTr("Wi-Fi");

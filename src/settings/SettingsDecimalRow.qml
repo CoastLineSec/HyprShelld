@@ -5,20 +5,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-RowLayout {
+SettingsRow {
     id: root
 
-    property string title: ""
-    property string description: ""
     property var value: 0
     property real minimumValue: 0
     property real maximumValue: 1
     property real controlWidth: 190
-    property string controlObjectName: ""
     property string validationObjectName: ""
     property string validationExample: "0.5"
-    property string accessibleName: title
-    property real minimumTargetSize: 44
     property bool localEditActive: false
     readonly property int maximumPlainDecimalLength: 326
 
@@ -35,8 +30,6 @@ RowLayout {
     ).arg(root.plainDecimalString(root.minimumValue))
         .arg(root.plainDecimalString(root.maximumValue))
         .arg(root.validationExample)
-
-    spacing: 16
 
     function synchronizeProjectedText() {
         if (!root.localEditActive
@@ -97,31 +90,6 @@ RowLayout {
                 root.localEditActive = false;
                 root.synchronizeProjectedText();
             }
-        }
-    }
-
-    ColumnLayout {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        spacing: 2
-
-        Label {
-            Layout.fillWidth: true
-            text: root.title
-            color: root.palette.text
-            font.pixelSize: 14
-            font.weight: Font.Medium
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
-
-        Label {
-            Layout.fillWidth: true
-            text: root.description
-            color: root.palette.placeholderText
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
         }
     }
 

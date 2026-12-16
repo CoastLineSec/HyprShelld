@@ -65,11 +65,7 @@ Frame {
     onPreferencesChanged: { if (confirmReset.visible) confirmReset.close(); }
     onEditableChanged: { if (!editable) confirmReset.close(); }
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    background: SettingsSectionBackground {}
 
     ShellDialog {
         id: confirmReset
@@ -107,7 +103,7 @@ Frame {
 
         Label {
             text: qsTr("System Tray")
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             font.weight: Font.DemiBold
             color: ShellTheme.onSurface
             Accessible.role: Accessible.Heading

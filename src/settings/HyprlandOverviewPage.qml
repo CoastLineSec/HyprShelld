@@ -318,16 +318,16 @@ Page {
 
         ColumnLayout {
             width: overviewScroll.availableWidth
-            spacing: 18
+            spacing: SettingsMetrics.sectionGap
 
             Rectangle {
                 id: hero
 
                 objectName: "hyprlandOverviewHero"
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
-                Layout.topMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                Layout.topMargin: SettingsMetrics.pageTop
                 implicitHeight: heroGrid.implicitHeight + 44
                 radius: 20
                 color: root.palette.base
@@ -377,8 +377,8 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Shape the compositor around you")
                             color: root.palette.text
-                            font.pixelSize: 30
-                            font.weight: Font.DemiBold
+                            font.pixelSize: SettingsMetrics.titleSize
+                            font.weight: SettingsMetrics.titleWeight
                             wrapMode: Text.WordWrap
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -409,8 +409,8 @@ Page {
 
                 objectName: "hyprlandCoverageStatusArea"
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 implicitHeight: coverageLayout.implicitHeight + 40
                 radius: 16
                 color: root.palette.base
@@ -528,8 +528,8 @@ Page {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 spacing: 3
 
                 Label {
@@ -556,8 +556,8 @@ Page {
 
                 objectName: "hyprlandCategoryGrid"
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 columns: root.cardColumnCount
                 columnSpacing: 16
                 rowSpacing: 16

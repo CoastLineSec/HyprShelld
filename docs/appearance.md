@@ -10,7 +10,7 @@ colors does not require taking over your Hyprland configuration.
 
 | I want to… | Open |
 | --- | --- |
-| Change the look of buttons, switches, menus and fields | [Control style](#choose-a-control-style) |
+| Change controls and the layout of Settings | [Control style](#choose-a-control-style) |
 | Coordinate the share picker and authentication prompts | [Hyprland dialogs](#hyprland-dialogs) |
 | Use light or dark mode, or switch automatically | [Appearance schedules](appearance-automation.md) |
 | Choose an accent, extract wallpaper colors, or use the picker | [Appearance → Colors](colors.md) |
@@ -29,14 +29,17 @@ Open **Settings → Appearance → Control style** and select a preview.
 Each preview shows a switch in both positions. You can also focus a preview
 and use the arrow keys to choose another style.
 
-| Style | What changes |
-| --- | --- |
-| **Simple** (default) | Soft corners, filled switches and quiet buttons |
-| **Fluid** | Rounded buttons, subtle highlights and wider switch handles |
-| **Structured** | Defined fields and slim switches with On and Off labels where space allows |
-| **Precise** | Fine outlines, compact switches and distinct hover borders |
+| Style | Controls across HyprShelld | Inside Settings |
+| --- | --- | --- |
+| **Simple** (default) | Soft corners and filled switches | A soft sidebar highlight, relaxed groups and filled tabs |
+| **Fluid** | Rounded buttons, subtle highlights and wider switch handles | An inset sidebar, an accent pill for the current page, tinted cards and rounded tabs |
+| **Structured** | Defined fields and slim switches with On and Off labels where space allows | A line beside the current page, distinct control rows and underlined tabs |
+| **Precise** | Fine outlines, compact switches and distinct hover borders | Tighter spacing, smaller headings and outlines around the current page, groups and tabs |
 
-The saved choice updates the running shell, Settings, Calendar and Email.
+The saved choice updates controls in the running shell, Settings, Calendar
+and Email. The extra layout changes apply only to Settings. Open **Input**
+to compare the sidebar, tabs and keyboard controls together.
+
 Try **Settings → Time → Hour format** to see how the same choice can appear
 as two adjoining buttons, a menu or radio buttons. Narrow controls use a menu
 when both labels would not fit.

@@ -35,7 +35,7 @@ Page {
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
     property bool previewAnimationsEnabled: true
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property int engineTabIndex: 0
 
     property var draftValues: ({})
@@ -1614,7 +1614,7 @@ Page {
         anchors.topMargin: root.compactPreview
             ? Math.min(root.contentTopMargin, 4)
             : root.contentTopMargin
-        spacing: root.compactPreview ? 4 : 20
+        spacing: root.compactPreview ? 4 : SettingsMetrics.sectionGap
 
         Item {
             Layout.fillWidth: true
@@ -1626,14 +1626,10 @@ Page {
 
                 objectName: "windowsLayoutStickyPreview"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.max(0, Math.min(parent.width - 48, 980))
-                padding: root.compactPreview ? 6 : 18
+                width: Math.max(0, Math.min(parent.width - 2 * SettingsMetrics.pageInset, 980))
+                padding: root.compactPreview ? 6 : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 contentItem: ColumnLayout {
                     spacing: root.compactPreview ? 4 : 12
@@ -1646,7 +1642,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Layout preview")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -1708,9 +1704,9 @@ Page {
 
             ColumnLayout {
                 objectName: "windowsOptionsContent"
-                x: Math.max(24, (root.width - width) / 2)
-                width: Math.max(0, Math.min(root.width - 48, 980))
-                spacing: root.compactPreview ? 16 : 20
+                x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+                width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+                spacing: root.compactPreview ? Math.min(16, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -1725,8 +1721,8 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Windows & Layout")
                             color: root.palette.windowText
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
+                            font.pixelSize: SettingsMetrics.titleSize
+                            font.weight: SettingsMetrics.titleWeight
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -1874,22 +1870,18 @@ Page {
                 Frame {
                     objectName: "windowsLayoutCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Layout")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2102,22 +2094,18 @@ Page {
                 Frame {
                     objectName: "windowsSpacingCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Spacing")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2243,22 +2231,18 @@ Page {
 
                     objectName: "windowsEngineCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Layout-specific behavior")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2273,7 +2257,7 @@ Page {
                             textFormat: Text.PlainText
                         }
 
-                        TabBar {
+                        SettingsTabBar {
                             objectName: "windowsEngineTabs"
                             Layout.fillWidth: true
                             currentIndex: root.engineTabIndex
@@ -2283,40 +2267,22 @@ Page {
                                     root.engineTabIndex = currentIndex;
                             }
 
-                            ShellTabButton {
+                            SettingsTabButton {
                                 objectName: "windowsDwindleTab"
-                                implicitHeight: Math.max(
-                                    root.minimumTargetSize,
-                                    implicitBackgroundHeight,
-                                    implicitContentHeight
-                                        + topPadding + bottomPadding
-                                )
                                 text: qsTr("Dwindle")
                                 Accessible.name:
                                     qsTr("Configure Dwindle layout")
                             }
 
-                            ShellTabButton {
+                            SettingsTabButton {
                                 objectName: "windowsMasterTab"
-                                implicitHeight: Math.max(
-                                    root.minimumTargetSize,
-                                    implicitBackgroundHeight,
-                                    implicitContentHeight
-                                        + topPadding + bottomPadding
-                                )
                                 text: qsTr("Master")
                                 Accessible.name:
                                     qsTr("Configure Master layout")
                             }
 
-                            ShellTabButton {
+                            SettingsTabButton {
                                 objectName: "windowsScrollingTab"
-                                implicitHeight: Math.max(
-                                    root.minimumTargetSize,
-                                    implicitBackgroundHeight,
-                                    implicitContentHeight
-                                        + topPadding + bottomPadding
-                                )
                                 text: qsTr("Scrolling")
                                 Accessible.name:
                                     qsTr("Configure Scrolling layout")
@@ -3154,17 +3120,13 @@ Page {
                 Frame {
                     objectName: "windowsGroupsCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -3174,7 +3136,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Window groups")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -3409,17 +3371,13 @@ Page {
                 Frame {
                     objectName: "windowsGroupbarBehaviorCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -3429,7 +3387,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Group bars")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -3523,17 +3481,13 @@ Page {
                 Frame {
                     objectName: "windowsGroupbarLayoutCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -3543,7 +3497,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Group-bar layout")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -3792,17 +3746,13 @@ Page {
                 Frame {
                     objectName: "windowsGroupbarTitlesCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -3812,7 +3762,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Group-bar titles")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -4040,17 +3990,13 @@ Page {
                 Frame {
                     objectName: "windowsGroupbarBackgroundCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -4060,7 +4006,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Group-bar backgrounds")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -4191,22 +4137,18 @@ Page {
                 Frame {
                     objectName: "windowsResizeCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Resize")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -4292,22 +4234,18 @@ Page {
                 Frame {
                     objectName: "windowsSnapCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Snap")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -4406,22 +4344,18 @@ Page {
                 Frame {
                     objectName: "windowsFocusCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Focus")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -4836,17 +4770,13 @@ Page {
                 Frame {
                     objectName: "windowsSwallowingCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -4856,7 +4786,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Window swallowing")
                                 color: root.palette.text
-                                font.pixelSize: 17
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -5031,22 +4961,18 @@ Page {
                 Frame {
                     objectName: "windowsUnresponsiveApplicationsCard"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Unresponsive applications")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -5102,14 +5028,9 @@ Page {
                 Frame {
                     objectName: "windowsDraftActions"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.saveEnabled
-                            ? root.palette.highlight : root.palette.mid
-                    }
+                    background: SettingsSectionBackground { emphasis: root.saveEnabled ? ShellTheme.primary : "transparent" }
 
                     ColumnLayout {
                         anchors.fill: parent

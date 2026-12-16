@@ -53,7 +53,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftValues: ({})
     property var synchronizedValues: ({})
@@ -1551,9 +1551,9 @@ Page {
             id: inputOptionsContent
 
             objectName: "inputOptionsContent"
-            x: Math.max(24, (root.width - width) / 2)
-            width: Math.max(0, Math.min(root.width - 48, 980))
-            spacing: root.compactPage ? 16 : 20
+            x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+            width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+            spacing: root.compactPage ? Math.min(16, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1568,8 +1568,8 @@ Page {
                         Layout.fillWidth: true
                         text: qsTr("Input")
                         color: root.palette.windowText
-                        font.pixelSize: 28
-                        font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.Heading
@@ -1720,7 +1720,7 @@ Page {
                 }
             }
 
-            TabBar {
+            SettingsTabBar {
                 id: inputTabBar
 
                 objectName: "inputTabBar"
@@ -1733,13 +1733,8 @@ Page {
                         root.closeGestureEditor();
                 }
 
-                ShellTabButton {
+                SettingsTabButton {
                     objectName: "inputGlobalTab"
-                    implicitHeight: Math.max(
-                        root.minimumTargetSize,
-                        implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding
-                    )
                     text: root.globalDraftDirty
                         ? qsTr("Global •") : qsTr("Global")
                     Accessible.name: root.globalDraftDirty
@@ -1747,24 +1742,14 @@ Page {
                         : qsTr("Global input settings")
                 }
 
-                ShellTabButton {
+                SettingsTabButton {
                     objectName: "inputDevicesTab"
-                    implicitHeight: Math.max(
-                        root.minimumTargetSize,
-                        implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding
-                    )
                     text: qsTr("Devices")
                     Accessible.name: qsTr("Read-only input-device diagnostics")
                 }
 
-                ShellTabButton {
+                SettingsTabButton {
                     objectName: "inputGesturesTab"
-                    implicitHeight: Math.max(
-                        root.minimumTargetSize,
-                        implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding
-                    )
                     text: root.gesturesDraftDirty
                         ? qsTr("Gestures •") : qsTr("Gestures")
                     Accessible.name: root.gesturesDraftDirty
@@ -1831,17 +1816,13 @@ Page {
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 2
                     && root.editingGestureId.length === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1851,7 +1832,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Close action")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -1903,13 +1884,9 @@ Page {
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 2
                     && root.editingGestureId.length === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 GestureSummaryList {
                     anchors.fill: parent
@@ -1961,17 +1938,13 @@ Page {
                 objectName: "inputKeyboardCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1980,7 +1953,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Keyboard")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2064,17 +2037,13 @@ Page {
                 objectName: "inputVirtualKeyboardCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -2083,7 +2052,7 @@ Page {
                         Label {
                             text: qsTr("Virtual keyboards")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2178,22 +2147,18 @@ Page {
                 objectName: "inputMouseCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Mouse")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -2297,22 +2262,18 @@ Page {
                 objectName: "inputPointerBehaviorCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Pointer behavior")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -2371,22 +2332,18 @@ Page {
                 objectName: "inputCursorVisibilityCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Cursor visibility")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -2477,22 +2434,18 @@ Page {
                 objectName: "inputCursorPlacementCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Cursor placement")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -2580,17 +2533,13 @@ Page {
                 objectName: "inputTouchpadCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -2599,7 +2548,7 @@ Page {
                         Label {
                             text: qsTr("Touchpad")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2712,17 +2661,13 @@ Page {
                 objectName: "inputTouchpadButtonsGesturesCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -2731,7 +2676,7 @@ Page {
                         Label {
                             text: qsTr("Touchpad buttons & gestures")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2913,17 +2858,13 @@ Page {
                 objectName: "inputTouchDeviceCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -2932,7 +2873,7 @@ Page {
                         Label {
                             text: qsTr("Touch devices")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -2997,17 +2938,13 @@ Page {
                 objectName: "inputDrawingTabletCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -3016,7 +2953,7 @@ Page {
                         Label {
                             text: qsTr("Drawing tablets")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -3094,17 +3031,13 @@ Page {
                 objectName: "inputTabletMappedRegionCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -3113,7 +3046,7 @@ Page {
                         Label {
                             text: qsTr("Tablet mapped region")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -3272,17 +3205,13 @@ Page {
                 objectName: "inputAdvancedScrollingCard"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -3291,7 +3220,7 @@ Page {
                         Label {
                             text: qsTr("Advanced scrolling")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -3441,14 +3370,9 @@ Page {
                 objectName: "inputDraftActions"
                 Layout.fillWidth: true
                 visible: root.inputTabIndex !== 1
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.saveEnabled
-                        ? root.palette.highlight : root.palette.mid
-                }
+                background: SettingsSectionBackground { emphasis: root.saveEnabled ? ShellTheme.primary : "transparent" }
 
                 ColumnLayout {
                     anchors.fill: parent

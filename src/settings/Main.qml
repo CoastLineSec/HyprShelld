@@ -27,29 +27,6 @@ ApplicationWindow {
     palette: ShellPalette {}
     font.family: ShellTheme.fontFamily
 
-    component NavigationBackground: Rectangle {
-        id: navigation
-        required property ShellItemDelegate control
-
-        radius: ControlMetrics.fieldRadius
-        color: control.checked ? Qt.alpha(control.palette.highlight, 0.18)
-            : control.hovered ? Qt.alpha(control.palette.text, 0.06) : "transparent"
-        border.width: control.activeFocus ? 2
-            : ControlMetrics.precise && control.hovered ? 1 : 0
-        border.color: control.palette.highlight
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.leftMargin: 5
-            anchors.verticalCenter: parent.verticalCenter
-            width: 3
-            height: 24
-            radius: 2
-            visible: navigation.control.checked
-            color: navigation.control.palette.highlight
-        }
-    }
-
     readonly property real sidebarWidth: Math.min(232, Math.max(196, width * 0.22))
     readonly property var sidebarNavigationFlickable: sidebarNavigationScroll.contentItem
     readonly property bool previewDockVisible: {
@@ -552,7 +529,7 @@ ApplicationWindow {
         if (page === "hyprland") {
             return root.hyprlandSection === "bindings" ? keyboardShortcutsNavigationItem : hyprlandNavigationItem;
         }
-        if (page === "appearance")
+        if (page === "appearance" || page === "colors")
             return appearanceNavigationItem;
         if (page === "input")
             return inputNavigationItem;
@@ -587,8 +564,18 @@ ApplicationWindow {
         }
     }
 
-    onCurrentPageChanged: Qt.callLater(() => root.revealNavigationItem(root.currentPage))
-    onHyprlandSectionChanged: Qt.callLater(() => root.revealNavigationItem(root.currentPage))
+    onCurrentPageChanged: Qt.callLater(root.revealCurrentPage)
+    onHyprlandSectionChanged: Qt.callLater(root.revealCurrentPage)
+
+    function revealCurrentPage() {
+        root.revealNavigationItem(root.currentPage);
+    }
+
+    Connections {
+        target: sidebarNavigationScroll.contentItem as Flickable
+        function onHeightChanged() { Qt.callLater(root.revealCurrentPage); }
+        function onContentHeightChanged() { Qt.callLater(root.revealCurrentPage); }
+    }
 
     function appearanceValuesWithSharedVisual(values) {
         let resolved = null;
@@ -879,18 +866,31 @@ ApplicationWindow {
         spacing: 0
 
         Rectangle {
+            id: sidebar
+
+            readonly property int inset: ControlMetrics.fluid ? 9 : 0
+            readonly property int gutter: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 8 : 10
             Layout.fillHeight: true
-            Layout.preferredWidth: root.sidebarWidth
-            color: root.palette.base
+            Layout.margins: inset
+            Layout.preferredWidth: root.sidebarWidth - 2 * inset
+            radius: ControlMetrics.fluid ? 16 : 0
+            color: ControlMetrics.structured ? ShellTheme.canvas
+                : ControlMetrics.fluid && !ControlMetrics.highContrast
+                    ? ShellTheme.overlay(ShellTheme.primary, 0.07, ShellTheme.card) : ShellTheme.card
+            border.width: ControlMetrics.fluid ? 1 : 0
+            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 14
-                spacing: 8
+                anchors.leftMargin: sidebar.gutter
+                anchors.rightMargin: sidebar.gutter
+                anchors.topMargin: ControlMetrics.fluid ? 10 : 14
+                anchors.bottomMargin: anchors.topMargin
+                spacing: ControlMetrics.precise ? 6 : 10
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 6
+                    Layout.leftMargin: ControlMetrics.precise ? 18 : 10
                     Layout.rightMargin: 6
                     Layout.topMargin: 4
                     spacing: 10
@@ -914,8 +914,8 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Settings")
-                        color: root.palette.text
-                        font.pixelSize: 18
+                        color: ControlMetrics.structured ? ShellTheme.onBackground : ShellTheme.onSurface
+                        font.pixelSize: ControlMetrics.precise ? 16 : 18
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
                         Accessible.role: Accessible.Heading
@@ -925,7 +925,7 @@ ApplicationWindow {
 
                 Label {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 10
+                    Layout.leftMargin: ControlMetrics.precise ? 18 : 12
                     text: qsTr("Desktop")
                     color: root.palette.placeholderText
                     font.pixelSize: 12
@@ -944,30 +944,16 @@ ApplicationWindow {
 
                     ColumnLayout {
                         width: sidebarNavigationScroll.availableWidth
-                        spacing: 8
+                        spacing: ControlMetrics.precise ? 0 : ControlMetrics.fluid ? 5 : 3
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: barNavigationItem
 
                             objectName: "barNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "bar"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Bar settings")
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "bar"
-
-                            background: NavigationBackground { control: barNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -986,7 +972,7 @@ ApplicationWindow {
 
                                         height: 7
                                         radius: 3
-                                        color: root.palette.text
+                                        color: barNavigationItem.ink
                                     }
 
                                     Rectangle {
@@ -998,14 +984,14 @@ ApplicationWindow {
 
                                         height: 8
                                         radius: 3
-                                        color: root.palette.mid
+                                        color: barNavigationItem.detail
                                     }
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Bar")
-                                    color: root.palette.text
+                                    color: barNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: barNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1016,20 +1002,11 @@ ApplicationWindow {
                         Repeater {
                             id: layoutNavigation
                             model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "screen-sharing", "authentication", "power"]
-                            delegate: ShellItemDelegate {
+                            delegate: SettingsNavigationItem {
                                 id: layoutItem
                                 required property string modelData
                                 objectName: modelData + "NavigationItem"
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Layout.minimumHeight: 44
-                                checkable: true
                                 checked: root.currentPage === modelData
-                                autoExclusive: true
-                                focusPolicy: Qt.StrongFocus
-                                leftPadding: 18
-                                rightPadding: 12
-                                Accessible.role: Accessible.PageTab
                                 readonly property string pageTitle: modelData === "power" ? qsTr("Power")
                                     : modelData === "network" ? qsTr("Network")
                                     : modelData === "bluetooth" ? qsTr("Bluetooth")
@@ -1039,9 +1016,7 @@ ApplicationWindow {
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
                                 Accessible.name: qsTr("%1 settings").arg(pageTitle)
-                                Accessible.checked: checked
                                 onClicked: root.currentPage = modelData
-                                background: NavigationBackground { control: layoutItem }
                                 contentItem: RowLayout {
                                     spacing: 11
                                     Item {
@@ -1050,24 +1025,28 @@ ApplicationWindow {
                                         // The software renderer can paint shape paths past
                                         // the scroll clip and over the sidebar heading.
                                         layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                                            && ["audio", "power", "network", "bluetooth"].includes(layoutItem.modelData)
                                         SpeakerIcon {
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "audio"
                                             volume: 80
                                             muted: false
-                                            ink: root.palette.text
+                                            ink: layoutItem.ink
                                         }
                                         PowerIcon {
+                                            color: layoutItem.ink
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "power"
                                         }
                                         NetworkIcon {
+                                            ink: layoutItem.ink
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "network"
                                             kind: "wifi"
                                             strength: 100
                                         }
                                         BluetoothIcon {
+                                            color: layoutItem.ink
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "bluetooth"
                                         }
@@ -1082,19 +1061,19 @@ ApplicationWindow {
                                                 radius: 5
                                                 color: "transparent"
                                                 border.width: 2
-                                                border.color: root.palette.text
+                                                border.color: layoutItem.ink
                                             }
                                             Rectangle {
                                                 x: 10
                                                 y: 4
                                                 width: 10
                                                 height: 2
-                                                color: root.palette.text
+                                                color: layoutItem.ink
                                                 Rectangle {
                                                     anchors.right: parent.right
                                                     width: 2
                                                     height: 5
-                                                    color: root.palette.text
+                                                    color: layoutItem.ink
                                                 }
                                             }
                                         }
@@ -1105,13 +1084,13 @@ ApplicationWindow {
                                             height: 16
                                             radius: 3
                                             color: "transparent"
-                                            border.color: root.palette.text
+                                            border.color: layoutItem.ink
                                             border.width: layoutItem.modelData === "frame" ? 2 : 1
                                             Label {
                                                 visible: layoutItem.modelData === "screen-sharing"
                                                 anchors.centerIn: parent
                                                 text: "↑"
-                                                color: root.palette.text
+                                                color: layoutItem.ink
                                                 font.pixelSize: 14
                                                 font.weight: Font.DemiBold
                                                 Accessible.ignored: true
@@ -1124,7 +1103,7 @@ ApplicationWindow {
                                                 width: 7
                                                 height: 7
                                                 radius: 4
-                                                color: root.palette.highlight
+                                                color: layoutItem.accent
                                             }
                                             Rectangle {
                                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1134,14 +1113,14 @@ ApplicationWindow {
                                                 width: 10
                                                 height: 3
                                                 radius: 1
-                                                color: root.palette.text
+                                                color: layoutItem.ink
                                             }
                                         }
                                     }
                                     Label {
                                         Layout.fillWidth: true
                                         text: layoutItem.pageTitle
-                                        color: root.palette.text
+                                        color: layoutItem.ink
                                         font.pixelSize: 14
                                         font.weight: layoutItem.checked ? Font.DemiBold : Font.Normal
                                         elide: Text.ElideRight
@@ -1150,23 +1129,12 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: timeNavigationItem
                             objectName: "timeNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "time"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Time settings")
-                            Accessible.checked: checked
                             onClicked: root.currentPage = "time"
-                            background: NavigationBackground { control: timeNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Rectangle {
@@ -1175,14 +1143,14 @@ ApplicationWindow {
                                     color: "transparent"
                                     radius: 11
                                     border.width: 2
-                                    border.color: root.palette.text
-                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: root.palette.text }
-                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: root.palette.text }
+                                    border.color: timeNavigationItem.ink
+                                    Rectangle { x: 10; y: 4; width: 2; height: 8; radius: 1; color: timeNavigationItem.ink }
+                                    Rectangle { x: 10; y: 10; width: 6; height: 2; radius: 1; color: timeNavigationItem.ink }
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Time")
-                                    color: root.palette.text
+                                    color: timeNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: timeNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1190,79 +1158,57 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: lockLoginNavigationItem
                             objectName: "lockLoginNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: 44
-                            Layout.preferredHeight: 44
-                            checkable: true
                             checked: root.currentPage === "lock-login"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Lock & Login settings")
-                            Accessible.checked: checked
                             Accessible.description: root.lockLoginDraftNavigationState === "conflict"
                                 ? qsTr("Preserved lock or login preferences conflict with newer saved settings.")
                                 : root.lockLoginDraftNavigationState === "dirty" ? qsTr("Lock or login preferences have unsaved changes.") : ""
                             onClicked: root.currentPage = "lock-login"
-                            background: NavigationBackground { control: lockLoginNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Item {
                                     Layout.preferredWidth: 22
                                     Layout.preferredHeight: 22
-                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: ShellTheme.onSurface }
-                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: ShellTheme.onSurface }
-                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: ShellTheme.card }
+                                    Rectangle { x: 6; y: 0; width: 10; height: 15; radius: 5; color: "transparent"; border.width: 2; border.color: lockLoginNavigationItem.ink }
+                                    Rectangle { x: 2; y: 9; width: 18; height: 13; radius: 3; color: lockLoginNavigationItem.ink }
+                                    Rectangle { x: 10; y: 13; width: 2; height: 5; radius: 1; color: lockLoginNavigationItem.filled ? ShellTheme.primary : ShellTheme.card }
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Lock & Login")
                                     font.pixelSize: 14
                                     font.weight: lockLoginNavigationItem.checked ? Font.DemiBold : Font.Normal
-                                    color: ShellTheme.onSurface
+                                    color: lockLoginNavigationItem.ink
                                     elide: Text.ElideRight
                                 }
                                 Rectangle {
                                     visible: root.lockLoginDraftNavigationState !== "clean"
                                     Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 4
-                                    color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : ShellTheme.primary
+                                    color: root.lockLoginDraftNavigationState === "conflict" ? ShellTheme.error : lockLoginNavigationItem.accent
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: onlineAccountsNavigationItem
                             objectName: "onlineAccountsNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: 44
-                            Layout.preferredHeight: 44
-                            checkable: true
                             checked: root.currentPage === "online-accounts"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Online Accounts settings")
-                            Accessible.checked: checked
                             onClicked: root.currentPage = "online-accounts"
-                            background: NavigationBackground { control: onlineAccountsNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Item {
                                     Layout.preferredWidth: 22; Layout.preferredHeight: 22
-                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: ShellTheme.onSurface }
-                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: ShellTheme.onSurface }
+                                    Rectangle { x: 7; y: 1; width: 8; height: 8; radius: 4; color: onlineAccountsNavigationItem.ink }
+                                    Rectangle { x: 2; y: 12; width: 18; height: 10; radius: 5; color: onlineAccountsNavigationItem.ink }
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Online Accounts")
-                                    color: ShellTheme.onSurface
+                                    color: onlineAccountsNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: onlineAccountsNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1270,29 +1216,15 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: launcherNavigationItem
 
                             objectName: "launcherNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "launcher"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Searchd settings")
                             Accessible.description: root.launcherDraftNavigationState === "conflict" ? qsTr("Searchd Favorites has a preserved draft that conflicts with a newer saved list.") : root.launcherDraftNavigationState === "dirty" ? qsTr("Searchd Favorites has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "launcher"
-
-                            background: NavigationBackground { control: launcherNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1304,9 +1236,9 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 7
-                                        color: launcherNavigationItem.checked ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18) : "transparent"
+                                        color: launcherNavigationItem.checked ? Qt.alpha(launcherNavigationItem.accent, 0.18) : "transparent"
                                         border.width: 1
-                                        border.color: launcherNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        border.color: launcherNavigationItem.checked ? launcherNavigationItem.accent : launcherNavigationItem.ink
 
                                         Grid {
                                             anchors.centerIn: parent
@@ -1321,7 +1253,7 @@ ApplicationWindow {
                                                     width: 5
                                                     height: 5
                                                     radius: 2
-                                                    color: index === 0 && launcherNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                                    color: index === 0 && launcherNavigationItem.checked ? launcherNavigationItem.accent : launcherNavigationItem.ink
                                                 }
                                             }
                                         }
@@ -1333,7 +1265,7 @@ ApplicationWindow {
                                     Layout.minimumWidth: 0
                                     objectName: "searchdNavigationLabel"
                                     text: qsTr("Searchd")
-                                    color: root.palette.text
+                                    color: launcherNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: launcherNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1343,7 +1275,7 @@ ApplicationWindow {
                                     objectName: "launcherNavigationBadge"
                                     visible: root.launcherDraftNavigationState !== "clean"
                                     text: root.launcherDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1354,38 +1286,24 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.launcherDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: hyprlandNavigationItem
 
                             objectName: "hyprlandNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "hyprland" && root.hyprlandSection !== "bindings"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Hyprland settings")
                             Accessible.description: qsTr("All reviewed Hyprland 0.56.2 scalar options and structured configuration editors.")
-                            Accessible.checked: checked
 
                             onClicked: {
                                 root.hyprlandSection = "overview";
                                 root.currentPage = "hyprland";
                             }
-
-                            background: NavigationBackground { control: hyprlandNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1397,14 +1315,14 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 7
-                                        color: Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.18)
+                                        color: Qt.alpha(hyprlandNavigationItem.accent, 0.18)
                                         border.width: 1
-                                        border.color: root.palette.highlight
+                                        border.color: hyprlandNavigationItem.accent
 
                                         Label {
                                             anchors.centerIn: parent
                                             text: "H"
-                                            color: root.palette.highlight
+                                            color: hyprlandNavigationItem.accent
                                             font.pixelSize: 12
                                             font.weight: Font.Bold
                                             Accessible.ignored: true
@@ -1415,7 +1333,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Hyprland")
-                                    color: root.palette.text
+                                    color: hyprlandNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: hyprlandNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1423,27 +1341,16 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: wallpaperNavigationItem
                             objectName: "wallpaperNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "wallpaper"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Wallpaper settings")
-                            Accessible.checked: checked
                             Accessible.description: root.wallpaperDraftNavigationState === "conflict"
                                 ? qsTr("Wallpaper has a preserved draft that conflicts with newer settings.")
                                 : root.wallpaperDraftNavigationState === "dirty"
                                     ? qsTr("Wallpaper has unsaved changes.") : ""
                             onClicked: root.currentPage = "wallpaper"
-                            background: NavigationBackground { control: wallpaperNavigationItem }
                             contentItem: RowLayout {
                                 spacing: 11
                                 Rectangle {
@@ -1451,7 +1358,7 @@ ApplicationWindow {
                                     Layout.preferredHeight: 18
                                     radius: 4
                                     color: "transparent"
-                                    border.color: wallpaperNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                    border.color: wallpaperNavigationItem.checked ? wallpaperNavigationItem.accent : wallpaperNavigationItem.ink
                                     border.width: 2
                                     Accessible.ignored: true
                                     Rectangle {
@@ -1474,7 +1381,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Wallpaper")
-                                    color: root.palette.text
+                                    color: wallpaperNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: wallpaperNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1486,35 +1393,21 @@ ApplicationWindow {
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     color: root.wallpaperDraftNavigationState === "conflict"
-                                        ? ShellTheme.error : root.palette.highlight
+                                        ? ShellTheme.error : wallpaperNavigationItem.accent
                                     Accessible.ignored: true
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: appearanceNavigationItem
 
                             objectName: "appearanceNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "appearance" || root.currentPage === "colors"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Appearance settings")
                             Accessible.description: root.appearanceDraftNavigationState === "conflict" ? qsTr("Appearance has a preserved draft that conflicts with newer saved settings.") : root.appearanceDraftNavigationState === "dirty" ? qsTr("Appearance has unsaved changes to colors, window visuals or animations.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "appearance"
-
-                            background: NavigationBackground { control: appearanceNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1530,14 +1423,14 @@ ApplicationWindow {
                                         radius: 5
                                         color: "transparent"
                                         border.width: 2
-                                        border.color: root.palette.text
+                                        border.color: appearanceNavigationItem.ink
 
                                         Rectangle {
                                             anchors.centerIn: parent
                                             width: 7
                                             height: 7
                                             radius: 3
-                                            color: appearanceNavigationItem.checked ? root.palette.highlight : root.palette.placeholderText
+                                            color: appearanceNavigationItem.checked ? appearanceNavigationItem.accent : appearanceNavigationItem.detail
                                         }
                                     }
                                 }
@@ -1546,7 +1439,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Appearance")
-                                    color: root.palette.text
+                                    color: appearanceNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: appearanceNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1556,7 +1449,7 @@ ApplicationWindow {
                                     objectName: "appearanceNavigationBadge"
                                     visible: root.appearanceDraftNavigationState !== "clean"
                                     text: root.appearanceDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1567,35 +1460,21 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.appearanceDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: inputNavigationItem
 
                             objectName: "inputNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "input"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Input settings")
                             Accessible.description: root.inputDraftNavigationState === "conflict" ? qsTr("Input has a preserved draft that conflicts with a newer compositor revision.") : root.inputDraftNavigationState === "dirty" ? qsTr("Input has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "input"
-
-                            background: NavigationBackground { control: inputNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1611,7 +1490,7 @@ ApplicationWindow {
                                         radius: 3
                                         color: "transparent"
                                         border.width: 2
-                                        border.color: root.palette.text
+                                        border.color: inputNavigationItem.ink
 
                                         Row {
                                             anchors {
@@ -1629,7 +1508,7 @@ ApplicationWindow {
                                                     width: 2
                                                     height: 2
                                                     radius: 1
-                                                    color: index === 0 && inputNavigationItem.checked ? root.palette.highlight : root.palette.placeholderText
+                                                    color: index === 0 && inputNavigationItem.checked ? inputNavigationItem.accent : inputNavigationItem.detail
                                                 }
                                             }
                                         }
@@ -1643,7 +1522,7 @@ ApplicationWindow {
                                             width: 11
                                             height: 2
                                             radius: 1
-                                            color: root.palette.placeholderText
+                                            color: inputNavigationItem.detail
                                         }
                                     }
                                 }
@@ -1652,7 +1531,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Input")
-                                    color: root.palette.text
+                                    color: inputNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: inputNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1662,7 +1541,7 @@ ApplicationWindow {
                                     objectName: "inputNavigationBadge"
                                     visible: root.inputDraftNavigationState !== "clean"
                                     text: root.inputDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.inputDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.inputDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1673,34 +1552,20 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.inputDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.inputDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: displaysNavigationItem
 
                             objectName: "displaysNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "displays"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Display settings")
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "displays"
-
-                            background: NavigationBackground { control: displaysNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1717,8 +1582,8 @@ ApplicationWindow {
                                         }
                                         height: 14
                                         radius: 3
-                                        color: root.palette.text
-                                        border.color: displaysNavigationItem.checked ? root.palette.highlight : root.palette.mid
+                                        color: displaysNavigationItem.ink
+                                        border.color: displaysNavigationItem.checked ? displaysNavigationItem.accent : displaysNavigationItem.detail
 
                                         Rectangle {
                                             anchors.centerIn: parent
@@ -1737,14 +1602,14 @@ ApplicationWindow {
                                         width: 11
                                         height: 3
                                         radius: 2
-                                        color: root.palette.placeholderText
+                                        color: displaysNavigationItem.detail
                                     }
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Displays")
-                                    color: root.palette.text
+                                    color: displaysNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: displaysNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1752,29 +1617,15 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: windowsNavigationItem
 
                             objectName: "windowsNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "windows"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Windows and layout settings")
                             Accessible.description: root.windowsDraftNavigationState === "conflict" ? qsTr("Windows & Layout has a preserved draft that conflicts with a newer compositor revision.") : root.windowsDraftNavigationState === "dirty" ? qsTr("Windows & Layout has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "windows"
-
-                            background: NavigationBackground { control: windowsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1791,7 +1642,7 @@ ApplicationWindow {
                                         width: 13
                                         height: 22
                                         radius: 3
-                                        color: windowsNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        color: windowsNavigationItem.checked ? windowsNavigationItem.accent : windowsNavigationItem.ink
                                     }
 
                                     Rectangle {
@@ -1802,7 +1653,7 @@ ApplicationWindow {
                                         width: 7
                                         height: 10
                                         radius: 2
-                                        color: root.palette.text
+                                        color: windowsNavigationItem.ink
                                     }
 
                                     Rectangle {
@@ -1813,7 +1664,7 @@ ApplicationWindow {
                                         width: 7
                                         height: 10
                                         radius: 2
-                                        color: root.palette.placeholderText
+                                        color: windowsNavigationItem.detail
                                     }
                                 }
 
@@ -1821,7 +1672,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Windows & Layout")
-                                    color: root.palette.text
+                                    color: windowsNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: windowsNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1831,7 +1682,7 @@ ApplicationWindow {
                                     objectName: "windowsNavigationBadge"
                                     visible: root.windowsDraftNavigationState !== "clean"
                                     text: root.windowsDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1842,35 +1693,21 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.windowsDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: workspacesNavigationItem
 
                             objectName: "workspacesNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "workspaces"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Workspace settings")
                             Accessible.description: root.workspacesDraftNavigationState === "conflict" ? qsTr("Workspaces has a preserved draft that conflicts with a newer compositor revision.") : root.workspacesDraftNavigationState === "dirty" ? qsTr("Workspaces has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "workspaces"
-
-                            background: NavigationBackground { control: workspacesNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1890,7 +1727,7 @@ ApplicationWindow {
                                             width: 9
                                             height: 9
                                             radius: 3
-                                            color: index === 0 && workspacesNavigationItem.checked ? root.palette.highlight : index === 0 ? root.palette.text : root.palette.placeholderText
+                                            color: index === 0 && workspacesNavigationItem.checked ? workspacesNavigationItem.accent : index === 0 ? workspacesNavigationItem.ink : workspacesNavigationItem.detail
                                         }
                                     }
                                 }
@@ -1899,7 +1736,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Workspaces")
-                                    color: root.palette.text
+                                    color: workspacesNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: workspacesNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1909,7 +1746,7 @@ ApplicationWindow {
                                     objectName: "workspacesNavigationBadge"
                                     visible: root.workspacesDraftNavigationState !== "clean"
                                     text: root.workspacesDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -1920,35 +1757,21 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.workspacesDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: keyboardShortcutsNavigationItem
 
                             objectName: "keyboardShortcutsNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "hyprland" && root.hyprlandSection === "bindings"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Shortcut and submap settings")
                             Accessible.description: qsTr("Edits active reviewed Hyprland bindings and modal submaps in the managed Lua configuration.")
-                            Accessible.checked: checked
 
                             onClicked: root.openHyprlandSection("bindings")
-
-                            background: NavigationBackground { control: keyboardShortcutsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -1964,7 +1787,7 @@ ApplicationWindow {
                                         radius: 3
                                         color: "transparent"
                                         border.width: 2
-                                        border.color: keyboardShortcutsNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        border.color: keyboardShortcutsNavigationItem.checked ? keyboardShortcutsNavigationItem.accent : keyboardShortcutsNavigationItem.ink
 
                                         Row {
                                             anchors.centerIn: parent
@@ -1978,7 +1801,7 @@ ApplicationWindow {
                                                     width: index === 3 ? 5 : 3
                                                     height: 3
                                                     radius: 1
-                                                    color: root.palette.placeholderText
+                                                    color: keyboardShortcutsNavigationItem.detail
                                                 }
                                             }
                                         }
@@ -1989,7 +1812,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Shortcuts & Submaps")
-                                    color: root.palette.text
+                                    color: keyboardShortcutsNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: keyboardShortcutsNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -1997,29 +1820,15 @@ ApplicationWindow {
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: rulesNavigationItem
 
                             objectName: "rulesNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "rules"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Window and Layer Rules settings")
                             Accessible.description: root.rulesDraftNavigationState === "conflict" ? qsTr("Rules has a preserved draft that conflicts with a newer compositor revision.") : root.rulesDraftNavigationState === "dirty" ? qsTr("Rules has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "rules"
-
-                            background: NavigationBackground { control: rulesNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2045,14 +1854,14 @@ ApplicationWindow {
                                                     width: 4
                                                     height: 4
                                                     radius: 2
-                                                    color: rulesIconRow.index === 0 && rulesNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                                    color: rulesIconRow.index === 0 && rulesNavigationItem.checked ? rulesNavigationItem.accent : rulesNavigationItem.ink
                                                 }
 
                                                 Rectangle {
                                                     width: 14
                                                     height: 3
                                                     radius: 2
-                                                    color: root.palette.placeholderText
+                                                    color: rulesNavigationItem.detail
                                                 }
                                             }
                                         }
@@ -2063,7 +1872,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Rules")
-                                    color: root.palette.text
+                                    color: rulesNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: rulesNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -2073,7 +1882,7 @@ ApplicationWindow {
                                     objectName: "rulesNavigationBadge"
                                     visible: root.rulesDraftNavigationState !== "clean"
                                     text: root.rulesDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -2084,35 +1893,21 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.rulesDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: advancedNavigationItem
 
                             objectName: "advancedNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "advanced"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Advanced settings")
                             Accessible.description: root.advancedDraftNavigationState === "conflict" ? qsTr("Advanced has a preserved draft that conflicts with a newer compositor revision.") : root.advancedDraftNavigationState === "dirty" ? qsTr("Advanced has unsaved changes.") : ""
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "advanced"
-
-                            background: NavigationBackground { control: advancedNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2127,7 +1922,7 @@ ApplicationWindow {
                                         width: 20
                                         height: 2
                                         radius: 1
-                                        color: root.palette.placeholderText
+                                        color: advancedNavigationItem.detail
                                     }
 
                                     Rectangle {
@@ -2136,7 +1931,7 @@ ApplicationWindow {
                                         width: 20
                                         height: 2
                                         radius: 1
-                                        color: root.palette.placeholderText
+                                        color: advancedNavigationItem.detail
                                     }
 
                                     Rectangle {
@@ -2145,7 +1940,7 @@ ApplicationWindow {
                                         width: 20
                                         height: 2
                                         radius: 1
-                                        color: root.palette.placeholderText
+                                        color: advancedNavigationItem.detail
                                     }
 
                                     Rectangle {
@@ -2154,7 +1949,7 @@ ApplicationWindow {
                                         width: 8
                                         height: 8
                                         radius: 4
-                                        color: advancedNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
                                     }
 
                                     Rectangle {
@@ -2163,7 +1958,7 @@ ApplicationWindow {
                                         width: 8
                                         height: 8
                                         radius: 4
-                                        color: advancedNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
                                     }
 
                                     Rectangle {
@@ -2172,7 +1967,7 @@ ApplicationWindow {
                                         width: 8
                                         height: 8
                                         radius: 4
-                                        color: advancedNavigationItem.checked ? root.palette.highlight : root.palette.text
+                                        color: advancedNavigationItem.checked ? advancedNavigationItem.accent : advancedNavigationItem.ink
                                     }
                                 }
 
@@ -2180,7 +1975,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     text: qsTr("Advanced")
-                                    color: root.palette.text
+                                    color: advancedNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: advancedNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -2190,7 +1985,7 @@ ApplicationWindow {
                                     objectName: "advancedNavigationBadge"
                                     visible: root.advancedDraftNavigationState !== "clean"
                                     text: root.advancedDraftNavigationState === "conflict" ? qsTr("Review") : qsTr("Unsaved")
-                                    color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : root.palette.highlightedText
+                                    color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.errorContainerForeground : ShellTheme.primaryForeground
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
                                     leftPadding: 6
@@ -2201,34 +1996,20 @@ ApplicationWindow {
 
                                     background: Rectangle {
                                         radius: 7
-                                        color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.errorContainer : root.palette.highlight
+                                        color: root.advancedDraftNavigationState === "conflict" ? ShellTheme.errorContainer : ShellTheme.primary
                                     }
                                 }
                             }
                         }
 
-                        ShellItemDelegate {
+                        SettingsNavigationItem {
                             id: componentsNavigationItem
 
                             objectName: "componentsNavigationItem"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 44
-                            Layout.minimumHeight: 44
-                            checkable: true
                             checked: root.currentPage === "components"
-                            autoExclusive: true
-                            focusPolicy: Qt.StrongFocus
-                            leftPadding: 18
-                            rightPadding: 12
-                            topPadding: 8
-                            bottomPadding: 8
-                            Accessible.role: Accessible.PageTab
                             Accessible.name: qsTr("Component settings")
-                            Accessible.checked: checked
 
                             onClicked: root.currentPage = "components"
-
-                            background: NavigationBackground { control: componentsNavigationItem }
 
                             contentItem: RowLayout {
                                 spacing: 11
@@ -2248,7 +2029,7 @@ ApplicationWindow {
                                             x: (index % 2) * 12
                                             y: Math.floor(index / 2) * 12
                                             radius: 2
-                                            color: index === 0 ? root.palette.highlight : root.palette.text
+                                            color: index === 0 ? componentsNavigationItem.accent : componentsNavigationItem.ink
                                         }
                                     }
                                 }
@@ -2256,7 +2037,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Components")
-                                    color: root.palette.text
+                                    color: componentsNavigationItem.ink
                                     font.pixelSize: 14
                                     font.weight: componentsNavigationItem.checked ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
@@ -2272,6 +2053,8 @@ ApplicationWindow {
                     objectName: "desktopStatusButton"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
+                    Layout.leftMargin: ControlMetrics.precise ? 10 : 0
+                    Layout.rightMargin: Layout.leftMargin
                     leftPadding: 14
                     rightPadding: 14
                     hoverEnabled: true
@@ -2318,7 +2101,8 @@ ApplicationWindow {
         Rectangle {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
-            color: root.palette.mid
+            visible: ControlMetrics.simple || ControlMetrics.precise
+            color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
         }
 
         ColumnLayout {
@@ -2329,7 +2113,7 @@ ApplicationWindow {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: shellHealthWarning.warningVisible ? shellHealthWarning.implicitHeight + 48 : 0
+                Layout.preferredHeight: shellHealthWarning.warningVisible ? shellHealthWarning.implicitHeight + SettingsMetrics.pageTop + SettingsMetrics.sectionGap : 0
                 visible: shellHealthWarning.warningVisible
 
                 ShellHealthWarning {
@@ -2337,10 +2121,10 @@ ApplicationWindow {
 
                     anchors {
                         top: parent.top
-                        topMargin: 28
+                        topMargin: SettingsMetrics.pageTop
                         horizontalCenter: parent.horizontalCenter
                     }
-                    width: Math.max(0, Math.min(parent.width - 48, 980))
+                    width: Math.max(0, Math.min(parent.width - 2 * SettingsMetrics.pageInset, 980))
                     coordinatorAvailable: CoordinatorClient.available
                     coordinatorHealthy: CoordinatorClient.healthy
                     coordinatorFailedUnits: CoordinatorClient.failedUnits
@@ -2470,7 +2254,7 @@ ApplicationWindow {
                     componentBusy: ComponentConfigClient.busy || ComponentManagerClient.busy
                     componentErrorText: ComponentConfigClient.lastErrorComponentId.length === 0 ? ComponentConfigClient.lastErrorMessage : ""
                     componentRecoveryState: ComponentConfigClient.loadState
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onBarAttachmentModeRequested: mode => ConfigClient.setBarAttachmentMode(mode)
                     onResetBarAttachmentModeRequested: ConfigClient.resetBarAttachmentMode()
@@ -2593,7 +2377,7 @@ ApplicationWindow {
                         ? ConfigClient.lastErrorMessage : ""
                     active: root.currentPage === "launcher"
                     catalogSession: active ? "launcher" : root.currentPage === "dock" ? "dock" : ""
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onSessionBeginRequested: {
                         LauncherController.selectCategory("all");
@@ -2833,7 +2617,7 @@ ApplicationWindow {
                     errorMessage: root.appearanceCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorMessage : ""
                     retryApplyAvailable: CompositorClient.retryApplyAvailable
                     recoveryAvailable: CompositorClient.recoveryAvailable
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onOpenDisplaysRequested: root.currentPage = "displays"
@@ -2897,7 +2681,7 @@ ApplicationWindow {
                     recoveryAvailable: CompositorClient.recoveryAvailable
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onRefreshConnectedInputDevicesRequested: CompositorClient.refreshConnectedInputDevices()
@@ -2937,7 +2721,7 @@ ApplicationWindow {
                     confirmationOwned: CompositorClient.displayConfirmationOwned
                     errorName: root.displaysCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorName : ""
                     errorMessage: root.displaysCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorMessage : ""
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onAdoptionRequested: CompositorClient.adoptManagedConfiguration()
@@ -2978,7 +2762,7 @@ ApplicationWindow {
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
                     previewAnimationsEnabled: !appearancePage.projectionInitialized || appearancePage.draftValue(appearancePage.animationsId) === true
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onOpenDisplaysRequested: root.currentPage = "displays"
@@ -3019,7 +2803,7 @@ ApplicationWindow {
                     recoveryAvailable: CompositorClient.recoveryAvailable
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onOpenDisplaysRequested: root.currentPage = "displays"
@@ -3032,7 +2816,7 @@ ApplicationWindow {
                     id: keyboardShortcutsPage
 
                     objectName: "keyboardShortcutsPage"
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                 }
 
                 RulesPage {
@@ -3064,7 +2848,7 @@ ApplicationWindow {
                     recoveryAvailable: CompositorClient.recoveryAvailable
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onOpenDisplaysRequested: root.currentPage = "displays"
@@ -3103,7 +2887,7 @@ ApplicationWindow {
                     recoveryAvailable: CompositorClient.recoveryAvailable
                     sharedMutationBusy: root.sharedCompositorMutationBusy
                     sharedApplySafe: root.sharedCompositorApplySafe
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onRefreshRequested: CompositorClient.refresh()
                     onOpenDisplaysRequested: root.currentPage = "displays"
@@ -3144,7 +2928,7 @@ ApplicationWindow {
                     thirdPartySafeMode: ComponentRuntimeClient.thirdPartySafeMode
                     runtimeStates: ComponentRuntimeClient.runtimeStates
                     runtimeRetryBusyComponentId: ComponentRuntimeClient.runtimeRetryBusyComponentId
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                     onComponentEnabledRequested: (componentId, packageDigest, enabled) => ComponentConfigClient.setComponentEnabled(componentId, packageDigest, enabled)
                     onRefreshPluginFoldersRequested: includeHidden => ComponentManagerClient.refreshPluginFolders(includeHidden)
@@ -3200,7 +2984,7 @@ ApplicationWindow {
                         errorMessage: CompositorClient.allOptionsErrorMessage.length > 0 ? CompositorClient.allOptionsErrorMessage : root.hyprlandOptionsCompositorError(CompositorClient.lastErrorOperation) ? CompositorClient.lastErrorMessage : ""
                         allOptions: CompositorClient.allOptions
                         allValues: CompositorClient.allValues
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
@@ -3243,7 +3027,7 @@ ApplicationWindow {
                         recoveryAvailable: CompositorClient.recoveryAvailable
                         sharedMutationBusy: root.sharedCompositorMutationBusy
                         sharedApplySafe: root.sharedCompositorApplySafe
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
@@ -3291,7 +3075,7 @@ ApplicationWindow {
                         recoveryAvailable: CompositorClient.recoveryAvailable
                         sharedMutationBusy: root.sharedCompositorMutationBusy
                         sharedApplySafe: root.sharedCompositorApplySafe
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
@@ -3331,7 +3115,7 @@ ApplicationWindow {
                         recoveryAvailable: CompositorClient.recoveryAvailable
                         sharedMutationBusy: root.sharedCompositorMutationBusy
                         sharedApplySafe: root.sharedCompositorApplySafe
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
@@ -3369,7 +3153,7 @@ ApplicationWindow {
                         recoveryAvailable: CompositorClient.recoveryAvailable
                         sharedMutationBusy: root.sharedCompositorMutationBusy
                         sharedApplySafe: root.sharedCompositorApplySafe
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
 
                         onBackRequested: root.hyprlandSection = "overview"
                         onRefreshRequested: CompositorClient.refresh()
@@ -3387,7 +3171,7 @@ ApplicationWindow {
                     library: WallpaperLibrary {}
                     active: root.currentPage === "wallpaper"
                     animationsEnabled: !appearancePage.projectionInitialized || appearancePage.draftValue(appearancePage.animationsId) === true
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                 }
 
                 ColorsPage {
@@ -3411,7 +3195,7 @@ ApplicationWindow {
                     busy: ConfigClient.busy
                     errorText: ConfigClient.lastErrorOperation === "time-preferences" ? ConfigClient.lastErrorMessage : ""
                     recoveryState: ConfigClient.recoveryState
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                     onPreferencesRequested: (cycle, region, zero, period) => ConfigClient.setTimePreferences(cycle, region, zero, period)
                     onResetRequested: ConfigClient.resetTimePreferences()
                     onSecondsRequested: seconds => ConfigClient.setTimeShowSeconds(seconds)
@@ -3451,7 +3235,7 @@ ApplicationWindow {
                     notice: AccountsClient.notice
                     operation: AccountsClient.operation
                     cancelling: AccountsClient.cancelling
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                     onAddRequested: (server, accountId) => AccountsClient.beginNextcloud(server, accountId)
                     onGoogleAddRequested: accountId => AccountsClient.beginGoogle(accountId)
                     onMicrosoftAddRequested: accountId => AccountsClient.beginMicrosoft(accountId)
@@ -3590,7 +3374,7 @@ ApplicationWindow {
                     cornerRadius: ConfigClient.shellBorderRadius
                     errorText: ConfigClient.lastErrorOperation === (framePage ? "connected-frame-enabled" : "dock-enabled")
                         ? ConfigClient.lastErrorMessage : ""
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                     onPreferenceRequested: enabled => {
                         if (framePage)
                             ConfigClient.setConnectedFrameEnabled(enabled);
@@ -3606,7 +3390,7 @@ ApplicationWindow {
                 }
 
                 NotificationsPage {
-                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                    contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                     historyEnabled: ConfigClient.notificationHistoryEnabled
                     serviceAvailable: ConfigClient.available
                     historySupported: ConfigClient.notificationHistorySupported
@@ -3619,7 +3403,7 @@ ApplicationWindow {
                 Loader {
                     active: root.visible && root.currentPage === "audio"
                     sourceComponent: AudioSettingsPage {
-                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : 28
+                        contentTopMargin: shellHealthWarning.warningVisible ? 0 : SettingsMetrics.pageTop
                         settings: AudioSettingsClient { active: true }
                         outputClient: AudioClient
                         inputClient: MicrophoneClient

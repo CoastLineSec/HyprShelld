@@ -33,7 +33,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property int rulesTabIndex: 0
 
     property var draftWindowRules: []
@@ -1103,12 +1103,12 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: root.compactPage ? 16 : 24
-        anchors.rightMargin: root.compactPage ? 16 : 24
+        anchors.leftMargin: root.compactPage ? 16 : SettingsMetrics.pageInset
+        anchors.rightMargin: root.compactPage ? 16 : SettingsMetrics.pageInset
         anchors.topMargin: root.compactPage
             ? Math.min(root.contentTopMargin, 12) : root.contentTopMargin
         anchors.bottomMargin: root.compactPage ? 12 : 20
-        spacing: root.compactPage ? 10 : 14
+        spacing: root.compactPage ? 10 : SettingsMetrics.sectionGap
 
         RowLayout {
             Layout.fillWidth: true
@@ -1123,8 +1123,8 @@ Page {
                     Layout.fillWidth: true
                     text: qsTr("Rules")
                     color: root.palette.windowText
-                    font.pixelSize: root.compactPage ? 24 : 28
-                    font.weight: Font.DemiBold
+                    font.pixelSize: root.compactPage ? 24 : SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading
@@ -1262,7 +1262,7 @@ Page {
             }
         }
 
-        TabBar {
+        SettingsTabBar {
             id: rulesTabs
 
             objectName: "rulesTabs"
@@ -1273,16 +1273,14 @@ Page {
 
             onCurrentIndexChanged: root.rulesTabIndex = currentIndex
 
-            ShellTabButton {
+            SettingsTabButton {
                 objectName: "windowRulesTab"
-                implicitHeight: root.minimumTargetSize
                 text: qsTr("Window Rules")
                 Accessible.name: text
             }
 
-            ShellTabButton {
+            SettingsTabButton {
                 objectName: "layerRulesTab"
-                implicitHeight: root.minimumTargetSize
                 text: qsTr("Layer Rules")
                 Accessible.name: text
             }
@@ -1401,13 +1399,9 @@ Page {
                     Frame {
                         objectName: "ruleIdentityCard"
                         Layout.fillWidth: true
-                        padding: root.compactPage ? 14 : 18
+                        padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                        background: Rectangle {
-                            color: root.palette.base
-                            radius: 16
-                            border.color: root.palette.mid
-                        }
+                        background: SettingsSectionBackground {}
 
                         ColumnLayout {
                             anchors.fill: parent
@@ -1417,7 +1411,7 @@ Page {
                                 Layout.fillWidth: true
                                 text: qsTr("Rule identity")
                                 color: root.palette.text
-                                font.pixelSize: 18
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 textFormat: Text.PlainText
                                 Accessible.role: Accessible.Heading
@@ -1504,13 +1498,9 @@ Page {
                                 + (modelData.section === "match"
                                     ? "MatchersCard" : "EffectsCard")
                             Layout.fillWidth: true
-                            padding: root.compactPage ? 14 : 18
+                            padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                            background: Rectangle {
-                                color: root.palette.base
-                                radius: 16
-                                border.color: root.palette.mid
-                            }
+                            background: SettingsSectionBackground {}
 
                             ColumnLayout {
                                 anchors.fill: parent
@@ -1520,7 +1510,7 @@ Page {
                                     Layout.fillWidth: true
                                     text: ruleFieldGroup.modelData.title
                                     color: root.palette.text
-                                    font.pixelSize: 18
+                                    font.pixelSize: SettingsMetrics.headingSize
                                     font.weight: Font.DemiBold
                                     wrapMode: Text.Wrap
                                     textFormat: Text.PlainText
@@ -1599,14 +1589,9 @@ Page {
                     Frame {
                         objectName: "ruleEditorActionsCard"
                         Layout.fillWidth: true
-                        padding: root.compactPage ? 14 : 18
+                        padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                        background: Rectangle {
-                            color: root.palette.base
-                            radius: 16
-                            border.color: root.editorIssue.length === 0
-                                ? root.palette.highlight : root.palette.mid
-                        }
+                        background: SettingsSectionBackground { emphasis: root.editorIssue.length === 0 ? ShellTheme.primary : "transparent" }
 
                         ColumnLayout {
                             anchors.fill: parent

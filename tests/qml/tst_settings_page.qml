@@ -9,6 +9,14 @@ TestCase {
     name: "BarSettingsPage"
     when: windowShown
 
+    function settingsRow(control) {
+        let item = control.parent;
+        while (item && !(item instanceof Settings.SettingsRow))
+            item = item.parent;
+        verify(!!item, "Missing settings row for " + control.objectName);
+        return item;
+    }
+
     Component {
         id: pageComponent
 
@@ -16736,25 +16744,25 @@ TestCase {
         compare(numLock.checked, false);
         compare(resolveBindsBySymbol.checked, false);
         compare(
-            String(resolveBindsBySymbol.parent.title),
+            String(settingsRow(resolveBindsBySymbol).title),
             "Shortcuts follow the active layout"
         );
         compare(
-            String(resolveBindsBySymbol.parent.description),
+            String(settingsRow(resolveBindsBySymbol).description),
             "Resolve symbol-based shortcuts from each keyboard's active layout instead of the primary globally configured layout. Exact saved per-device values win. Keycode-based shortcuts are unchanged."
         );
         compare(
             String(resolveBindsBySymbol.Accessible.name),
             "Resolve symbol-based shortcuts from each keyboard's active layout"
         );
-        compare(resolveBindsBySymbol.parent.parent, numLock.parent.parent);
-        verify(resolveBindsBySymbol.parent.y > numLock.parent.y);
-        verify(Math.abs(
-            resolveBindsBySymbol.parent.y
-                - numLock.parent.y - numLock.parent.height - 18
-        ) <= 0.01);
+        const resolveRow = settingsRow(resolveBindsBySymbol);
+        const numLockRow = settingsRow(numLock);
+        compare(resolveRow.parent, numLockRow.parent);
+        verify(resolveRow.y > numLockRow.y);
+        verify(Math.abs(resolveRow.y - numLockRow.y - numLockRow.height
+                        - ShellUI.SettingsMetrics.rowGap) <= 0.01);
         let resolveHydrationEditCount = 0;
-        resolveBindsBySymbol.parent.valueModified.connect(function() {
+        resolveRow.valueModified.connect(function() {
             ++resolveHydrationEditCount;
         });
         const hydratedValues = inputDefaults();
@@ -16825,51 +16833,51 @@ TestCase {
         compare(cursorPersistentWarps.checked, false);
         compare(cursorWarpBack.checked, false);
         compare(
-            String(cursorHideOnKeyPress.parent.title),
+            String(settingsRow(cursorHideOnKeyPress).title),
             "Hide after keyboard input"
         );
         compare(
-            String(cursorHideOnKeyPress.parent.description),
+            String(settingsRow(cursorHideOnKeyPress).description),
             "Hide the cursor after a keyboard key event until physical mouse movement."
         );
         compare(
-            String(cursorHideOnTouch.parent.description),
+            String(settingsRow(cursorHideOnTouch).description),
             "Hide the cursor after touch input. Hyprland can keep it hidden through the first following mouse movement; a subsequent movement reveals it."
         );
         compare(
-            String(cursorHideOnTablet.parent.description),
+            String(settingsRow(cursorHideOnTablet).description),
             "Hide the cursor after drawing-tablet input. Hyprland can keep it hidden through the first following mouse movement; a subsequent movement reveals it."
         );
         compare(
-            String(cursorInactiveTimeout.parent.parent.description),
+            String(settingsRow(cursorInactiveTimeout).description),
             "Hide the cursor after this many seconds without pointer, touch, or tablet movement or a pointer-button event. Zero disables only inactivity-based hiding. Hyprland checks every 500 ms; wheel scrolling alone does not restart the timer."
         );
         compare(
-            String(cursorHotspotPadding.parent.description),
+            String(settingsRow(cursorHotspotPadding).description),
             "Clamp a hotspot-centered square by checking its corners against the active display layout on the next pointer move or warp. At a display seam the square may span adjacent displays. This does not change cursor artwork."
         );
         compare(
-            String(cursorNoWarps.parent.description),
+            String(settingsRow(cursorNoWarps).description),
             "Prevent ordinary compositor actions from moving the pointer automatically. Explicitly forced moves can still occur."
         );
         compare(
-            String(cursorPersistentWarps.parent.description),
+            String(settingsRow(cursorPersistentWarps).description),
             "When an action moves the pointer to a refocused window, return to its last remembered position there instead of the center. This does not force a move when ordinary jumps are suppressed."
         );
         compare(
-            String(cursorWarpBack.parent.description),
+            String(settingsRow(cursorWarpBack).description),
             "When the pointer was last moved by non-mouse input, return to the last physical-mouse position when the mouse is next used. This return is not blocked by Suppress ordinary pointer jumps."
         );
-        verify(String(forceNoAccel.parent.description).includes(
+        verify(String(settingsRow(forceNoAccel).description).includes(
             "unaccelerated device motion"
         ));
-        verify(String(forceNoAccel.parent.description).includes(
+        verify(String(settingsRow(forceNoAccel).description).includes(
             "remain saved"
         ));
-        verify(String(rotation.parent.description).includes(
+        verify(String(settingsRow(rotation).description).includes(
             "Unsupported devices ignore"
         ));
-        verify(String(middleClickPaste.parent.description).includes(
+        verify(String(settingsRow(middleClickPaste).description).includes(
             "next tries to set that selection"
         ));
         compare(naturalScroll.checked, false);
@@ -16943,40 +16951,40 @@ TestCase {
              ]) {
             compare(control.enabled, true);
         }
-        verify(String(touchDeviceTransform.parent.description).includes(
+        verify(String(settingsRow(touchDeviceTransform).description).includes(
             "0 for identity (normal)"
         ));
-        verify(String(touchDeviceTransform.parent.description).includes(
+        verify(String(settingsRow(touchDeviceTransform).description).includes(
             "6 for flipped + 180°"
         ));
-        verify(String(touchDeviceTransform.parent.description).includes(
+        verify(String(settingsRow(touchDeviceTransform).description).includes(
             "calibration-matrix support"
         ));
-        verify(String(tabletRelativeInput.parent.description).includes(
+        verify(String(settingsRow(tabletRelativeInput).description).includes(
             "pen-motion deltas"
         ));
-        verify(String(tabletRelativeInput.parent.description).includes(
+        verify(String(settingsRow(tabletRelativeInput).description).includes(
             "absolute pen placement"
         ));
-        verify(String(tabletLeftHanded.parent.description).includes(
+        verify(String(settingsRow(tabletLeftHanded).description).includes(
             "rotate a compatible drawing tablet by 180°"
         ));
-        verify(String(tabletTransform.parent.description).includes(
+        verify(String(settingsRow(tabletTransform).description).includes(
             "0 for identity (normal)"
         ));
-        verify(String(tabletTransform.parent.description).includes(
+        verify(String(settingsRow(tabletTransform).description).includes(
             "6 for flipped + 180°"
         ));
-        verify(String(tabletRegionPositionX.parent.parent.description).includes(
+        verify(String(settingsRow(tabletRegionPositionX).description).includes(
             "exact compositor-space X position"
         ));
-        verify(String(tabletAbsoluteRegionPosition.parent.description).includes(
+        verify(String(settingsRow(tabletAbsoluteRegionPosition).description).includes(
             "saved per-device output binding"
         ));
-        verify(String(tabletRegionSizeWidth.parent.parent.description).includes(
+        verify(String(settingsRow(tabletRegionSizeWidth).description).includes(
             "magnitude at least 0.000000001"
         ));
-        verify(String(tabletRegionSizeHeight.parent.parent.description).includes(
+        verify(String(settingsRow(tabletRegionSizeHeight).description).includes(
             "negative height reverses the vertical axis"
         ));
 
@@ -19904,19 +19912,19 @@ TestCase {
         compare(alwaysFollowOnDnd.enabled, false);
         compare(alwaysFollowOnDnd.checked, true);
         compare(followThreshold.enabled, true);
-        verify(String(sizeLimitsTiled.parent.description)
+        verify(String(settingsRow(sizeLimitsTiled).description)
             .includes("centered inside its assigned tile"));
-        verify(String(alwaysFollowOnDnd.parent.description)
+        verify(String(settingsRow(alwaysFollowOnDnd).description)
             .includes("saved choice is dormant"));
-        verify(String(mouseMoveFocusesMonitor.parent.description)
+        verify(String(settingsRow(mouseMoveFocusesMonitor).description)
             .includes("Clicks, explicit refocus"));
-        verify(String(focusOnActivate.parent.description)
+        verify(String(settingsRow(focusOnActivate).description)
             .includes("normal cursor-warp policy"));
-        verify(String(onFocusUnderFullscreen.parent.description)
+        verify(String(settingsRow(onFocusUnderFullscreen).description)
             .includes("fullscreen or maximized"));
-        verify(String(enableSwallow.parent.description)
+        verify(String(settingsRow(enableSwallow).description)
             .includes("future mapped windows"));
-        verify(String(enableSwallow.parent.description)
+        verify(String(settingsRow(enableSwallow).description)
             .includes("preserves both patterns"));
         verify(String(swallowRegex.Accessible.description)
             .includes("Full-match"));
@@ -22053,9 +22061,9 @@ TestCase {
             page, "workspacesWarpOnToggleSpecial"
         );
         compare(centerOn.model.length, 2);
-        verify(String(hideSpecial.parent.description)
+        verify(String(settingsRow(hideSpecial).description)
             .includes("moving the active workspace to another output"));
-        verify(!String(hideSpecial.parent.description)
+        verify(!String(settingsRow(hideSpecial).description)
             .includes("moving a window to another workspace"));
         compare(centerOn.model[0], "Workspace center");
         compare(centerOn.model[1], "Last active window");
@@ -23157,7 +23165,7 @@ TestCase {
         );
         compare(nativeWaylandHeading.Accessible.role, Accessible.Heading);
         compare(
-            String(expandUndersizedTextures.parent.title),
+            String(settingsRow(expandUndersizedTextures).title),
             "Extend undersized surface textures"
         );
         verify(nativeWaylandCaution !== null);
@@ -23211,29 +23219,29 @@ TestCase {
         compare(captureModifiers.enabled, true);
         compare(enforceCaptureBarriers.enabled, true);
         compare(
-            String(skipWorkspaceUnderlays.parent.title),
+            String(settingsRow(skipWorkspaceUnderlays).title),
             "Skip workspace underlays"
         );
-        verify(String(allowRestore.parent.description)
+        verify(String(settingsRow(allowRestore).description)
             .includes("does not launch or restart"));
-        verify(String(lockDelay.parent.description)
+        verify(String(settingsRow(lockDelay).description)
             .includes("stops rendering ordinary workspaces"));
-        const frameCallbackCopy = String(backgroundFps.parent.description);
+        const frameCallbackCopy = String(settingsRow(backgroundFps).description);
         verify(frameCallbackCopy.includes("Rule-marked windows"));
         verify(frameCallbackCopy.includes("not being rendered"));
-        const captureCopy = String(force8Bit.parent.description);
+        const captureCopy = String(settingsRow(force8Bit).description);
         verify(captureCopy.includes("new screen-share session"));
         verify(captureCopy.includes("XRGB8888"));
         verify(captureCopy.includes("Other monitor formats are unchanged"));
-        const warningCopy = String(scaleWarning.parent.description);
+        const warningCopy = String(settingsRow(scaleWarning).description);
         verify(warningCopy.includes("does not change display scale"));
         verify(warningCopy.includes("Displays test preview"));
-        const logoCopy = String(disableLogo.parent.description);
+        const logoCopy = String(settingsRow(disableLogo).description);
         verify(logoCopy.includes("whole compositor-owned"));
         verify(logoCopy.includes("compositor background color"));
         verify(logoCopy.includes("Splash text remains separately controlled"));
         verify(logoCopy.includes("user-configured wallpaper"));
-        const splashCopy = String(disableSplash.parent.description);
+        const splashCopy = String(settingsRow(disableSplash).description);
         verify(splashCopy.includes("Suppress only Hyprland's splash text"));
         verify(splashCopy.includes(
             "splash can still appear over the compositor background color"
@@ -23241,12 +23249,12 @@ TestCase {
         verify(splashCopy.includes("when the fallback image is hidden"));
         verify(splashCopy.includes("neither suppresses that image"));
         verify(splashCopy.includes("user-configured wallpaper"));
-        const xrayCopy = String(lockXray.parent.description);
+        const xrayCopy = String(settingsRow(lockXray).description);
         verify(xrayCopy.includes("ordinary workspaces rendering"));
         verify(xrayCopy.includes("opaque black primer"));
         verify(xrayCopy.includes("does not unlock"));
         verify(xrayCopy.includes("change input"));
-        const blurCopy = String(lockBlur.parent.description);
+        const blurCopy = String(settingsRow(lockBlur).description);
         verify(blurCopy.includes("non-opaque lock-surface pixels"));
         verify(blurCopy.includes("0.55.0 has no"));
         verify(blurCopy.includes("introduced in 0.56.0"));
@@ -23298,7 +23306,7 @@ TestCase {
             "uncovered pixels may be stale or undefined"
         ));
         const workspaceUnderlayModeCopy = String(
-            skipWorkspaceUnderlays.parent.description
+            settingsRow(skipWorkspaceUnderlays).description
         );
         verify(workspaceUnderlayModeCopy.includes("Off by default"));
         verify(workspaceUnderlayModeCopy.includes("active-workspace path"));
@@ -23325,7 +23333,7 @@ TestCase {
             "HDR-like paths stay linear regardless"
         ));
         const sdrWorkBufferModeCopy = String(
-            fp16SdrTransfer.parent.description
+            settingsRow(fp16SdrTransfer).description
         );
         verify(sdrWorkBufferModeCopy.includes(
             "Display transfer (the default)"
@@ -23361,7 +23369,7 @@ TestCase {
             "does not test display or GPU support"
         ));
         const directScanoutModeCopy = String(
-            directScanout.parent.description
+            settingsRow(directScanout).description
         );
         verify(directScanoutModeCopy.includes("Disabled (the default)"));
         verify(directScanoutModeCopy.includes("normal composition"));
@@ -23393,7 +23401,7 @@ TestCase {
             "X11 windows handled through XWayland are unaffected"
         ));
         const expandUndersizedTexturesCopy = String(
-            expandUndersizedTextures.parent.description
+            settingsRow(expandUndersizedTextures).description
         );
         verify(expandUndersizedTexturesCopy.includes(
             "submitted native Wayland buffer"
@@ -23422,7 +23430,7 @@ TestCase {
             "Nearest-neighbor scaling Rule"
         ));
         const nearestNeighborCopy = String(
-            nearestNeighbor.parent.description
+            settingsRow(nearestNeighbor).description
         );
         verify(nearestNeighborCopy.includes("scales or transforms"));
         verify(nearestNeighborCopy.includes("X11 surface"));
@@ -23465,7 +23473,7 @@ TestCase {
             "does not revalidate, repair, or remove existing barriers"
         ));
         const captureModifiersCopy = String(
-            captureModifiers.parent.description
+            settingsRow(captureModifiers).description
         );
         verify(captureModifiersCopy.includes("Off by default"));
         verify(captureModifiersCopy.includes("authorized capture is active"));
@@ -23478,7 +23486,7 @@ TestCase {
             "leaves ordinary modifier routing in place"
         ));
         const enforceBarriersCopy = String(
-            enforceCaptureBarriers.parent.description
+            settingsRow(enforceCaptureBarriers).description
         );
         verify(enforceBarriersCopy.includes("On by default"));
         verify(enforceBarriersCopy.includes("For each new request"));

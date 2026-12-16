@@ -74,17 +74,13 @@ Frame {
 
     objectName: "workspaceSwitcherSettings"
     Layout.fillWidth: true
-    padding: 22
+    padding: SettingsMetrics.sectionPadding
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    background: SettingsSectionBackground {}
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 18
+        spacing: SettingsMetrics.rowGap
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -93,7 +89,7 @@ Frame {
             Label {
                 text: qsTr("Workspaces")
                 color: root.palette.text
-                font.pixelSize: 18
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
                 Accessible.name: text

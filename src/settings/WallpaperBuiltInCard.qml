@@ -10,14 +10,10 @@ Frame {
     required property var editor
 
     objectName: "wallpaperBuiltInCard"
-    padding: 19
-    background: Rectangle {
-        radius: 16
-        color: ShellTheme.card
-        border.color: ShellTheme.outline
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
     contentItem: ColumnLayout {
-        spacing: 14
+        spacing: Math.min(14, SettingsMetrics.rowGap)
         Label {
             Layout.fillWidth: true
             text: qsTr("Quiet Peaks · built in")
