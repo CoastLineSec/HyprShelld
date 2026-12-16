@@ -563,7 +563,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
     const bool duplicating = operation == u"duplicate";
-    const auto copyId = duplicating ? newDraftId() : QString{};
+    const bool importing = operation == u"import" && values.isEmpty();
+    const auto copyId = importing ? preview_.draftId() : duplicating ? newDraftId() : QString{};
+    QVariantMap imported;
     const auto include = values.value(u"includeAttachments"_s);
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
@@ -590,6 +592,16 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
         if (const auto selected = selectedRevisions(values.value(u"revisions"_s))) {
             method = u"DiscardDrafts"_s;
             arguments.append(*selected);
+        }
+    } else if (importing) {
+        // Bind the reviewed snapshot to this exact account generation. The
+        // original file may have changed or disappeared since it was opened.
+        const auto draft = preview_.draft();
+        if (draft && draftFields(*draft, true)) {
+            method = u"SaveDraft"_s;
+            arguments << copyId << QVariant::fromValue(0ULL) << *draft;
+            imported = *draft;
+            submittedFiles = imported.take(u"attachments"_s).toList();
         }
     } else if (validUuid(draftId)) {
         arguments.append(duplicating ? QVariant(copyId) : draftId);
@@ -659,13 +671,17 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, copyId, submittedFiles, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, copyId, submittedFiles, imported, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
             const auto name = reply.errorName();
             if (name == u"org.hyprshelld.Email1.Error.RevisionConflict"
                 || name == u"org.hyprshelld.Email1.Error.NotFound") {
+                if (draftOperation_ == u"import") {
+                    finishDraft({}, tr("This message may already be saved. Check Local drafts."));
+                    return;
+                }
                 finishDraft({{u"conflict"_s, true}}, draftOperation_ == u"discardMany"
                     ? tr("A selected draft changed or was removed. Nothing was discarded. Review the list and try again.")
                     : tr("This draft changed or was removed elsewhere."));
@@ -682,12 +698,15 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     result = draftPage(normalizedMap(variantMap(value)), queried);
                 } else if (draftOperation_ == u"get") {
                     result = openDraft(attachments_, draftScope_, draftId.toString(), value);
-                } else if (draftOperation_ == u"duplicate" && value.metaType().id() == QMetaType::ULongLong
+                } else if ((draftOperation_ == u"duplicate" || draftOperation_ == u"import")
+                           && value.metaType().id() == QMetaType::ULongLong
                            && value.toULongLong() == 1 && submittedFiles) {
-                    // Keep editing the original, with its original file IDs, until the
-                    // engine has committed the independent copy and acknowledged it.
-                    if (attachments_.restore(draftScope_, copyId, *submittedFiles))
-                        result = QVariantMap{{u"draftId"_s, copyId}, {u"revision"_s, u"1"_s}};
+                    // Switch the editor only after the independent copy is committed.
+                    if (attachments_.restore(draftScope_, copyId, *submittedFiles)) {
+                        result = imported;
+                        result->insert(u"draftId"_s, copyId);
+                        result->insert(u"revision"_s, u"1"_s);
+                    }
                 } else if (draftOperation_ == u"save" && value.metaType().id() == QMetaType::ULongLong
                            && value.toULongLong() == expected + 1) {
                     if (submittedFiles)
@@ -702,7 +721,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     return;
                 }
             }
-            finishDraft({}, tr("Emaild couldn’t confirm the draft operation. Check local storage and try again."));
+            finishDraft({}, draftOperation_ == u"import"
+                ? tr("Emaild couldn’t confirm the import. Check Local drafts before trying again.")
+                : tr("Emaild couldn’t confirm the draft operation. Check local storage and try again."));
         });
     emit changed();
 }

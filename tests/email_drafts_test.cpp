@@ -1,4 +1,5 @@
 #include "email/email_client.h"
+#include "email/draft_message.h"
 #include "emaild/email_engine_service.h"
 
 #include <QClipboard>
@@ -35,10 +36,64 @@ class EmailDraftsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
     void recoverAcrossWindows();
 };
+
+void EmailDraftsTest::previewIntake()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QFile message(folder.filePath(u"notes.EML"_s));
+    QVERIFY(message.open(QIODevice::WriteOnly));
+    const auto text = QString(16383, u'x') + u"🫖 More text"_s;
+    const auto body = "From: Avery <avery@example.test>\nBcc: private@example.test\n"
+                      "Subject: <b>Notes</b>\nContent-Type: text/plain; charset=utf-8\n\n"_ba + text.toUtf8();
+    QCOMPARE(message.write(body), body.size());
+    message.close();
+    const auto url = QUrl::fromLocalFile(message.fileName());
+    const auto link = folder.filePath(u"link.eml"_s);
+    QVERIFY(QFile::link(message.fileName(), link));
+    QFile large(folder.filePath(u"large.eml"_s));
+    QVERIFY(large.open(QFile::WriteOnly));
+    QVERIFY(large.resize(DraftMessage::maxBytes + 1));
+    large.close();
+
+    EmailMessagePreview preview;
+    for (const auto &bad : {QUrl(u"https://example.test/mail.eml"_s), QUrl(u"file://host/file.eml"_s),
+                            QUrl::fromLocalFile(link), QUrl::fromLocalFile(large.fileName()),
+                            QUrl::fromLocalFile(folder.path()), QUrl::fromLocalFile(folder.filePath(u"missing.eml"_s)),
+                            QUrl(url.toString() + u"?other=mail.eml"_s)}) {
+        preview.openMessage(bad);
+        QTRY_VERIFY(!preview.loading());
+        QVERIFY(!preview.error().isEmpty());
+        QVERIFY(preview.fields().isEmpty());
+        QVERIFY(!preview.draft());
+    }
+    preview.openMessage(url);
+    preview.clear();
+    QVERIFY(!preview.loading());
+    QVERIFY(!preview.draft());
+    preview.openMessage(url);
+    QVERIFY(!preview.draft());
+    QTRY_VERIFY(!preview.loading());
+    QVERIFY2(preview.error().isEmpty(), qPrintable(preview.error()));
+    QCOMPARE(preview.fields().value("subject").toString(), u"<b>Notes</b>"_s);
+    QVERIFY(preview.fields().value("truncated").toBool());
+    QCOMPARE(preview.fields().value("plainBody").toString(), text.left(16383));
+    QVERIFY(!preview.fields().contains("bcc"));
+    QVERIFY(preview.fields().contains("from"));
+    QVERIFY(message.remove());
+    const auto draft = preview.draft();
+    QVERIFY(draft);
+    QCOMPARE(draft->value("plainBody").toString(), text);
+    QVERIFY(draft->value("bcc").toString().isEmpty());
+    QVERIFY(!draft->contains("from"));
+    preview.clear();
+    QVERIFY(!preview.draft());
+}
 
 void EmailDraftsTest::attachmentIntake()
 {
@@ -481,6 +536,69 @@ void EmailDraftsTest::recoverAcrossWindows()
             QCOMPARE(untouched.draft.plainBody, u"Original text"_s);
             QCOMPARE(untouched.draft.revision, originalRow.draft.revision);
             QCOMPARE(untouched.draft.attachments->first().data.value(), payload);
+
+            // Opening an export is read-only. Exercise the chooser and a real
+            // file drop, then remove the source before accepting the import.
+            auto *opener = control("emailOpenMessage");
+            auto *picker = view->findChild<QObject *>(u"emailMessagePicker"_s);
+            auto *preview = qobject_cast<EmailMessagePreview *>(mail.messagePreview());
+            QVERIFY(opener && picker && preview);
+            QVERIFY(picker->setProperty("currentFolder", QUrl::fromLocalFile(temporary.path())));
+            QVERIFY(picker->setProperty("selectedFile", url));
+            QVERIFY(QMetaObject::invokeMethod(opener, "click"));
+            QTRY_VERIFY(picker->property("visible").toBool());
+            QTRY_COMPARE(picker->property("selectedFile").toUrl(), url);
+            QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+            QTRY_VERIFY(control("emailMessageClose"));
+            QTRY_VERIFY(!preview->loading());
+            QCOMPARE(preview->fields().value("plainBody").toString(), "New text");
+            QVERIFY(!preview->fields().contains("bcc"));
+            QVERIFY(files->items().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(control("emailMessageClose"), "click"));
+            QTRY_VERIFY(preview->fields().isEmpty());
+            QTRY_VERIFY(opener->isEnabled() && !mail.busy());
+            QCOMPARE(storage.listDrafts(scope, 0, 50, {.search = u"Field notes"_s}).drafts.size(), 2);
+
+            QMimeData messageDropData;
+            messageDropData.setUrls({url});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+            const QPointF point(300, 300);
+#else
+            const QPoint point(300, 300);
+#endif
+            QDragEnterEvent enter(point, Qt::CopyAction, &messageDropData, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(point, Qt::CopyAction, &messageDropData, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &drop);
+            QVERIFY(drop.isAccepted());
+            QTRY_VERIFY(control("emailImportDraft") && control("emailImportDraft")->isEnabled());
+            QVERIFY(exportedCopy.remove());
+            replies.clear();
+            QVERIFY(QMetaObject::invokeMethod(control("emailImportDraft"), "click"));
+            QTRY_VERIFY(control("emailDraftBody"));
+            QCOMPARE(replies.first()[0].toString(), "import");
+            const auto savedImport = replies.first()[2].toMap();
+            const auto importedId = savedImport.value("draftId").toString();
+            QVERIFY(!savedImport.contains("attachments"));
+            QVERIFY(importedId != copy && importedId != originalId);
+            QVERIFY(!opener->isVisible());
+            QCOMPARE(control("emailDraftBody")->property("text").toString(), "New text");
+            QCOMPARE(control("emailDraftTo")->property("text").toString(), "sam@example.test");
+            QCOMPARE(control("emailDraftCc")->property("text").toString(), "kim@example.test");
+            QCOMPARE(control("emailDraftBcc")->property("text").toString(), "");
+            QCOMPARE(files->items().size(), 1);
+            QVERIFY(control("emailDraftBody")->setProperty("text", u"Imported edit"_s));
+            QVERIFY(QMetaObject::invokeMethod(control("emailDraftDone"), "click"));
+            QTRY_VERIFY(compose->isVisible() && !mail.busy());
+            const auto edited = storage.readDraft(scope, importedId);
+            QVERIFY(edited.ok());
+            QCOMPARE(edited.draft.revision, 2);
+            QCOMPARE(edited.draft.plainBody, "Imported edit");
+            QCOMPARE(edited.draft.attachmentCount, 1);
+            QCOMPARE(edited.draft.attachments->first().data.value(), payload);
+            QCOMPARE(storage.readDraft(scope, copy).draft.plainBody, "New text");
+            QCOMPARE(storage.readDraft(scope, originalId).draft.revision, originalRow.draft.revision);
         }
     }
 }

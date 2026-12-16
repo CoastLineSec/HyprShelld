@@ -1,6 +1,6 @@
 #pragma once
 
-#include "email_attachments.h"
+#include "message_preview.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -25,6 +25,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY changed)
+    Q_PROPERTY(QObject *messagePreview READ messagePreview CONSTANT)
     Q_PROPERTY(QObject *attachmentStore READ attachmentStore CONSTANT)
     Q_PROPERTY(QString density READ density NOTIFY changed)
     Q_PROPERTY(QString readingPane READ readingPane NOTIFY changed)
@@ -42,6 +43,7 @@ public:
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
     [[nodiscard]] QVariantList folders() const { return {}; }
     [[nodiscard]] QVariantList messages() const { return {}; }
+    [[nodiscard]] QObject *messagePreview() { return &preview_; }
     [[nodiscard]] QObject *attachmentStore() { return &attachments_; }
     [[nodiscard]] QString density() const;
     [[nodiscard]] QString readingPane() const;
@@ -83,6 +85,7 @@ private:
     EngineVerifier verifyEngine_;
     QString verifiedOwner_;
     QHash<QString, QVariantList> draftBindings_;
+    EmailMessagePreview preview_{this};
     EmailAttachments attachments_{this};
     QDBusPendingCallWatcher *draftCall_ = nullptr;
     QString draftOperation_;

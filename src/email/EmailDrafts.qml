@@ -11,6 +11,7 @@ Item {
     required property var mail
     required property var profile
     required property bool lifecycleBlocked
+    property bool previewOpen: false
     required property bool compactRows
     readonly property string scope: profile.draftScope || ""
     readonly property bool available: !!scope && mail.available && !lifecycleBlocked
@@ -24,7 +25,7 @@ Item {
     property string error: ""
     property bool refreshQueued: false
     property var session: null
-    readonly property bool querying: available && !editing && (!pending || pending === "list")
+    readonly property bool querying: available && !previewOpen && !editing && (!pending || pending === "list")
     readonly property bool ready: querying && !pending && !debounce.running
     readonly property bool filtered: !!search.text.trim() || recoveredFilter.checked || attachmentFilter.checked
     readonly property bool confirmingDiscard: confirm.visible
@@ -116,7 +117,7 @@ Item {
     }
 
     function reload() {
-        if (!visible || editing || !available || debounce.running || confirm.visible)
+        if (!visible || editing || previewOpen || !available || debounce.running || confirm.visible)
             return;
         if (pending) {
             refreshQueued = true;

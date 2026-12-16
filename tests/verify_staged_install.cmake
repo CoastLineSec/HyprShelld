@@ -681,6 +681,11 @@ execute_process(
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "The staged Emaild desktop entry is invalid\n${output}\n${error}")
 endif()
+file(READ "${email_desktop_file}" email_desktop_contents)
+if(NOT email_desktop_contents MATCHES "/hyprshelld-email %f\n"
+   OR NOT email_desktop_contents MATCHES "MimeType=message/rfc822;\n")
+    message(FATAL_ERROR "The staged Emaild desktop entry does not accept local message files")
+endif()
 file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${bin_root}/hyprshelld-email" "${bin_root}/hyprshelld-emaild"
     RESOLVED_DEPENDENCIES_VAR emaild_resolved_dependencies
@@ -696,9 +701,21 @@ execute_process(
     ERROR_VARIABLE error
     TIMEOUT 10
 )
-if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-email")
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-email" OR NOT output MATCHES "FILE.eml")
     message(FATAL_ERROR "The staged Emaild help command failed\n${output}\n${error}")
 endif()
+foreach(invalid_message IN ITEMS "https://example.org/untrusted.eml" "file://host/share/mail.eml"
+        "mailto:user@example.eml" "//host/share/mail.eml" "--unknown.eml" "other.txt" "one.eml;two.eml")
+    execute_process(
+        COMMAND "${bin_root}/hyprshelld-email" ${invalid_message}
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+        TIMEOUT 10
+    )
+    if(NOT result EQUAL 2 OR NOT error MATCHES "one local .eml file")
+        message(FATAL_ERROR "Staged Emaild did not reject an invalid file argument")
+    endif()
+endforeach()
 
 file(READ "${settings_desktop_file}" settings_desktop_contents)
 set(settings_desktop_contents "\n${settings_desktop_contents}")
