@@ -77,6 +77,22 @@ For a single third-party widget's **Try Again** or safe-mode message, use the
 [Components guide](components.md#if-a-component-cannot-run), not a repeated
 whole-shell restart.
 
+### An authentication prompt is missing
+
+Open [Settings → Authentication](settings.md#check-graphical-authentication).
+If several agents are detected, check your session startup and other logins
+before choosing one. Avoid launching an extra agent to test a running one.
+For a missing or failed Hyprland agent, inspect the user services with
+`systemctl --user status hyprshelld-auth-agent.service hyprpolkitagent.service`.
+The first is a one-time check and normally exits after startup. The second
+handles prompts. A masked service may reflect a deliberate choice.
+
+For a missing helper, check `systemctl status polkit-agent-helper.socket`
+and the distribution's Polkit package. If the password visibility icon is
+a square, the optional Arch package `otf-font-awesome` provides the glyph.
+For stale colors after first enabling synchronization, open a new dialog or
+try your next login. See [Match Hyprland dialogs](appearance.md#match-hyprland-dialogs).
+
 ### Screen sharing or capture is unavailable
 
 Open [Settings → Screen sharing](settings.md#check-screen-sharing-and-capture)

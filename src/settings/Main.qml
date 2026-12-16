@@ -379,6 +379,7 @@ ApplicationWindow {
             return true;
         case "power":
         case "bluetooth":
+        case "authentication":
         case "screen-sharing":
         case "audio":
         case "notifications":
@@ -1054,7 +1055,7 @@ ApplicationWindow {
 
                         Repeater {
                             id: layoutNavigation
-                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "screen-sharing", "power"]
+                            model: ["dock", "frame", "notifications", "audio", "network", "bluetooth", "screen-sharing", "authentication", "power"]
                             delegate: ShellItemDelegate {
                                 id: layoutItem
                                 required property string modelData
@@ -1073,6 +1074,7 @@ ApplicationWindow {
                                     : modelData === "network" ? qsTr("Network")
                                     : modelData === "bluetooth" ? qsTr("Bluetooth")
                                     : modelData === "screen-sharing" ? qsTr("Screen sharing")
+                                    : modelData === "authentication" ? qsTr("Authentication")
                                     : modelData === "audio" ? qsTr("Audio")
                                     : modelData === "notifications" ? qsTr("Notifications")
                                     : modelData === "frame" ? qsTr("Frame") : qsTr("Dock")
@@ -1106,8 +1108,35 @@ ApplicationWindow {
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "bluetooth"
                                         }
+                                        Item {
+                                            visible: layoutItem.modelData === "authentication"
+                                            anchors.centerIn: parent
+                                            width: 20
+                                            height: 10
+                                            Rectangle {
+                                                width: 10
+                                                height: 10
+                                                radius: 5
+                                                color: "transparent"
+                                                border.width: 2
+                                                border.color: root.palette.text
+                                            }
+                                            Rectangle {
+                                                x: 10
+                                                y: 4
+                                                width: 10
+                                                height: 2
+                                                color: root.palette.text
+                                                Rectangle {
+                                                    anchors.right: parent.right
+                                                    width: 2
+                                                    height: 5
+                                                    color: root.palette.text
+                                                }
+                                            }
+                                        }
                                         Rectangle {
-                                            visible: !["audio", "network", "bluetooth", "power"].includes(layoutItem.modelData)
+                                            visible: !["audio", "network", "bluetooth", "authentication", "power"].includes(layoutItem.modelData)
                                             anchors.centerIn: parent
                                             width: 22
                                             height: 16
@@ -2386,7 +2415,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : root.currentPage === "authentication" ? 24 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -3721,6 +3750,13 @@ ApplicationWindow {
                     active: root.visible && root.currentPage === "screen-sharing"
                     sourceComponent: ScreenSharingPage {
                         portal: ScreenPortal { active: SessionLockState.desktopVisible }
+                    }
+                }
+
+                Loader {
+                    active: root.visible && root.currentPage === "authentication"
+                    sourceComponent: AuthenticationPage {
+                        readiness: AuthenticationReadiness { active: SessionLockState.desktopVisible }
                     }
                 }
             }

@@ -59,6 +59,8 @@ Windows & Layout previews become compact so the controls remain reachable.
 | System Monitor [bar mini graphs](bar.md#show-mini-graphs-on-the-bar), [section order, visibility and independent copies](bar.md#arrange-system-monitor-sections), CPU sensors, per-CPU graphs, [memory, swap and pressure](bar.md#inspect-memory-usage), [storage drives and filesystems](bar.md#monitor-storage), [drive health and warnings](bar.md#check-drive-health), [hardware sensors](bar.md#monitor-hardware-sensors), [Top Applications](bar.md#monitor-top-applications), GPU selection, VM usage and refresh rate | **[Bar → Widget order](bar.md#monitor-cpu-and-memory)** |
 | Media Player display, cover art, width and automatic hiding | **[Bar → Widget order](bar.md#customize-media-player)** |
 | Play, pause, previous, next and stop keys | **[Hyprland → Shortcuts & Submaps](keyboard-shortcuts.md#use-the-media-keys)** |
+| Graphical authorization and agent detection | **[Authentication](#check-graphical-authentication)** |
+| Share picker and authentication prompt colors | **[Appearance → Match Hyprland dialogs](appearance.md#match-hyprland-dialogs)** |
 | Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
@@ -94,6 +96,26 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Check graphical authentication
+
+Open **Settings → Authentication** or run
+`hyprshelld-settings --route settings.authentication`. Select **Refresh**
+to repeat the checks. Opening the page never requests credentials, starts
+an agent or changes authorization rules.
+
+- **Polkit service** checks whether the system authority responds. An
+  inactive authority can start on demand.
+- **Graphical agent** looks for Hyprland's agent or an alternative among
+  known processes and user services. Detection covers the whole account.
+  Another login can be visible and a custom agent can go undetected.
+- **Authentication helper** checks for the accessible Polkit helper socket
+  or the legacy privileged helper executable.
+
+Only a real request can confirm that a prompt reaches the current session.
+HyprShelld leaves credential entry to the graphical agent. If a prompt
+doesn't appear, see [authentication troubleshooting](troubleshooting.md#an-authentication-prompt-is-missing).
+To change the appearance, see [Match Hyprland dialogs](appearance.md#match-hyprland-dialogs).
 
 ## Check screen sharing and capture
 

@@ -82,6 +82,7 @@ private slots:
         QStringLiteral("settings.network.hotspot|hotspot"),
         QStringLiteral("settings.bluetooth|"),
         QStringLiteral("settings.screen-sharing|"),
+        QStringLiteral("settings.authentication|"),
         QStringLiteral("settings.power|"),
         QStringLiteral("settings.audio|"),
         QStringLiteral("settings.searchd|"),
@@ -174,7 +175,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 80);
+    QCOMPARE(catalog.entries().size(), 81);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {
@@ -361,6 +362,12 @@ private slots:
              QStringLiteral("settings.searchd.open-search-bar"));
     QCOMPARE(result.matches.first().matchClass,
              SettingsRouteMatchClass::ExactTitle);
+
+    for (const auto *keyword : {"polkit", "hyprpolkitagent", "authentication agent", "password prompt"}) {
+      result = catalog.query(QString::fromLatin1(keyword), 10);
+      QVERIFY2(!result.matches.isEmpty(), keyword);
+      QCOMPARE(result.matches.first().route.routeId, QStringLiteral("settings.authentication"));
+    }
 
     for (const auto *keyword : {"desktop portal", "screenshot", "screen capture", "screencast", "file chooser"}) {
       result = catalog.query(QString::fromLatin1(keyword), 10);

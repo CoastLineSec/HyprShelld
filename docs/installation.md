@@ -48,6 +48,19 @@ Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
+The Arch desktop package includes [hyprpolkitagent](https://wiki.hypr.land/hypr-ecosystem/user/hyprpolkitagent/).
+After the shell starts, a one-time check requests its upstream user service
+only when it appears inactive and no other agent is detected or configured.
+This leaves existing agents, unit enablement and Polkit rules alone. The
+agent follows the graphical session and can stay available when the shell
+stops. A failed check does not block startup.
+
+If you manage authentication yourself, mask only the shell's startup check
+with `systemctl --user mask hyprshelld-auth-agent.service`. Undo that choice
+with `systemctl --user unmask hyprshelld-auth-agent.service` before the next
+shell start. Neither command stops a running agent. Check the result in
+[Authentication](settings.md#check-graphical-authentication).
+
 The desktop package includes `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`
 and `xdg-desktop-portal-gtk`. Hyprland supplies the default portal preference
 file. GTK covers requests such as file dialogs and access prompts on the
@@ -127,8 +140,8 @@ computer's existing systemd-recognized clock service. The
 rules. [Manual clock correction](time.md#set-the-date-and-time-manually)
 is available when the system confirms network time is off. The
 [system date and time format](time.md#set-the-system-date-and-time-format)
-uses installed UTF-8 locales and systemd-localed. Run a desktop
-Polkit agent such as `hyprpolkitagent` for changes that require authentication.
+uses installed UTF-8 locales and systemd-localed. Check [Authentication](settings.md#check-graphical-authentication)
+if a time change needs approval and the prompt is missing.
 GeoClue is optional
 for automatic time zones and location-based schedules. Manual zone selection,
 fixed-time schedules and manually entered coordinates work without GeoClue.
@@ -302,7 +315,7 @@ Polkit. Install the exact companion archive from the same build using your
 normal package workflow; review the proposed transaction first. A graphical
 Polkit authentication agent must be available in your existing desktop when
 you authorize Settings changes. If your desktop does not already provide one,
-install and configure [hyprpolkitagent using its official guide](https://wiki.hypr.land/Hypr-Ecosystem/hyprpolkitagent/).
+see the [hyprpolkitagent startup guide](https://wiki.hypr.land/hypr-ecosystem/user/hyprpolkitagent/).
 Keep an existing working agent instead of starting a second one. HyprShelld
 does not install passwordless administrator rules or replace your current agent.
 

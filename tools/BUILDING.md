@@ -62,6 +62,11 @@ The build and checks require:
   does not open or qualify a permission prompt. Read the
   [permission safety guidance](../docs/permissions.md#before-enabling-enforcement)
   before enabling enforcement.
+- Build with `hyprgraphics` 0.8.0 or newer for Hyprtoolkit button contrast.
+  Install `polkit`, `hyprpolkitagent` 0.2.0 or newer and `hyprtoolkit` 0.8.0 or
+  newer for the [graphical agent](../docs/settings.md#check-graphical-authentication).
+  The user service check uses `ps` from `procps-ng`. Run `hyprtoolkit-sync`
+  through CTest so the test uses a private bus and disposable preferences.
 - For [screen sharing and capture](../docs/settings.md#check-screen-sharing-and-capture),
   install `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`,
   `xdg-desktop-portal-gtk`, `pipewire`, a PipeWire session manager, `grim` and

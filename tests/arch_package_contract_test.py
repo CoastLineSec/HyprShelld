@@ -38,6 +38,19 @@ class ArchPackageContract(unittest.TestCase):
                     "src/settings/Main.qml",
                     "src/settings/TimeZoneMap.qml",
                     "src/settings/ClockSyncCard.qml",
+                    "data/systemd/hyprshelld-auth-agent.service.in",
+                    "data/login/auth-agent.in",
+                    "tests/session_auth_agent_test.py",
+                    "src/settings/AuthenticationPage.qml",
+                    "src/settings/HyprtoolkitCard.qml",
+                    "src/configd/hyprtoolkit_file.cpp",
+                    "src/configd/hyprtoolkit_sync.cpp",
+                    "src/qml/HyprShelld/Client/authentication_readiness.cpp",
+                    "src/qml/HyprShelld/Client/hyprtoolkit_client.cpp",
+                    "tests/authentication_readiness_test.cpp",
+                    "tests/hyprtoolkit_sync_test.cpp",
+                    "tests/qml/tst_authentication.qml",
+                    "tests/qml/tst_hyprtoolkit_card.qml",
                     "src/settings/ScreenSharingPage.qml",
                     "src/qml/HyprShelld/Client/screen_portal.cpp",
                     "src/qml/HyprShelld/Client/screen_portal.h",
@@ -159,7 +172,11 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"'{dependency}'", checks)
         for dependency in ("tzdata", "polkit", "libpulse"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
-        self.assertIn("'hyprpolkitagent:", optional)
+        self.assertIn("'hyprpolkitagent>=0.2.0'", runtime)
+        self.assertIn("'hyprtoolkit>=0.8.0'", runtime)
+        self.assertIn("'hyprgraphics>=0.8.0'", runtime)
+        self.assertIn("'otf-font-awesome:", optional)
+        self.assertNotIn("'hyprpolkitagent:", recipe)
         # CMake converts an untyped relative -D value to a build-host absolute
         # path when it first encounters this CACHE PATH option.
         self.assertIn("-DHYPRSHELLD_SYSTEMD_USER_UNIT_DIR=/usr/lib/systemd/user", recipe)
@@ -180,6 +197,8 @@ class ArchPackageContract(unittest.TestCase):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)
+        for check in ("session-auth-agent", "authentication-readiness", "qml-authentication-basic", "hyprtoolkit-sync", "qml-hyprtoolkit-card-basic"):
+            self.assertIn(f"|{check}|", recipe)
         self.assertIn("|screen-portal|", recipe)
         self.assertIn("|qml-screen-sharing-basic|", recipe)
 

@@ -17,6 +17,7 @@ namespace HyprShelld {
 
 class AutomaticTimeZone;
 class HourCyclePublisher;
+class HyprtoolkitSync;
 class GeoClueClient;
 class HyprsunsetController;
 class DesktopAppearanceObserver;
@@ -280,12 +281,14 @@ public:
                                HyprsunsetController *hyprsunset,
                                AutomaticTimeZone *timeZone = nullptr);
   void attachDesktopAppearance(DesktopAppearanceObserver *observer);
+  void startHyprtoolkitSync(const QString &path);
 
 signals:
   void publicationInputsChanged() const;
   void batteryWarningsEnabledChanged(bool enabled) const;
   void TimeZoneStatusChanged();
   void TimeFormatSharingStatusChanged();
+  void HyprtoolkitStatusChanged();
 
 public slots:
   qulonglong SetBarHeight(uint height);
@@ -349,6 +352,8 @@ public slots:
   qulonglong SetAutomaticTimeZone(bool enabled);
   qulonglong RetryAutomaticTimeZone();
   QVariantMap GetTimeFormatSharingStatus();
+  QVariantMap GetHyprtoolkitStatus();
+  QString SetHyprtoolkitSync(bool enabled, const QString &token);
   qulonglong SetTimeFormatSharing(bool enabled);
   qulonglong RetryTimeFormatSharing();
   qulonglong ResetTimePreferences();
@@ -462,6 +467,7 @@ private:
   QPointer<GeoClueClient> geoClue_;
   QPointer<AutomaticTimeZone> automaticTimeZone_;
   HourCyclePublisher *hourPublisher_;
+  HyprtoolkitSync *hyprtoolkit_ = nullptr;
   QPointer<HyprsunsetController> hyprsunset_;
   QPointer<DesktopAppearanceObserver> desktopAppearance_;
   QString effectiveAppearanceMode_ = QStringLiteral("dark");

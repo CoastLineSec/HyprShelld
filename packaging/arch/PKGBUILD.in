@@ -15,7 +15,7 @@ depends=(
   'taglib>=2.0' 'attr>=2.5' 'libxkbcommon' 'xkeyboard-config' 're2' 'glib2>=2.80' 'libnl'
   'hyprland=0.56.2' 'hyprland-guiutils>=0.2.2' 'hyprsunset=0.4.0' 'procps-ng'
   'hyprpaper>=0.8.4' 'hyprwire>=0.3.1' 'hyprpicker>=0.4.7' 'hyprlock>=0.9.6' 'fontconfig' 'pango'
-  'hypridle>=0.1.8' 'hyprshutdown>=0.1.2'
+  'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
   'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
@@ -24,10 +24,11 @@ depends=(
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
   'patch' 'wayland-protocols>=1.35' 'hyprwayland-scanner' 'hyprlang>=0.6.0'
   'cairo' 'libdrm' 'mesa' 'hyprutils>=0.11.0' 'sdbus-c++>=2.0.0'
-  'hyprgraphics>=0.1.6' 'pam')
+  'pam')
 checkdepends=('python-gobject' 'dbus-python' 'python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify'
   'pipewire-pulse' 'wireplumber')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
+  'otf-font-awesome: password visibility icon in Hyprtoolkit authentication dialogs'
   'upower: battery and UPS status, battery health, warnings and supported charge limits'
   'power-profiles-daemon: switch system power profiles in Settings and the Power widget'
   'bluez: control Bluetooth adapters, pair and connect devices in Settings and the bar'
@@ -48,7 +49,6 @@ optdepends=('geoclue: automatic time zones and solar schedules with location per
   'dconf: persistent settings backend for 12/24-hour sharing'
   'pipewire-pulse: audio controls on PipeWire'
   'pulseaudio: audio controls on a native PulseAudio server'
-  'hyprpolkitagent: graphical authentication for firewall, clock, time-zone and regional format changes'
   'gnome-keyring: persistent Secret Service vault for Online Accounts (or a compatible provider)'
   'protonmail-bridge: optional official Proton Mail companion for Proton Email connections'
   'rclone=1.75.1: qualified experimental iCloud Drive service-validation adapter'
@@ -105,7 +105,7 @@ check() {
   ctest --test-dir "$srcdir/native-login-build" --output-on-failure
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     ctest --test-dir "$srcdir/build" --output-on-failure \
-    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|config-client|configd-dbus|geoclue-client|area-catalog|temperature-conversion|plugin-permissions|portal-area-provider|time-zone-resolver|system-time-zone|backlight|bluetooth-client|bluetooth-agent|system-monitor|network-metrics|keep-awake|keep-awake|qml-keep-awake-widget-basic|qml-night-light-widget-basic|qml-keyboard-layout-widget-basic|qml-system-monitor-widget-basic|qml-active-window-widget-basic|qml-active-window-panel-basic|qml-media-widget-basic|qml-binding-semantics-basic|qml-bluetooth-widget-basic|qml-power-widget-basic|qml-power-settings-basic|clock-sync|manual-clock|system-time-locale|time-clock|time-formatter|appearance-schedule|hyprsunset-controller|wallpaper-rotation|lock-prepare|screen-portal|qml-screen-sharing-basic|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|audio-dbus|audio-client|qml-audio-osd-basic|qml-audio-widget-basic|qml-audio-settings-basic|qml-playback-mixer-basic|qml-microphone-widget-basic|network-client|networkd-links|nm-wifi|iwd-wifi|qml-network-ip-page-basic|network-ip-client|networkd-profile|nm-ip-fields|qml-network-widget-basic|firewall-client|qml-firewall-settings-basic|tray-dbus|tray-client|qml-system-tray-basic|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
+    -R '^(account-store|accounts-provider|accounts-service|accounts-client|accounts-handoff|accounts-dbus|accounts-eds-module|credential-vault|google-crypto|google-callback|google-provider|microsoft-crypto|microsoft-provider|fastmail-provider|dropbox-provider|caldav-provider|mail-probe|webdav-provider|proton-bridge-companion|proton-drive-companion|icloud-drive-adapter|email-credential-lease|email-consumer-bridge-activation|email-consumer-bridge-activation-failure|emaild-component|emaild-storage|emaild-authorization|email-client|emaild-disable-lifecycle|qml-online-accounts-basic|qml-email-basic|calendar-event|config-store|config-client|configd-dbus|geoclue-client|area-catalog|temperature-conversion|plugin-permissions|portal-area-provider|time-zone-resolver|system-time-zone|backlight|bluetooth-client|bluetooth-agent|system-monitor|network-metrics|keep-awake|keep-awake|qml-keep-awake-widget-basic|qml-night-light-widget-basic|qml-keyboard-layout-widget-basic|qml-system-monitor-widget-basic|qml-active-window-widget-basic|qml-active-window-panel-basic|qml-media-widget-basic|qml-binding-semantics-basic|qml-bluetooth-widget-basic|qml-power-widget-basic|qml-power-settings-basic|clock-sync|manual-clock|system-time-locale|time-clock|time-formatter|appearance-schedule|hyprsunset-controller|wallpaper-rotation|lock-prepare|session-auth-agent|authentication-readiness|qml-authentication-basic|hyprtoolkit-sync|qml-hyprtoolkit-card-basic|screen-portal|qml-screen-sharing-basic|session-lock-state|lock-presentation|lock-controls|lock-process|lock-request|idle-lock|login-.*|color-core|color-config|color-picker|color-service|color-client|colord-dbus|notification-dbus|audio-dbus|audio-client|qml-audio-osd-basic|qml-audio-widget-basic|qml-audio-settings-basic|qml-playback-mixer-basic|qml-microphone-widget-basic|network-client|networkd-links|nm-wifi|iwd-wifi|qml-network-ip-page-basic|network-ip-client|networkd-profile|nm-ip-fields|qml-network-widget-basic|firewall-client|qml-firewall-settings-basic|tray-dbus|tray-client|qml-system-tray-basic|colord-wallpaper|colors-cli|searchd-core|searchd-extraction-process|dbus-contract|session-start|quickshell-hyprland-source|quickshell-launcher-ipc|systemd-unit-contract|systemd-unit-syntax|hyprland-contract-schema|hyprland-settings-coverage|online-accounts-coverage|arch-package-contract|manual-install|staged-install)$'
 }
 
 package_hyprshelld() {
@@ -119,7 +119,7 @@ package_hyprshelld-login() {
   depends=("hyprshelld=$pkgver-$pkgrel" 'greetd=0.10.3' 'pam' 'pango' 'cairo'
     'libdrm' 'mesa' 'hyprlang>=0.6.0' 'hyprutils>=0.11.0' 'hyprgraphics>=0.1.6'
     'sdbus-c++>=2.0.0' 'polkit')
-  optdepends=('hyprpolkitagent: graphical administrator authentication for Settings login actions')
+  optdepends=()
   # Component installation is inert. Enable/restore are separately authorized;
   # the pre-transaction removal hook restores only an unchanged owned alias.
   DESTDIR="$pkgdir" cmake --install "$srcdir/build" --component Login

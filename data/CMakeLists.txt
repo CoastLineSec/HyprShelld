@@ -24,6 +24,7 @@ set(
     session-hyprshelld.slice
     session-hyprshelld-components.slice
     hyprshelld.service.in
+    hyprshelld-auth-agent.service.in
     hyprshelld-configd.service.in
     hyprshelld-componentd.service.in
     hyprshelld-compositord.service.in
@@ -49,11 +50,14 @@ set(
 
 set(hyprshelld_systemd_units)
 set(HYPRSHELLD_SESSION_SYSTEMCTL "/usr/bin/systemctl")
+configure_file(login/auth-agent.in login/hyprshelld-auth-agent @ONLY)
 configure_file(login/session-start.in login/hyprshelld-session-start @ONLY)
 configure_file(login/session-verify.in login/hyprshelld-session-verify @ONLY)
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-start"
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-verify"
+install(PROGRAMS
+    "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-session-verify"
+    "${CMAKE_CURRENT_BINARY_DIR}/login/hyprshelld-auth-agent"
     DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
 if(HYPRSHELLD_BUILD_LOGIN)
     configure_file(login/hyprshelld-legacy-session@.service.in login/hyprshelld-legacy-session@.service @ONLY)

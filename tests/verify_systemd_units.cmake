@@ -3,6 +3,7 @@ foreach(required IN ITEMS
     SOURCE_UNIT_DIRECTORY
     VERIFY_DIRECTORY
     COORDINATOR_EXECUTABLE
+    AUTH_AGENT_EXECUTABLE
     CONFIGD_EXECUTABLE
     COMPONENTD_EXECUTABLE
     COMPOSITORD_EXECUTABLE
@@ -34,6 +35,7 @@ set(units
     session-hyprshelld.slice
     session-hyprshelld-components.slice
     hyprshelld.service
+    hyprshelld-auth-agent.service
     hyprshelld-configd.service
     hyprshelld-componentd.service
     hyprshelld-compositord.service
@@ -75,6 +77,7 @@ function(quoted_systemd_argument output value)
 endfunction()
 
 quoted_systemd_argument(coordinator "${COORDINATOR_EXECUTABLE}")
+quoted_systemd_argument(auth_agent "${AUTH_AGENT_EXECUTABLE}")
 quoted_systemd_argument(configd "${CONFIGD_EXECUTABLE}")
 quoted_systemd_argument(componentd "${COMPONENTD_EXECUTABLE}")
 quoted_systemd_argument(compositord "${COMPOSITORD_EXECUTABLE}")
@@ -98,6 +101,7 @@ quoted_systemd_argument(surfaced "${SURFACED_DIRECTORY}")
 
 foreach(service IN ITEMS
     hyprshelld
+    hyprshelld-auth-agent
     hyprshelld-configd
     hyprshelld-componentd
     hyprshelld-compositord
@@ -122,6 +126,9 @@ endforeach()
 
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld.service.d/verify.conf"
     "[Service]\nExecStartPre=\nExecStart=\nExecStart=${coordinator}\n"
+)
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-auth-agent.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${auth_agent} --ensure\n"
 )
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-configd.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${configd}\n"

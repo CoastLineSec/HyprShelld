@@ -330,7 +330,8 @@ private slots:
 
     void coordinatorDefinesTheShellLifetime()
     {
-        QCOMPARE(coordinator_->words("Unit", "Wants"), QStringList{"hyprshelld.target"});
+        QCOMPARE(sorted(coordinator_->words("Unit", "Wants")),
+                 sorted({"hyprshelld.target", "hyprshelld-auth-agent.service"}));
         QCOMPARE(sorted(coordinator_->words("Unit", "PartOf")),
                  sorted({"graphical-session.target", "hyprshelld.target"}));
         QCOMPARE(coordinator_->words("Unit", "Requisite"), QStringList{"graphical-session.target"});
@@ -340,6 +341,21 @@ private slots:
         QCOMPARE(coordinator_->words("Service", "Restart"), QStringList{"no"});
         QVERIFY(coordinator_->words("Service", "RestartMode").isEmpty());
         QVERIFY(!coordinator_->hasSection("Install"));
+    }
+
+    void authenticationCheckFollowsVerifiedStartupWithoutBlockingIt()
+    {
+        IniFile agent(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + "/hyprshelld-auth-agent.service");
+        QVERIFY2(agent.error().isEmpty(), qPrintable(agent.error()));
+        const auto parents = sorted({"graphical-session.target", "hyprshelld.service"});
+        QCOMPARE(sorted(agent.words("Unit", "Requisite")), parents);
+        QCOMPARE(sorted(agent.words("Unit", "After")), parents);
+        QCOMPARE(agent.words("Unit", "PartOf"), QStringList{"hyprshelld.service"});
+        QCOMPARE(agent.words("Service", "Type"), QStringList{"oneshot"});
+        QCOMPARE(agent.words("Service", "ExecStart"),
+                 QStringList({QStringLiteral(HYPRSHELLD_INSTALL_AUTH_AGENT), "--ensure"}));
+        QVERIFY(agent.values("Service", "ExecStop").isEmpty());
+        QVERIFY(!agent.hasSection("Install"));
     }
 
     void wallpaperIsConditionalAndFollowsShellLifetime()

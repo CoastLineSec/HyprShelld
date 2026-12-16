@@ -1,3 +1,4 @@
+pkg_check_modules(ConfigGraphics REQUIRED IMPORTED_TARGET hyprgraphics>=0.8.0)
 pkg_check_modules(ConfigGio REQUIRED IMPORTED_TARGET gio-2.0>=2.80)
 
 qt_add_library(hyprshelld-time-zones STATIC time_zone_resolver.cpp time_zone_resolver.h)
@@ -32,6 +33,10 @@ qt_add_library(
         geoclue_client.h
         hour_cycle_publisher.cpp
         hour_cycle_publisher.h
+        hyprtoolkit_file.cpp
+        hyprtoolkit_file.h
+        hyprtoolkit_sync.cpp
+        hyprtoolkit_sync.h
         hyprsunset_controller.cpp
         hyprsunset_controller.h
         legacy_workspace_settings.h
@@ -61,6 +66,7 @@ target_link_libraries(
         hyprshelld-color-core
         hyprshelld-lock-presentation
     PRIVATE
+        PkgConfig::ConfigGraphics
         PkgConfig::ConfigGio
 )
 

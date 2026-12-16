@@ -1,0 +1,13 @@
+[Unit]
+Description=Check for a graphical authentication agent
+Requisite=hyprshelld.service graphical-session.target
+After=hyprshelld.service graphical-session.target
+PartOf=hyprshelld.service
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Service]
+Type=oneshot
+ExecStart="@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-auth-agent" --ensure
+Slice=session-hyprshelld.slice
+TimeoutStartSec=6s

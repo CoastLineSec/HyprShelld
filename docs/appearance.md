@@ -11,6 +11,7 @@ colors does not require taking over your Hyprland configuration.
 | I want to… | Open |
 | --- | --- |
 | Change the look of buttons, switches, menus and fields | [Control style](#choose-a-control-style) |
+| Coordinate the share picker and authentication prompts | [Match Hyprland dialogs](#match-hyprland-dialogs) |
 | Use light or dark mode, or switch automatically | [Appearance schedules](appearance-automation.md) |
 | Choose an accent, extract wallpaper colors, or use the picker | [Appearance → Colors](colors.md) |
 | Warm the display at night | [Night Light](appearance-automation.md#configure-night-light) |
@@ -46,6 +47,38 @@ login screens keep their own controls. Fluid works without a compositor plugin.
 
 If saving fails, the previous style stays selected. If the settings service
 disconnects, open windows keep their last confirmed style until it reconnects.
+
+## Match Hyprland dialogs
+
+Under **Settings → Appearance**, find **Match Hyprland dialogs** below the
+control styles. This option starts off. The example shows how the saved colors
+will look. Choose **Preview changes** to inspect the actual values.
+
+Turn the switch on to share the active palette, corner sizes and any explicitly
+chosen font family and icon theme with [Hyprtoolkit](https://wiki.hypr.land/hypr-ecosystem/user/hyprtoolkit/)
+applications. Simple, Fluid, Structured and Precise each use their own corner
+sizes. Accent shades can adjust for label contrast. Scheduled mode changes
+and saved wallpaper colors continue to update dialogs with Settings closed.
+An unsaved color preview stays local to Settings.
+
+Try [Test sharing](settings.md#check-screen-sharing-and-capture) and cancel
+the picker. The [Hyprland authentication agent](settings.md#check-graphical-authentication)
+uses the same theme. Applications still choose the layout and controls.
+GTK file dialogs, other authentication agents and the region outline have
+their own styling. Already running applications may need a new login if
+the toolkit configuration was first created or removed during this session.
+
+HyprShelld adds one marked section to `$XDG_CONFIG_HOME/hypr/hyprtoolkit.conf`
+(normally `~/.config/hypr/hyprtoolkit.conf`). Existing settings stay in the
+file. Turn the switch off to remove the section and restore them. A file
+created solely for this feature is removed if nothing else was added.
+Removing the entire section manually also ends synchronization.
+
+After an outside edit, select **Refresh**. If the marked section was changed,
+HyprShelld leaves it untouched. Back up the file, then restore the original
+section or remove the section including its two markers. Refresh and review
+the preview before enabling again. **Apply again** retries a pending update.
+HyprShelld skips linked files, linked `hypr` directories and files over 256 KiB.
 
 ## Shared fonts and icons
 
