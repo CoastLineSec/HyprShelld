@@ -33,7 +33,7 @@ void SettingsRouteIntentTest::acceptsNormalStartup() {
 void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
   const auto &catalog = SettingsRouteCatalog::builtIn();
   QCOMPARE(catalog.status(), SettingsRouteCatalogStatus::Ready);
-  QCOMPARE(catalog.entries().size(), 79);
+  QCOMPARE(catalog.entries().size(), 80);
 
   QSet<int> destinations;
   QSet<int> anchors;
@@ -64,7 +64,7 @@ void SettingsRouteIntentTest::resolvesEveryAuthoredCatalogPair() {
     anchors.insert(static_cast<int>(entry.anchor));
   }
 
-  QCOMPARE(destinations.size(), 27);
+  QCOMPARE(destinations.size(), 28);
   QCOMPARE(anchors.size(), 54);
 }
 

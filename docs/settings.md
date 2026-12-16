@@ -30,6 +30,7 @@ hyprshelld-settings --route settings.wallpaper
 hyprshelld-settings --route settings.frame
 hyprshelld-settings --route settings.audio
 hyprshelld-settings --route settings.bluetooth
+hyprshelld-settings --route settings.screen-sharing
 hyprshelld-settings --route settings.power
 hyprshelld-settings --route settings.notifications
 hyprshelld-settings --route settings.time
@@ -58,6 +59,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | System Monitor [bar mini graphs](bar.md#show-mini-graphs-on-the-bar), [section order, visibility and independent copies](bar.md#arrange-system-monitor-sections), CPU sensors, per-CPU graphs, [memory, swap and pressure](bar.md#inspect-memory-usage), [storage drives and filesystems](bar.md#monitor-storage), [drive health and warnings](bar.md#check-drive-health), [hardware sensors](bar.md#monitor-hardware-sensors), [Top Applications](bar.md#monitor-top-applications), GPU selection, VM usage and refresh rate | **[Bar → Widget order](bar.md#monitor-cpu-and-memory)** |
 | Media Player display, cover art, width and automatic hiding | **[Bar → Widget order](bar.md#customize-media-player)** |
 | Play, pause, previous, next and stop keys | **[Hyprland → Shortcuts & Submaps](keyboard-shortcuts.md#use-the-media-keys)** |
+| Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
@@ -92,6 +94,38 @@ Windows & Layout previews become compact so the controls remain reachable.
 
 The Bar's **Workspaces** card changes how the switcher looks and responds.
 The sidebar's **Workspaces** page changes compositor workspace behavior.
+
+## Check screen sharing and capture
+
+Open **Settings → Screen sharing** or search for **desktop portal**. To share
+your screen with someone, start sharing in the calling application. The desktop
+portal will handle source selection. End the share in the application that
+started it.
+
+Opening this page checks the desktop portal’s advertised features. **Refresh**
+repeats those checks. Neither action takes a screenshot or starts sharing.
+**Detected** means the Hyprland backend is running. Your portal preferences
+decide which backend handles each request.
+
+- **Test sharing** asks you to choose a source. Settings checks that the portal
+  supplies a stream and a PipeWire connection, then immediately closes its
+  session without recording or sending video. It does not test another app’s
+  video playback.
+- **Test capture** requests a real interactive screenshot. Hide sensitive
+  windows first. Some providers may save the entire display. Approve the
+  desktop prompt if asked, then drag to select a region. Settings shows the
+  returned local file path. The file can be temporary and another capture may
+  replace it. Copy the file somewhere permanent if you want to keep it.
+- Use **Cancel** in the source picker or press Escape during region selection.
+  Settings can also cancel a pending test. If the provider’s picker stays open,
+  dismiss it there. Leaving the page or locking the desktop releases the test
+  and clears the displayed result. A file already saved by the provider can
+  remain on disk.
+
+These tests use the same public desktop portal as other applications.
+They keep your provider preferences and existing sharing sessions in place.
+See [portal troubleshooting](troubleshooting.md#screen-sharing-or-capture-is-unavailable)
+if a check fails.
 
 ## Choose what appears in the Power menu
 

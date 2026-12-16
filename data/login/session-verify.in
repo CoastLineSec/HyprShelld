@@ -29,7 +29,19 @@ session_ready() {
     [[ $manager_environment == *$'\n'"WAYLAND_DISPLAY=$display"$'\n'* &&
        $manager_environment == *$'\n'"HYPRLAND_INSTANCE_SIGNATURE=$signature"$'\n'* ]] || return 1
 
-    /usr/bin/timeout 1s "@HYPRCTL_EXECUTABLE@" -i "$signature" -j monitors >/dev/null 2>&1
+    /usr/bin/timeout 1s "@HYPRCTL_EXECUTABLE@" -i "$signature" -j monitors >/dev/null 2>&1 || return 1
+
+    # Portal routing follows the user manager's desktop list. A custom
+    # portals.conf can still route capture correctly without this entry.
+    local desktops=
+    if [[ $manager_environment == *$'\n'XDG_CURRENT_DESKTOP=* ]]; then
+        desktops=${manager_environment#*$'\n'XDG_CURRENT_DESKTOP=}
+        desktops=${desktops%%$'\n'*}
+    fi
+    if [[ :${desktops,,}: != *:hyprland:* ]]; then
+        printf '%s\n' 'Hyprland is missing from XDG_CURRENT_DESKTOP in the systemd user environment. Screen sharing and capture may use a different portal. Check session startup unless this is intentional.' >&2
+    fi
+    return 0
 }
 
 # Hyprland and UWSM publish the session environment independently of this hook.

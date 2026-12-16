@@ -118,6 +118,7 @@ struct Candidate final {
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
   case SettingsRouteDestination::Network:
+  case SettingsRouteDestination::ScreenSharing:
   case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
@@ -294,6 +295,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
+  case SettingsRouteDestination::ScreenSharing:
   case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
   case SettingsRouteDestination::Audio:
@@ -401,6 +403,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
        "unpair", "bluetooth battery", "trust bluetooth device", "trusted devices", "revoke trust",
        "block bluetooth device", "unblock bluetooth device", "blocked devices", "discoverable",
        "bluetooth visibility", "bluetooth name"}, D::Bluetooth);
+  add("settings.screen-sharing", "", "Screen sharing",
+      "Check screen sharing, screenshots and file dialogs.", "video-display",
+      {"screencast", "screen capture", "screenshot", "desktop portal", "xdg-desktop-portal-hyprland",
+       "share screen", "file chooser"}, D::ScreenSharing);
   add("settings.power", "", "Power",
       "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",

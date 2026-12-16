@@ -48,6 +48,15 @@ Native search libraries are required even when file indexing is
 off. Build and check dependencies are listed in the recipe and
 [source build guide](../tools/BUILDING.md#requirements).
 
+The desktop package includes `xdg-desktop-portal`, `xdg-desktop-portal-hyprland`
+and `xdg-desktop-portal-gtk`. Hyprland supplies the default portal preference
+file. GTK covers requests such as file dialogs and access prompts on the
+supported stack. Screen sharing requires PipeWire and a session manager such
+as WirePlumber. This does not require changing your audio server. The package
+includes `grim` and `slurp` for screenshot and region capture. Existing portal
+preferences stay in effect. After signing in, [check screen sharing and
+capture](settings.md#check-screen-sharing-and-capture).
+
 HyprShelld uses NetworkManager or standalone iwd for Wi-Fi management.
 For [System Monitor](bar.md#monitor-cpu-and-memory) and network statistics,
 install the optional `hyprhwmon` package with protocol 2 support and start

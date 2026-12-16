@@ -23,6 +23,7 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Settings basics](settings.md) — find a page, understand previews, save
   changes, and handle a conflicting draft.
 - [Bar](bar.md) — size, spacing, widget order, [active window](bar.md#show-the-active-window), [CPU and memory](bar.md#monitor-cpu-and-memory), [media playback](bar.md#control-media-playback) and workspace switching.
+- [Screen sharing and capture](settings.md#check-screen-sharing-and-capture) — check desktop portals and test the native picker.
 - [Audio](settings.md#customize-audio-devices) — outputs, microphones, device names, volume limits and server compatibility.
 - [Time](time.md) — set the clock and time zone, choose personal and system
   formats, and share the 12-hour or 24-hour choice with compatible apps.
@@ -83,6 +84,7 @@ HyprShelld uses upstream tools for distinct jobs:
 - [hyprsunset: Night Light](appearance-automation.md#configure-night-light).
 - [hyprpicker: screen color sampling](colors.md#shared-color-picker).
 - [hyprlock: manual session locking](lock-login.md#lock-your-session).
+- [xdg-desktop-portal-hyprland for screen sharing and capture](settings.md#check-screen-sharing-and-capture).
 
 Palette generation belongs to HyprShelld's Colors feature. Light/dark schedules
 and wallpaper selection have their own controls; changing one does not give it

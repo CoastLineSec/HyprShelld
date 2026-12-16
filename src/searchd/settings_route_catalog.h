@@ -54,6 +54,7 @@ enum class SettingsRouteDestination : std::uint8_t {
   Network,
   Power,
   Bluetooth,
+  ScreenSharing,
 };
 
 // Anchors are closed navigation states, not arbitrary scroll identifiers.

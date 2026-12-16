@@ -91,9 +91,11 @@ esac
         path.chmod(0o700)
         return path
 
-    def show_environment(self, signature):
+    def show_environment(self, signature, desktops="Hyprland"):
+        desktop_line = "" if desktops is None else f"XDG_CURRENT_DESKTOP={desktops}\n"
         (self.runtime / "manager-environment").write_text(
             f"WAYLAND_DISPLAY={self.display}\nHYPRLAND_INSTANCE_SIGNATURE={signature}\n"
+            f"{desktop_line}"
         )
 
     def set_ready(self):
@@ -113,6 +115,33 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.runtime / "start").read_text(),
                          "--user --job-mode=fail start hyprshelld.target\n")
+
+    def test_portal_routing_checks_manager_desktop_list_without_changing_it(self):
+        self.set_ready()
+        self.environment["XDG_CURRENT_DESKTOP"] = "Hyprland"
+        manager = self.runtime / "manager-environment"
+        for desktop in (None, "", "Other", "Other:HyprlandTest"):
+            with self.subTest(desktop=desktop):
+                self.show_environment(self.signature, desktop)
+                original = manager.read_text() + "PRIVATE_VALUE=Hyprland\n"
+                manager.write_text(original)
+                result = self.run_starter()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("XDG_CURRENT_DESKTOP", result.stderr)
+                self.assertIn("Screen sharing and capture", result.stderr)
+                self.assertNotIn("PRIVATE_VALUE", result.stderr)
+                self.assertEqual(manager.read_text(), original)
+        self.assertEqual(len((self.runtime / "start").read_text().splitlines()), 4)
+
+    def test_portal_routing_accepts_hyprland_among_other_desktops(self):
+        self.set_ready()
+        self.environment["XDG_CURRENT_DESKTOP"] = "Other"
+        for desktop in ("Hyprland", "hyprland:Other", "Other:HYPRLAND:Another"):
+            with self.subTest(desktop=desktop):
+                self.show_environment(self.signature, desktop)
+                result = self.run_starter()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
 
     def test_waits_for_active_session_and_new_environment(self):
         self.show_environment("old_2_0")

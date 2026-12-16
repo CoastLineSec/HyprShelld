@@ -77,6 +77,37 @@ For a single third-party widget's **Try Again** or safe-mode message, use the
 [Components guide](components.md#if-a-component-cannot-run), not a repeated
 whole-shell restart.
 
+### Screen sharing or capture is unavailable
+
+Open [Settings → Screen sharing](settings.md#check-screen-sharing-and-capture)
+in an unlocked Hyprland session. Select **Refresh** after correcting a problem.
+
+- **Desktop portal disconnected.** Check that `xdg-desktop-portal` is installed.
+  If startup warns about `XDG_CURRENT_DESKTOP`, verify that your session
+  launcher publishes Hyprland to the systemd user environment. A custom desktop
+  list can be intentional. The warning does not block shell startup.
+- **Sharing fails.** Check the Hyprland portal, PipeWire and your PipeWire
+  session manager. Test with a window containing no sensitive information.
+- **Capture fails.** Check for `grim` and `slurp` in the session. The test
+  requires interactive screenshot support and both helpers. If a region picker
+  stays open, press Escape to dismiss it.
+- **No permission or file dialog.** Check the GTK fallback or your chosen
+  provider for those requests. Existing
+  [portal preferences](https://flatpak.github.io/xdg-desktop-portal/docs/portals.conf.html)
+  can override Hyprland’s defaults.
+
+The following commands only inspect the current session.
+
+```sh
+systemctl --user status xdg-desktop-portal.service xdg-desktop-portal-hyprland.service pipewire.service
+systemctl --user show-environment | grep '^XDG_CURRENT_DESKTOP='
+command -v grim slurp hyprland-share-picker
+```
+
+Portals start on demand. If you changed session startup or portal selection,
+save your work and sign in again. Restarting portals during a call can
+interrupt sharing.
+
 ### Volume keys or the volume indicator do nothing
 
 1. Check **Desktop services** in Settings. **Audio** and **Desktop overlays**

@@ -79,6 +79,7 @@ TestCase {
             {tag: "dock", destination: "dock", page: "dock"},
             {tag: "frame", destination: "frame", page: "frame"},
             {tag: "power", destination: "power", page: "power"},
+            {tag: "screen-sharing", destination: "screen-sharing", page: "screen-sharing"},
             {tag: "network", destination: "network", page: "network"},
             {tag: "audio", destination: "audio", page: "audio"},
             {tag: "time", destination: "time", page: "time"},
@@ -105,6 +106,17 @@ TestCase {
     function test_topLevelDestinations(data) {
         const application = createRoute(data.destination, "");
         verifyRoute(application, data);
+        if (data.destination === "screen-sharing") {
+            compare(application.navigationItem(data.page).checked, true);
+            compare(findChild(application, "screenSharingPage"), null);
+            application.visible = true;
+            tryVerify(() => findChild(application, "screenSharingPage") !== null);
+            const page = findChild(application, "screenSharingPage");
+            verify(page.visible);
+            verify(!page.portal.busy);
+            application.currentPage = "bar";
+            tryVerify(() => findChild(application, "screenSharingPage") === null);
+        }
         if (data.destination === "frame" || data.destination === "dock") {
             const page = findChild(application, data.page + "SettingsPage");
             verify(page !== null);
