@@ -1206,7 +1206,7 @@ Page {
                                         implicitHeight: cardRow.implicitHeight + 18
                                         radius: ControlMetrics.fieldRadius
                                         color: root.selectedBindingId === modelData.id ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.14) : root.palette.base
-                                        border.width: bindingCard.activeFocus ? SettingsMetrics.focusWidth : 1
+                                        border.width: bindingCard.activeFocus ? ControlMetrics.focusWidth : 1
                                         border.color: SettingsMetrics.optionOutline(bindingCard.activeFocus,
                                             root.selectedBindingId === modelData.id, bindingSelection.containsMouse)
 

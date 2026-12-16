@@ -181,7 +181,7 @@ Frame {
             keyNavigationEnabled: true
             boundsBehavior: Flickable.StopAtBounds
             highlightMoveDuration: 0
-            ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: ShellScrollBar { policy: ScrollBar.AsNeeded }
             model: {
                 const revision = root.zones.revision;
                 return searching ? root.zones.search(search.text.trim()) : [];

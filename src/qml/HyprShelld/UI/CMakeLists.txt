@@ -42,8 +42,9 @@ qt_add_qml_module(
     QML_FILES
         ControlMetrics.qml
         SettingsMetrics.qml
-        SettingsPopupEnter.qml
-        SettingsScrollBar.qml
+        ShellPopupEnter.qml
+        ShellScrollBar.qml
+        ShellScrollView.qml
         ShellChoice.qml
         ControlSurface.qml
         ChoiceIndicator.qml
@@ -79,6 +80,9 @@ qt_add_qml_module(
         BarCalendarQuickEvent.qml
         ColorPicker.qml
         Bar.qml
+        BarPanelCard.qml
+        BarPanelHeading.qml
+        BarWidgetBackground.qml
         BarWidgetRegion.qml
         BarWidgetFace.qml
         BarIconReadout.qml

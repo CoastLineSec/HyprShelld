@@ -146,8 +146,9 @@ FocusScope {
         event.accepted = true;
     }
 
-    ScrollView {
+    ShellScrollView {
         id: viewport
+        objectName: "calendarMonthScroll"
         visible: !root.showingAgenda
         anchors.fill: parent
         padding: 10
@@ -155,6 +156,7 @@ FocusScope {
         contentWidth: availableWidth
         contentHeight: body.height
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
 
         ColumnLayout {
             id: body
@@ -162,7 +164,7 @@ FocusScope {
             height: Math.max(header.implicitHeight + grid.implicitHeight + footer.implicitHeight + 2 * spacing
                 + (monthStatus.visible ? monthStatus.implicitHeight + spacing : 0),
                 root.height - viewport.topPadding - viewport.bottomPadding)
-            spacing: 4
+            spacing: ControlMetrics.panelGap / 2
 
             RowLayout {
                 id: header
@@ -176,19 +178,10 @@ FocusScope {
                     enabled: root.canGoBack
                     onClicked: root.shiftMonth(-1)
                 }
-                Label {
+                BarPanelHeading {
                     objectName: "calendarMonthTitle"
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
                     text: root.browsedMonth.toLocaleDateString(root.regionalLocale, "MMMM yyyy")
-                    textFormat: Text.PlainText
-                    font.family: ShellTheme.fontFamily
-                    font.pixelSize: 17
-                    font.weight: Font.DemiBold
-                    color: ShellTheme.onSurface
                     horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    Accessible.role: Accessible.Heading
                 }
                 BarCalendarAction {
                     objectName: "calendarNextMonth"
@@ -213,10 +206,11 @@ FocusScope {
                 firstDayOfWeek: root.weekStart === "monday" ? Locale.Monday
                     : root.weekStart === "sunday" ? Locale.Sunday : root.regionalLocale.firstDayOfWeek
                 miniature: true
+                panelStyle: true
                 singleTabStop: true
                 singleClickActivates: true
-                weekdayFontSize: 12
-                dayFontSize: 14
+                weekdayFontSize: ControlMetrics.precise ? 11 : 12
+                dayFontSize: ControlMetrics.precise ? 13 : 14
                 onDaySelected: key => root.selectDay(key, false)
                 onDayActivated: key => root.selectDay(key, true)
             }
@@ -304,18 +298,11 @@ FocusScope {
                                 root.backToMonth();
                         }
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
+                    BarPanelHeading {
+                        compact: true
                         text: root.choosingApp ? qsTr("Choose default calendar")
                             : root.selection.toLocaleDateString(root.regionalLocale, Locale.LongFormat)
-                        textFormat: Text.PlainText
-                        font.family: ShellTheme.fontFamily
-                        font.pixelSize: 16
-                        font.weight: Font.DemiBold
-                        color: ShellTheme.onSurface
                         wrapMode: Text.Wrap
-                        Accessible.role: Accessible.Heading
                     }
                 }
                 Label {
@@ -356,7 +343,7 @@ FocusScope {
                     highlightMoveDuration: 0
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Day’s events")
-                    ScrollBar.vertical: ScrollBar { id: scrollbar; policy: ScrollBar.AsNeeded }
+                    ScrollBar.vertical: ShellScrollBar { id: scrollbar; policy: ScrollBar.AsNeeded }
                     Keys.onReturnPressed: openCurrent()
                     Keys.onEnterPressed: openCurrent()
                     Keys.onSpacePressed: openCurrent()
@@ -364,17 +351,14 @@ FocusScope {
                         if (currentIndex >= 0 && currentIndex < count)
                             root.editEvent(root.events[currentIndex]);
                     }
-                    delegate: Rectangle {
+                    delegate: BarPanelCard {
                         id: row
                         required property int index
                         required property var modelData
                         width: Math.max(0, agendaList.width - scrollbar.implicitWidth - 4)
                         height: details.implicitHeight + 12
-                        radius: ControlMetrics.menuRadius
-                        color: eventMouse.containsMouse ? ShellTheme.surfaceHover : ShellTheme.card
-                        border.color: ShellTheme.primary
-                        border.width: (agendaList.activeFocus && ListView.isCurrentItem)
-                            || (ControlMetrics.precise && eventMouse.containsMouse) ? 1 : 0
+                        hovered: eventMouse.containsMouse
+                        focused: agendaList.activeFocus && ListView.isCurrentItem
                         readonly property bool editable: root.canDelete(modelData)
                         readonly property bool shared: !!modelData.sourceId
                         Accessible.role: editable ? Accessible.Button : Accessible.ListItem
@@ -472,7 +456,7 @@ FocusScope {
                     boundsBehavior: Flickable.StopAtBounds
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Calendar applications")
-                    ScrollBar.vertical: ScrollBar { id: choiceScroll }
+                    ScrollBar.vertical: ShellScrollBar { id: choiceScroll }
                     Keys.onReturnPressed: chooseCurrent()
                     Keys.onEnterPressed: chooseCurrent()
                     Keys.onSpacePressed: chooseCurrent()
@@ -490,12 +474,11 @@ FocusScope {
                         activeFocusOnTab: false
                         enabled: !root.handoffBusy
                         onClicked: root.defaultAppRequested(modelData.id)
-                        background: Rectangle {
-                            radius: ControlMetrics.radius(height)
-                            color: candidate.hovered || candidate.down ? ShellTheme.surfaceHover : "transparent"
-                            border.color: ShellTheme.primary
-                            border.width: (candidates.activeFocus && candidates.currentIndex === candidate.index)
-                                || (ControlMetrics.precise && candidate.hovered) ? 1 : 0
+                        background: ControlSurface {
+                            flat: true
+                            pressed: candidate.down
+                            hovered: candidate.hovered
+                            focused: candidates.activeFocus && candidates.currentIndex === candidate.index
                         }
                     }
                     Label {

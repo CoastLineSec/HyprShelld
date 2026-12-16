@@ -47,7 +47,7 @@ ColumnLayout {
         model: root.matches
         highlightMoveDuration: 0
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: SettingsScrollBar {}
+        ScrollBar.vertical: ShellScrollBar {}
         Keys.onReturnPressed: root.addRequested()
         Keys.onEnterPressed: root.addRequested()
 

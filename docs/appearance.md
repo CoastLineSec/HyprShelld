@@ -41,6 +41,16 @@ and Email. Settings also uses the style for its layout, sliders, search fields,
 dropdown lists, scrollbars and dialogs. Open **Input** to compare the sidebar,
 tabs and keyboard controls together.
 
+On the bar, open **Volume** or the calendar to compare the styles. Simple
+uses a soft highlight. Fluid adds tinted capsules and rounder panel corners.
+Structured marks the selected widget with a short line and adds an accent
+beside panel titles. Precise uses compact headings and fine outlines.
+
+Changing styles keeps the open panel and your widget positions in place.
+With a standalone bar, the panel opens a small gap and closes it again
+before retracting. With a connected frame, the panel stays joined to the
+frame, including both edges at a corner.
+
 Simple uses gentle fades and a round slider handle. Fluid adds a wider handle,
 tinted menus and a slight spring as dialogs open. Structured uses a ring on
 sliders, accent lines and quicker transitions. Precise adds scale marks where
@@ -48,8 +58,8 @@ space allows and responds immediately. Dragging a slider always follows the
 pointer. Closing a dialog takes effect immediately in every style.
 
 Turn off **Animations** in **Appearance** and save the change to skip these
-control transitions. Settings also skips them when Qt reports a preference
-for reduced motion. In a search field, use the clear button or press **Esc**
+control transitions. Settings and bar popouts also skip them when Qt reports
+a preference for reduced motion. In a search field, use the clear button or press **Esc**
 to empty a query without leaving the field.
 
 Try **Settings → Time → Hour format** to see how the same choice can appear
@@ -75,8 +85,8 @@ Use **Up** or **Down** on a numeric stepper to adjust its value. In an
 editable stepper, type a value and press **Enter** to confirm it. Changing
 the control style keeps the current edit in place.
 
-When Qt reports a high-contrast preference, Settings strengthens control
-outlines and uses solid surfaces in place of reflective highlights. The
+When Qt reports a high-contrast preference, Settings and the bar strengthen
+control outlines and use solid surfaces in place of reflective highlights. The
 selected style and saved color palette stay in place.
 
 ## Hyprland dialogs

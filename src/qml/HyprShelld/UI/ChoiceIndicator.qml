@@ -9,7 +9,7 @@ Rectangle {
     property bool partial: false
     readonly property bool selected: control.checked || partial
     readonly property bool filled: selected && !radio && !ControlMetrics.precise
-    readonly property bool strongContrast: SettingsMetrics.active && SettingsMetrics.highContrast
+    readonly property bool strongContrast: ControlMetrics.active && ControlMetrics.highContrast
     readonly property color ink: strongContrast ? (filled ? ShellTheme.card : ShellTheme.onSurface)
         : filled ? ShellTheme.primaryForeground : ShellTheme.primary
 
@@ -32,8 +32,8 @@ Rectangle {
         visible: mark.control.visualFocus
         radius: mark.radius + 3
         color: "transparent"
-        border.width: SettingsMetrics.focusWidth
-        border.color: SettingsMetrics.focusColor
+        border.width: ControlMetrics.focusWidth
+        border.color: ControlMetrics.focusColor
     }
     Rectangle {
         visible: mark.selected && (mark.radio || mark.partial)

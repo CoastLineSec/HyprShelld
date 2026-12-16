@@ -437,7 +437,7 @@ Frame {
                         Label {
                             Layout.alignment: Qt.AlignVCenter
                             text: sourceButton.checked ? "✓" : sourceButton.modelData.symbol
-                            color: sourceButton.checked && sourceButton.enabled && !SettingsMetrics.highContrast
+                            color: sourceButton.checked && sourceButton.enabled && !ControlMetrics.highContrast
                                 ? ShellTheme.accentText : sourceButton.labelColor
                             font.pixelSize: root.compact ? 22 : 28
                             Accessible.ignored: true

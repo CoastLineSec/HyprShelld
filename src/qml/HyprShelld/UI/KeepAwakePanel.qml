@@ -31,27 +31,26 @@ FocusScope {
         color: ShellTheme.onSurfaceMuted
     }
 
-    ScrollView {
+    ShellScrollView {
         id: viewport
         anchors.fill: parent
         padding: 12
         contentWidth: availableWidth
         contentHeight: content.implicitHeight
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
         ColumnLayout {
             id: content
             width: viewport.availableWidth
-            spacing: 6
+            spacing: ControlMetrics.panelGap
             RowLayout {
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Detail {
+                    BarPanelHeading {
+                        compact: true
                         text: qsTr("Keep Awake")
-                        font.weight: Font.DemiBold
-                        font.pixelSize: 16
-                        color: ShellTheme.onSurface
                     }
                     Detail {
                         objectName: "keepAwakeState"

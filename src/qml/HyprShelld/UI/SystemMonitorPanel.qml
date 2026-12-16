@@ -130,7 +130,7 @@ FocusScope {
         }
     }
 
-    ScrollView {
+    ShellScrollView {
         id: scroll
         objectName: "monitorScroll"
         anchors.fill: parent
@@ -146,16 +146,14 @@ FocusScope {
             }
         }
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
         ColumnLayout {
             id: body
             width: scroll.availableWidth
-            spacing: 10
-            Caption {
+            spacing: ControlMetrics.panelGap
+            BarPanelHeading {
+                standalone: true
                 text: qsTr("System Monitor")
-                Accessible.role: Accessible.Heading
-                font.pixelSize: 17
-                font.weight: Font.DemiBold
-                color: ShellTheme.onSurface
             }
             Caption {
                 objectName: "monitorStatus"

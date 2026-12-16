@@ -30,10 +30,10 @@ Basic.ComboBox {
         radius: width / 2
         color: ControlMetrics.fluid ? ShellTheme.primary : "transparent"
         opacity: control.enabled ? 1 : 0.55
-        scale: SettingsMetrics.active && ControlMetrics.fluid && control.popup.visible ? 1.12 : 1
+        scale: ControlMetrics.active && ControlMetrics.fluid && control.popup.visible ? 1.12 : 1
         Behavior on scale {
-            enabled: SettingsMetrics.motionEnabled
-            NumberAnimation { duration: SettingsMetrics.feedbackDuration; easing.type: SettingsMetrics.easing }
+            enabled: ControlMetrics.motionEnabled
+            NumberAnimation { duration: ControlMetrics.feedbackDuration; easing.type: ControlMetrics.easing }
         }
         Rectangle {
             visible: ControlMetrics.precise
@@ -64,8 +64,8 @@ Basic.ComboBox {
             y: (arrow.height - height) / 2 + (ControlMetrics.fluid ? 3 : 0)
             rotation: !ControlMetrics.fluid && control.popup.visible ? 180 : 0
             Behavior on rotation {
-                enabled: SettingsMetrics.motionEnabled
-                NumberAnimation { duration: SettingsMetrics.feedbackDuration; easing.type: SettingsMetrics.easing }
+                enabled: ControlMetrics.motionEnabled
+                NumberAnimation { duration: ControlMetrics.feedbackDuration; easing.type: ControlMetrics.easing }
             }
         }
         Chevron {
@@ -78,7 +78,7 @@ Basic.ComboBox {
         id: option
         required property int index
         required property var model
-        readonly property bool filled: SettingsMetrics.active && selectedOption && ControlMetrics.fluid
+        readonly property bool filled: ControlMetrics.active && selectedOption && ControlMetrics.fluid
         readonly property bool pointed: highlighted || hovered || visualFocus
         readonly property color foreground: !enabled ? ShellTheme.onSurfaceDisabled
             : filled ? ShellTheme.primaryForeground : ShellTheme.onSurface
@@ -108,7 +108,7 @@ Basic.ComboBox {
         Binding {
             target: option
             property: "background"
-            when: SettingsMetrics.active
+            when: ControlMetrics.active
             value: Rectangle {
                 implicitHeight: ControlMetrics.precise ? 40 : 44
                 radius: ControlMetrics.radius(height)
@@ -121,11 +121,11 @@ Basic.ComboBox {
                         return ShellTheme.overlay(ShellTheme.primary, 0.14, ShellTheme.floating);
                     return option.pointed ? Qt.alpha(ShellTheme.onSurface, 0.09) : "transparent";
                 }
-                border.width: option.highlighted || option.visualFocus ? SettingsMetrics.focusWidth
-                    : option.pointed && SettingsMetrics.highContrast ? 2
+                border.width: option.highlighted || option.visualFocus ? ControlMetrics.focusWidth
+                    : option.pointed && ControlMetrics.highContrast ? 2
                     : option.pointed || (option.selectedOption && ControlMetrics.precise) ? 1 : 0
-                border.color: SettingsMetrics.highContrast || option.filled ? option.foreground
-                    : option.highlighted || option.visualFocus ? SettingsMetrics.focusColor
+                border.color: ControlMetrics.highContrast || option.filled ? option.foreground
+                    : option.highlighted || option.visualFocus ? ControlMetrics.focusColor
                     : ControlMetrics.precise && option.selectedOption ? ShellTheme.primary : Qt.alpha(ShellTheme.onSurface, 0.2)
 
                 Rectangle {
@@ -153,14 +153,14 @@ Basic.ComboBox {
                          Math.max(0, control.viewportHeight - topMargin - bottomMargin))
         font: control.font
         palette: control.palette
-        enter: SettingsPopupEnter {}
+        enter: ShellPopupEnter {}
         background: Rectangle {
             radius: ControlMetrics.menuRadius
             color: ShellTheme.floating
-            border.color: SettingsMetrics.active && SettingsMetrics.highContrast ? ShellTheme.onSurface
+            border.color: ControlMetrics.active && ControlMetrics.highContrast ? ShellTheme.onSurface
                 : ControlMetrics.precise ? ShellTheme.outlineStrong
-                : SettingsMetrics.active ? Qt.alpha(ShellTheme.onSurface, 0.16) : ShellTheme.outline
-            gradient: SettingsMetrics.active && ControlMetrics.fluid && !SettingsMetrics.highContrast ? tint : null
+                : ControlMetrics.active ? Qt.alpha(ShellTheme.onSurface, 0.16) : ShellTheme.outline
+            gradient: ControlMetrics.active && ControlMetrics.fluid && !ControlMetrics.highContrast ? tint : null
             Gradient {
                 id: tint
                 GradientStop { position: 0; color: ShellTheme.overlay(ShellTheme.primary, 0.10, ShellTheme.floating) }
@@ -169,20 +169,20 @@ Basic.ComboBox {
         }
         contentItem: ListView {
             clip: true
-            LayoutMirroring.enabled: SettingsMetrics.active ? control.mirrored : undefined
-            LayoutMirroring.childrenInherit: SettingsMetrics.active
+            LayoutMirroring.enabled: ControlMetrics.active ? control.mirrored : undefined
+            LayoutMirroring.childrenInherit: ControlMetrics.active
             implicitHeight: contentHeight
             model: control.delegateModel
             currentIndex: control.highlightedIndex
             highlightMoveDuration: 0
-            Basic.ScrollIndicator.vertical: Basic.ScrollIndicator { visible: !SettingsMetrics.active }
-            Basic.ScrollBar.vertical: SettingsScrollBar {
+            Basic.ScrollIndicator.vertical: Basic.ScrollIndicator { visible: !ControlMetrics.active }
+            Basic.ScrollBar.vertical: ShellScrollBar {
                 id: scrollBar
                 parent: menu.background
                 height: menu.availableHeight
                 x: control.mirrored ? menu.padding : menu.width - width - menu.padding
                 y: menu.topPadding
-                policy: SettingsMetrics.active ? Basic.ScrollBar.AsNeeded : Basic.ScrollBar.AlwaysOff
+                policy: ControlMetrics.active ? Basic.ScrollBar.AsNeeded : Basic.ScrollBar.AlwaysOff
             }
         }
     }

@@ -243,7 +243,7 @@ Frame {
                     background: Rectangle {
                         radius: ControlMetrics.fieldRadius
                         color: tile.hovered ? ShellTheme.surfaceHover : ShellTheme.floating
-                        border.width: tile.activeFocus ? SettingsMetrics.focusWidth + 1 : tile.selectedImage ? 2 : 1
+                        border.width: tile.activeFocus ? ControlMetrics.focusWidth + 1 : tile.selectedImage ? 2 : 1
                         border.color: SettingsMetrics.optionOutline(tile.activeFocus, tile.selectedImage, tile.hovered)
                     }
                     contentItem: ColumnLayout {

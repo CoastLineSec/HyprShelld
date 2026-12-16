@@ -52,13 +52,13 @@ FocusScope {
             font.family: ShellTheme.fontFamily
             font.pixelSize: button.text === "×" ? 21 : 13
             color: !button.enabled ? ShellTheme.onSurfaceDisabled
-                : button.text === "×" ? ShellTheme.onSurface : ShellTheme.primary
+                : button.text === "×" ? ShellTheme.onSurface : ShellTheme.accentText
         }
-        background: Rectangle {
-            radius: ControlMetrics.radius(height)
-            color: button.down ? ShellTheme.surfacePressed : button.hovered ? ShellTheme.surfaceHover : "transparent"
-            border.color: ShellTheme.primary
-            border.width: button.visualFocus || (ControlMetrics.precise && button.hovered) ? 1 : 0
+        background: ControlSurface {
+            flat: true
+            pressed: button.down
+            hovered: button.hovered
+            focused: button.visualFocus
         }
     }
 
@@ -67,16 +67,11 @@ FocusScope {
 
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 }
         height: Math.min(30, Math.max(0, root.height - 24))
-        Text {
+        BarPanelHeading {
+            compact: true
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             width: Math.max(0, actions.x - 6)
             text: root.showingHistory ? qsTr("Session history") : qsTr("Notifications")
-            font.family: ShellTheme.fontFamily
-            font.weight: Font.DemiBold
-            font.pixelSize: 17
-            color: ShellTheme.onSurface
-            elide: Text.ElideRight
-            Accessible.role: Accessible.Heading
         }
         Row {
             id: actions
@@ -134,7 +129,7 @@ FocusScope {
         model: root.showingHistory ? root.historyEntries : root.entries
         visible: root.available && count > 0
         clip: true
-        spacing: 2
+        spacing: ControlMetrics.panelGap / 2
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 0
         keyNavigationWraps: false
@@ -182,7 +177,7 @@ FocusScope {
                 (root.showingHistory ? historyButton : closeButton).forceActiveFocus();
         }
 
-        ScrollBar.vertical: ScrollBar {
+        ScrollBar.vertical: ShellScrollBar {
             id: scrollbar
             policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         }
@@ -206,12 +201,9 @@ FocusScope {
         Accessible.role: Accessible.ListItem
         Accessible.name: [entryAppName, entrySummary, entryBody].filter(part => part.length).join(". ")
 
-        Rectangle {
+        BarPanelCard {
             anchors.fill: parent
-            color: ShellTheme.well
-            radius: ControlMetrics.menuRadius
-            border.color: ShellTheme.primary
-            border.width: list.activeFocus && list.currentIndex === row.index ? 1 : 0
+            focused: list.activeFocus && list.currentIndex === row.index
         }
         Column {
             id: details

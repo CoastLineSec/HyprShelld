@@ -21,14 +21,14 @@ AbstractButton {
         elide: Text.ElideRight
         font.family: ShellTheme.fontFamily
         font.pixelSize: action.arrow ? 22 : 13
-        color: !action.enabled ? ShellTheme.onSurfaceDisabled : action.destructive ? ShellTheme.error : ShellTheme.primary
+        color: !action.enabled ? ShellTheme.onSurfaceDisabled : action.destructive ? ShellTheme.error : ShellTheme.accentText
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
-    background: Rectangle {
-        radius: ControlMetrics.radius(height)
-        color: action.down ? ShellTheme.surfacePressed : action.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: action.visualFocus || (ControlMetrics.precise && action.hovered) ? 1 : 0
-        border.color: ShellTheme.primary
+    background: ControlSurface {
+        flat: true
+        pressed: action.down
+        hovered: action.hovered
+        focused: action.visualFocus
     }
 }

@@ -171,6 +171,9 @@ Item {
         id: declarativeComponent
 
         DeclarativeComponentFactory {
+            id: declarativePill
+            selected: root.selectedTrigger === declarativePill
+            animationsEnabled: root.animationsEnabled
             displayText: String(root.activation.declarativeText)
             tooltipText: String(root.activation.declarativeTooltip)
             maximumWidth: Number(root.activation.declarativeMaximumWidth)
@@ -179,7 +182,6 @@ Item {
             planDigest: String(root.activation.surfacePlanDigest)
             interactive: root.interactive
             keyboardNavigationEnabled: root.keyboardNavigationEnabled
-            id: declarativePill
             onPanelRequested: root.panelRequested(declarativePill, declarativePill.panelKind)
         }
     }

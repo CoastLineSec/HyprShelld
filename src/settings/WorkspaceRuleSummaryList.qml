@@ -32,7 +32,7 @@ ListView {
     clip: true
     spacing: 10
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
+    ScrollBar.vertical: ShellScrollBar { policy: ScrollBar.AsNeeded }
 
     function ruleTitle(rule) {
         if (!rule || typeof rule.selector !== "string"

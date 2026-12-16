@@ -45,15 +45,9 @@ FocusScope {
         anchors.margins: 16
         spacing: 6
 
-        Label {
-            Layout.fillWidth: true
+        BarPanelHeading {
+            standalone: true
             text: qsTr("Temperature converter")
-            textFormat: Text.PlainText
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
-            Accessible.role: Accessible.Heading
         }
         ShellComboBox {
             id: direction

@@ -34,7 +34,7 @@ ListView {
     clip: true
     spacing: 10
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
+    ScrollBar.vertical: ShellScrollBar { policy: ScrollBar.AsNeeded }
 
     header: ColumnLayout {
         width: ListView.view ? ListView.view.width : 0

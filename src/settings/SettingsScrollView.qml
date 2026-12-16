@@ -1,9 +1,8 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Templates as T
 import HyprShelld.UI
 
-ScrollView {
+ShellScrollView {
     id: view
 
     // Let Qt move focus first. A mouse click or a restored draft must not
@@ -43,20 +42,5 @@ ScrollView {
         else if (point.y + control.height > bottom)
             viewport.contentY = Math.min(viewport.originY + viewport.contentHeight - viewport.height,
                 point.y + control.height + margin - viewport.height);
-    }
-
-    ScrollBar.vertical: SettingsScrollBar {
-        parent: view
-        x: view.mirrored ? 0 : view.width - width
-        y: view.topPadding
-        height: view.availableHeight
-        active: view.ScrollBar.horizontal.active
-    }
-    ScrollBar.horizontal: SettingsScrollBar {
-        parent: view
-        x: view.leftPadding
-        y: view.height - height
-        width: view.availableWidth
-        active: view.ScrollBar.vertical.active
     }
 }

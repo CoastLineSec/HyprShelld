@@ -84,15 +84,10 @@ AbstractButton {
         onTapped: root.menuRequested()
     }
 
-    background: Rectangle {
-        anchors.centerIn: parent
-        width: parent.width
+    background: BarWidgetBackground {
+        control: root
+        selected: root.selected
         height: root.vertical ? parent.height : Math.min(parent.height, 32)
-        radius: ControlMetrics.radius(height)
-        color: root.down ? ShellTheme.surfacePressed
-            : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
-        border.color: root.visualFocus ? ShellTheme.primary : ShellTheme.outline
     }
     contentItem: Item {
         Grid {

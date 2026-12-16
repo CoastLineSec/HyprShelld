@@ -18,7 +18,7 @@ BarWidgetRegion {
     property string barEdge: verticalBar ? "left" : "top"
     property bool interactive: true
     property bool keyboardNavigationEnabled: false
-    property bool animationsEnabled: true
+    property bool animationsEnabled: ControlMetrics.motionEnabled
 
     signal launcherRequested(string outputName)
     signal timeSettingsRequested()

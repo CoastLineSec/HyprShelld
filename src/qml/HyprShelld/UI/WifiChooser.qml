@@ -103,17 +103,31 @@ FocusScope {
 
     ListView {
         id: list
+        objectName: "wifiNetworkList"
+        // Keep the gutter stable when an expanded form changes the scroll range.
+        readonly property real rowWidth: Math.max(0, width - (root.settingsPage || !root.wifi ? 0 : scroll.implicitWidth + 2))
         anchors.fill: parent
         clip: true
         spacing: 3
         boundsBehavior: Flickable.StopAtBounds
         model: root.editing || !root.canScan ? [] : root.nearby
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: ShellScrollBar { id: scroll }
 
         header: ColumnLayout {
             id: header
-            width: list.width
+            width: list.rowWidth
             spacing: 7
+
+            // The list anchors its first Wi-Fi row when a delayed status or a
+            // style change enlarges the summary. Keep the panel title in view
+            // only when the user was already at the beginning.
+            property real previousHeight: 0
+            onHeightChanged: {
+                const growth = height - previousHeight;
+                previousHeight = height;
+                if (!root.settingsPage && growth > 0 && !list.moving && list.contentY <= list.originY + growth + 0.5)
+                    Qt.callLater(list.positionViewAtBeginning);
+            }
 
             function submit() {
                 const row = root.passwordNetwork;
@@ -287,7 +301,7 @@ FocusScope {
         }
 
         footer: ColumnLayout {
-            width: list.width
+            width: list.rowWidth
             spacing: 6
             ShellButton {
                 objectName: "openHiddenNetwork"
@@ -333,7 +347,7 @@ FocusScope {
             id: entry
             required property var modelData
             objectName: "wifiNetworkRow"
-            width: ListView.view.width
+            width: list.rowWidth
             enabled: !root.wifi.busy && (modelData.connected || modelData.security === "open"
                 || modelData.security === "personal" || modelData.security === "enterprise"
                 || (modelData.saved && modelData.security === "provisioned"))

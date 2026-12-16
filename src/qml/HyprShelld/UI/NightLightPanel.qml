@@ -37,19 +37,16 @@ FocusScope {
         x: 12
         y: 12
         width: parent.width - 24
-        spacing: 6
+        spacing: ControlMetrics.panelGap
 
         RowLayout {
             Layout.fillWidth: true
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                Detail {
-                    Layout.fillWidth: true
+                BarPanelHeading {
+                    compact: true
                     text: qsTr("Night Light")
-                    font.weight: Font.DemiBold
-                    font.pixelSize: 16
-                    color: ShellTheme.onSurface
                 }
                 Detail {
                     objectName: "nightLightState"

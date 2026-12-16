@@ -17,7 +17,7 @@ Item {
     property string scrollMode: "disabled"
     property bool interactive: true
     property bool keyboardNavigationEnabled: true
-    property bool animationsEnabled: true
+    property bool animationsEnabled: !ControlMetrics.active || ControlMetrics.motionEnabled
     property real wheelAccumulator: 0
     property bool wheelCoolingDown: false
     property Item activeIndicator: null
@@ -30,8 +30,9 @@ Item {
         1,
         Math.min(5, maximumApplications)
     )
-    readonly property color activeFillColor: ShellTheme.primaryContainer
-    readonly property color activeEdgeColor: ShellTheme.primary
+    readonly property bool solidSelection: ControlMetrics.active && ControlMetrics.fluid && !ControlMetrics.highContrast
+    readonly property color activeFillColor: solidSelection ? ShellTheme.primary : ShellTheme.primaryContainer
+    readonly property color activeEdgeColor: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
     readonly property color strongTextColor: ShellTheme.primaryContainerForeground
     readonly property color occupiedRingColor: ShellTheme.outlineStrong
     readonly property color occupiedTextColor: ShellTheme.onSurface
@@ -47,7 +48,7 @@ Item {
     readonly property real applicationIconSize: Math.min(18, applicationButtonSize)
     readonly property real applicationButtonSize: vertical ? Math.min(24, width) : 24
     readonly property real rowHorizontalPadding: 2
-    readonly property int transitionDuration: 150
+    readonly property int transitionDuration: ControlMetrics.active ? ControlMetrics.feedbackDuration : 150
 
     function isAddressIdentity(value) {
         return typeof value === "string" && value.startsWith("name:");
@@ -454,7 +455,8 @@ Item {
                             ? root.activeCircleSize
                             : root.inactiveCircleSize
                         height: width
-                        radius: width / 2
+                        radius: !ControlMetrics.active || ControlMetrics.simple
+                            ? width / 2 : ControlMetrics.radius(width)
                         color: workspaceIndicator.workspaceActive
                             ? root.activeFillColor
                             : "transparent"
@@ -524,6 +526,7 @@ Item {
                         Text {
                             font.family: ShellTheme.fontFamily
                             id: workspaceIdentifierText
+                            z: 1
 
                             objectName: workspaceIndicator.validWorkspace
                                 ? "workspaceIdentifier-"
@@ -535,7 +538,7 @@ Item {
                                 .length > 0
                             text: workspaceIndicator.circleIdentifier
                             color: workspaceIndicator.workspaceActive
-                                ? root.strongTextColor
+                                ? (root.solidSelection ? ShellTheme.primaryForeground : root.strongTextColor)
                                 : (workspaceIndicator.workspaceUrgent
                                     ? root.urgentColor
                                     : (workspaceIndicator.workspaceOccupied
@@ -565,22 +568,11 @@ Item {
 
                         Rectangle {
                             anchors.fill: parent
+                            anchors.margins: Math.ceil(workspaceCircle.border.width)
                             visible: workspaceButton.hovered
                                 || workspaceButton.down
-                            radius: width / 2
-                            color: {
-                                const opacity = workspaceButton.down
-                                    ? 0.14 : 0.07;
-                                const background = workspaceIndicator
-                                    .workspaceActive
-                                    ? root.activeFillColor
-                                    : ShellTheme.card;
-                                return ShellTheme.overlay(
-                                    ShellTheme.onSurface,
-                                    opacity,
-                                    background
-                                );
-                            }
+                            radius: Math.max(0, workspaceCircle.radius - anchors.margins)
+                            color: Qt.alpha(ShellTheme.onSurface, workspaceButton.down ? 0.14 : 0.07)
                             Accessible.ignored: true
 
                             Behavior on color {
@@ -591,6 +583,16 @@ Item {
                                     easing.type: Easing.OutCubic
                                 }
                             }
+                        }
+
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            width: Math.min(12, parent.width / 2)
+                            height: 2
+                            radius: 1
+                            visible: ControlMetrics.active && ControlMetrics.structured && workspaceIndicator.workspaceActive
+                            color: root.activeEdgeColor
                         }
 
                         Rectangle {
@@ -948,10 +950,10 @@ Item {
                         visible: workspaceButton.activeFocus
                         width: workspaceCircle.width + 4
                         height: width
-                        radius: width / 2
+                        radius: workspaceCircle.radius + 2
                         color: "transparent"
-                        border.width: 1
-                        border.color: ShellTheme.primary
+                        border.width: ControlMetrics.active ? ControlMetrics.focusWidth : 1
+                        border.color: ControlMetrics.focusColor
                         z: 5
                         Accessible.ignored: true
 

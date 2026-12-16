@@ -27,27 +27,27 @@ Basic.ScrollBar {
             anchors.bottomMargin: anchors.topMargin
             radius: ControlMetrics.precise ? 1 : ControlMetrics.structured ? 2 : bar.thickness / 2
             color: bar.pressed ? ShellTheme.primary
-                : SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
-            opacity: bar.engaged || SettingsMetrics.highContrast ? 1
+                : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+            opacity: bar.engaged || ControlMetrics.highContrast ? 1
                 : bar.active || ControlMetrics.precise ? 0.85 : ControlMetrics.fluid ? 0.45 : 0.6
             border.width: ControlMetrics.precise ? 1 : 0
             border.color: ShellTheme.outlineStrong
             Behavior on opacity {
-                enabled: SettingsMetrics.motionEnabled
-                NumberAnimation { duration: SettingsMetrics.feedbackDuration }
+                enabled: ControlMetrics.motionEnabled
+                NumberAnimation { duration: ControlMetrics.feedbackDuration }
             }
         }
     }
     background: Rectangle {
         radius: ControlMetrics.precise ? 1 : ControlMetrics.fieldRadius
-        color: Qt.alpha(ShellTheme.onSurface, SettingsMetrics.highContrast ? 0.20 : 0.08)
-        visible: ControlMetrics.precise || bar.engaged || SettingsMetrics.highContrast
+        color: Qt.alpha(ShellTheme.onSurface, ControlMetrics.highContrast ? 0.20 : 0.08)
+        visible: ControlMetrics.precise || bar.engaged || ControlMetrics.highContrast
     }
     Behavior on thickness {
-        enabled: SettingsMetrics.motionEnabled
+        enabled: ControlMetrics.motionEnabled
         NumberAnimation {
-            duration: SettingsMetrics.feedbackDuration
-            easing.type: SettingsMetrics.easing
+            duration: ControlMetrics.feedbackDuration
+            easing.type: ControlMetrics.easing
         }
     }
 }

@@ -11,9 +11,9 @@ ApplicationWindow {
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
-    Binding { target: SettingsMetrics; property: "active"; value: true }
+    Binding { target: ControlMetrics; property: "active"; value: true }
     Binding {
-        target: SettingsMetrics
+        target: ControlMetrics
         property: "animationsEnabled"
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
@@ -881,10 +881,10 @@ ApplicationWindow {
             Layout.preferredWidth: root.sidebarWidth - 2 * inset
             radius: ControlMetrics.fluid ? 16 : 0
             color: ControlMetrics.structured ? ShellTheme.canvas
-                : ControlMetrics.fluid && !SettingsMetrics.highContrast
+                : ControlMetrics.fluid && !ControlMetrics.highContrast
                     ? ShellTheme.overlay(ShellTheme.primary, 0.07, ShellTheme.card) : ShellTheme.card
             border.width: ControlMetrics.fluid ? 1 : 0
-            border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
+            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
 
             ColumnLayout {
                 anchors.fill: parent
@@ -2076,7 +2076,7 @@ ApplicationWindow {
                         radius: ControlMetrics.fieldRadius
                         color: desktopStatusButton.hovered ? ShellTheme.surfaceHover
                             : Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
-                        border.width: desktopStatusButton.visualFocus ? SettingsMetrics.focusWidth : 1
+                        border.width: desktopStatusButton.visualFocus ? ControlMetrics.focusWidth : 1
                         border.color: SettingsMetrics.optionOutline(desktopStatusButton.visualFocus, false, desktopStatusButton.hovered)
                     }
 
@@ -2112,7 +2112,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             visible: ControlMetrics.simple || ControlMetrics.precise
-            color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
+            color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
         }
 
         ColumnLayout {

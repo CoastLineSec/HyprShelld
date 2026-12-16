@@ -13,14 +13,14 @@ ShellDialog {
         property: "reveal"
         from: 0
         to: 1
-        duration: SettingsMetrics.popupDuration
-        easing.type: SettingsMetrics.easing
+        duration: ControlMetrics.popupDuration
+        easing.type: ControlMetrics.easing
     }
     opacity: visible ? Math.min(1, reveal) : 1
     scale: !visible ? 1 : ControlMetrics.fluid ? 0.96 + 0.04 * reveal
         : ControlMetrics.structured ? 0.985 + 0.015 * reveal : 1
     onAboutToShow: {
-        if (SettingsMetrics.popupDuration > 0)
+        if (ControlMetrics.popupDuration > 0)
             entrance.restart();
     }
     onAboutToHide: finishEntrance()
@@ -29,7 +29,7 @@ ShellDialog {
         reveal = 1;
     }
     Connections {
-        target: SettingsMetrics
+        target: ControlMetrics
         function onPopupDurationChanged() { dialog.finishEntrance(); }
     }
 
@@ -41,7 +41,7 @@ ShellDialog {
         objectName: dialog.objectName + "Background"
         radius: SettingsMetrics.sectionRadius + (ControlMetrics.fluid ? 4 : ControlMetrics.simple ? 3 : 0)
         border.width: 1
-        emphasis: ControlMetrics.precise && !SettingsMetrics.highContrast ? ShellTheme.outlineStrong : "transparent"
+        emphasis: ControlMetrics.precise && !ControlMetrics.highContrast ? ShellTheme.outlineStrong : "transparent"
 
         Rectangle {
             visible: ControlMetrics.precise && dialog.implicitHeaderHeight > 0

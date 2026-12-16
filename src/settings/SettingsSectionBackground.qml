@@ -8,10 +8,10 @@ Rectangle {
 
     radius: SettingsMetrics.sectionRadius
     color: ShellTheme.card
-    border.width: ControlMetrics.simple && !SettingsMetrics.highContrast && emphasis.a === 0 ? 0 : 1
-    border.color: emphasis.a > 0 ? emphasis : SettingsMetrics.highContrast ? ShellTheme.onSurface
+    border.width: ControlMetrics.simple && !ControlMetrics.highContrast && emphasis.a === 0 ? 0 : 1
+    border.color: emphasis.a > 0 ? emphasis : ControlMetrics.highContrast ? ShellTheme.onSurface
         : ControlMetrics.precise ? ShellTheme.outline : Qt.alpha(ShellTheme.onSurface, 0.13)
-    gradient: ControlMetrics.fluid && !SettingsMetrics.highContrast ? tint : null
+    gradient: ControlMetrics.fluid && !ControlMetrics.highContrast ? tint : null
 
     Gradient {
         id: tint

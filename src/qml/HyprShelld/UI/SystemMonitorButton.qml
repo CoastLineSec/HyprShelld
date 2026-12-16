@@ -122,16 +122,10 @@ AbstractButton {
     Keys.onReturnPressed: click()
     Keys.onEnterPressed: click()
 
-    background: Rectangle {
-        anchors.centerIn: parent
-        width: parent.width
+    background: BarWidgetBackground {
+        control: root
+        selected: root.selected
         height: root.vertical || root.stackedReadout ? parent.height : Math.min(parent.height, 32)
-        radius: ControlMetrics.radius(height)
-        color: root.down ? ShellTheme.surfacePressed
-            : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
-        border.color: root.visualFocus || (ControlMetrics.precise && root.hovered)
-            ? ShellTheme.primary : ShellTheme.outline
     }
 
     component Metric: Item {

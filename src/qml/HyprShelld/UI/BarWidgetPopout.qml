@@ -18,6 +18,8 @@ FocusScope {
     property real anchorWidth: 40
     property bool requestedOpen: false
     property bool reducedMotion: false
+    readonly property int travelDuration: reducedMotion ? 0 : !ControlMetrics.active ? 300
+        : !ControlMetrics.motionEnabled ? 0 : ControlMetrics.fluid ? 320 : ControlMetrics.structured ? 210 : 260
     property real bannerProgress: 0
     property string bannerSide: "right"
     property string attachment: "center"
@@ -45,7 +47,10 @@ FocusScope {
     readonly property rect panelRect: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     readonly property int shoulderRadius: connectedFrame
         ? Math.min(motion.maxShoulder, Math.floor(panel.height / 2)) : 0
-    readonly property real bottomRadius: Math.min(14, Math.floor(panel.width / 2), Math.floor(panel.height / 2))
+    // FrameOutline owns the connected contour. Detached corners also define the input mask.
+    readonly property int panelRadius: connectedFrame || !ControlMetrics.active ? 14
+        : ControlMetrics.fluid ? 20 : ControlMetrics.structured ? 8 : ControlMetrics.precise ? 4 : 14
+    readonly property real bottomRadius: Math.min(panelRadius, Math.floor(panel.width / 2), Math.floor(panel.height / 2))
     readonly property real topRadius: Math.round(bottomRadius * motion.separation)
 
     signal dismissRequested()
@@ -162,14 +167,14 @@ FocusScope {
             return;
         travel.stop();
         const goal = requestedOpen ? 1 : 0;
-        if (reducedMotion || motion.progress === goal) {
+        if (travelDuration === 0 || motion.progress === goal) {
             motion.progress = goal;
             return;
         }
         // A reversal follows exactly the same path back to the widget.
         travel.from = motion.progress;
         travel.to = goal;
-        travel.duration = Math.max(1, Math.round(300 * Math.abs(goal - motion.progress)));
+        travel.duration = Math.max(1, Math.round(travelDuration * Math.abs(goal - motion.progress)));
         travel.start();
     }
 
@@ -178,7 +183,7 @@ FocusScope {
         updateMotion();
     }
     onRequestedOpenChanged: updateMotion()
-    onReducedMotionChanged: updateMotion()
+    onTravelDurationChanged: updateMotion()
     Keys.onEscapePressed: event => {
         event.accepted = root.requestedOpen;
         if (event.accepted)
@@ -197,7 +202,16 @@ FocusScope {
         height: Math.round(motion.fullHeight * motion.growth)
         visible: root.progress > 0 && width > 0 && height > 0
         color: root.connectedFrame ? "transparent" : ShellTheme.card
-        border.color: ShellTheme.outline
+        gradient: !root.connectedFrame && ControlMetrics.active && ControlMetrics.fluid
+            && !ControlMetrics.highContrast ? wash : null
+        Gradient {
+            id: wash
+            GradientStop { position: 0; color: ShellTheme.overlay(ShellTheme.primary, 0.09, ShellTheme.card) }
+            GradientStop { position: 0.65; color: ShellTheme.card }
+        }
+        border.color: ControlMetrics.active && ControlMetrics.highContrast ? ShellTheme.onSurface
+            : ControlMetrics.active && ControlMetrics.precise
+                ? ShellTheme.overlay(ShellTheme.onSurface, 0.35, ShellTheme.card) : ShellTheme.outline
         border.width: root.connectedFrame ? 0 : 1
         topLeftRadius: root.topRadius
         topRightRadius: root.topRadius

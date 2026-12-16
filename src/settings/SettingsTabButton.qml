@@ -15,9 +15,9 @@ Basic.TabButton {
     rightInset: topInset
     font.weight: checked ? Font.DemiBold : Font.Normal
     palette.brightText: !enabled ? ShellTheme.onSurfaceDisabled
-        : SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+        : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
     palette.windowText: !enabled ? ShellTheme.onSurfaceDisabled
-        : ControlMetrics.precise && !SettingsMetrics.highContrast ? ShellTheme.accentText : ShellTheme.onSurface
+        : ControlMetrics.precise && !ControlMetrics.highContrast ? ShellTheme.accentText : ShellTheme.onSurface
 
     background: Rectangle {
         radius: Math.max(0, ControlMetrics.radius(control.height) - control.topInset)
@@ -28,14 +28,14 @@ Basic.TabButton {
                 return control.hovered ? ShellTheme.surfaceHover : "transparent";
             if (ControlMetrics.precise)
                 return Qt.alpha(ShellTheme.primary, 0.13);
-            if (ControlMetrics.fluid && !SettingsMetrics.highContrast)
+            if (ControlMetrics.fluid && !ControlMetrics.highContrast)
                 return Qt.tint(ShellTheme.floating, Qt.rgba(1, 1, 1, ShellTheme.isLight ? 0.67 : 0.07));
             return ShellTheme.floating;
         }
-        border.width: control.showFocus ? SettingsMetrics.focusWidth
-            : control.checked && (ControlMetrics.fluid || ControlMetrics.precise || SettingsMetrics.highContrast) ? 1 : 0
-        border.color: control.showFocus ? SettingsMetrics.focusColor
-            : SettingsMetrics.highContrast ? ShellTheme.onSurface
+        border.width: control.showFocus ? ControlMetrics.focusWidth
+            : control.checked && (ControlMetrics.fluid || ControlMetrics.precise || ControlMetrics.highContrast) ? 1 : 0
+        border.color: control.showFocus ? ControlMetrics.focusColor
+            : ControlMetrics.highContrast ? ShellTheme.onSurface
             : ControlMetrics.precise ? ShellTheme.primary : Qt.alpha(ShellTheme.onSurface, 0.13)
 
         Rectangle {

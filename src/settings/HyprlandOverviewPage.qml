@@ -593,9 +593,9 @@ Page {
                         background: Rectangle {
                             radius: ControlMetrics.menuRadius
                             color: categoryCard.hovered ? root.translucent(categoryCard.categoryAccent, 0.09) : root.palette.base
-                            border.width: categoryCard.activeFocus ? SettingsMetrics.focusWidth : 1
-                            border.color: categoryCard.activeFocus || SettingsMetrics.highContrast
-                                ? SettingsMetrics.focusColor
+                            border.width: categoryCard.activeFocus ? ControlMetrics.focusWidth : 1
+                            border.color: categoryCard.activeFocus || ControlMetrics.highContrast
+                                ? ControlMetrics.focusColor
                                 : categoryCard.hovered
                                     ? root.translucent(
                                           categoryCard.categoryAccent, 0.62
@@ -614,23 +614,23 @@ Page {
                                 opacity: categoryCard.hovered ? 0.9 : 0.48
 
                                 Behavior on width {
-                                    enabled: SettingsMetrics.motionEnabled
+                                    enabled: ControlMetrics.motionEnabled
                                     NumberAnimation {
-                                        duration: SettingsMetrics.feedbackDuration
+                                        duration: ControlMetrics.feedbackDuration
                                     }
                                 }
                             }
 
                             Behavior on color {
-                                enabled: SettingsMetrics.motionEnabled
+                                enabled: ControlMetrics.motionEnabled
                                 ColorAnimation {
-                                    duration: SettingsMetrics.feedbackDuration
+                                    duration: ControlMetrics.feedbackDuration
                                 }
                             }
                             Behavior on border.color {
-                                enabled: SettingsMetrics.motionEnabled && !categoryCard.activeFocus && !SettingsMetrics.highContrast
+                                enabled: ControlMetrics.motionEnabled && !categoryCard.activeFocus && !ControlMetrics.highContrast
                                 ColorAnimation {
-                                    duration: SettingsMetrics.feedbackDuration
+                                    duration: ControlMetrics.feedbackDuration
                                 }
                             }
                         }

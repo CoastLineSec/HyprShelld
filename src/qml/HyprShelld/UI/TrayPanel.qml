@@ -80,8 +80,8 @@ FocusScope {
         model: root.trigger?.overflowItems || []
         acceptedButtons: Qt.NoButton
         keyNavigationWraps: true
-        ScrollBar.vertical: ScrollBar { policy: root.vertical ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
-        ScrollBar.horizontal: ScrollBar { policy: root.vertical ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
+        ScrollBar.vertical: ShellScrollBar { policy: root.vertical ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        ScrollBar.horizontal: ShellScrollBar { policy: root.vertical ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
         WheelHandler {
             enabled: !root.vertical && strip.contentWidth > strip.width
             onWheel: event => {
@@ -123,21 +123,15 @@ FocusScope {
             horizontalPadding: 0
             onClicked: root.goBack()
         }
-        Text {
+        BarPanelHeading {
+            compact: true
             objectName: "trayMenuTitle"
             anchors.left: parent.left
             anchors.leftMargin: back.visible ? back.width + 4 : 10
             anchors.right: close.left
             anchors.rightMargin: 6
             height: 32
-            verticalAlignment: Text.AlignVCenter
-            font.family: ShellTheme.fontFamily
-            font.weight: Font.DemiBold
-            font.pixelSize: 15
-            color: ShellTheme.onSurface
             text: root.application?.title || root.application?.id || qsTr("Application")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
         }
         ShellButton {
             id: close
@@ -172,7 +166,7 @@ FocusScope {
             focus: root.showingMenu
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ShellScrollBar {}
             model: root.client.menuEntries
             keyNavigationEnabled: false
             onModelChanged: {

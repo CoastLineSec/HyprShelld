@@ -708,7 +708,7 @@ Page {
                                 : sectionButton.hovered
                                     ? ShellTheme.surfaceHover
                                     : ShellTheme.card
-                            border.width: sectionButton.activeFocus ? SettingsMetrics.focusWidth : 1
+                            border.width: sectionButton.activeFocus ? ControlMetrics.focusWidth : 1
                             border.color: SettingsMetrics.optionOutline(sectionButton.activeFocus,
                                 sectionButton.selected, sectionButton.hovered)
                         }
@@ -1240,7 +1240,7 @@ Page {
                                 color: fullLauncherMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
-                                border.width: fullLauncherMode.activeFocus ? SettingsMetrics.focusWidth : 1
+                                border.width: fullLauncherMode.activeFocus ? ControlMetrics.focusWidth : 1
                                 border.color: SettingsMetrics.optionOutline(fullLauncherMode.activeFocus,
                                     fullLauncherMode.checked, fullLauncherMode.hovered)
                             }
@@ -1295,7 +1295,7 @@ Page {
                                 color: searchBarMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
-                                border.width: searchBarMode.activeFocus ? SettingsMetrics.focusWidth : 1
+                                border.width: searchBarMode.activeFocus ? ControlMetrics.focusWidth : 1
                                 border.color: SettingsMetrics.optionOutline(searchBarMode.activeFocus,
                                     searchBarMode.checked, searchBarMode.hovered)
                             }
@@ -2269,7 +2269,7 @@ Page {
                             spacing: 7
                             model: root.applicationModel
                             boundsBehavior: Flickable.StopAtBounds
-                            ScrollBar.vertical: SettingsScrollBar {}
+                            ScrollBar.vertical: ShellScrollBar {}
 
                             delegate: ShellItemDelegate {
                                 id: applicationRow
@@ -2316,7 +2316,7 @@ Page {
                                         : applicationRow.hovered
                                             ? ShellTheme.surfaceHover
                                             : ShellTheme.well
-                                    border.width: applicationRow.activeFocus ? SettingsMetrics.focusWidth : 1
+                                    border.width: applicationRow.activeFocus ? ControlMetrics.focusWidth : 1
                                     border.color: SettingsMetrics.optionOutline(applicationRow.activeFocus,
                                         false, applicationRow.hovered)
                                 }

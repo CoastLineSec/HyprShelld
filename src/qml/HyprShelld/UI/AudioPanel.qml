@@ -32,7 +32,8 @@ FocusScope {
         elide: Text.ElideRight
     }
 
-    Caption {
+    BarPanelHeading {
+        compact: true
         anchors.left: parent.left
         anchors.leftMargin: 18
         anchors.right: levelLabel.left
@@ -40,7 +41,6 @@ FocusScope {
         y: 12
         height: 24
         text: root.microphone ? qsTr("Microphone gain") : qsTr("Volume")
-        font.weight: Font.DemiBold
         visible: !root.compact
     }
     Caption {
@@ -55,7 +55,7 @@ FocusScope {
         font.features: ({"tnum": 1})
         font.weight: Font.DemiBold
         color: root.audio.muted ? ShellTheme.onSurfaceMuted
-            : root.level > 100 ? ShellTheme.warning : ShellTheme.primary
+            : root.level > 100 ? ShellTheme.warning : ShellTheme.accentText
         visible: !root.compact
     }
 
@@ -191,7 +191,7 @@ FocusScope {
         anchors.top: heading.bottom
         anchors.topMargin: 6
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.showError ? 52 : 10
+        anchors.bottomMargin: root.showError ? 52 : root.compact ? 6 : 10
         model: root.audio.devices
         clip: true
         visible: !root.applicationsPage && count > 0
@@ -205,7 +205,7 @@ FocusScope {
         Keys.onReturnPressed: currentButton?.click()
         Keys.onEnterPressed: currentButton?.click()
         Keys.onSpacePressed: currentButton?.click()
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ShellScrollBar { id: scroll; policy: ScrollBar.AsNeeded }
 
         function followSelection() {
             currentIndex = Math.max(0, root.selectedIndex);
@@ -223,7 +223,7 @@ FocusScope {
             required property var modelData
             required property int index
             objectName: (root.microphone ? "microphoneInput-" : "audioOutput-") + index
-            width: outputs.width - (outputs.contentHeight > outputs.height ? 10 : 0)
+            width: Math.max(0, outputs.width - (scroll.visible ? scroll.implicitWidth : 0))
             height: FrameGeometry.audioOutputRowHeight
             hoverEnabled: true
             enabled: !root.audio.devicePending
@@ -246,21 +246,22 @@ FocusScope {
                 control: row
                 radio: true
             }
-            background: Rectangle {
+            background: ControlSurface {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
-                radius: ControlMetrics.radius(height)
-                color: row.down ? ShellTheme.surfacePressed : row.hovered ? ShellTheme.surfaceHover
-                    : row.checked ? ShellTheme.primaryContainer : "transparent"
-                border.width: outputs.activeFocus && row.ListView.isCurrentItem ? 1 : 0
-                border.color: ShellTheme.primary
+                flat: !row.checked
+                pressed: row.down
+                hovered: row.hovered
+                focused: outputs.activeFocus && row.ListView.isCurrentItem
+                restingColor: ShellTheme.primaryContainer
             }
             contentItem: Caption {
                 leftPadding: row.mirrored ? 0 : 30
                 rightPadding: row.mirrored ? 30 : 0
                 text: row.text
-                color: row.checked ? ShellTheme.primaryContainerForeground : ShellTheme.onSurface
+                color: row.enabled && row.checked && !row.hovered && !row.down
+                    ? ShellTheme.primaryContainerForeground : ShellTheme.onSurface
                 font.weight: row.checked ? Font.Medium : Font.Normal
             }
         }

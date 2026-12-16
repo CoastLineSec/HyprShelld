@@ -35,8 +35,8 @@ TestCase {
                 property bool available: false
             }
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: window.settings }
-            Binding { target: SettingsMetrics; property: "contrastPreference"; value: window.contrast ? Qt.HighContrast : 0 }
+            Binding { target: ControlMetrics; property: "active"; value: window.settings }
+            Binding { target: ControlMetrics; property: "contrastPreference"; value: window.contrast ? Qt.HighContrast : 0 }
             Column {
                 spacing: 8
                 ShellButton { id: before; text: "Previous" }

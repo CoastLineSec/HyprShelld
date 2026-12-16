@@ -33,8 +33,8 @@ TestCase {
                 property bool available: false
             }
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: true }
-            Binding { target: SettingsMetrics; property: "animationsEnabled"; value: window.motion }
+            Binding { target: ControlMetrics; property: "active"; value: true }
+            Binding { target: ControlMetrics; property: "animationsEnabled"; value: window.motion }
 
             Settings.SettingsDialog {
                 id: dialog
@@ -92,7 +92,7 @@ TestCase {
         verify(window !== null);
         const dialog = window.dialog;
         dialog.open();
-        compare(dialog.entrance.running, SettingsMetrics.motionEnabled);
+        compare(dialog.entrance.running, ControlMetrics.motionEnabled);
         dialog.close();
         verify(!dialog.entrance.running);
         dialog.open();

@@ -21,6 +21,12 @@ ShellRoot {
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
     Binding { target: ShellTime; property: "preferenceProvider"; value: ConfigClient }
+    Binding { target: ControlMetrics; property: "active"; value: true }
+    Binding {
+        target: ControlMetrics
+        property: "animationsEnabled"
+        value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
+    }
 
     // Defer the first layer reservation until Configd has answered the initial read.
     readonly property var frameScreens: ConfigClient.initialSnapshotPending ? []

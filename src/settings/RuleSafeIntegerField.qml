@@ -86,7 +86,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !root.inputValid
         text: qsTr("Enter a whole number from −9007199254740991 through 9007199254740991 without a plus sign or leading zeros.")
-        color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.errorContainerForeground
+        color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.errorContainerForeground
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         Accessible.role: Accessible.AlertMessage

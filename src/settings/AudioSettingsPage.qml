@@ -95,7 +95,7 @@ Page {
                         visible: !ControlMetrics.structured
                         Layout.fillWidth: true
                         implicitHeight: 1
-                        color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
+                        color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
                     }
                     SettingsToggleRow {
                         Layout.fillWidth: true
