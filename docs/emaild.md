@@ -63,6 +63,39 @@ Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Emaild does not contact
 recipients, send messages, synchronize drafts or download mail.
 
+## Add and review recipients
+
+Type an address in **To**, **Cc** or **Bcc**. Press **Enter**, type a comma
+or semicolon, or move to another field to turn a complete address into a
+recipient chip. You can paste a list separated by commas, semicolons, tabs
+or line breaks. Put names containing commas in quotes, as in
+`"Ellis, Mara" <mara@example.test>`.
+
+Choose **Review** to visit a possible mistake or duplicate. Emaild checks
+common address formats locally. It compares the full address across all
+three fields, ignoring capitalization and display names. It keeps both
+entries so you can decide which one belongs in the draft. An address
+with a different +tag counts separately. Review can reveal a hidden
+**Cc** or **Bcc** field.
+
+Select a chip to edit the full name and address. Press **Enter** to apply
+the edit or **Escape** to undo it. Use **×** on a chip to remove it.
+When the row fills up, use the arrows to reach the other recipients.
+
+| With keyboard focus | Keys | Action |
+| --- | --- | --- |
+| Start of the text entry | **Left** or **Backspace** | Focus the last chip |
+| Chip | **Left** / **Right** | Move between recipients |
+| Chip | **Home** / **End** | Go to the first chip or the text entry |
+| Chip | **Enter** or **F2** | Edit the recipient |
+| Chip | **Delete** or **Backspace** | Remove the recipient |
+
+Unfinished addresses and warnings do not prevent autosave. Reopening a
+draft restores the last saved text, including an edit in progress. Each
+field holds up to 4,096 characters. If an edit exceeds the limit or includes
+unsupported control characters, Emaild keeps the previous entry and shows
+a warning. Split a long list or shorten it before trying again.
+
 ## Attach files to a draft
 
 Select **Attach files** or drop files onto the editor. You can attach up to

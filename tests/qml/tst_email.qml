@@ -293,6 +293,183 @@ TestCase {
         compare(mail.writes[2].values.revision, "2");
     }
 
+    function test_recipientPasteAndReviewAcrossFields() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const input = draftControl(window, "ToInput");
+        const to = draftControl(window, "To");
+        const first = '"Stone, Alex" <alex@example.test>';
+        input.insert(0, first + "; taylor@example.test\r\nunfinished@");
+        compare(to.chipCount, 2);
+        compare(input.text, "unfinished@");
+        compare(to.text, first + ", taylor@example.test, unfinished@");
+        mouseClick(draftControl(window, "Copies"));
+        const cc = draftControl(window, "Cc");
+        cc.text = "Other <ALEX@example.test>, different+label@example.test";
+        const bcc = draftControl(window, "Bcc");
+        bcc.text = "taylor@example.test";
+        const review = findChild(window, "emailRecipientReview");
+        tryCompare(review, "visible", true);
+        verify(!!cc.warnings[0]);
+        verify(!cc.warnings[1]);
+        verify(!!bcc.warnings[0]);
+        verify(!!to.warnings[2]);
+        verify(!review.text.includes("@"));
+        // Hidden copy fields must still participate in duplicate checks.
+        input.insert(input.length, "example.test");
+        draftControl(window, "Body").forceActiveFocus();
+        compare(to.chipCount, 3);
+        mouseClick(draftControl(window, "Copies"));
+        verify(!cc.visible);
+        mouseClick(review);
+        tryCompare(cc, "visible", true);
+        tryVerify(() => !!findChild(window.contentItem, "emailDraftCcChip-0")?.activeFocus);
+        keyClick(Qt.Key_Delete);
+        compare(cc.text, "different+label@example.test");
+        verify(!!bcc.warnings[0]);
+        mouseClick(review);
+        tryVerify(() => !!findChild(window.contentItem, "emailDraftBccChip-0")?.activeFocus);
+        keyClick(Qt.Key_Backspace);
+        compare(bcc.text, "");
+        tryCompare(review, "visible", false);
+        compare(to.text, first + ", taylor@example.test, unfinished@example.test");
+    }
+
+    function test_recipientEditingDuringAutosave() {
+        const window = draftWindow();
+        compose(window);
+        const mail = window.mail;
+        mail.delaySave = true;
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        const original = "one@example.test; Two <two@example.test>; three@";
+        to.text = original;
+        const chip = i => findChild(window.contentItem, "emailDraftToChip-" + i);
+        chip(1).forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(to, "editing", true);
+        compare(input.selectedText, "Two <two@example.test>");
+        input.text = "revised@";
+        compare(to.text, "one@example.test, revised@, three@");
+        tryVerify(() => mail.writes.length === 1);
+        compare(mail.writes[0].values.to, to.text);
+        keyClick(Qt.Key_Escape);
+        tryCompare(to, "editing", false);
+        compare(to.text, original);
+        compare(input.text, "three@");
+        tryVerify(() => !!chip(1)?.activeFocus);
+        keyClick(Qt.Key_F2);
+        input.text = "replacement@example.test";
+        keyClick(Qt.Key_Return);
+        tryCompare(to, "editing", false);
+        compare(to.chipCount, 2);
+        compare(to.text, "one@example.test, replacement@example.test, three@");
+        verify(!window.view.requestClose());
+        mail.acknowledge();
+        compare(mail.writes.length, 2);
+        compare(mail.writes[1].values.to, to.text);
+        mail.acknowledge();
+        compare(window.closeRequestCount, 1);
+    }
+
+    function test_recipientPagingRemovalAndLimits() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        const chip = i => findChild(window.contentItem, "emailDraftToChip-" + i);
+        const list = Array.from({length: 100}, (_, i) => "writer" + i + "@example.test");
+        input.insert(0, list.join("\n"));
+        compare(to.chipCount, 100);
+        compare(input.text, "");
+        input.forceActiveFocus();
+        keyClick(Qt.Key_Backspace);
+        tryVerify(() => !!chip(99)?.activeFocus);
+        compare(to.chipCount, 100);
+        keyClick(Qt.Key_Home);
+        tryVerify(() => !!chip(0)?.activeFocus);
+        keyClick(Qt.Key_Right);
+        tryVerify(() => !!chip(1)?.activeFocus);
+        keyClick(Qt.Key_Delete);
+        tryVerify(() => !!chip(1)?.activeFocus);
+        compare(to.chipCount, 99);
+        compare(to.chips[1].raw, list[2]);
+        keyClick(Qt.Key_End);
+        tryCompare(input, "activeFocus", true);
+        const before = to.text;
+        input.insert(0, "z".repeat(4096));
+        verify(!!to.entryError);
+        compare(to.text, before);
+        compare(input.text, "");
+        input.insert(0, "bad\u0007entry");
+        verify(!!to.entryError);
+        compare(to.text, before);
+        compare(input.text, "");
+        input.insert(0, "last@");
+        verify(!to.entryError);
+        compare(to.text, before + ", last@");
+    }
+
+    function test_recipientKeyboardCommitAndIncompleteRecovery() {
+        const window = draftWindow();
+        compose(window);
+        const input = draftControl(window, "ToInput");
+        const to = draftControl(window, "To");
+        tryCompare(input, "activeFocus", true);
+        const first = '"Ellis, Mara" <mara@example.test>';
+        for (const c of first)
+            input.insert(input.length, c);
+        compare(to.chipCount, 0);
+        keyClick(Qt.Key_Comma);
+        compare(to.chipCount, 1);
+        compare(input.text, "");
+        for (const c of "theo@example.test")
+            input.insert(input.length, c);
+        keyClick(Qt.Key_Return);
+        compare(to.chipCount, 2);
+        input.insert(0, "bad address;");
+        compare(to.chipCount, 3);
+        verify(!to.chips[2].valid);
+        input.insert(0, "sam@");
+        mouseClick(draftControl(window, "Done"));
+        const list = draftControl(window, "List");
+        tryCompare(list, "count", 1);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => findChild(window, "emailDraftToInput") !== null);
+        const reopened = draftControl(window, "To");
+        compare(reopened.chipCount, 3);
+        compare(reopened.chips[0].label, "Ellis, Mara");
+        compare(draftControl(window, "ToInput").text, "sam@");
+        compare(reopened.text, first + ", theo@example.test, bad address, sam@");
+        verify(findChild(window, "emailRecipientReview").visible);
+    }
+
+    function test_recipientReplacementAndPause() {
+        const window = draftWindow();
+        compose(window);
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        to.text = "original@example.test, other@example.test, guest@";
+        const first = findChild(window.contentItem, "emailDraftToChip-0");
+        window.update();
+        verify(waitForRendering(first));
+        mouseClick(first);
+        tryCompare(to, "editing", true);
+        input.text = "a@example.test\r\nb@example.test";
+        keyClick(Qt.Key_Return);
+        compare(to.chipCount, 3);
+        compare(to.text, "a@example.test, b@example.test, other@example.test, guest@");
+        compare(input.text, "guest@");
+        window.mail.profiles = [];
+        tryCompare(input, "readOnly", true);
+        const saved = to.text;
+        keyClick(Qt.Key_Backspace);
+        compare(to.text, saved);
+        verify(!findChild(window.contentItem, "emailDraftToRemove-0").enabled);
+    }
+
     function test_attachmentOnlyDraftPreviewAndRemovalDuringSave() {
         const window = draftWindow({width: 480, height: 480});
         compose(window);
