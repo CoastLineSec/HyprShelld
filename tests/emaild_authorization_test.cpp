@@ -66,7 +66,12 @@ private slots:
 void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
   QTemporaryDir temporary;
   QVERIFY(temporary.isValid());
-  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  bool failProfileRead = false;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")),
+                       [&](QStringView point) {
+                         return failProfileRead &&
+                                point == u"read-bindings-after-row";
+                       });
   QVERIFY(storage.open().ok());
   EmailEngineService service(storage);
   service.setAuthorityAvailable(false);
@@ -143,6 +148,15 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
                .value(QStringLiteral("state"))
                .toString(),
            QStringLiteral("reconciled"));
+
+  failProfileRead = true;
+  reply = invoke(accountsConnection, QStringLiteral("GetSnapshot"), {});
+  QCOMPARE(reply.type(), QDBusMessage::ErrorMessage);
+  QCOMPARE(reply.errorName(),
+           QStringLiteral("org.hyprshelld.Email1.Error.StorageUnavailable"));
+  failProfileRead = false;
+  reply = invoke(accountsConnection, QStringLiteral("GetSnapshot"), {});
+  QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
 
   QVERIFY(accountsConnection.unregisterService(
       QStringLiteral("org.hyprshelld.Accounts1")));

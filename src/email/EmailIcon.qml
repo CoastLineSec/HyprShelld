@@ -1,0 +1,47 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Shapes
+import HyprShelld.UI
+
+Item {
+    id: icon
+
+    property string name: "mail"
+    property color color: ShellTheme.onSurfaceMuted
+    implicitWidth: 18
+    implicitHeight: 18
+    Accessible.ignored: true
+    // Rasterize at display size so software rendering respects scroll clipping.
+    layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+
+    Shape {
+        width: 24
+        height: 24
+        anchors.centerIn: parent
+        scale: Math.min(icon.width, icon.height) / 24
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: icon.color
+            strokeWidth: ControlMetrics.highContrast ? 2.3 : 1.8
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg {
+                path: {
+                    switch (icon.name) {
+                    case "mail": return "M5 4.5H19Q22 4.5 22 7.5V16.5Q22 19.5 19 19.5H5Q2 19.5 2 16.5V7.5Q2 4.5 5 4.5Z M3 6L12 13L21 6";
+                    case "inbox": return "M2 13L6 4H18L22 13V20H2Z M2 13H8L10 16H14L16 13H22";
+                    case "sent": return "M3 10L21 3L14 21L11 13Z M11 13L21 3";
+                    case "drafts": return "M3 21L4 16L17 3L21 7L8 20Z M14 6L18 10";
+                    case "archive": return "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14";
+                    case "junk": return "M12 3L22 20H2Z M12 9V13 M12 16V16.5";
+                    case "trash": return "M4 6H20 M9 6V3H15V6 M6 6L7 21H17L18 6 M10 10V17 M14 10V17";
+                    case "attachment": return "M20 10L10 20A5 5 0 0 1 3 13L13 3A3.5 3.5 0 0 1 18 8L8 18A2 2 0 0 1 5 15L14 6";
+                    default: return "M2 5H9L12 8H22V19H2Z";
+                    }
+                }
+            }
+        }
+    }
+}

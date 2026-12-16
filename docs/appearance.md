@@ -45,6 +45,10 @@ In [Calendard](calendard.md), try switching between **Month** and **Week**.
 The same style carries through the view tabs, selected date, event rows,
 timeline and editor. Calendar colors still identify each event's source.
 
+In [Emaild](emaild.md), the account list, selected account, status panel and
+**Preferences** dialog use the same style. Changing styles keeps your account
+selection and any unsaved layout choices.
+
 On the bar, open **Volume** or the calendar to compare the styles. Simple
 uses a soft highlight. Fluid adds tinted capsules and rounder panel corners.
 Structured marks the selected widget with a short line and adds an accent

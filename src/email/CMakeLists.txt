@@ -15,6 +15,10 @@ qt_add_qml_module(hyprshelld-email
     QML_FILES
         Main.qml
         EmailView.qml
+        EmailState.qml
+        EmailIcon.qml
+        EmailAvatar.qml
+        EmailHighlight.qml
         EmailSidebar.qml
         EmailMessageList.qml
         EmailReader.qml

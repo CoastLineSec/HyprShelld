@@ -135,7 +135,13 @@ TestCase {
     }
 
     function init() { ShellTheme.previewMode = "dark"; }
-    function cleanup() { ShellTheme.previewMode = ""; }
+    function cleanup() {
+        ShellTheme.previewMode = "";
+        ShellTheme.appearanceProvider = null;
+        ControlMetrics.active = false;
+        ControlMetrics.contrastPreference = ControlMetrics.systemContrast;
+        ControlMetrics.animationsEnabled = true;
+    }
 
     function test_emptyStateNeedsExplicitAccountActivation() {
         const window = openWindow({}, false);
@@ -143,7 +149,8 @@ TestCase {
         compare(window.view.selectedProfileId, "");
         const banner = findChild(window, "emailFoundationBanner");
         verify(banner !== null);
-        for (const objectName of ["emailFoundationIcon", "emailFoundationCopy",
+        let bottom = 0;
+        for (const objectName of ["emailFoundationIcon", "emailStateHeading", "emailFoundationCopy",
                                   "emailFoundationOpenAccounts"]) {
             const child = findChild(window, objectName);
             verify(child !== null);
@@ -154,8 +161,10 @@ TestCase {
                    objectName + " extends past the banner width");
             verify(position.y + child.height <= banner.height + 0.5,
                    objectName + " extends past the banner height");
-            verify(Math.abs(position.y + child.height / 2 - banner.height / 2) <= 0.5,
-                   objectName + " is not vertically centered in the banner");
+            verify(position.y >= bottom - 0.5, objectName + " overlaps the previous control");
+            bottom = position.y + child.height;
+            verify(Math.abs(position.x + child.width / 2 - banner.width / 2) <= 1,
+                   objectName + " is not centered in the setup panel");
         }
         const openAccounts = findChild(window, "emailFoundationOpenAccounts");
         verify(openAccounts !== null);
@@ -178,7 +187,7 @@ TestCase {
         list.query = "not downloaded";
         compare(list.visibleMessages.length, 0);
 
-        list.refreshRequested();
+        mouseClick(findChild(window, "emailRefresh"));
         compare(window.mail.refreshCount, 1);
         compare(findChild(window, "emailRefresh").text, "Reload status");
         window.view.selectFolder("profile-1", "sent-1");
@@ -289,5 +298,228 @@ TestCase {
         verify(findChild(window, "emailCompactMessages").visible);
         window.view.selectMessage("message-1");
         verify(findChild(window, "emailCompactReader").visible);
+    }
+
+    function test_removedAccountCannotSelectAnotherAccountsMessage() {
+        const window = openWindow();
+        window.mail.folders = sampleFolders().concat([
+            {profileId: "profile-2", folderId: "inbox-1", name: "Archive"}]);
+        window.mail.messages = sampleMessages().concat([
+            {profileId: "profile-2", folderId: "inbox-1", messageId: "message-1", subject: "Different mail"}]);
+        window.view.selectMessage("message-1");
+        window.mail.profiles = [sampleProfiles()[1]];
+        tryCompare(window.view, "selectedProfileId", "profile-2");
+        compare(window.view.selectedMessageId, "");
+        compare(window.view.selectedFolderId, "inbox-2");
+    }
+
+    function test_inconsistentFolderSelectionIsIgnored() {
+        const window = openWindow();
+        window.view.selectMessage("message-1");
+        window.view.selectFolder("profile-2", "inbox-1");
+        compare(window.view.selectedProfileId, "profile-1");
+        compare(window.view.selectedMessageId, "message-1");
+        compare(window.mail.requestedFolderId, "");
+        window.view.selectFolder("missing", "missing");
+        compare(window.view.selectedFolderId, "inbox-1");
+    }
+
+    function test_missingMessageLeavesCompactReader() {
+        const window = openWindow({width: 480, height: 480});
+        window.view.selectMessage("message-1");
+        window.mail.messages = [sampleMessages()[1]];
+        tryCompare(window.view, "selectedMessageId", "");
+        compare(window.view.compactPage, 1);
+    }
+
+    function test_removedFolderClosesSeparateReader() {
+        const window = openWindow();
+        window.preferences.readingPane = "hidden";
+        window.view.selectMessage("message-1");
+        const dialog = findChild(window, "emailReadingDialog");
+        tryCompare(dialog, "opened", true);
+        window.mail.folders = [sampleFolders()[1]];
+        tryCompare(window.view, "selectedFolderId", "sent-1");
+        compare(dialog.visible, false);
+        compare(window.view.selectedMessageId, "");
+    }
+
+    function test_folderSearchIsScoped() {
+        const window = openWindow();
+        const list = findChild(window, "emailWideMessages");
+        list.query = "weekend";
+        compare(list.visibleMessages.length, 1);
+        window.view.selectFolder("profile-1", "sent-1");
+        compare(list.query, "");
+        compare(list.visibleMessages.length, 1);
+    }
+
+    function test_resizePreservesMessageAndSearch() {
+        const window = openWindow();
+        findChild(window, "emailWideMessages").query = "design";
+        window.view.selectMessage("message-1");
+        window.width = 480;
+        tryCompare(window.view, "compact", true);
+        compare(window.view.compactPage, 2);
+        mouseClick(findChild(window, "emailCompactBack"));
+        compare(findChild(window, "emailCompactMessages").query, "design");
+        window.width = 1160;
+        tryCompare(window.view, "compact", false);
+        compare(window.view.selectedMessage.messageId, "message-1");
+    }
+
+    function test_preferenceEditorPreservesDirtyDraft() {
+        const window = openWindow();
+        const editor = window.view.preferencesEditor;
+        editor.showPreferences();
+        editor.draftReadingPane = "hidden";
+        editor.showPreferences();
+        compare(editor.draftReadingPane, "hidden");
+        verify(editor.dirty);
+    }
+
+    function test_unavailablePreferencesCannotOpenWithDefaults() {
+        const window = openWindow();
+        window.preferences.available = false;
+        verify(!findChild(window, "emailPreferencesButton").enabled);
+        const editor = window.view.preferencesEditor;
+        editor.showPreferences();
+        verify(!editor.visible);
+    }
+
+    function test_busyDoesNotQueueDuplicateReloads() {
+        const window = openWindow();
+        window.mail.busy = true;
+        window.view.refresh();
+        compare(window.mail.refreshCount, 0);
+        verify(!findChild(window, "emailRefresh").enabled);
+    }
+
+    function test_unavailableServiceIsNotAccountSetup() {
+        const window = openWindow({width: 480, height: 480}, false);
+        window.mail.ready = false;
+        window.mail.errorMessage = "Unable to read local accounts.";
+        verify(!findChild(window, "emailFoundationOpenAccounts").visible);
+        verify(findChild(window, "emailStateHeading").text !== "Set up Emaild");
+        compare(findChild(window, "emailFoundationCopy").text, window.mail.errorMessage);
+        mouseClick(findChild(window, "emailRefresh"));
+        compare(window.mail.refreshCount, 1);
+        window.mail.ready = true;
+        window.mail.errorMessage = "";
+        window.mail.notice = "Local preferences are read-only.";
+        compare(findChild(window, "emailFoundationCopy").text, window.mail.notice);
+    }
+
+    function test_profileStatusBeforeSynchronization() {
+        const window = openWindow({}, false);
+        window.mail.profiles = [
+            {profileId: "a", accountName: "Personal", statusText: "Access enabled"},
+            {profileId: "b", accountName: "Studio", statusText: "Paused"}];
+        tryCompare(window.view, "selectedProfileId", "a");
+        verify(findChild(window, "emailAccountState").visible);
+        verify(!findChild(window, "emailWideMessages").visible);
+        verify(!findChild(window, "emailWideReader").visible);
+        verify(!findChild(window, "emailFoundationOpenAccounts").visible);
+        waitForRendering(window.view);
+        const account = findChild(findChild(window, "emailWideSidebar"), "emailProfile-b");
+        verify(account !== null);
+        mouseClick(account);
+        compare(findChild(window, "emailProfileStatus").text, "Paused");
+        compare(findChild(window, "emailStateHeading").text, "Studio");
+    }
+
+    function test_reconnectMergesUntouchedPreferences() {
+        const window = openWindow();
+        const editor = window.view.preferencesEditor;
+        editor.showPreferences();
+        editor.draftDensity = "compact";
+        window.preferences.available = false;
+        verify(!findChild(window, "emailPreferencesSave").enabled);
+        window.preferences.readingPane = "hidden";
+        window.preferences.available = true;
+        tryCompare(editor, "draftReadingPane", "hidden");
+        compare(editor.draftDensity, "compact");
+        verify(editor.dirty);
+        mouseClick(findChild(window, "emailPreferencesSave"));
+        compare(window.preferences.lastDensity, "compact");
+        compare(window.preferences.lastReadingPane, "hidden");
+    }
+
+    function test_searchClearAndKeyboardAcrossManyMessages() {
+        const window = openWindow({width: 480, height: 480});
+        const records = [];
+        for (let i = 0; i < 2000; ++i)
+            records.push(Object.assign({}, sampleMessages()[0], {messageId: String(i), subject: "Record " + i}));
+        window.mail.messages = records;
+        window.view.selectFolder("profile-1", "inbox-1");
+        const panel = findChild(window, "emailCompactMessages");
+        const field = findChild(panel, "emailMessageSearch");
+        const list = findChild(panel, "emailMessageList");
+        panel.query = "record 1985";
+        compare(list.count, 1);
+        field.forceActiveFocus();
+        keyClick(Qt.Key_Escape);
+        compare(panel.query, "");
+        tryCompare(list, "count", 2000);
+        waitForRendering(window.view);
+        keyClick(Qt.Key_Down);
+        for (let step = 0; step < 80; ++step)
+            keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 80);
+        keyClick(Qt.Key_Return);
+        compare(window.view.selectedMessageId, "80");
+        compare(window.view.compactPage, 2);
+        mouseClick(findChild(window, "emailCompactBack"));
+        compare(list.currentIndex, 80);
+        tryVerify(() => list.contentY > 0);
+    }
+
+    function test_readerClearsOldScrollAndRendersLiteralText() {
+        const window = openWindow({width: 900, height: 480});
+        const messages = sampleMessages();
+        messages[0].bodyText = "<b>plain</b>\n" + "Long text ".repeat(1000);
+        messages[1].bodyText = "Next message\n".repeat(100);
+        window.mail.messages = messages;
+        window.view.selectMessage("message-1");
+        const reader = findChild(window, "emailWideReader");
+        const scroll = findChild(reader, "emailReaderScroll").contentItem;
+        const body = findChild(reader, "emailBody");
+        tryVerify(() => scroll.contentHeight > scroll.height + 400);
+        verify(body.readOnly);
+        compare(body.textFormat, TextEdit.PlainText);
+        compare(body.text, messages[0].bodyText);
+        scroll.contentY = 360;
+        body.select(0, 8);
+        window.view.selectMessage("message-2");
+        tryCompare(scroll, "contentY", 0);
+        compare(body.selectedText, "");
+    }
+
+    function test_styleChangesPreserveContextAndDraft() {
+        ControlMetrics.active = true;
+        const window = openWindow();
+        const editor = window.view.preferencesEditor;
+        window.view.selectMessage("message-1");
+        editor.showPreferences();
+        editor.draftReadingPane = "hidden";
+        for (const style of ["fluid", "structured", "precise", "simple"]) {
+            ShellTheme.appearanceProvider = {controlStyle: style, appearanceMode: "dark",
+                appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+            ControlMetrics.contrastPreference = Qt.HighContrast;
+            window.width = 480;
+            window.height = 480;
+            waitForRendering(window.view);
+            compare(window.view.selectedMessageId, "message-1");
+            compare(editor.draftReadingPane, "hidden");
+            verify(editor.visible && editor.dirty);
+            verify(findChild(window, "emailPreferencesSave").visible);
+            verify(editor.background.radius > 0);
+            verify(editor.height <= window.height - 24);
+            window.width = 1160;
+            waitForRendering(window.view);
+            compare(findChild(window, "emailWideReader").radius, ControlMetrics.menuRadius);
+        }
+        ControlMetrics.animationsEnabled = false;
+        compare(ControlMetrics.popupDuration, 0);
     }
 }

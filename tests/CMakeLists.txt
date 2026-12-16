@@ -1030,11 +1030,13 @@ file(GENERATE
 configure_file(emaild_activation_session.conf.in
     "${CMAKE_CURRENT_BINARY_DIR}/emaild_activation_session.conf" @ONLY)
 target_compile_definitions(hyprshelld-emaild-disable-lifecycle-test PRIVATE
+    HYPRSHELLD_EMAIL_TEST_EXECUTABLE="$<TARGET_FILE:hyprshelld-email>"
     HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
     HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}"
     HYPRSHELLD_EMAILD_ACTIVATION_FAILURE_SENTINEL="${HYPRSHELLD_EMAILD_ACTIVATION_FAILURE_SENTINEL}")
 target_link_libraries(hyprshelld-emaild-disable-lifecycle-test PRIVATE
     Qt6::Core Qt6::DBus Qt6::Test hyprshelld-configd-core)
+add_dependencies(hyprshelld-emaild-disable-lifecycle-test hyprshelld-email)
 
 qt_add_executable(hyprshelld-email-client-test email_client_test.cpp)
 target_link_libraries(hyprshelld-email-client-test PRIVATE

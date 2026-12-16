@@ -8,8 +8,7 @@ ShellButton {
     id: root
 
     implicitHeight: 44
-    leftPadding: 14
-    rightPadding: 14
+    horizontalPadding: ControlMetrics.fluid ? 18 : ControlMetrics.precise ? 10 : 14
     font.family: ShellTheme.fontFamily
 
     contentItem: Label {

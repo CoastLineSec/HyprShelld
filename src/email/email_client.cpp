@@ -9,6 +9,9 @@
 #include <QSet>
 #include <QUuid>
 
+#include <limits>
+#include <optional>
+
 namespace HyprShelld {
 namespace {
 
@@ -29,19 +32,21 @@ QVariantMap variantMap(const QVariant &value)
     const auto unwrapped = unwrap(value);
     if (unwrapped.metaType().id() == QMetaType::QVariantMap)
         return unwrapped.toMap();
-    if (unwrapped.metaType().id() == qMetaTypeId<QDBusArgument>())
+    if (unwrapped.metaType().id() == qMetaTypeId<QDBusArgument>()
+        && unwrapped.value<QDBusArgument>().currentSignature() == QStringLiteral("a{sv}"))
         return qdbus_cast<QVariantMap>(unwrapped);
     return {};
 }
 
-QVariantList variantList(const QVariant &value)
+std::optional<QVariantList> variantList(const QVariant &value)
 {
     const auto unwrapped = unwrap(value);
     if (unwrapped.metaType().id() == QMetaType::QVariantList)
         return unwrapped.toList();
-    if (unwrapped.metaType().id() == qMetaTypeId<QDBusArgument>())
+    if (unwrapped.metaType().id() == qMetaTypeId<QDBusArgument>()
+        && unwrapped.value<QDBusArgument>().currentSignature() == QStringLiteral("av"))
         return qdbus_cast<QVariantList>(unwrapped);
-    return {};
+    return std::nullopt;
 }
 
 bool hasExactKeys(const QVariantMap &map, const QSet<QString> &keys)
@@ -155,13 +160,19 @@ bool validProfile(const QVariantMap &profile)
         || !boundedOpaqueIdList(profile.value(QStringLiteral("allowedResourceIds")))
         || !boundedOpaqueIdList(profile.value(QStringLiteral("sendingIdentityIds"))))
         return false;
+    const auto generation = profile.value(QStringLiteral("generation")).toULongLong();
+    const auto activation = profile.value(QStringLiteral("activationState")).toString();
+    if (!generation || generation > std::numeric_limits<quint32>::max()
+        || (activation != QStringLiteral("active")
+            && profile.value(QStringLiteral("backgroundEnabled")).toBool()))
+        return false;
     return QStringList{QStringLiteral("imap-smtp"), QStringLiteral("proton-mail-bridge"),
                QStringLiteral("gmail-api"), QStringLiteral("microsoft-graph-mail"),
                QStringLiteral("fastmail-jmap-mail")}
             .contains(unwrap(profile.value(QStringLiteral("adapterKind"))).toString())
         && QStringList{QStringLiteral("active"), QStringLiteral("paused"),
                QStringLiteral("pause-unconfirmed")}
-               .contains(unwrap(profile.value(QStringLiteral("activationState"))).toString())
+               .contains(activation)
         && QStringList{QStringLiteral("ready"), QStringLiteral("missing"),
                QStringLiteral("corrupt"), QStringLiteral("unsupported"),
                QStringLiteral("unsafe")}
@@ -186,6 +197,15 @@ EmailClient::EmailClient(QObject *parent)
 EmailClient::EmailClient(QDBusConnection connection, QObject *parent)
     : QObject(parent), connection_(std::move(connection))
 {
+}
+
+void EmailClient::start()
+{
+    if (started_)
+        return;
+    started_ = true;
+    // The application checks component availability before calling start().
+    // Engine owner changes must not trigger a read while that check is pending.
     auto *watcher = new QDBusServiceWatcher(QString::fromLatin1(service), connection_,
         QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
@@ -198,6 +218,7 @@ EmailClient::EmailClient(QDBusConnection connection, QObject *parent)
             saving_ = false;
             preserveSaveError_ = false;
             available_ = false;
+            authorityAvailable_ = true;
             state_.clear();
             revision_ = 0;
             preferences_.clear();
@@ -215,6 +236,10 @@ EmailClient::EmailClient(QDBusConnection connection, QObject *parent)
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("SnapshotChanged"),
         this, SLOT(snapshotChanged(qulonglong)));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), QStringLiteral("AuthorityChanged"),
+        this, SLOT(authorityChanged(bool)));
+    refresh();
 }
 
 QString EmailClient::density() const
@@ -229,21 +254,18 @@ QString EmailClient::readingPane() const
         QStringLiteral("right")).toString();
 }
 
-void EmailClient::start()
+QString EmailClient::notice() const
 {
-    if (started_)
-        return;
-    started_ = true;
-    refresh();
+    if (ready() && !authorityAvailable_)
+        return tr("Emaild is read-only until the configuration service reconnects.");
+    return notice_;
 }
 
 void EmailClient::refresh()
 {
-    if (refreshing_) {
-        refreshQueued_ = true;
+    if (!started_)
         return;
-    }
-    if (saving_) {
+    if (refreshing_ || saving_) {
         refreshQueued_ = true;
         return;
     }
@@ -303,19 +325,22 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     if (!hasExactKeys(snapshot, keys)
         || version.metaType().id() != QMetaType::UInt || version.toUInt() != 1
         || revision.metaType().id() != QMetaType::ULongLong
+        || revision.toULongLong() == 0 || revision.toULongLong() < revision_
         || quiesceGeneration.metaType().id() != QMetaType::ULongLong
         || state.metaType().id() != QMetaType::QString
         || !QStringList{QStringLiteral("ready"), QStringLiteral("quiesced")}.contains(state.toString())
+        || (state.toString() == QStringLiteral("quiesced")) != (quiesceGeneration.toULongLong() != 0)
         || mailState.metaType().id() != QMetaType::QString
         || mailState.toString() != QStringLiteral("not-synchronized")
-        || !validPreferences(preferences) || profileValues.size() > 64)
+        || !validPreferences(preferences) || !profileValues || profileValues->size() > 64)
         return false;
 
     QVariantList projectedProfiles;
-    projectedProfiles.reserve(profileValues.size());
+    projectedProfiles.reserve(profileValues->size());
     QSet<QString> ids;
     bool hasActiveProfile = false;
-    for (const auto &value : profileValues) {
+    bool needsAttention = false;
+    for (const auto &value : *profileValues) {
         const auto profile = normalizedMap(variantMap(value));
         if (!validProfile(profile))
             return false;
@@ -326,6 +351,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         const auto health = profile.value(QStringLiteral("storageHealth")).toString();
         const auto activation = profile.value(QStringLiteral("activationState")).toString();
         hasActiveProfile = hasActiveProfile || activation == QStringLiteral("active");
+        needsAttention = needsAttention || health != QStringLiteral("ready")
+            || activation == QStringLiteral("pause-unconfirmed");
         const auto status = health != QStringLiteral("ready")
             ? tr("Local mail storage needs attention")
             : activation == QStringLiteral("paused")
@@ -346,10 +373,16 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     profiles_ = std::move(projectedProfiles);
     if (!preserveSaveError_)
         error_.clear();
-    notice_ = profiles_.isEmpty() ? QString()
-        : hasActiveProfile
-        ? tr("Email access is ready. Mailbox synchronization has not started, and no mailbox data has been requested.")
-        : tr("Email access is paused in Online Accounts. No mailbox data has been requested.");
+    if (!ready())
+        notice_ = tr("Emaild is preparing to turn off. Local mail is unchanged.");
+    else if (needsAttention)
+        notice_ = tr("One or more accounts need attention. Check each account’s status.");
+    else if (profiles_.isEmpty())
+        notice_.clear();
+    else if (hasActiveProfile)
+        notice_ = tr("Emaild shows account status. It can’t download or send mail yet.");
+    else
+        notice_ = tr("Email access is paused in Online Accounts. No mailbox data has been requested.");
     return true;
 }
 
@@ -393,10 +426,12 @@ void EmailClient::saveFinished(const QDBusMessage &reply,
     if (ownerGeneration != ownerGeneration_)
         return;
     saving_ = false;
+    const auto revision = unwrap(reply.arguments().value(0));
     const bool validReply = reply.type() == QDBusMessage::ReplyMessage
         && reply.arguments().size() == 1
-        && unwrap(reply.arguments().first()).metaType().id() == QMetaType::ULongLong
-        && unwrap(reply.arguments().first()).toULongLong() >= revision_;
+        && revision.metaType().id() == QMetaType::ULongLong
+        && (revision.toULongLong() > revision_
+            || (revision.toULongLong() == revision_ && requestedPreferences == preferences_));
     if (!validReply) {
         error_ = reply.errorName() == QStringLiteral("org.hyprshelld.Email1.Error.RevisionConflict")
             ? tr("Preferences changed elsewhere. They were refreshed; review your choices before saving again.")
@@ -408,7 +443,7 @@ void EmailClient::saveFinished(const QDBusMessage &reply,
         refresh();
         return;
     }
-    revision_ = unwrap(reply.arguments().first()).toULongLong();
+    revision_ = revision.toULongLong();
     preferences_ = std::move(requestedPreferences);
     preserveSaveError_ = false;
     error_.clear();
@@ -423,12 +458,24 @@ void EmailClient::snapshotChanged(qulonglong)
     refresh();
 }
 
+void EmailClient::authorityChanged(bool available)
+{
+    if (authorityAvailable_ == available)
+        return;
+    authorityAvailable_ = available;
+    if (available)
+        refresh();
+    else
+        emit changed();
+}
+
 void EmailClient::invalidate(const QString &message, const bool failedSave)
 {
     const bool wasSaving = saving_ || failedSave;
     available_ = false;
     state_.clear();
-    revision_ = 0;
+    // Keep the revision floor until the engine owner actually changes.
+    preserveSaveError_ = false;
     preferences_.clear();
     profiles_.clear();
     notice_.clear();
