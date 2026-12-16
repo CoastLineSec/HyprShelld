@@ -1,7 +1,9 @@
 #include "email_storage.h"
+#include "email_attachment.h"
 
 #include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMutex>
@@ -30,7 +32,7 @@ constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
 constexpr auto currentCatalogSchema = 4;
-constexpr auto currentProfileSchema = 3;
+constexpr auto currentProfileSchema = 4;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumDraftHistory = 8;
 // Retirement receipts are a bounded replay cache, not part of the active
@@ -752,11 +754,26 @@ ALTER TABLE draft_revisions ADD COLUMN recipients_cc TEXT NOT NULL DEFAULT '';
 ALTER TABLE draft_revisions ADD COLUMN recipients_bcc TEXT NOT NULL DEFAULT '';
 CREATE INDEX drafts_recent ON drafts(updated_utc_ms DESC, draft_id);
 CREATE INDEX outbox_draft ON outbox(draft_id);
-PRAGMA user_version=3;
+)SQL";
+  // Keep one copy per file alongside the current draft. Text revisions never
+  // duplicate the payload or retain a file the user has removed.
+  constexpr auto draftAttachments = R"SQL(
+CREATE TABLE draft_attachments (
+  draft_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK(position>=0),
+  name TEXT NOT NULL,
+  data BLOB NOT NULL CHECK(typeof(data)='blob'),
+  PRIMARY KEY(draft_id,attachment_id),
+  FOREIGN KEY(draft_id) REFERENCES drafts(draft_id) ON DELETE CASCADE
+);
+CREATE INDEX draft_attachments_order ON draft_attachments(draft_id,position);
+PRAGMA user_version=4;
 )SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
-                    execute(database, draftColumns) && commit(database);
+                    (version >= 3 || execute(database, draftColumns)) &&
+                    execute(database, draftAttachments) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -797,7 +814,12 @@ PRAGMA user_version=3;
   draft.interrupted = interrupted == 1;
   draft.to = readTextColumn(row, 4);
   draft.subject = readTextColumn(row, 5);
-  if (sqlite3_column_count(row) > 6) {
+  if (sqlite3_column_count(row) == 7) {
+    const auto count = sqlite3_column_int64(row, 6);
+    if (count < 0 || count > EmailAttachment::maxFiles)
+      return false;
+    draft.attachmentCount = static_cast<quint32>(count);
+  } else {
     draft.cc = readTextColumn(row, 6);
     draft.bcc = readTextColumn(row, 7);
     draft.plainBody = readTextColumn(row, 8);
@@ -819,6 +841,144 @@ PRAGMA user_version=3;
     return false;
   return sqlite3_bind_int64(statement, index,
                             static_cast<sqlite3_int64>(value)) == SQLITE_OK;
+}
+
+[[nodiscard]] bool readAttachments(sqlite3 *database, LocalDraft &draft) {
+  Statement files;
+  if (!files.prepare(database,
+                     "SELECT attachment_id,name,position,data FROM draft_attachments "
+                     "WHERE draft_id=? ORDER BY position") ||
+      !bindText(files.get(), 1, draft.draftId))
+    return false;
+  auto &attachments = draft.attachments.emplace();
+  int remaining = EmailAttachment::maxTotalBytes;
+  int step;
+  while ((step = sqlite3_step(files.get())) == SQLITE_ROW) {
+    auto *row = files.get();
+    if (attachments.size() >= EmailAttachment::maxFiles ||
+        sqlite3_column_int64(row, 2) != attachments.size() ||
+        sqlite3_column_type(row, 3) != SQLITE_BLOB)
+      return false;
+    const auto id = readTextColumn(row, 0);
+    const auto name = readTextColumn(row, 1);
+    const int size = sqlite3_column_bytes(row, 3);
+    if (!validUuid(id) || !EmailAttachment::validName(name) ||
+        size > EmailAttachment::maxFileBytes || size > remaining)
+      return false;
+    const auto *data = static_cast<const char *>(sqlite3_column_blob(row, 3));
+    if (!data && size)
+      return false;
+    attachments.push_back({id, name, QByteArray(data, size)});
+    remaining -= size;
+  }
+  draft.attachmentCount = static_cast<quint32>(attachments.size());
+  return step == SQLITE_DONE;
+}
+
+[[nodiscard]] bool bindData(sqlite3_stmt *row, int index, const QByteArray &data) {
+  // SQLite binds a null pointer as SQL NULL, even for a zero-byte file.
+  return sqlite3_bind_blob(row, index, data.isEmpty() ? "" : data.constData(),
+                           static_cast<int>(data.size()), SQLITE_STATIC) == SQLITE_OK;
+}
+
+// The caller owns the draft's write transaction and has checked the revision.
+// A normal text autosave only needs the existing IDs and byte counts.
+[[nodiscard]] StorageResult updateAttachments(
+    sqlite3 *database, QStringView draftId,
+    const QVector<DraftAttachment> &attachments) {
+  const StorageResult invalid{StorageError::InvalidValue,
+                              QStringLiteral("invalid-draft-attachment")};
+  const StorageResult failed{StorageError::StorageFailure,
+                             QStringLiteral("draft-attachment-update-failed")};
+  if (attachments.size() > EmailAttachment::maxFiles)
+    return invalid;
+  struct StoredFile {
+    qint64 position;
+    qint64 size;
+  };
+  QHash<QString, StoredFile> existing;
+  Statement files;
+  if (!files.prepare(database,
+                     "SELECT attachment_id,position,length(data) "
+                     "FROM draft_attachments WHERE draft_id=?") ||
+      !bindText(files.get(), 1, draftId))
+    return failed;
+  int step;
+  while ((step = sqlite3_step(files.get())) == SQLITE_ROW) {
+    if (existing.size() >= EmailAttachment::maxFiles)
+      return failed;
+    existing.insert(readTextColumn(files.get(), 0),
+                    StoredFile{sqlite3_column_int64(files.get(), 1),
+                               sqlite3_column_int64(files.get(), 2)});
+  }
+  if (step != SQLITE_DONE)
+    return failed;
+
+  QSet<QString> selected;
+  qint64 remaining = EmailAttachment::maxTotalBytes;
+  for (qsizetype i = 0; i < attachments.size(); ++i) {
+    const auto &file = attachments.at(i);
+    if (!validUuid(file.id) || selected.contains(file.id) ||
+        (file.data ? !EmailAttachment::validName(file.name) : !file.name.isEmpty()))
+      return invalid;
+    selected.insert(file.id);
+    const auto stored = existing.constFind(file.id);
+    if (!file.data && stored == existing.cend())
+      return invalid;
+    const auto size = file.data ? file.data->size() : stored->size;
+    if (size < 0 || size > EmailAttachment::maxFileBytes || size > remaining)
+      return invalid;
+    remaining -= size;
+
+    if (stored == existing.cend()) {
+      Statement insert;
+      if (!insert.prepare(database,
+                          "INSERT INTO draft_attachments "
+                          "(draft_id,attachment_id,position,name,data) VALUES(?,?,?,?,?)") ||
+          !bindText(insert.get(), 1, draftId) || !bindText(insert.get(), 2, file.id) ||
+          !bindUnsigned(insert.get(), 3, i) || !bindText(insert.get(), 4, file.name) ||
+          !bindData(insert.get(), 5, *file.data) ||
+          sqlite3_step(insert.get()) != SQLITE_DONE || sqlite3_changes(database) != 1)
+        return failed;
+      continue;
+    }
+
+    if (file.data) {
+      // A complete draft read may be saved back unchanged. An existing ID
+      // cannot be repurposed for a different file.
+      Statement match;
+      if (!match.prepare(database,
+                         "SELECT 1 FROM draft_attachments WHERE draft_id=? "
+                         "AND attachment_id=? AND name=? AND data=?") ||
+          !bindText(match.get(), 1, draftId) || !bindText(match.get(), 2, file.id) ||
+          !bindText(match.get(), 3, file.name) || !bindData(match.get(), 4, *file.data))
+        return failed;
+      const int result = sqlite3_step(match.get());
+      if (result != SQLITE_ROW)
+        return result == SQLITE_DONE ? invalid : failed;
+    }
+    if (stored->position != i) {
+      Statement move;
+      if (!move.prepare(database,
+                        "UPDATE draft_attachments SET position=? WHERE draft_id=? "
+                        "AND attachment_id=?") ||
+          !bindUnsigned(move.get(), 1, i) || !bindText(move.get(), 2, draftId) ||
+          !bindText(move.get(), 3, file.id) || sqlite3_step(move.get()) != SQLITE_DONE ||
+          sqlite3_changes(database) != 1)
+        return failed;
+    }
+    existing.remove(file.id);
+  }
+
+  for (const auto &id : existing.keys()) {
+    Statement remove;
+    if (!remove.prepare(database,
+                        "DELETE FROM draft_attachments WHERE draft_id=? AND attachment_id=?") ||
+        !bindText(remove.get(), 1, draftId) || !bindText(remove.get(), 2, id) ||
+        sqlite3_step(remove.get()) != SQLITE_DONE || sqlite3_changes(database) != 1)
+      return failed;
+  }
+  return {};
 }
 
 [[nodiscard]] qint64 nowMilliseconds() {
@@ -1043,6 +1203,10 @@ PRAGMA user_version=3;
                      QStringLiteral("subject"), QStringLiteral("plain_body"),
                      QStringLiteral("updated_utc_ms"), QStringLiteral("recipients_to"),
                      QStringLiteral("recipients_cc"), QStringLiteral("recipients_bcc")}) &&
+         hasColumns(database, u"draft_attachments",
+                    {QStringLiteral("draft_id"), QStringLiteral("attachment_id"),
+                     QStringLiteral("position"), QStringLiteral("name"),
+                     QStringLiteral("data")}) &&
          hasColumns(database, u"outbox",
                     {QStringLiteral("outbox_id"), QStringLiteral("draft_id"),
                      QStringLiteral("binding_receipt"),
@@ -1398,6 +1562,7 @@ public:
             "(SELECT count(*) FROM folders)+(SELECT count(*) FROM messages)+"
             "(SELECT count(*) FROM mime_parts)+(SELECT count(*) FROM sync_state)+"
             "(SELECT count(*) FROM drafts)+(SELECT count(*) FROM draft_revisions)+"
+            "(SELECT count(*) FROM draft_attachments)+"
             "(SELECT count(*) FROM outbox)+(SELECT count(*) FROM outbox_recipients)+"
             "(SELECT count(*) FROM offline_mutations)") ||
         sqlite3_step(count.get()) != SQLITE_ROW)
@@ -1874,7 +2039,8 @@ DraftListResult EmailStorage::listDrafts(const DraftScope &scope,
   Statement page;
   if (!page.prepare(database.get(),
                     "SELECT draft_id,revision,updated_utc_ms,interrupted,"
-                    "recipients_to,subject FROM drafts WHERE NOT EXISTS "
+                    "recipients_to,subject,(SELECT count(*) FROM draft_attachments "
+                    "WHERE draft_id=drafts.draft_id) FROM drafts WHERE NOT EXISTS "
                     "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id) "
                     "ORDER BY updated_utc_ms DESC,draft_id LIMIT ? OFFSET ?") ||
       !bindUnsigned(page.get(), 1, limit + 1) ||
@@ -1918,7 +2084,10 @@ DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
   if (step == SQLITE_DONE)
     return {{StorageError::NotFound, QStringLiteral("draft-not-found")}};
   LocalDraft draft;
+  // Keep the draft cursor open while loading files so both reads use the
+  // same SQLite snapshot, even across a concurrent commit.
   if (step != SQLITE_ROW || !readDraftRow(row.get(), draft) ||
+      !readAttachments(database.get(), draft) ||
       sqlite3_step(row.get()) != SQLITE_DONE)
     return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
   return {{}, std::move(draft)};
@@ -1956,6 +2125,7 @@ DraftResult EmailStorage::saveDraft(QStringView profileId, QStringView draftId,
     if (!current.ok())
       return {{current.error, current.detail}};
     draft = std::move(current.draft);
+    draft.attachments.reset();
   }
   draft.draftId = draftId.toString();
   draft.subject = subject.toString();
@@ -2046,9 +2216,17 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
       bindText(trim.get(), 1, draft.draftId) &&
       sqlite3_bind_int64(trim.get(), 2, static_cast<qint64>(next) - maximumDraftHistory) ==
           SQLITE_OK &&
-      sqlite3_step(trim.get()) == SQLITE_DONE &&
-      !impl_->injectFailure(u"draft-before-commit") && commit(database.get());
-  if (!okay) {
+      sqlite3_step(trim.get()) == SQLITE_DONE;
+  if (okay && draft.attachments) {
+    const auto files = updateAttachments(database.get(), draft.draftId,
+                                         *draft.attachments);
+    if (!files.ok()) {
+      rollback(database.get());
+      return {files, current};
+    }
+  }
+  if (!okay || impl_->injectFailure(u"draft-before-commit") ||
+      !commit(database.get())) {
     rollback(database.get());
     return {{StorageError::StorageFailure, QStringLiteral("draft-save-failed")},
             current};

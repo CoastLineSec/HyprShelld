@@ -1,6 +1,8 @@
 #include "email_engine_service.h"
 #include "application/session_bus_peer.h"
+#include "email_attachment.h"
 
+#include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDBusReply>
@@ -57,8 +59,68 @@ namespace {
           {QStringLiteral("revision"), draft.revision},
           {QStringLiteral("to"), draft.to},
           {QStringLiteral("subject"), draft.subject},
+          {QStringLiteral("attachmentCount"), draft.attachmentCount},
           {QStringLiteral("updatedUtcMs"), draft.updatedUtcMs},
           {QStringLiteral("interrupted"), draft.interrupted}};
+}
+
+[[nodiscard]] bool parseDraftAttachments(const QVariant &value,
+                                         QVector<DraftAttachment> &files) {
+  // Only an explicit empty list removes every file. Never coerce malformed
+  // input to an empty list, or a non-byte payload to an empty attachment.
+  QVariantList items;
+  if (value.metaType().id() == QMetaType::QVariantList) {
+    items = value.toList();
+  } else if (value.metaType() == QMetaType::fromType<QDBusArgument>()) {
+    const auto array = value.value<QDBusArgument>();
+    if (array.currentSignature() != u"av")
+      return false;
+    array.beginArray();
+    while (!array.atEnd() && items.size() <= EmailAttachment::maxFiles) {
+      QDBusVariant item;
+      array >> item;
+      items.append(item.variant());
+    }
+    array.endArray();
+  } else {
+    return false;
+  }
+  if (items.size() > EmailAttachment::maxFiles)
+    return false;
+
+  qsizetype total = 0;
+  QSet<QString> ids;
+  for (const auto &item : std::as_const(items)) {
+    if (item.metaType().id() != QMetaType::QVariantMap &&
+        (item.metaType() != QMetaType::fromType<QDBusArgument>() ||
+         item.value<QDBusArgument>().currentSignature() != u"a{sv}"))
+      return false;
+    const auto fields = qdbus_cast<QVariantMap>(item);
+    const auto id = fields.value(QStringLiteral("id"));
+    if (id.metaType().id() != QMetaType::QString ||
+        !EmailStorage::validOpaqueId(id.toString()) || ids.contains(id.toString()))
+      return false;
+    DraftAttachment file;
+    file.id = id.toString();
+    ids.insert(file.id);
+    // A retained file is identified solely by its ID in this exact draft.
+    if (fields.size() != 1) {
+      const auto name = fields.value(QStringLiteral("name"));
+      const auto data = fields.value(QStringLiteral("data"));
+      if (fields.size() != 3 || name.metaType().id() != QMetaType::QString ||
+          !EmailAttachment::validName(name.toString()) ||
+          data.metaType().id() != QMetaType::QByteArray)
+        return false;
+      file.name = name.toString();
+      file.data = data.toByteArray();
+      total += file.data->size();
+      if (file.data->size() > EmailAttachment::maxFileBytes ||
+          total > EmailAttachment::maxTotalBytes)
+        return false;
+    }
+    files.append(std::move(file));
+  }
+  return true;
 }
 
 [[nodiscard]] bool parseDraftFields(const QVariantMap &fields,
@@ -71,7 +133,9 @@ namespace {
     return true;
   };
   const auto interrupted = fields.value(QStringLiteral("interrupted"));
-  if (fields.size() != 6 || interrupted.metaType().id() != QMetaType::Bool ||
+  const auto files = fields.constFind(QStringLiteral("attachments"));
+  if (fields.size() != (files == fields.cend() ? 6 : 7) ||
+      interrupted.metaType().id() != QMetaType::Bool ||
       !text(QStringLiteral("to"), draft.to) ||
       !text(QStringLiteral("cc"), draft.cc) ||
       !text(QStringLiteral("bcc"), draft.bcc) ||
@@ -79,7 +143,8 @@ namespace {
       !text(QStringLiteral("plainBody"), draft.plainBody))
     return false;
   draft.interrupted = interrupted.toBool();
-  return true;
+  return files == fields.cend() ||
+         parseDraftAttachments(*files, draft.attachments.emplace());
 }
 
 [[nodiscard]] QVariantMap profileMap(const EmailProfileSummary &profile) {
@@ -282,6 +347,24 @@ QVariantMap EmailEngineService::GetDraft(const QString &profileId,
     return {};
   }
   auto fields = draftSummary(result.draft);
+  const auto &files = result.draft.attachments;
+  if (!files || files->size() != result.draft.attachmentCount) {
+    fail(emailError(u"StorageUnavailable"),
+         QStringLiteral("Cannot open the draft attachments."));
+    return {};
+  }
+  QVariantList attachments;
+  for (const auto &file : *files) {
+    if (!file.data) {
+      fail(emailError(u"StorageUnavailable"),
+           QStringLiteral("Cannot open the draft attachments."));
+      return {};
+    }
+    attachments.append(QVariantMap{{QStringLiteral("id"), file.id},
+                                   {QStringLiteral("name"), file.name},
+                                   {QStringLiteral("data"), *file.data}});
+  }
+  fields.insert(QStringLiteral("attachments"), attachments);
   fields.insert(QStringLiteral("cc"), result.draft.cc);
   fields.insert(QStringLiteral("bcc"), result.draft.bcc);
   fields.insert(QStringLiteral("plainBody"), result.draft.plainBody);

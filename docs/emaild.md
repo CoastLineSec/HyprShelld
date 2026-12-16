@@ -61,18 +61,39 @@ continue editing.
 
 Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Emaild does not contact
-recipients, send messages, synchronize drafts or download mail. Attachments
-are unavailable.
+recipients, send messages, synchronize drafts or download mail.
+
+## Attach files to a draft
+
+Select **Attach files** or drop files onto the editor. You can attach up to
+**10 files** per draft, **10 MiB per file** and **25 MiB in total**. The editor
+shows the combined size. If one file is too large, unavailable or invalid,
+Emaild skips the entire selection and keeps the files already attached.
+Choose regular local files. Folders, symbolic links and web addresses
+are unsupported.
+
+Select a filename to preview its saved content. Use the arrows to reach
+files that don't fit across the editor. Emaild can preview PNG, JPEG and
+WebP images when a suitable image reader is available, and up to 16 KiB of
+UTF-8 text. It displays text literally. For PDFs, other unsupported formats
+and oversized images, you can still check the name and size.
+
+Emaild saves a copy with the draft. Wait for the autosave to finish or use
+**Save and close** before moving or deleting an original. Later changes to
+the original won't change the copy. Select **×** beside a file to remove
+it from the draft. Removing a copy or discarding the draft leaves the
+original untouched.
 
 ## Recover your work
 
 After an unexpected exit, reopen the same account and look for **Recovered**.
-Open the draft to review the last completed autosave. Edits made after that
-save may be missing. **Save and close** clears the recovery marker.
+Open the draft to review the message and attachments from the last completed
+autosave. Changes after that save, including files still being copied, may
+be missing. **Save and close** clears the recovery marker.
 
 If saving fails, keep the editor open. Correct any reported field or storage
 problem and try again. If a newer revision exists, **Save a copy** preserves
-your text separately. If Emaild loses access to the account, the editor
+your text and attachments separately. If Emaild loses access to the account, the editor
 becomes read-only. Copy your unsaved text before leaving if access cannot be
 restored. **Leave editor** asks before dropping unsaved changes and keeps
 any copy already saved. A draft never moves to a different account on its own.

@@ -1,6 +1,7 @@
 #include "email_client.h"
 
 #include "application/session_bus_peer.h"
+#include "email_attachment.h"
 
 #include <QCryptographicHash>
 #include <QDBusArgument>
@@ -231,7 +232,14 @@ bool validDraft(const QVariantMap &values, bool full)
 {
     const auto revision = values.value(u"revision"_s);
     const auto timestamp = values.value(u"updatedUtcMs"_s);
-    return values.size() == (full ? 9 : 6) && validUuid(values.value(u"draftId"_s))
+    const auto count = values.constFind(u"attachmentCount"_s);
+    int fields = full ? 9 : 6;
+    if (count != values.cend()) {
+        if (count->metaType().id() != QMetaType::UInt || count->toUInt() > EmailAttachment::maxFiles)
+            return false;
+        ++fields;
+    }
+    return values.size() == fields && validUuid(values.value(u"draftId"_s))
         && draftFields(values, full) && unsignedInteger(revision)
         && revision.toULongLong() > 0 && revision.toULongLong() <= std::numeric_limits<qint64>::max()
         && timestamp.metaType().id() == QMetaType::LongLong && timestamp.toLongLong() > 0
@@ -259,25 +267,30 @@ std::optional<QVariantMap> draftPage(const QVariantMap &page)
     return QVariantMap{{u"drafts"_s, drafts}, {u"hasMore"_s, more}};
 }
 
-std::optional<QVariantMap> draftReply(const QString &operation, const QString &draftId,
-                                      qulonglong revision, const QVariant &reply)
+std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QString &scope,
+                                     const QString &draftId, const QVariant &reply)
 {
-    if (operation == u"list")
-        return draftPage(normalizedMap(variantMap(reply)));
-    if (operation == u"get") {
-        auto draft = normalizedMap(variantMap(reply));
-        if (validDraft(draft, true) && draft.value(u"draftId"_s).toString() == draftId) {
-            draft.remove(u"updatedUtcMs"_s);
-            draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
-            return draft;
-        }
-    } else if (operation == u"save") {
-        if (reply.metaType().id() == QMetaType::ULongLong && reply.toULongLong() == revision + 1)
-            return QVariantMap{{u"revision"_s, QString::number(revision + 1)}};
-    } else if (operation == u"discard" && reply.metaType().id() == QMetaType::Bool && reply.toBool()) {
-        return QVariantMap{};
+    auto draft = normalizedMap(variantMap(reply));
+    // Older engines omit both fields. A partial response must never turn
+    // into a successful edit of a draft with its attachments stripped.
+    if (draft.contains(u"attachments"_s) != draft.contains(u"attachmentCount"_s))
+        return std::nullopt;
+    const auto payload = draft.take(u"attachments"_s);
+    if (!validDraft(draft, true) || draft.value(u"draftId"_s).toString() != draftId)
+        return std::nullopt;
+    QVariantList files;
+    if (draft.contains(u"attachmentCount"_s)) {
+        const auto items = variantList(payload);
+        if (!items || items->size() != draft.take(u"attachmentCount"_s).toUInt())
+            return std::nullopt;
+        for (const auto &item : *items)
+            files.append(normalizedMap(variantMap(item)));
     }
-    return std::nullopt;
+    if (!attachments.restore(scope, draftId, files))
+        return std::nullopt;
+    draft.remove(u"updatedUtcMs"_s);
+    draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
+    return draft;
 }
 
 } // namespace
@@ -519,6 +532,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const auto draftId = values.value(u"draftId"_s);
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
+    const auto include = values.value(u"includeAttachments"_s);
+    const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
+    std::optional<QVariantList> submittedFiles;
     QString method;
     if (operation == u"list" && values.size() == 1) {
         const auto offset = values.value(u"offset"_s);
@@ -540,12 +556,22 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             arguments.append(QVariant::fromValue(expected));
             if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
-            } else if (operation == u"save" && values.size() == 8 && draftFields(values, true)
+            } else if (operation == u"save" && values.size() == (withFiles ? 9 : 8) && draftFields(values, true)
                        && expected < std::numeric_limits<qint64>::max()) {
                 method = u"SaveDraft"_s;
                 auto fields = values;
                 fields.remove(u"draftId"_s);
                 fields.remove(u"revision"_s);
+                if (withFiles) {
+                    submittedFiles = attachments_.forSave(scope, draftId.toString());
+                    if (!submittedFiles) {
+                        emit draftFinished(operation, scope, {},
+                            tr("The attachments are unavailable. Check this draft and try again."));
+                        return;
+                    }
+                    fields.remove(u"includeAttachments"_s);
+                    fields.insert(u"attachments"_s, *submittedFiles);
+                }
                 arguments.append(fields);
             }
         }
@@ -585,7 +611,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, submittedFiles](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -600,8 +626,20 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 return;
             }
             if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1) {
-                const auto result = draftReply(draftOperation_, draftId.toString(), expected,
-                                               reply.arguments().first());
+                const auto value = reply.arguments().first();
+                std::optional<QVariantMap> result;
+                if (draftOperation_ == u"list") {
+                    result = draftPage(normalizedMap(variantMap(value)));
+                } else if (draftOperation_ == u"get") {
+                    result = openDraft(attachments_, draftScope_, draftId.toString(), value);
+                } else if (draftOperation_ == u"save" && value.metaType().id() == QMetaType::ULongLong
+                           && value.toULongLong() == expected + 1) {
+                    if (submittedFiles)
+                        attachments_.saved(draftScope_, draftId.toString(), *submittedFiles);
+                    result = QVariantMap{{u"revision"_s, QString::number(expected + 1)}};
+                } else if (draftOperation_ == u"discard" && value.metaType().id() == QMetaType::Bool && value.toBool()) {
+                    result = QVariantMap{};
+                }
                 if (result) {
                     finishDraft(*result, {});
                     return;

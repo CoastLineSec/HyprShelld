@@ -61,6 +61,8 @@ Item {
     function begin(draft) {
         if (editing || !available || pending)
             return;
+        if (draft.revision === "0" && mail.attachmentStore)
+            mail.attachmentStore.begin(scope, draft.draftId);
         session = {scope: scope, account: profile.accountName, draft: draft};
         editor.active = true;
     }
@@ -84,6 +86,8 @@ Item {
                 return;
             root.pending = "";
             if (root.refreshQueued || scope !== root.scope || !root.available || !root.visible) {
+                if (operation === "get" && root.mail.attachmentStore)
+                    root.mail.attachmentStore.clear();
                 root.refreshQueued = false;
                 root.reload();
                 return;
@@ -218,7 +222,7 @@ Item {
                         activeFocusOnTab: false
                         verticalPadding: root.compactRows ? 6 : 12
                         horizontalPadding: 10
-                        Accessible.name: [subject.text, recipient.text, stamp.text,
+                        Accessible.name: [subject.text, recipient.text, stamp.text, attachmentLabel.text,
                             modelData.interrupted ? recovered.text : ""].filter(Boolean).join(" · ")
                         onClicked: root.openDraft(modelData.draftId)
                         background: EmailHighlight {
@@ -258,6 +262,17 @@ Item {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: ShellTheme.onSurfaceMuted
+                                }
+                            }
+                            RowLayout {
+                                visible: !!row.modelData.attachmentCount
+                                spacing: 4
+                                EmailIcon { name: "attachment" }
+                                Label {
+                                    id: attachmentLabel
+                                    text: row.modelData.attachmentCount ? String(row.modelData.attachmentCount) : ""
+                                    color: ShellTheme.onSurfaceMuted
+                                    font.pixelSize: 13
                                 }
                             }
                             ColumnLayout {
@@ -322,6 +337,8 @@ Item {
                 root.more = false;
                 root.offset = 0;
                 editor.active = false;
+                if (root.mail.attachmentStore)
+                    root.mail.attachmentStore.clear();
                 root.session = null;
                 if (closeWindow)
                     root.closeRequested();

@@ -50,6 +50,26 @@ TestCase {
                 property var drafts: []
                 property bool delaySave: false
                 property int identifiers: 0
+                property QtObject attachmentStore: QtObject {
+                    property var items: []
+                    property bool importing: false
+                    property string error: ""
+                    readonly property int fileLimit: 10
+                    readonly property int byteLimit: 10485760
+                    readonly property int totalLimit: 26214400
+                    readonly property int totalBytes: items.reduce((sum, file) => sum + file.size, 0)
+                    signal edited()
+                    signal previewReady(string id, var content)
+                    function begin(scope, draftId) { clear(); }
+                    function clear() { items = []; }
+                    function cancelImport() { importing = false; }
+                    function copyTo(draftId) {}
+                    function preview(id) { previewReady(id, {text: "<b>literal</b>"}); }
+                    function remove(id) {
+                        items = items.filter(file => file.id !== id);
+                        edited();
+                    }
+                }
                 signal draftFinished(string operation, string scope, var result, string error)
 
                 function newDraftId() { return "draft-" + (++identifiers); }
@@ -247,6 +267,60 @@ TestCase {
         tryCompare(list, "count", 0);
         compare(mail.writes.length, 3);
         compare(mail.writes[2].values.revision, "2");
+    }
+
+    function test_attachmentOnlyDraftPreviewAndRemovalDuringSave() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const mail = window.mail;
+        mail.delaySave = true;
+        const files = mail.attachmentStore;
+        files.items = [{id: "one", name: "first.txt", size: 32}, {id: "two", name: "second.txt", size: 14}];
+        files.edited();
+        tryVerify(() => mail.writes.length === 1);
+        verify(mail.writes[0].values.includeAttachments);
+        const previous = findChild(window, "emailPreviousAttachment");
+        tryCompare(previous, "enabled", true);
+        mouseClick(previous);
+        tryCompare(previous, "enabled", false);
+        const preview = findChild(window.contentItem, "emailAttachmentPreview-0");
+        verify(preview !== null);
+        window.update();
+        verify(waitForRendering(preview));
+        mouseClick(preview);
+        const dialog = findChild(window, "emailAttachmentDialog");
+        tryCompare(dialog, "opened", true);
+        const content = findChild(window, "emailAttachmentText");
+        compare(content.textFormat, TextEdit.PlainText);
+        compare(content.text, "<b>literal</b>");
+        verify(content.readOnly);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        mouseClick(findChild(window.contentItem, "emailAttachmentRemove-0"));
+        compare(files.items.length, 1);
+        compare(files.items[0].id, "two");
+        verify(!window.view.requestClose());
+        mail.acknowledge();
+        compare(mail.writes.length, 2);
+        verify(mail.writes[1].values.includeAttachments);
+        verify(!mail.writes[1].values.interrupted);
+        mail.acknowledge();
+        compare(window.closeRequestCount, 1);
+        compare(files.items.length, 0);
+    }
+
+    function test_importBlocksClosingAndStopsOnPause() {
+        const window = draftWindow();
+        compose(window);
+        const files = window.mail.attachmentStore;
+        files.importing = true;
+        verify(!draftControl(window, "Done").enabled);
+        verify(!draftControl(window, "Discard").enabled);
+        verify(!window.view.requestClose());
+        window.mail.profiles = [];
+        tryCompare(files, "importing", false);
+        verify(!findChild(window, "emailAttachFiles").enabled);
+        compare(window.mail.writes.length, 0);
     }
 
     function test_closeQueuesFinalTextBehindAutosave() {

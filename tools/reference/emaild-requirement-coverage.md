@@ -21,7 +21,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 3 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 4 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 1; no credential-returning public D-Bus method |
 
@@ -98,7 +98,8 @@ mutation rejection, and exact request binding for denial replies.
 | Density and reading-pane preferences save to Email1; an unsaved dialog cannot be discarded accidentally. | **Implemented** | [preferences dialog](../../src/email/EmailPreferences.qml), [UI client](../../src/email/email_client.cpp), and QML/client tests |
 | Light/dark, LTR/RTL, compact/wide, minimum-size and 100/125/150/200% scale states can be constructed and captured under the generic Qt theme. | **Implemented; automated matrix and owner visual review passed** | [visual matrix](../../tests/visual/tst_email_visual.qml), QML functional geometry assertions and generated capture inspection |
 | Local plain-text composition, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
-| Production mailbox-backed reading, remote images, attachments, provider draft synchronization, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows. Production Email1 exposes no provider operation. |
+| Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
+| Production mailbox-backed reading, remote images, provider attachments, provider draft synchronization, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows. Production Email1 exposes no provider operation. |
 
 ## Adapter operation matrix
 

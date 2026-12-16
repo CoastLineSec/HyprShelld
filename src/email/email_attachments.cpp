@@ -1,0 +1,325 @@
+#include "email_attachments.h"
+#include "email_attachment.h"
+
+#include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QImageReader>
+#include <QPainter>
+#include <QUuid>
+#include <QtConcurrentRun>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace HyprShelld {
+namespace {
+
+using namespace Qt::StringLiterals;
+using namespace EmailAttachment;
+
+struct Import {
+    QVariantList files;
+    QString error;
+};
+
+Import readFiles(const QList<QUrl> &urls, qint64 used)
+{
+    QVariantList files;
+    for (const auto &url : urls) {
+        const QString path = url.toLocalFile();
+        const QString name = QFileInfo(path).fileName();
+        if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty()
+            || url.hasFragment() || url.hasQuery() || !path.startsWith(u'/')
+            || path.contains(QChar::Null) || !validName(name))
+            return {{}, EmailAttachments::tr("Choose local files with valid names.")};
+
+        // Inspect the opened descriptor and read that same file. A directory,
+        // link, device or pipe must never be treated as an attachment.
+        const auto encoded = QFile::encodeName(path);
+        struct stat before{}, after{};
+        if (::lstat(encoded.constData(), &before) != 0 || !S_ISREG(before.st_mode))
+            return {{}, EmailAttachments::tr("Choose regular files. Folders and links can’t be attached.")};
+        QFile file;
+        const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+        if (fd < 0 || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+            if (fd >= 0)
+                ::close(fd);
+            return {{}, EmailAttachments::tr("A file couldn’t be opened. Check its permissions.")};
+        }
+        if (::fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0)
+            return {{}, EmailAttachments::tr("A selected file is unavailable.")};
+        if (before.st_size > maxFileBytes)
+            return {{}, EmailAttachments::tr("Each file must be 10 MiB or smaller.")};
+        used += before.st_size;
+        if (used > maxTotalBytes)
+            return {{}, EmailAttachments::tr("The combined size would exceed 25 MiB.")};
+
+        const QByteArray bytes = file.read(before.st_size + 1);
+        if (file.error() != QFileDevice::NoError || bytes.size() != before.st_size
+            || ::fstat(fd, &after) != 0 || after.st_size != before.st_size
+            || after.st_ctim.tv_sec != before.st_ctim.tv_sec
+            || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
+            return {{}, EmailAttachments::tr("A file changed or couldn’t be read. Try again.")};
+        files.append(QVariantMap{{u"id"_s, QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                                 {u"name"_s, name}, {u"data"_s, bytes}});
+    }
+    return {files, {}};
+}
+
+QVariantMap makePreview(QByteArray data)
+{
+    // Only decode supported raster formats. A preview never resolves links,
+    // opens an external viewer or uses a path from the original file.
+    QByteArray format;
+    if (data.startsWith("\x89PNG\r\n\x1a\n"))
+        format = "png";
+    else if (data.startsWith("\xff\xd8\xff"))
+        format = "jpeg";
+    else if (data.size() >= 12 && data.startsWith("RIFF") && data.sliced(8, 4) == "WEBP")
+        format = "webp";
+
+    if (!format.isEmpty()) {
+        QBuffer input(&data);
+        input.open(QIODevice::ReadOnly);
+        QImageReader reader(&input, format);
+        reader.setAutoDetectImageFormat(false);
+        reader.setAutoTransform(true);
+        const auto size = reader.size();
+        if (size.isEmpty() || size.width() > 16384 || size.height() > 16384
+            || qint64(size.width()) * size.height() > 24'000'000)
+            return {};
+        const QSize bounds(1024, 768);
+        if (size.width() > bounds.width() || size.height() > bounds.height())
+            reader.setScaledSize(size.scaled(bounds, Qt::KeepAspectRatio));
+        const QImage image = reader.read();
+        if (image.isNull())
+            return {};
+        // Re-encode only pixels, without passing original image metadata to QML.
+        const auto frameSize = image.width() > bounds.width() || image.height() > bounds.height()
+            ? image.size().scaled(bounds, Qt::KeepAspectRatio) : image.size();
+        if (frameSize.isEmpty())
+            return {};
+        QImage frame(frameSize, QImage::Format_ARGB32_Premultiplied);
+        frame.fill(Qt::transparent);
+        QPainter painter(&frame);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(frame.rect(), image);
+        painter.end();
+        QBuffer output;
+        if (output.open(QIODevice::WriteOnly) && frame.save(&output, "PNG"))
+            return {{u"image"_s, u"data:image/png;base64,"_s + QString::fromLatin1(output.data().toBase64())}};
+        return {};
+    }
+
+    // A PDF can start with several pages of ASCII drawing instructions.
+    if (data.startsWith("%PDF-"))
+        return {};
+    constexpr qsizetype maxPreview = 16 * 1024;
+    const bool truncated = data.size() > maxPreview;
+    if (truncated) {
+        qsizetype length = maxPreview;
+        while (length > maxPreview - 3 && (data.at(length) & 0xc0) == 0x80)
+            --length;
+        data.truncate(length);
+    }
+    if (data.isEmpty() || !data.isValidUtf8())
+        return {};
+    const QString text = QString::fromUtf8(data);
+    for (QChar ch : text) {
+        if (ch.category() == QChar::Other_Control && ch != u'\n' && ch != u'\r' && ch != u'\t')
+            return {};
+    }
+    return {{u"text"_s, text}, {u"truncated"_s, truncated}};
+}
+
+} // namespace
+
+EmailAttachments::EmailAttachments(QObject *parent) : QObject(parent) {}
+
+int EmailAttachments::fileLimit() const { return maxFiles; }
+int EmailAttachments::byteLimit() const { return maxFileBytes; }
+int EmailAttachments::totalLimit() const { return maxTotalBytes; }
+
+qint64 EmailAttachments::totalBytes() const
+{
+    qint64 result = 0;
+    for (const auto &file : files_)
+        result += file.toMap().value(u"data"_s).toByteArray().size();
+    return result;
+}
+
+QVariantList EmailAttachments::items() const
+{
+    QVariantList result;
+    for (const auto &file : files_) {
+        auto item = file.toMap();
+        item.insert(u"size"_s, qint64(item.take(u"data"_s).toByteArray().size()));
+        result.append(item);
+    }
+    return result;
+}
+
+bool EmailAttachments::restore(const QString &scope, const QString &draftId, const QVariantList &files)
+{
+    if (scope.isEmpty() || draftId.isEmpty() || files.size() > maxFiles)
+        return false;
+    QSet<QString> ids;
+    qint64 total = 0;
+    for (const auto &file : files) {
+        const auto item = file.toMap();
+        const auto id = item.value(u"id"_s);
+        const auto name = item.value(u"name"_s);
+        const auto data = item.value(u"data"_s);
+        const auto uuid = QUuid::fromString(id.toString());
+        if (item.size() != 3 || id.metaType().id() != QMetaType::QString || uuid.isNull()
+            || uuid.toString(QUuid::WithoutBraces) != id.toString() || ids.contains(id.toString())
+            || name.metaType().id() != QMetaType::QString || !validName(name.toString())
+            || data.metaType().id() != QMetaType::QByteArray || data.toByteArray().size() > maxFileBytes)
+            return false;
+        total += data.toByteArray().size();
+        if (total > maxTotalBytes)
+            return false;
+        ids.insert(id.toString());
+    }
+    ++generation_;
+    importing_ = false;
+    scope_ = scope;
+    draftId_ = draftId;
+    files_ = files;
+    retained_ = std::move(ids);
+    error_.clear();
+    emit changed();
+    return true;
+}
+
+std::optional<QVariantList> EmailAttachments::forSave(const QString &scope, const QString &draftId) const
+{
+    if (scope.isEmpty() || scope != scope_ || draftId != draftId_)
+        return std::nullopt;
+    QVariantList result;
+    for (const auto &file : files_) {
+        const auto id = file.toMap().value(u"id"_s).toString();
+        if (retained_.contains(id))
+            result.append(QVariantMap{{u"id"_s, id}});
+        else
+            result.append(file);
+    }
+    return result;
+}
+
+void EmailAttachments::saved(const QString &scope, const QString &draftId, const QVariantList &files)
+{
+    if (scope != scope_ || draftId != draftId_)
+        return;
+    retained_.clear();
+    for (const auto &file : files)
+        retained_.insert(file.toMap().value(u"id"_s).toString());
+}
+
+void EmailAttachments::clear()
+{
+    ++generation_;
+    importing_ = false;
+    scope_.clear();
+    draftId_.clear();
+    retained_.clear();
+    files_.clear();
+    error_.clear();
+    emit changed();
+}
+
+void EmailAttachments::begin(const QString &scope, const QString &draftId)
+{
+    restore(scope, draftId, {});
+}
+
+void EmailAttachments::copyTo(const QString &draftId)
+{
+    ++generation_;
+    importing_ = false;
+    draftId_ = draftId;
+    retained_.clear();
+    for (auto &file : files_) {
+        auto item = file.toMap();
+        item[u"id"_s] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        file = item;
+    }
+    emit changed();
+}
+
+void EmailAttachments::addFiles(const QList<QUrl> &urls)
+{
+    if (scope_.isEmpty() || importing_ || urls.isEmpty())
+        return;
+    if (urls.size() > maxFiles - files_.size()) {
+        error_ = tr("A draft can have up to 10 files.");
+        emit changed();
+        return;
+    }
+
+    error_.clear();
+    importing_ = true;
+    const auto generation = generation_;
+    auto *job = new QFutureWatcher<Import>(this);
+    connect(job, &QFutureWatcher<Import>::finished, this, [this, job, generation] {
+        job->deleteLater();
+        if (generation != generation_)
+            return;
+        const auto result = job->result();
+        importing_ = false;
+        error_ = result.error;
+        if (error_.isEmpty())
+            files_.append(result.files);
+        emit changed();
+        if (error_.isEmpty())
+            emit edited();
+    });
+    job->setFuture(QtConcurrent::run(readFiles, urls, totalBytes()));
+    emit changed();
+}
+
+void EmailAttachments::cancelImport()
+{
+    ++generation_;
+    importing_ = false;
+    emit changed();
+}
+
+void EmailAttachments::remove(const QString &id)
+{
+    if (importing_)
+        return;
+    for (qsizetype i = 0; i < files_.size(); ++i) {
+        if (files_.at(i).toMap().value(u"id"_s).toString() != id)
+            continue;
+        ++generation_;
+        files_.removeAt(i);
+        error_.clear();
+        emit changed();
+        emit edited();
+        return;
+    }
+}
+
+void EmailAttachments::preview(const QString &id)
+{
+    for (const auto &file : files_) {
+        const auto item = file.toMap();
+        if (item.value(u"id"_s).toString() != id)
+            continue;
+        auto *job = new QFutureWatcher<QVariantMap>(this);
+        const auto generation = generation_;
+        connect(job, &QFutureWatcher<QVariantMap>::finished, this, [this, job, generation, id] {
+            job->deleteLater();
+            if (generation == generation_)
+                emit previewReady(id, job->result());
+        });
+        job->setFuture(QtConcurrent::run(makePreview, item.value(u"data"_s).toByteArray()));
+        return;
+    }
+}
+
+} // namespace HyprShelld

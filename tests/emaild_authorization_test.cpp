@@ -1,5 +1,6 @@
 #include "emaild/email_engine_service.h"
 #include "emaild/email_storage.h"
+#include "email_attachment.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -225,10 +226,23 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
       {QStringLiteral("subject"), QStringLiteral("Private subject")},
       {QStringLiteral("plainBody"), QStringLiteral("First line\n<plain> café")},
       {QStringLiteral("interrupted"), true}};
+  const auto attachments = QStringLiteral("attachments");
+  const auto count = QStringLiteral("attachmentCount");
+  const auto fileId = uuid();
+  const QVariantMap file{
+      {QStringLiteral("id"), fileId},
+      {QStringLiteral("name"), QStringLiteral("Private café.bin")},
+      {QStringLiteral("data"), QByteArray("payload\0bytes", 13)}};
+  const QVariantMap emptyFile{
+      {QStringLiteral("id"), uuid()},
+      {QStringLiteral("name"), QStringLiteral("Blank.txt")},
+      {QStringLiteral("data"), QByteArray()}};
+  auto initial = fields;
+  initial.insert(attachments, QVariantList{file, emptyFile});
   const QVariantList scope{profileId, receipt, 1ULL};
   const QVariantList page = scope + QVariantList{0U};
   const QVariantList draft = scope + QVariantList{draftId};
-  const QVariantList create = draft + QVariantList{0ULL, fields};
+  const QVariantList create = draft + QVariantList{0ULL, initial};
   const QVariantList discard = draft + QVariantList{1ULL};
   const QString save = QStringLiteral("SaveDraft");
   const QString list = QStringLiteral("ListDrafts");
@@ -292,7 +306,10 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
       qdbus_cast<QVariantList>(result.value(QStringLiteral("items")));
   QCOMPARE(items.size(), 1);
   const auto summary = qdbus_cast<QVariantMap>(items.first());
-  QCOMPARE(summary.size(), 6);
+  QCOMPARE(summary.size(), 7);
+  QCOMPARE(summary.value(count).metaType().id(), QMetaType::UInt);
+  QCOMPARE(summary.value(count).toUInt(), 2U);
+  QVERIFY(!summary.contains(attachments));
   QCOMPARE(summary.value(QStringLiteral("draftId")), QVariant(draftId));
   QCOMPARE(summary.value(QStringLiteral("revision")), QVariant(1ULL));
   QCOMPARE(summary.value(QStringLiteral("updatedUtcMs")).metaType().id(),
@@ -304,7 +321,18 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QCOMPARE(summary.value(QStringLiteral("interrupted")), QVariant(true));
   reply = invoke(editor, get, draft);
   QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
-  const auto opened = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  auto opened = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  const auto checkFiles = [&](const QVariant &wire, const QVariantList &files) {
+    const auto received = qdbus_cast<QVariantList>(wire);
+    QCOMPARE(received.size(), files.size());
+    for (qsizetype i = 0; i < received.size(); ++i) {
+      const auto entry = qdbus_cast<QVariantMap>(received[i]);
+      QCOMPARE(entry.value(QStringLiteral("data")).metaType().id(),
+               QMetaType::QByteArray);
+      QVERIFY(entry == files[i].toMap());
+    }
+  };
+  checkFiles(opened.take(attachments), {file, emptyFile});
   auto expected = summary;
   expected.insert(fields);
   QCOMPARE(opened, expected);
@@ -316,6 +344,9 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
            QVariant(1ULL));
   const auto rendered = QDebug::toString(snapshot);
   QVERIFY(!rendered.contains(draftId));
+  QVERIFY(!rendered.contains(fileId));
+  QVERIFY(!rendered.contains(file.value(QStringLiteral("name")).toString()));
+  QVERIFY(!rendered.contains(QStringLiteral("payload")));
   QVERIFY(!rendered.contains(QStringLiteral("First line")));
   for (const auto &field : fields) {
     if (field.metaType().id() == QMetaType::QString)
@@ -327,6 +358,38 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QCOMPARE(invoke(editor, get, {profileId, receipt, 2ULL, draftId}).errorName(),
            unavailable);
   QCOMPARE(invoke(editor, save, create).errorName(), conflict);
+  // Invalid arrays and malformed references must never be interpreted as a
+  // request to remove the saved files.
+  const auto rejectAttachments = [&](const QVariant &value) {
+    auto bad = fields;
+    bad.insert(attachments, value);
+    const auto rejection = invoke(editor, save, draft + QVariantList{1ULL, bad});
+    QCOMPARE(rejection.errorName(), invalid);
+    QVERIFY(!rejection.errorMessage().contains(fileId));
+    QVERIFY(!rejection.errorMessage().contains(QStringLiteral("Private")));
+    QVERIFY(!rejection.errorMessage().contains(QStringLiteral("payload")));
+  };
+  const QVariantMap retain{{QStringLiteral("id"), fileId}};
+  rejectAttachments(QStringList{});
+  rejectAttachments(QVariantList{fileId});
+  rejectAttachments(QVariantList{retain, retain});
+  rejectAttachments(QVariantList{QVariantMap{{"id", "not-a-uuid"}}});
+  rejectAttachments(QVariantList{QVariantMap{{"id", fileId}, {"name", "Private"}}});
+  auto badFile = file;
+  badFile[QStringLiteral("data")] = QStringLiteral("payload");
+  rejectAttachments(QVariantList{badFile});
+  badFile = file;
+  badFile[QStringLiteral("name")] = QStringLiteral("../Private");
+  rejectAttachments(QVariantList{badFile});
+  badFile = file;
+  badFile.insert(QStringLiteral("path"), QStringLiteral("Private"));
+  rejectAttachments(QVariantList{badFile});
+  QVariantList tooMany;
+  for (int i = 0; i <= HyprShelld::EmailAttachment::maxFiles; ++i)
+    tooMany.append(QVariantMap{{QStringLiteral("id"), uuid()}});
+  rejectAttachments(tooMany);
+
+  // A text-only save by an earlier editor must preserve all files.
   auto finished = fields;
   finished[QStringLiteral("interrupted")] = false;
   finished[QStringLiteral("plainBody")] = QStringLiteral("Final version.");
@@ -338,7 +401,22 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QCOMPARE(current.value(QStringLiteral("interrupted")), QVariant(false));
   QCOMPARE(current.value(QStringLiteral("plainBody")),
            finished.value(QStringLiteral("plainBody")));
-  reply = invoke(editor, remove, draft + QVariantList{2ULL});
+  checkFiles(current.value(attachments), {file, emptyFile});
+  finished.insert(attachments, QVariantList{retain});
+  reply = invoke(editor, save, draft + QVariantList{2ULL, finished});
+  QCOMPARE(reply.arguments().value(0).toULongLong(), 3ULL);
+  reply = invoke(editor, get, draft);
+  checkFiles(qdbus_cast<QVariantMap>(reply.arguments().value(0)).value(attachments),
+             {file});
+  finished.insert(attachments, QVariantList{});
+  reply = invoke(editor, save, draft + QVariantList{3ULL, finished});
+  QCOMPARE(reply.arguments().value(0).toULongLong(), 4ULL);
+  reply = invoke(editor, get, draft);
+  const auto cleared = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  QCOMPARE(cleared.value(count), QVariant(0U));
+  QVERIFY(cleared.contains(attachments));
+  checkFiles(cleared.value(attachments), {});
+  reply = invoke(editor, remove, draft + QVariantList{4ULL});
   QCOMPARE(reply.arguments().value(0), QVariant(true));
   QCOMPARE(invoke(editor, get, draft).errorName(),
            QStringLiteral("org.hyprshelld.Email1.Error.NotFound"));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QString>
 #include <QVariantMap>
@@ -8,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace HyprShelld::Emaild {
 
@@ -111,6 +113,14 @@ struct DraftScope final {
   quint64 generation = 0;
 };
 
+struct DraftAttachment final {
+  QString id;
+  // On save, an ID alone retains a file from this draft. An empty file has
+  // a name and a present, zero-length byte array.
+  QString name;
+  std::optional<QByteArray> data;
+};
+
 struct LocalDraft final {
   QString draftId;
   QString to;
@@ -122,6 +132,10 @@ struct LocalDraft final {
   qint64 updatedUtcMs = 0;
   // Set by autosave and cleared when the user finishes editing.
   bool interrupted = false;
+  quint32 attachmentCount = 0;
+  // Summaries expose only the count. Omitting attachments on a text-only
+  // update preserves the files. An explicit empty selection removes them.
+  std::optional<QVector<DraftAttachment>> attachments;
 };
 
 struct DraftListResult final : StorageResult {
