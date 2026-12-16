@@ -9,8 +9,8 @@ namespace HyprShelld {
 QString hyprtoolkitTheme(const Colors::Palette &palette, const QString &style,
                          const QString &font, const QString &icons);
 
-// The intact managed block is the opt-in. Removing it ends synchronization,
-// including after a restart. No independent flag can resurrect a deleted file.
+// A missing file is initialized automatically. Existing files without an
+// intact managed section stay personal until explicitly adopted.
 class HyprtoolkitFile {
 public:
   explicit HyprtoolkitFile(QString path);

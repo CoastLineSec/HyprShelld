@@ -325,8 +325,9 @@
     </method>
     <signal name="TimeFormatSharingStatusChanged"/>
 
-    <!-- An intact block in hyprtoolkit.conf is the saved opt-in. The opaque
-         token binds the edit to the observed file and palette preview.
+    <!-- On Hyprland a missing hyprtoolkit.conf is initialized automatically.
+         Existing personal settings require explicit adoption. The token
+         binds adoption, retry or restoration to the file and saved palette.
          The result is empty on success. No shell preferences are changed. -->
     <method name="GetHyprtoolkitStatus">
       <arg name="status" type="a{sv}" direction="out"/>

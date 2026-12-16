@@ -11,6 +11,12 @@ decides which one is active; this page changes the colors inside those palettes.
 It does not change fonts, layout, wallpaper artwork, Night Light or the colors
 of unrelated applications.
 
+Settings, Calendar and Email use the same saved colors for windows, controls,
+links, selections and disabled items. **Background text** is for the window
+background and **Surface text** is for controls and cards. Running applications
+keep the last usable colors while the color service restarts. On Hyprland,
+[managed dialogs](appearance.md#hyprland-dialogs) also follow the active palette.
+
 ![Colors settings with preset choices, light and dark previews, and the palette selector for role overrides](assets/guides/colors.png)
 
 The Colors page with sample settings. Individual roles and **Save colors** are

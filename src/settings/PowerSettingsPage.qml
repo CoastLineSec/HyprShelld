@@ -178,6 +178,7 @@ ScrollView {
         Heading {
             text: qsTr("Power")
             Layout.topMargin: 24
+            color: ShellTheme.onBackground
             font.pixelSize: 28
         }
         BrightnessControl {

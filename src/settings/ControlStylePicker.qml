@@ -56,7 +56,7 @@ Frame {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Style buttons, switches and menus in HyprShelld and its apps.")
+                    text: qsTr("Style controls in HyprShelld and its apps. Managed Hyprland dialogs follow this choice.")
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
                     wrapMode: Text.Wrap

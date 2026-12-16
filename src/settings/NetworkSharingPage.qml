@@ -52,6 +52,7 @@ Page {
             }
             Caption {
                 text: qsTr("Hotspot and VPN")
+                color: ShellTheme.onBackground
                 font.pixelSize: 28
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

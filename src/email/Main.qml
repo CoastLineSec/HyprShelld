@@ -24,20 +24,7 @@ ApplicationWindow {
     font.family: ShellTheme.fontFamily
     LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
-    palette.window: ShellTheme.canvas
-    palette.windowText: ShellTheme.onSurface
-    palette.base: ShellTheme.card
-    palette.text: ShellTheme.onSurface
-    palette.button: ShellTheme.floating
-    palette.buttonText: ShellTheme.onSurface
-    palette.highlight: ShellTheme.primary
-    palette.highlightedText: ShellTheme.primaryForeground
-    palette.placeholderText: ShellTheme.onSurfaceMuted
-    palette.mid: ShellTheme.outline
-    palette.dark: ShellTheme.outlineStrong
-    palette.light: ShellTheme.floating
-    palette.disabled.text: ShellTheme.onSurfaceDisabled
-    palette.disabled.buttonText: ShellTheme.onSurfaceDisabled
+    palette: ShellPalette {}
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }

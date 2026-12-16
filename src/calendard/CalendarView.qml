@@ -323,7 +323,7 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     text: root.rangeTitle
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                     font.pixelSize: root.narrow ? 23 : 30
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
@@ -480,7 +480,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 text: root.dateFromKey(root.selectedDate).toLocaleDateString(root.locale, Locale.LongFormat)
-                                color: ShellTheme.onSurface
+                                color: ShellTheme.onBackground
                                 font.pixelSize: 18
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.WordWrap

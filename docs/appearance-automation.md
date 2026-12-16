@@ -100,20 +100,16 @@ state. It does not invent a daily transition.
 
 ### Desktop preference compatibility
 
-If **Automatic → Desktop** stays dark, first try explicit **Light**. A light
-Qt widget palette alone is not a reliable desktop light-mode preference.
+With `XDG_CURRENT_DESKTOP=Hyprland`, **Automatic → Desktop** follows the
+light or dark preference from the desktop portal. This works independently
+of the Qt theme, including `qtengine` and `hyprqt6engine`. Changing a Qt
+application's colors alone leaves the shared mode unchanged.
 
-The shared desktop observer supports a session environment with
-`XDG_CURRENT_DESKTOP=Hyprland` and an explicit
-`QT_QPA_PLATFORMTHEME=xdgdesktopportal` (`flatpak` and `snap` are accepted
-aliases). It follows the light/dark preference of an already running desktop
-portal, including later preference changes. It does not start that portal.
-
-Generic Qt and the checked qt6ct configuration supply no usable shared
-preference. Other theme selectors, selector lists or desktop combinations
-also use the dark fallback. A missing portal or an unspecified/invalid portal
-preference resolves to dark. Use **Light**, **Dark** or **Custom schedule** in
-those environments rather than changing unrelated Qt styling to force a mode.
+HyprShelld reads the preference and follows changes without starting the
+portal or writing a preference back. If the portal starts later, HyprShelld
+picks up its preference then. A missing portal, an unspecified or invalid
+preference, or a different or combined desktop name uses the dark fallback.
+Choose **Light**, **Dark** or **Custom schedule** to control the mode directly.
 
 When the shared configuration service is unavailable or incompatible, visible
 HyprShelld applications use their local fallback: an available fixed-mode choice

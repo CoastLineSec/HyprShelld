@@ -91,8 +91,7 @@ int main(int argc, char *argv[]) {
   HyprShelld::GeoClueClient geoClue;
   HyprShelld::AutomaticTimeZone automaticTimeZone(geoClue, QDBusConnection::systemBus());
   HyprShelld::DesktopAppearanceObserver desktopAppearance(
-      connection, HyprShelld::DesktopAppearanceObserver::sourceForEnvironment(
-          qEnvironmentVariable("QT_QPA_PLATFORMTHEME"),
+      connection, HyprShelld::DesktopAppearanceObserver::sourceForDesktop(
           qEnvironmentVariable("XDG_CURRENT_DESKTOP")));
   HyprShelld::HyprsunsetController hyprsunset({
       .hyprsunsetExecutable = QStringLiteral(HYPRSUNSET_EXECUTABLE),
@@ -155,8 +154,11 @@ int main(int argc, char *argv[]) {
   // Only the public owner can start location and compositor companions.
   service.attachAppearanceRuntime(&geoClue, &hyprsunset, &automaticTimeZone);
   service.attachDesktopAppearance(&desktopAppearance);
-  service.startHyprtoolkitSync(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                              + QStringLiteral("/hypr/hyprtoolkit.conf"));
+  const auto desktops = qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':', Qt::SkipEmptyParts);
+  if (desktops.contains(QStringLiteral("Hyprland"), Qt::CaseInsensitive)) {
+    service.startHyprtoolkitSync(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                + QStringLiteral("/hypr/hyprtoolkit.conf"));
+  }
   loginPublication.start();
 
   HyprShelld::ComponentCatalogClient catalogClient(connection);

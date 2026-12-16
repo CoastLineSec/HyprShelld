@@ -475,7 +475,7 @@ Page {
 
                     Label {
                         text: qsTr("Displays")
-                        color: root.palette.text
+                        color: root.palette.windowText
                         font.pixelSize: 28
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading

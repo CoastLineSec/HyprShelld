@@ -416,6 +416,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/BarWidgetFace.qml"
     "${qml_root}/HyprShelld/UI/BarIconReadout.qml"
     "${qml_root}/HyprShelld/UI/ControlMetrics.qml"
+    "${qml_root}/HyprShelld/UI/ShellPalette.qml"
     "${qml_root}/HyprShelld/UI/ControlSurface.qml"
     "${qml_root}/HyprShelld/UI/ChoiceIndicator.qml"
     "${qml_root}/HyprShelld/UI/ShellSwitchIndicator.qml"

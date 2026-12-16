@@ -905,7 +905,7 @@ Page {
                     text: qsTr("Wallpaper")
                     font.pixelSize: 28
                     font.weight: Font.DemiBold
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                 }
                 Label {
                     Layout.fillWidth: true

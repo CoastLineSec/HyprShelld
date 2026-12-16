@@ -90,8 +90,8 @@ handles prompts. A masked service may reflect a deliberate choice.
 For a missing helper, check `systemctl status polkit-agent-helper.socket`
 and the distribution's Polkit package. If the password visibility icon is
 a square, the optional Arch package `otf-font-awesome` provides the glyph.
-For stale colors after first enabling synchronization, open a new dialog or
-try your next login. See [Match Hyprland dialogs](appearance.md#match-hyprland-dialogs).
+If the agent started before the theme file was created, check its colors
+again at the next login. See [Hyprland dialogs](appearance.md#hyprland-dialogs).
 
 ### Screen sharing or capture is unavailable
 

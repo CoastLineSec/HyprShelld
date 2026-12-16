@@ -81,8 +81,7 @@ void HyprtoolkitSync::accept(const QString &json) {
 
 QVariantMap HyprtoolkitSync::status() const {
   auto result = file_.status(preview_);
-  if (result.value("error").toString().isEmpty() && result.value("enabled").toBool()
-      && !result.value("current").toBool())
+  if (result.value("error").toString().isEmpty() && !result.value("current").toBool())
     result["error"] = writeError_;
   return result;
 }

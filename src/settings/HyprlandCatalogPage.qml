@@ -324,7 +324,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     text: root.categoryTitle(root.categoryId)
-                    color: root.palette.text
+                    color: root.palette.windowText
                     font.pixelSize: 26
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap

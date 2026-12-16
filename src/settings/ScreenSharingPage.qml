@@ -74,6 +74,7 @@ ScrollView {
             columns: column.width < 360 ? 1 : 2
             Heading {
                 text: qsTr("Screen sharing")
+                color: ShellTheme.onBackground
                 font.pixelSize: 28
             }
             ShellButton {

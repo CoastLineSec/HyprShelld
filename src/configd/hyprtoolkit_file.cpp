@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryFile>
 
 #include <hyprgraphics/color/Color.hpp>
 
@@ -125,14 +126,27 @@ QString hyprtoolkitTheme(const Colors::Palette &palette, const QString &style,
   if (!ConfigValues::isValidControlStyle(style) || !isValidSharedTypographyName(font) ||
       !isValidSharedTypographyName(icons))
     return {};
-  // These radii correspond to ControlMetrics.menuRadius and fieldRadius.
+  // Only controls use these radii. Hyprland clips the outside of the Polkit
+  // window with the same rounding and rounding_power as any other window.
   const auto [large, small] = style == "fluid" ? std::pair{18, 15}
       : style == "structured" ? std::pair{8, 5}
       : style == "precise" ? std::pair{5, 4} : std::pair{12, 9};
-  const auto canvas = Colors::composite(palette.value("canvas"), {1, 1, 1, 1});
-  const auto base = Colors::composite(palette.value("card"), canvas);
+  const auto canvas = rounded(Colors::composite(palette.value("canvas"), {1, 1, 1, 1}));
+  auto base = rounded(Colors::composite(palette.value("card"), canvas));
+  // The toolkit has one text role for both the dialog and its fields. When
+  // custom surfaces have opposing contrast, keep the window text readable.
+  auto text = rounded(Colors::composite(palette.value("onBackground"), canvas));
+  if (Colors::contrastRatio(text, canvas) < 4.5 || Colors::contrastRatio(text, base) < 4.5) {
+    const auto fieldText = rounded(Colors::composite(palette.value("onSurface"), base));
+    if (Colors::contrastRatio(fieldText, canvas) >= 4.5 && Colors::contrastRatio(fieldText, base) >= 4.5)
+      text = fieldText;
+    else if (Colors::contrastRatio(text, canvas) < 4.5)
+      text = Colors::contrastForeground(canvas);
+    if (Colors::contrastRatio(text, base) < 4.5)
+      base = canvas;
+  }
   const auto foreground = [&](const QString &role) {
-    return Colors::composite(palette.value(role), base);
+    return rounded(Colors::composite(palette.value(role), base));
   };
   QString result;
   const auto add = [&](const QString &key, const Colors::Rgba &color) {
@@ -140,23 +154,21 @@ QString hyprtoolkitTheme(const Colors::Palette &palette, const QString &style,
   };
   add("background", canvas);
   add("base", base);
-  add("alternate_base", foreground("floating"));
-  auto text = foreground("onSurface");
-  if (Colors::contrastRatio(text, base) < 4.5)
-    text = Colors::contrastForeground(base);
+  const auto floating = foreground("floating");
+  add("alternate_base", Colors::contrastRatio(text, floating) >= 4.5 ? floating : base);
   add("text", text);
   add("bright_text", {1, 1, 1, 1});
   const auto link = foreground("accentText");
-  add("link_text", Colors::contrastRatio(link, base) >= 4.5 ? link : text);
+  add("link_text", Colors::contrastRatio(link, base) >= 4.5 &&
+                   Colors::contrastRatio(link, canvas) >= 4.5 ? link : text);
   const auto button = [&](const Colors::Rgba &accent) {
-    const auto background = rounded(canvas);
     const auto original = Colors::toHsl(accent);
-    const auto target = Colors::contrastForeground(background);
+    const auto target = Colors::contrastForeground(canvas);
     for (int step = 0; step <= 100; ++step) {
       auto hsl = original;
       hsl.lightness += (target.red - hsl.lightness) * step / 100.0;
       const auto color = rounded(Colors::fromHsl(hsl));
-      if (Colors::contrastRatio(color, buttonLabel(color, background)) >= 4.5)
+      if (Colors::contrastRatio(color, buttonLabel(color, canvas)) >= 4.5)
         return color;
     }
     return target;
@@ -178,6 +190,8 @@ QVariantMap HyprtoolkitFile::status(const QString &theme) const {
     return Colors::parseHex("#" + rgb).value_or(Colors::Rgba{});
   };
   return {{"enabled", doc.enabled}, {"error", doc.error}, {"preview", theme},
+          {"personal", doc.exists && doc.error.isEmpty() &&
+                       (!doc.created || !doc.prefix.isEmpty() || !doc.suffix.isEmpty())},
           {"buttonText", Colors::hex(buttonLabel(color("accent"), color("background")))},
           {"token", doc.error.isEmpty() ? doc.token(theme) : QString{}},
           {"current", doc.enabled && !theme.isEmpty() && doc.render(theme) == doc.bytes}};
@@ -193,6 +207,16 @@ QString HyprtoolkitFile::setEnabled(bool enabled, const QString &theme, const QS
   if (output == doc.bytes) return {};
   if (output.size() > limit || !QDir().mkpath(QFileInfo(path_).absolutePath()))
     return unavailable;
+  if (!doc.exists) {
+    // A different settings tool might create the file during first login.
+    // Publish a complete, private file without replacing a competing writer.
+    QTemporaryFile first(path_ + ".XXXXXX");
+    if (!first.open() || first.write(output) != output.size() || !first.flush())
+      return unavailable;
+    if (!first.rename(path_)) return QFileInfo::exists(path_) ? changed : unavailable;
+    first.setAutoRemove(false);
+    return {};
+  }
   const auto unchanged = [&] {
     const auto latest = readFile(path_);
     return latest.error.isEmpty() && latest.exists == doc.exists && latest.bytes == doc.bytes;
@@ -203,9 +227,7 @@ QString HyprtoolkitFile::setEnabled(bool enabled, const QString &theme, const QS
   }
   QSaveFile file(path_);
   file.setDirectWriteFallback(false);
-  if (!file.open(QIODevice::WriteOnly) ||
-      (!doc.exists && !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) ||
-      file.write(output) != output.size()) return unavailable;
+  if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size()) return unavailable;
   if (!unchanged()) return changed;
   return file.commit() ? QString{} : unavailable;
 }
@@ -213,7 +235,8 @@ QString HyprtoolkitFile::setEnabled(bool enabled, const QString &theme, const QS
 QString HyprtoolkitFile::synchronize(const QString &theme) const {
   if (theme.isEmpty()) return {};
   const auto doc = readFile(path_);
-  if (!doc.enabled || doc.render(theme) == doc.bytes) return doc.error;
+  if (!doc.error.isEmpty() || (doc.exists && !doc.enabled) || doc.render(theme) == doc.bytes)
+    return doc.error;
   return setEnabled(true, theme, doc.token(theme));
 }
 

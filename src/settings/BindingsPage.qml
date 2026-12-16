@@ -869,7 +869,7 @@ Page {
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Shortcuts & Submaps")
-                    color: root.palette.text
+                    color: root.palette.windowText
                     font.pixelSize: 26
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText

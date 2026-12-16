@@ -81,6 +81,18 @@ agent_status() {
     fi
 }
 
+# Hyprtoolkit can watch an existing file for changes but may miss its first
+# creation. Give the color service up to one second on first login. Check for
+# other providers after the wait, and never delay a passive status query.
+desktops=${XDG_CURRENT_DESKTOP:-}
+if [[ $1 == --ensure && :${desktops,,}: == *:hyprland:* ]]; then
+    config=${XDG_CONFIG_HOME:-${HOME:-}/.config}
+    for ((attempt = 0; attempt < 20; ++attempt)); do
+        [[ -e $config/hypr/hyprtoolkit.conf ]] && break
+        /usr/bin/sleep 0.05 || break
+    done
+fi
+
 status=$(agent_status 2>/dev/null) || status=unknown
 if [[ $1 == --status ]]; then
     printf '%s\n' "$status"

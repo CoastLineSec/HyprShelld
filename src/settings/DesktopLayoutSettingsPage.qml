@@ -160,7 +160,7 @@ Page {
                         || (!root.frameOnPreview && (root.standaloneDockOutput || root.standaloneBarOutput)))
                         ? qsTr("%1 · Preview on %2").arg(title).arg(root.previewOutputName) : title
                     elide: Text.ElideRight
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                     font.pixelSize: 28
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading

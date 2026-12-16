@@ -58,6 +58,7 @@ qt_add_qml_module(
         ShellToolButton.qml
         ShellItemDelegate.qml
         ShellDialog.qml
+        ShellPalette.qml
         ShellTheme.qml
         ShellTime.qml
         DockGeometry.qml

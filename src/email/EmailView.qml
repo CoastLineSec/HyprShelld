@@ -158,7 +158,7 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Emaild")
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                     font.pixelSize: root.compact ? 22 : 26
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
@@ -176,21 +176,21 @@ Item {
                 implicitWidth: statusLabel.implicitWidth + 20
                 implicitHeight: 32
                 radius: 16
-                color: mail.errorMessage ? ShellTheme.errorContainer
-                    : mail.busy ? ShellTheme.warningContainer
-                    : mail.ready ? ShellTheme.successContainer : ShellTheme.infoContainer
-                border.color: mail.errorMessage ? ShellTheme.errorOutline
-                    : mail.busy ? ShellTheme.warningOutline
-                    : mail.ready ? ShellTheme.successOutline : ShellTheme.infoOutline
+                color: root.mail.errorMessage ? ShellTheme.errorContainer
+                    : root.mail.busy ? ShellTheme.warningContainer
+                    : root.mail.ready ? ShellTheme.successContainer : ShellTheme.infoContainer
+                border.color: root.mail.errorMessage ? ShellTheme.errorOutline
+                    : root.mail.busy ? ShellTheme.warningOutline
+                    : root.mail.ready ? ShellTheme.successOutline : ShellTheme.infoOutline
                 Label {
                     id: statusLabel
                     anchors.centerIn: parent
-                    text: mail.errorMessage ? qsTr("Needs attention")
-                        : mail.busy ? qsTr("Working…")
-                        : mail.ready ? qsTr("Ready") : qsTr("Offline")
-                    color: mail.errorMessage ? ShellTheme.errorContainerForeground
-                        : mail.busy ? ShellTheme.warningContainerForeground
-                        : mail.ready ? ShellTheme.successContainerForeground
+                    text: root.mail.errorMessage ? qsTr("Needs attention")
+                        : root.mail.busy ? qsTr("Working…")
+                        : root.mail.ready ? qsTr("Ready") : qsTr("Offline")
+                    color: root.mail.errorMessage ? ShellTheme.errorContainerForeground
+                        : root.mail.busy ? ShellTheme.warningContainerForeground
+                        : root.mail.ready ? ShellTheme.successContainerForeground
                         : ShellTheme.infoContainerForeground
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
@@ -208,18 +208,18 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: statusCopy.implicitHeight + 24
-            visible: !!mail.errorMessage || !!mail.notice
+            visible: !!root.mail.errorMessage || !!root.mail.notice
             radius: 14
-            color: mail.errorMessage ? ShellTheme.errorContainer : ShellTheme.infoContainer
-            border.color: mail.errorMessage ? ShellTheme.errorOutline : ShellTheme.infoOutline
+            color: root.mail.errorMessage ? ShellTheme.errorContainer : ShellTheme.infoContainer
+            border.color: root.mail.errorMessage ? ShellTheme.errorOutline : ShellTheme.infoOutline
             Label {
                 id: statusCopy
                 anchors.fill: parent
                 anchors.margins: 12
-                text: mail.errorMessage || mail.notice || ""
+                text: root.mail.errorMessage || root.mail.notice || ""
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                color: mail.errorMessage ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
+                color: root.mail.errorMessage ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
             }
         }
 

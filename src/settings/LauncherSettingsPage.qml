@@ -603,7 +603,7 @@ Page {
                     Label {
                         objectName: "searchdPageTitle"
                         text: qsTr("Searchd")
-                        color: ShellTheme.onSurface
+                        color: ShellTheme.onBackground
                         font.pixelSize: 30
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading

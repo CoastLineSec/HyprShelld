@@ -79,7 +79,7 @@ Page {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Heading { text: qsTr("Firewall"); font.pixelSize: 28 }
+                Heading { color: ShellTheme.onBackground; text: qsTr("Firewall"); font.pixelSize: 28 }
                 ShellButton {
                     objectName: "firewallRefresh"
                     text: qsTr("Refresh")

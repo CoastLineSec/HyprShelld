@@ -518,7 +518,7 @@ Page {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Permissions")
-                        color: root.palette.text
+                        color: root.palette.windowText
                         font.pixelSize: root.compactPage ? 24 : 28
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap

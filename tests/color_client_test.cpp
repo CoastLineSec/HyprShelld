@@ -187,15 +187,37 @@ private slots:
         const QString replacementName = serverName_ + "-replacement";
         auto replacement = QDBusConnection::connectToBus(QDBusConnection::SessionBus, replacementName);
         FakeColorService replacementService;
-        replacementService.current = snapshot("green", "0");
+        replacementService.current = snapshot("hsd", "0", "unavailable");
         QVERIFY(replacement.registerVirtualObject(path, &replacementService));
         QVERIFY(replacement.registerService(name));
         QTRY_VERIFY(client.available());
-        QCOMPARE(primary(client.palettes()), QString("#ff22c55e"));
+        QCOMPARE(client.status(), QString("unavailable"));
+        QCOMPARE(client.palettes(), retained);
+        for (const auto &status : {QStringLiteral("updating"), QStringLiteral("degraded")}) {
+            replacementService.current = snapshot("hsd", "1", status);
+            QVERIFY(replacementService.signalSnapshot(replacement));
+            QTRY_COMPARE(client.status(), status);
+            QCOMPARE(client.palettes(), retained);
+        }
+        replacementService.current = snapshot("green", "2");
+        QVERIFY(replacementService.signalSnapshot(replacement));
+        QTRY_COMPARE(primary(client.palettes()), QString("#ff22c55e"));
         replacement.unregisterService(name);
         replacement.unregisterObject(path);
         QDBusConnection::disconnectFromBus(replacementName);
         QTRY_VERIFY(!client.available());
+    }
+
+    void lateSubscriberUsesRetainedPairDuringSourceFailure()
+    {
+        service_.current = snapshot("orange", "17", "degraded");
+        ColorClient client(bus_, nullptr);
+        QTRY_VERIFY(client.available());
+        QCOMPARE(client.status(), QString("degraded"));
+        QCOMPARE(primary(client.palettes()), QString("#fff97316"));
+        service_.current = snapshot("green", "18");
+        QVERIFY(service_.signalSnapshot(server_));
+        QTRY_COMPARE(primary(client.palettes()), QString("#ff22c55e"));
     }
 
     void sameGenerationPublicationSupersedesDelayedSnapshot()

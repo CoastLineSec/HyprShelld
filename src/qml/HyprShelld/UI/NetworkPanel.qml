@@ -125,6 +125,7 @@ FocusScope {
 
             PanelLabel {
                 text: qsTr("Network")
+                color: root.settingsPage ? ShellTheme.onBackground : ShellTheme.onSurface
                 font.pixelSize: root.settingsPage ? 28 : 18
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

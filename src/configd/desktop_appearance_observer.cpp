@@ -16,20 +16,12 @@ constexpr int timeoutMs = 2000;
 } // namespace
 
 DesktopAppearanceObserver::Source
-DesktopAppearanceObserver::sourceForEnvironment(const QString &theme,
-                                                const QString &desktop) {
-  // Qt's generic Unix theme and qt6ct 0.11 inherit Unknown. Only the explicit
-  // portal theme has a qualified portal -> colorScheme mapping on Hyprland;
-  // its unknown-value base theme is generic. Other platform themes may derive
-  // colors from different inputs and must not be approximated by this portal.
-  if (desktop.compare(QStringLiteral("Hyprland"), Qt::CaseInsensitive) != 0)
-    return Source::Unknown;
-  if (theme.compare(QStringLiteral("xdgdesktopportal"), Qt::CaseInsensitive) ==
-          0 ||
-      theme.compare(QStringLiteral("flatpak"), Qt::CaseInsensitive) == 0 ||
-      theme.compare(QStringLiteral("snap"), Qt::CaseInsensitive) == 0)
-    return Source::Portal;
-  return Source::Unknown;
+DesktopAppearanceObserver::sourceForDesktop(const QString &desktop) {
+  // The portal supplies the desktop preference independently of the Qt
+  // platform theme. A local widget palette can itself follow this service.
+  return desktop.compare(QStringLiteral("Hyprland"), Qt::CaseInsensitive) == 0
+             ? Source::Portal
+             : Source::Unknown;
 }
 
 DesktopAppearanceObserver::DesktopAppearanceObserver(QDBusConnection connection,
