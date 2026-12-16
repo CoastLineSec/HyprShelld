@@ -90,28 +90,19 @@ Frame {
                 id: choices
                 model: root.styles
 
-                delegate: AbstractButton {
+                delegate: SettingsChoiceButton {
                     id: option
 
-                    required property int index
                     required property var modelData
+                    group: choices
+                    rowStep: grid.columns === choices.count ? 1 : grid.columns
                     objectName: "controlStyle-" + modelData.key
-                    Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumWidth: 0
                     padding: 12
-                    implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                    hoverEnabled: true
-                    focusPolicy: Qt.StrongFocus
+                    text: modelData.name
+                    description: modelData.description
                     enabled: root.editable
-                    // Only a confirmed Config1 value changes the selection.
-                    checkable: false
                     checked: root.configuration.controlStyle === modelData.key
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: modelData.name
-                    Accessible.description: modelData.description
-                    Accessible.checkable: true
-                    Accessible.checked: checked
 
                     onClicked: root.select(modelData.key)
                     onActiveFocusChanged: if (activeFocus) root.revealRequested(option)
@@ -120,30 +111,6 @@ Frame {
                             root.requestedStyle = "";
                             root.revealRequested(option);
                         }
-                    }
-                    Keys.onPressed: event => {
-                        const vertical = grid.columns === choices.count ? 1 : grid.columns;
-                        let offset;
-                        switch (event.key) {
-                        case Qt.Key_Left: offset = option.mirrored ? 1 : -1; break;
-                        case Qt.Key_Right: offset = option.mirrored ? -1 : 1; break;
-                        case Qt.Key_Up: offset = -vertical; break;
-                        case Qt.Key_Down: offset = vertical; break;
-                        default: return;
-                        }
-                        const next = (index + offset + choices.count) % choices.count;
-                        choices.itemAt(next).forceActiveFocus(Qt.TabFocusReason);
-                        root.select(root.styles[next].key);
-                        event.accepted = true;
-                    }
-
-                    background: Rectangle {
-                        radius: ControlMetrics.fieldRadius
-                        color: option.down ? ShellTheme.surfacePressed
-                            : option.hovered ? ShellTheme.surfaceHover : ShellTheme.floating
-                        border.width: option.visualFocus ? 3 : option.checked ? 2 : 1
-                        border.color: option.visualFocus ? ShellTheme.onSurface
-                            : option.checked ? ShellTheme.primary : ShellTheme.outline
                     }
 
                     contentItem: ColumnLayout {
@@ -172,16 +139,17 @@ Frame {
                             text: option.checked ? qsTr("✓ %1").arg(option.modelData.name) : option.modelData.name
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            color: option.checked ? ShellTheme.primary : ShellTheme.onSurface
+                            color: option.checked && option.enabled && !SettingsMetrics.highContrast
+                                ? ShellTheme.accentText : option.labelColor
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
                             Accessible.ignored: true
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: option.modelData.description
+                            text: option.description
                             horizontalAlignment: Text.AlignHCenter
-                            color: ShellTheme.onSurfaceMuted
+                            color: option.detailColor
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
                             Accessible.ignored: true

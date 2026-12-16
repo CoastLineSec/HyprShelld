@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import HyprShelld.UI
 
 ShellTextField {
@@ -27,6 +26,10 @@ ShellTextField {
     maximumLength: 64
     inputMethodHints: Qt.ImhFormattedNumbersOnly
     Accessible.name: root.accessibleName
+    Accessible.description: root.minimumValue === Number.MIN_VALUE
+        ? qsTr("Enter a positive decimal up to %1 without exponent notation.").arg(root.maximumValue)
+        : qsTr("Enter a decimal from %1 through %2 without exponent notation.")
+            .arg(root.minimumValue).arg(root.maximumValue)
 
     function parseDecimal(text) {
         if (typeof text !== "string" || text.length < 1

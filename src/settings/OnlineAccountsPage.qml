@@ -788,9 +788,9 @@ Page {
                             background: Rectangle {
                                 radius: ControlMetrics.fieldRadius
                                 color: accountRow.checked ? ShellTheme.primaryContainer : accountRow.hovered ? ShellTheme.surfaceHover : "transparent"
-                                border.width: accountRow.activeFocus ? 2
-                                    : ControlMetrics.precise && accountRow.hovered ? 1 : 0
-                                border.color: ShellTheme.primary
+                                border.width: accountRow.activeFocus ? SettingsMetrics.focusWidth
+                                    : SettingsMetrics.highContrast || (ControlMetrics.precise && accountRow.hovered) ? 1 : 0
+                                border.color: SettingsMetrics.optionOutline(accountRow.activeFocus, accountRow.checked, accountRow.hovered)
                             }
                             contentItem: RowLayout {
                                 spacing: 12

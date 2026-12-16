@@ -41,7 +41,7 @@ ShellDialog {
         objectName: dialog.objectName + "Background"
         radius: SettingsMetrics.sectionRadius + (ControlMetrics.fluid ? 4 : ControlMetrics.simple ? 3 : 0)
         border.width: 1
-        emphasis: ControlMetrics.precise && !ControlMetrics.highContrast ? ShellTheme.outlineStrong : "transparent"
+        emphasis: ControlMetrics.precise && !SettingsMetrics.highContrast ? ShellTheme.outlineStrong : "transparent"
 
         Rectangle {
             visible: ControlMetrics.precise && dialog.implicitHeaderHeight > 0

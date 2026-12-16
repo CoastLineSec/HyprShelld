@@ -20,6 +20,7 @@ SettingsRow {
         checked: root.checked
         enabled: root.enabled
         Accessible.name: root.accessibleName
+        Accessible.description: root.description
 
         onClicked: {
             root.valueModified(checked);

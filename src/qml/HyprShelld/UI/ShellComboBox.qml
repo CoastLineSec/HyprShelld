@@ -121,9 +121,11 @@ Basic.ComboBox {
                         return ShellTheme.overlay(ShellTheme.primary, 0.14, ShellTheme.floating);
                     return option.pointed ? Qt.alpha(ShellTheme.onSurface, 0.09) : "transparent";
                 }
-                border.width: option.pointed && (ControlMetrics.highContrast || option.visualFocus) ? 2
+                border.width: option.highlighted || option.visualFocus ? SettingsMetrics.focusWidth
+                    : option.pointed && SettingsMetrics.highContrast ? 2
                     : option.pointed || (option.selectedOption && ControlMetrics.precise) ? 1 : 0
-                border.color: ControlMetrics.highContrast || option.filled ? option.foreground
+                border.color: SettingsMetrics.highContrast || option.filled ? option.foreground
+                    : option.highlighted || option.visualFocus ? SettingsMetrics.focusColor
                     : ControlMetrics.precise && option.selectedOption ? ShellTheme.primary : Qt.alpha(ShellTheme.onSurface, 0.2)
 
                 Rectangle {
@@ -155,10 +157,10 @@ Basic.ComboBox {
         background: Rectangle {
             radius: ControlMetrics.menuRadius
             color: ShellTheme.floating
-            border.color: SettingsMetrics.active && ControlMetrics.highContrast ? ShellTheme.onSurface
+            border.color: SettingsMetrics.active && SettingsMetrics.highContrast ? ShellTheme.onSurface
                 : ControlMetrics.precise ? ShellTheme.outlineStrong
                 : SettingsMetrics.active ? Qt.alpha(ShellTheme.onSurface, 0.16) : ShellTheme.outline
-            gradient: SettingsMetrics.active && ControlMetrics.fluid && !ControlMetrics.highContrast ? tint : null
+            gradient: SettingsMetrics.active && ControlMetrics.fluid && !SettingsMetrics.highContrast ? tint : null
             Gradient {
                 id: tint
                 GradientStop { position: 0; color: ShellTheme.overlay(ShellTheme.primary, 0.10, ShellTheme.floating) }

@@ -1192,6 +1192,7 @@ Page {
                                             .arg(root.listValue(bindingCard.modelData.modifiers).concat(bindingCard.modelData.key).join(qsTr(" plus ")))
                                         Accessible.description: root.bindingOrigin(bindingCard.modelData) === "default" ? qsTr("Shipped default shortcut") : root.bindingOrigin(bindingCard.modelData) === "override" ? qsTr("User override shortcut") : root.bindingOrigin(bindingCard.modelData) === "disabled" ? qsTr("Default shortcut disabled by the user") : qsTr("Custom shortcut")
                                         Accessible.onPressAction: root.selectedBindingId = bindingCard.modelData.id
+                                        Keys.onSpacePressed: root.selectedBindingId = bindingCard.modelData.id
                                         Keys.onReturnPressed: event => {
                                             root.selectedBindingId = bindingCard.modelData.id;
                                             event.accepted = true;
@@ -1205,10 +1206,9 @@ Page {
                                         implicitHeight: cardRow.implicitHeight + 18
                                         radius: ControlMetrics.fieldRadius
                                         color: root.selectedBindingId === modelData.id ? Qt.rgba(root.palette.highlight.r, root.palette.highlight.g, root.palette.highlight.b, 0.14) : root.palette.base
-                                        border.width: 1
-                                        border.color: root.selectedBindingId === modelData.id || bindingCard.activeFocus
-                                            || (ControlMetrics.precise && bindingSelection.containsMouse)
-                                            ? root.palette.highlight : root.palette.mid
+                                        border.width: bindingCard.activeFocus ? SettingsMetrics.focusWidth : 1
+                                        border.color: SettingsMetrics.optionOutline(bindingCard.activeFocus,
+                                            root.selectedBindingId === modelData.id, bindingSelection.containsMouse)
 
                                         RowLayout {
                                             id: cardRow

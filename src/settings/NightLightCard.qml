@@ -523,38 +523,6 @@ Frame {
         }
     }
 
-    function moveScheduleFocus(index, offset) {
-        const targetIndex = (index + offset
-            + scheduleModeRepeater.count) % scheduleModeRepeater.count;
-        const target = scheduleModeRepeater.itemAt(targetIndex);
-        if (!target)
-            return;
-        target.forceActiveFocus();
-        const choice = root.scheduleModes[targetIndex];
-        if (target.enabled
-                && choice.value !== root.scheduleMode) {
-            root.requestSettings({
-                scheduleMode: choice.value
-            });
-        }
-    }
-
-    function moveLocationSourceFocus(index, offset) {
-        const targetIndex = (index + offset
-            + locationSourceRepeater.count) % locationSourceRepeater.count;
-        const target = locationSourceRepeater.itemAt(targetIndex);
-        if (!target)
-            return;
-        target.forceActiveFocus();
-        const choice = root.locationSources[targetIndex];
-        if (target.enabled
-                && choice.value !== root.locationSource) {
-            root.requestSettings({
-                locationSource: choice.value
-            });
-        }
-    }
-
     onDarkStartMinuteChanged: {
         root.darkTimeErrorText = "";
     }
@@ -1143,104 +1111,19 @@ Frame {
                         id: scheduleModeRepeater
                         model: root.scheduleModes
 
-                        delegate: AbstractButton {
-                            id: scheduleModeButton
-
-                            required property int index
+                        delegate: SettingsChoiceButton {
                             required property var modelData
-
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
+                            group: scheduleModeRepeater
+                            objectName: "nightLightScheduleMode-" + modelData.value
                             padding: 12
-                            implicitHeight: Math.max(64, root.minimumTargetSize,
-                                implicitContentHeight + topPadding + bottomPadding)
-                            checkable: false
-                            checked: root.scheduleMode
-                                === scheduleModeButton.modelData.value
-                            focusPolicy: Qt.StrongFocus
-                            hoverEnabled: true
-                            objectName: "nightLightScheduleMode-"
-                                + scheduleModeButton.modelData.value
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name:
-                                scheduleModeButton.modelData.label
-                            Accessible.description:
-                                scheduleModeButton.modelData.description
-                            Accessible.checked: checked
+                            implicitHeight: Math.max(64, implicitContentHeight + topPadding + bottomPadding)
+                            text: modelData.label
+                            description: modelData.description
+                            checked: root.scheduleMode === modelData.value
 
                             onClicked: {
-                                if (!checked) {
-                                    root.requestSettings({
-                                        scheduleMode:
-                                            scheduleModeButton.modelData.value
-                                    });
-                                }
-                            }
-                            Keys.onLeftPressed: event => {
-                                root.moveScheduleFocus(
-                                    scheduleModeButton.index, -1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onRightPressed: event => {
-                                root.moveScheduleFocus(
-                                    scheduleModeButton.index, 1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onUpPressed: event => {
-                                root.moveScheduleFocus(
-                                    scheduleModeButton.index, -1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onDownPressed: event => {
-                                root.moveScheduleFocus(
-                                    scheduleModeButton.index, 1
-                                );
-                                event.accepted = true;
-                            }
-
-                            background: Rectangle {
-                                radius: ControlMetrics.fieldRadius
-                                color: scheduleModeButton.down
-                                    ? ShellTheme.surfacePressed
-                                    : scheduleModeButton.hovered
-                                        ? ShellTheme.surfaceHover
-                                        : ShellTheme.card
-                                border.width:
-                                    scheduleModeButton.activeFocus ? 3
-                                    : scheduleModeButton.checked ? 2 : 1
-                                border.color:
-                                    scheduleModeButton.activeFocus
-                                    ? ShellTheme.onSurface
-                                    : scheduleModeButton.checked || (ControlMetrics.precise && scheduleModeButton.hovered)
-                                        ? ShellTheme.primary
-                                        : ShellTheme.outline
-                            }
-
-                            contentItem: ColumnLayout {
-                                spacing: 2
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: scheduleModeButton.modelData.label
-                                    color: ShellTheme.onSurface
-                                    font.pixelSize: 13
-                                    font.weight:
-                                        scheduleModeButton.checked
-                                        ? Font.DemiBold : Font.Medium
-                                    wrapMode: Text.Wrap
-                                }
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text:
-                                        scheduleModeButton.modelData.description
-                                    color: ShellTheme.onSurfaceMuted
-                                    font.pixelSize: 11
-                                    wrapMode: Text.Wrap
-                                }
+                                if (!checked)
+                                    root.requestSettings({ scheduleMode: modelData.value });
                             }
                         }
                     }
@@ -1363,107 +1246,19 @@ Frame {
                             id: locationSourceRepeater
                             model: root.locationSources
 
-                            delegate: AbstractButton {
-                                id: locationSourceButton
-
-                                required property int index
+                            delegate: SettingsChoiceButton {
                                 required property var modelData
-
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
+                                group: locationSourceRepeater
+                                objectName: "nightLightLocationSource-" + modelData.value
                                 padding: 12
-                                implicitHeight: Math.max(64, root.minimumTargetSize,
-                                    implicitContentHeight + topPadding + bottomPadding)
-                                checkable: false
-                                checked: root.locationSource
-                                    === locationSourceButton.modelData.value
-                                focusPolicy: Qt.StrongFocus
-                                hoverEnabled: true
-                                objectName: "nightLightLocationSource-"
-                                    + locationSourceButton.modelData.value
-                                Accessible.role: Accessible.RadioButton
-                                Accessible.name:
-                                    locationSourceButton.modelData.label
-                                Accessible.description:
-                                    locationSourceButton.modelData.description
-                                Accessible.checked: checked
+                                implicitHeight: Math.max(64, implicitContentHeight + topPadding + bottomPadding)
+                                text: modelData.label
+                                description: modelData.description
+                                checked: root.locationSource === modelData.value
 
                                 onClicked: {
-                                    if (!checked) {
-                                        root.requestSettings({
-                                            locationSource:
-                                                locationSourceButton
-                                                    .modelData.value
-                                        });
-                                    }
-                                }
-                                Keys.onLeftPressed: event => {
-                                    root.moveLocationSourceFocus(
-                                        locationSourceButton.index, -1
-                                    );
-                                    event.accepted = true;
-                                }
-                                Keys.onRightPressed: event => {
-                                    root.moveLocationSourceFocus(
-                                        locationSourceButton.index, 1
-                                    );
-                                    event.accepted = true;
-                                }
-                                Keys.onUpPressed: event => {
-                                    root.moveLocationSourceFocus(
-                                        locationSourceButton.index, -1
-                                    );
-                                    event.accepted = true;
-                                }
-                                Keys.onDownPressed: event => {
-                                    root.moveLocationSourceFocus(
-                                        locationSourceButton.index, 1
-                                    );
-                                    event.accepted = true;
-                                }
-
-                                background: Rectangle {
-                                    radius: ControlMetrics.fieldRadius
-                                    color: locationSourceButton.down
-                                        ? ShellTheme.surfacePressed
-                                        : locationSourceButton.hovered
-                                            ? ShellTheme.surfaceHover
-                                            : ShellTheme.card
-                                    border.width:
-                                        locationSourceButton.activeFocus ? 3
-                                        : locationSourceButton.checked
-                                            ? 2 : 1
-                                    border.color:
-                                        locationSourceButton.activeFocus
-                                        ? ShellTheme.onSurface
-                                        : locationSourceButton.checked || (ControlMetrics.precise && locationSourceButton.hovered)
-                                            ? ShellTheme.primary
-                                            : ShellTheme.outline
-                                }
-
-                                contentItem: ColumnLayout {
-                                    spacing: 2
-
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text:
-                                            locationSourceButton.modelData.label
-                                        color: ShellTheme.onSurface
-                                        font.pixelSize: 13
-                                        font.weight:
-                                            locationSourceButton.checked
-                                            ? Font.DemiBold : Font.Medium
-                                        wrapMode: Text.Wrap
-                                    }
-
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: locationSourceButton
-                                            .modelData.description
-                                        color: ShellTheme.onSurfaceMuted
-                                        font.pixelSize: 11
-                                        wrapMode: Text.Wrap
-                                    }
+                                    if (!checked)
+                                        root.requestSettings({ locationSource: modelData.value });
                                 }
                             }
                         }

@@ -8,7 +8,7 @@ Basic.TabBar {
     background: Rectangle {
         radius: ControlMetrics.radius(height)
         color: ControlMetrics.structured ? "transparent" : ShellTheme.card
-        border.width: ControlMetrics.precise || ControlMetrics.highContrast ? 1 : 0
-        border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
+        border.width: ControlMetrics.precise || SettingsMetrics.highContrast ? 1 : 0
+        border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
     }
 }

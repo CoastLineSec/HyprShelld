@@ -113,82 +113,23 @@ Frame {
                 id: modeRepeater
                 model: root.modes
 
-                delegate: AbstractButton {
+                delegate: SettingsChoiceButton {
                     id: modeButton
 
-                    required property int index
                     required property var modelData
-
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
+                    group: modeRepeater
+                    objectName: "themeMode-" + modelData.mode
                     padding: 10
-                    implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                    // The service-backed mode is authoritative. Keeping this
-                    // non-checkable prevents AbstractButton from replacing the
-                    // checked binding while a request is still pending.
-                    checkable: false
-                    checked: root.mode === modeButton.modelData.mode
+                    text: modelData.label
+                    description: modelData.description
+                    checked: root.mode === modelData.mode
                     enabled: root.serviceAvailable && !root.busy
-                    focusPolicy: Qt.StrongFocus
-                    hoverEnabled: true
-                    objectName: "themeMode-" + modeButton.modelData.mode
-
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: modeButton.modelData.label
-                    Accessible.description:
-                        modeButton.modelData.mode === "automatic"
+                    Accessible.description: modelData.mode === "automatic"
                         ? qsTr("Use the selected automatic source. Currently using %1.")
-                              .arg(root.effectiveMode === "light"
-                                  ? qsTr("Light") : qsTr("Dark"))
-                        : modeButton.modelData.description
-                    Accessible.checked: checked
+                              .arg(root.effectiveMode === "light" ? qsTr("Light") : qsTr("Dark"))
+                        : description
 
-                    onClicked:
-                        root.modeRequested(modeButton.modelData.mode)
-
-                    function moveAndRequest(offset) {
-                        const targetIndex = (index + offset
-                            + modeRepeater.count) % modeRepeater.count;
-                        const target = modeRepeater.itemAt(targetIndex);
-                        if (!target)
-                            return;
-                        target.forceActiveFocus();
-                        const targetMode = root.modes[targetIndex].mode;
-                        if (target.enabled && targetMode !== root.mode)
-                            root.modeRequested(targetMode);
-                    }
-
-                    Keys.onLeftPressed: event => {
-                        modeButton.moveAndRequest(-1);
-                        event.accepted = true;
-                    }
-                    Keys.onRightPressed: event => {
-                        modeButton.moveAndRequest(1);
-                        event.accepted = true;
-                    }
-
-                    background: Rectangle {
-                        radius: ControlMetrics.fieldRadius
-                        color: modeButton.hovered || modeButton.down
-                            ? ShellTheme.overlay(
-                                  root.palette.text,
-                                  modeButton.down ? 0.14 : 0.07,
-                                  root.palette.button
-                              )
-                            : root.palette.button
-                        border.width: modeButton.activeFocus ? 4
-                            : modeButton.checked ? 3 : 1
-                        border.color: modeButton.activeFocus
-                            ? root.palette.text
-                            : modeButton.checked || (ControlMetrics.precise && modeButton.hovered)
-                                ? root.palette.highlight : root.palette.mid
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: ShellTheme.transitionDuration
-                            }
-                        }
-                    }
+                    onClicked: root.modeRequested(modelData.mode)
 
                     contentItem: ColumnLayout {
                         spacing: 8
@@ -408,8 +349,9 @@ Frame {
 
                         Label {
                             Layout.fillWidth: true
-                            text: modeButton.modelData.label
-                            color: root.palette.text
+                            text: modeButton.text
+                            Accessible.ignored: true
+                            color: modeButton.labelColor
                             font.pixelSize: 13
                             font.weight: modeButton.checked
                                 ? Font.DemiBold : Font.Medium
@@ -419,8 +361,9 @@ Frame {
 
                         Label {
                             Layout.fillWidth: true
-                            text: modeButton.modelData.description
-                            color: root.palette.placeholderText
+                            text: modeButton.description
+                            Accessible.ignored: true
+                            color: modeButton.detailColor
                             font.pixelSize: 11
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap

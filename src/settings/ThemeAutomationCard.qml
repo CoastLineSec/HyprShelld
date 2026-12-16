@@ -316,36 +316,6 @@ Frame {
         );
     }
 
-    function moveMethodFocus(index, offset) {
-        const targetIndex = (index + offset + methodRepeater.count)
-            % methodRepeater.count;
-        const target = methodRepeater.itemAt(targetIndex);
-        if (!target)
-            return;
-        target.forceActiveFocus();
-        const choice = root.methodChoices[targetIndex];
-        if (target.enabled && choice.value !== root.scheduleMode) {
-            root.emitAuthoritativeWith(
-                root.source, choice.value, root.locationSource
-            );
-        }
-    }
-
-    function moveLocationSourceFocus(index, offset) {
-        const targetIndex = (index + offset
-            + locationSourceRepeater.count) % locationSourceRepeater.count;
-        const target = locationSourceRepeater.itemAt(targetIndex);
-        if (!target)
-            return;
-        target.forceActiveFocus();
-        const choice = root.locationSourceChoices[targetIndex];
-        if (target.enabled && choice.value !== root.locationSource) {
-            root.emitAuthoritativeWith(
-                root.source, root.scheduleMode, choice.value
-            );
-        }
-    }
-
     onDarkStartMinuteChanged: {
         darkStartDraft = minuteText(darkStartMinute);
         timeValidationRequested = false;
@@ -443,93 +413,22 @@ Frame {
                 id: sourceRepeater
                 model: root.sourceChoices
 
-                delegate: AbstractButton {
+                delegate: SettingsChoiceButton {
                     id: sourceButton
 
-                    required property int index
                     required property var modelData
-
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
+                    group: sourceRepeater
+                    objectName: "themeAutomationSource-" + modelData.value
                     Layout.preferredHeight: root.compact ? 68 : 104
                     implicitHeight: root.compact ? 68 : 104
-                    checkable: false
-                    checked: root.source === sourceButton.modelData.value
-                    enabled: root.canRequest
-                        && (sourceButton.modelData.value !== "night-light"
-                            || root.nightLightReady || checked)
-                    focusPolicy: Qt.StrongFocus
-                    hoverEnabled: true
-                    objectName: "themeAutomationSource-"
-                        + sourceButton.modelData.value
-
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: sourceButton.modelData.label
-                    Accessible.description: sourceButton.modelData.description
-                    Accessible.checked: checked
+                    text: modelData.label
+                    description: modelData.description
+                    checked: root.source === modelData.value
+                    enabled: root.canRequest && (modelData.value !== "night-light" || root.nightLightReady || checked)
 
                     onClicked: {
-                        if (!checked) {
-                            root.emitAuthoritativeWith(
-                                sourceButton.modelData.value,
-                                root.scheduleMode,
-                                root.locationSource
-                            );
-                        }
-                    }
-
-                    function moveFocus(offset) {
-                        const count = sourceRepeater.count;
-                        for (let step = 1; step <= count; ++step) {
-                            const targetIndex = (index + offset * step + count)
-                                % count;
-                            const target = sourceRepeater.itemAt(targetIndex);
-                            if (target && target.enabled) {
-                                target.forceActiveFocus();
-                                const choice = root.sourceChoices[targetIndex];
-                                if (choice.value !== root.source) {
-                                    root.emitAuthoritativeWith(
-                                        choice.value,
-                                        root.scheduleMode,
-                                        root.locationSource
-                                    );
-                                }
-                                return;
-                            }
-                        }
-                    }
-
-                    Keys.onLeftPressed: event => {
-                        sourceButton.moveFocus(-1);
-                        event.accepted = true;
-                    }
-                    Keys.onRightPressed: event => {
-                        sourceButton.moveFocus(1);
-                        event.accepted = true;
-                    }
-                    Keys.onUpPressed: event => {
-                        sourceButton.moveFocus(-1);
-                        event.accepted = true;
-                    }
-                    Keys.onDownPressed: event => {
-                        sourceButton.moveFocus(1);
-                        event.accepted = true;
-                    }
-
-                    background: Rectangle {
-                        radius: ControlMetrics.fieldRadius
-                        color: sourceButton.hovered || sourceButton.down
-                            ? ShellTheme.overlay(
-                                root.palette.text,
-                                sourceButton.down ? 0.14 : 0.07,
-                                root.palette.button
-                            ) : root.palette.button
-                        border.width: sourceButton.activeFocus ? 3
-                            : sourceButton.checked ? 2 : 1
-                        border.color: sourceButton.activeFocus
-                            ? root.palette.text
-                            : sourceButton.checked || (ControlMetrics.precise && sourceButton.hovered)
-                                ? root.palette.highlight : root.palette.mid
+                        if (!checked)
+                            root.emitAuthoritativeWith(modelData.value, root.scheduleMode, root.locationSource);
                     }
 
                     contentItem: RowLayout {
@@ -537,9 +436,9 @@ Frame {
 
                         Label {
                             Layout.alignment: Qt.AlignVCenter
-                            text: sourceButton.modelData.symbol
-                            color: sourceButton.checked
-                                ? root.palette.highlight : root.palette.text
+                            text: sourceButton.checked ? "✓" : sourceButton.modelData.symbol
+                            color: sourceButton.checked && sourceButton.enabled && !SettingsMetrics.highContrast
+                                ? ShellTheme.accentText : sourceButton.labelColor
                             font.pixelSize: root.compact ? 22 : 28
                             Accessible.ignored: true
                         }
@@ -552,8 +451,9 @@ Frame {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: sourceButton.modelData.label
-                                color: root.palette.text
+                                text: sourceButton.text
+                                Accessible.ignored: true
+                                color: sourceButton.labelColor
                                 font.pixelSize: 13
                                 font.weight: sourceButton.checked
                                     ? Font.DemiBold : Font.Medium
@@ -562,8 +462,9 @@ Frame {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: sourceButton.modelData.description
-                                color: root.palette.placeholderText
+                                text: sourceButton.description
+                                Accessible.ignored: true
+                                color: sourceButton.detailColor
                                 font.pixelSize: 10
                                 wrapMode: root.compact
                                     ? Text.NoWrap : Text.Wrap
@@ -625,91 +526,18 @@ Frame {
 
                     model: root.methodChoices
 
-                    delegate: AbstractButton {
-                        id: methodButton
-
-                        required property int index
+                    delegate: SettingsChoiceButton {
                         required property var modelData
-
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        implicitHeight: Math.max(
-                            root.minimumTargetSize, methodContent.implicitHeight + 16
-                        )
-                        checkable: false
-                        checked: root.scheduleMode
-                            === methodButton.modelData.value
+                        group: methodRepeater
+                        objectName: "themeAutomationMethod-" + modelData.value
+                        text: modelData.label
+                        description: modelData.description
+                        checked: root.scheduleMode === modelData.value
                         enabled: root.canRequest
-                        focusPolicy: Qt.StrongFocus
-                        hoverEnabled: true
-                        objectName: "themeAutomationMethod-"
-                            + methodButton.modelData.value
-
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: methodButton.modelData.label
-                        Accessible.description:
-                            methodButton.modelData.description
-                        Accessible.checked: checked
 
                         onClicked: {
-                            if (!checked) {
-                                root.emitAuthoritativeWith(
-                                    root.source,
-                                    methodButton.modelData.value,
-                                    root.locationSource
-                                );
-                            }
-                        }
-                        Keys.onLeftPressed: event => {
-                            root.moveMethodFocus(methodButton.index, -1);
-                            event.accepted = true;
-                        }
-                        Keys.onRightPressed: event => {
-                            root.moveMethodFocus(methodButton.index, 1);
-                            event.accepted = true;
-                        }
-                        Keys.onUpPressed: event => {
-                            root.moveMethodFocus(methodButton.index, -1);
-                            event.accepted = true;
-                        }
-                        Keys.onDownPressed: event => {
-                            root.moveMethodFocus(methodButton.index, 1);
-                            event.accepted = true;
-                        }
-
-                        background: Rectangle {
-                            radius: ControlMetrics.fieldRadius
-                            color: methodButton.hovered
-                                ? ShellTheme.surfaceHover
-                                : root.palette.button
-                            border.width: methodButton.activeFocus ? 3
-                                : methodButton.checked ? 2 : 1
-                            border.color: methodButton.activeFocus
-                                ? root.palette.text
-                                : methodButton.checked || (ControlMetrics.precise && methodButton.hovered)
-                                    ? root.palette.highlight : root.palette.mid
-                        }
-
-                        contentItem: ColumnLayout {
-                            id: methodContent
-                            spacing: 2
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: methodButton.modelData.label
-                                color: root.palette.text
-                                font.pixelSize: 13
-                                font.weight: methodButton.checked
-                                    ? Font.DemiBold : Font.Medium
-                            }
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: methodButton.modelData.description
-                                color: root.palette.placeholderText
-                                font.pixelSize: 11
-                                wrapMode: Text.Wrap
-                            }
+                            if (!checked)
+                                root.emitAuthoritativeWith(root.source, modelData.value, root.locationSource);
                         }
                     }
                 }
@@ -1005,104 +833,18 @@ Frame {
 
                         model: root.locationSourceChoices
 
-                        delegate: AbstractButton {
-                            id: locationSourceButton
-
-                            required property int index
+                        delegate: SettingsChoiceButton {
                             required property var modelData
-
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            implicitHeight: Math.max(
-                                root.minimumTargetSize,
-                                locationSourceContent.implicitHeight + 16
-                            )
-                            checkable: false
-                            checked: root.locationSource
-                                === locationSourceButton.modelData.value
+                            group: locationSourceRepeater
+                            objectName: "themeAutomationLocationSource-" + modelData.value
+                            text: modelData.label
+                            description: modelData.description
+                            checked: root.locationSource === modelData.value
                             enabled: root.canRequest
-                            focusPolicy: Qt.StrongFocus
-                            hoverEnabled: true
-
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name:
-                                locationSourceButton.modelData.label
-                            Accessible.description:
-                                locationSourceButton.modelData.description
-                            Accessible.checked: checked
 
                             onClicked: {
-                                if (!checked) {
-                                    root.emitAuthoritativeWith(
-                                        root.source,
-                                        root.scheduleMode,
-                                        locationSourceButton.modelData.value
-                                    );
-                                }
-                            }
-                            Keys.onLeftPressed: event => {
-                                root.moveLocationSourceFocus(
-                                    locationSourceButton.index, -1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onRightPressed: event => {
-                                root.moveLocationSourceFocus(
-                                    locationSourceButton.index, 1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onUpPressed: event => {
-                                root.moveLocationSourceFocus(
-                                    locationSourceButton.index, -1
-                                );
-                                event.accepted = true;
-                            }
-                            Keys.onDownPressed: event => {
-                                root.moveLocationSourceFocus(
-                                    locationSourceButton.index, 1
-                                );
-                                event.accepted = true;
-                            }
-
-                            background: Rectangle {
-                                radius: ControlMetrics.fieldRadius
-                                color: locationSourceButton.hovered
-                                    ? ShellTheme.surfaceHover
-                                    : root.palette.button
-                                border.width:
-                                    locationSourceButton.activeFocus ? 3
-                                    : locationSourceButton.checked ? 2 : 1
-                                border.color:
-                                    locationSourceButton.activeFocus
-                                    ? root.palette.text
-                                    : locationSourceButton.checked || (ControlMetrics.precise && locationSourceButton.hovered)
-                                        ? root.palette.highlight
-                                        : root.palette.mid
-                            }
-
-                            contentItem: ColumnLayout {
-                                id: locationSourceContent
-                                spacing: 2
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: locationSourceButton.modelData.label
-                                    color: root.palette.text
-                                    font.pixelSize: 13
-                                    font.weight:
-                                        locationSourceButton.checked
-                                        ? Font.DemiBold : Font.Medium
-                                }
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: locationSourceButton
-                                        .modelData.description
-                                    color: root.palette.placeholderText
-                                    font.pixelSize: 11
-                                    wrapMode: Text.Wrap
-                                }
+                                if (!checked)
+                                    root.emitAuthoritativeWith(root.source, root.scheduleMode, modelData.value);
                             }
                         }
                     }

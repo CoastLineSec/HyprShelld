@@ -150,9 +150,8 @@ FocusScope {
                 background: Rectangle {
                     radius: ControlMetrics.fieldRadius
                     color: choice.checked ? ShellTheme.primaryContainer : choice.hovered ? ShellTheme.surfaceHover : ShellTheme.card
-                    border.width: choice.activeFocus ? 2 : 1
-                    border.color: choice.checked || choice.activeFocus || (ControlMetrics.precise && choice.hovered)
-                        ? ShellTheme.primary : ShellTheme.outline
+                    border.width: choice.activeFocus ? SettingsMetrics.focusWidth : 1
+                    border.color: SettingsMetrics.optionOutline(choice.activeFocus, choice.checked, choice.hovered)
                 }
                 contentItem: RowLayout {
                     spacing: 10

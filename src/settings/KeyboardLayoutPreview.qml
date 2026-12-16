@@ -88,8 +88,8 @@ Item {
                 radius: Math.min(ControlMetrics.fieldRadius, height * 0.18)
                 color: shiftKey ? ShellTheme.overlay(ShellTheme.primary, 0.16, ShellTheme.card)
                     : modifier ? ShellTheme.card : ShellTheme.floating
-                border.color: ControlMetrics.highContrast ? ShellTheme.outlineStrong : ShellTheme.outline
-                border.width: ControlMetrics.borderWidth
+                border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outline
+                border.width: SettingsMetrics.highContrast ? 1 : ControlMetrics.borderWidth
                 Accessible.role: Accessible.StaticText
                 Accessible.name: modifier ? modelData.label : code === "SPCE" ? qsTr("Space")
                     : shift && shift !== base ? qsTr("%1, Shift %2").arg(base).arg(shift) : base
