@@ -11,7 +11,7 @@ Page {
     required property var settings
     required property var outputClient
     required property var inputClient
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     readonly property bool writable: settings.available && !settings.pending
     objectName: "audioSettingsPage"
     background: Rectangle { color: ShellTheme.canvas }
@@ -29,12 +29,8 @@ Page {
     component Card: Pane {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        padding: 16
-        background: Rectangle {
-            color: ShellTheme.card
-            border.color: ShellTheme.outline
-            radius: 16
-        }
+        padding: SettingsMetrics.sectionPadding
+        background: SettingsSectionBackground {}
     }
     ScrollView {
         id: scroll
@@ -43,15 +39,15 @@ Page {
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
-            width: Math.max(0, Math.min(scroll.availableWidth, 1028) - 48)
+            width: Math.max(0, Math.min(scroll.availableWidth, 1028) - 2 * SettingsMetrics.pageInset)
             x: (scroll.availableWidth - width) / 2
-            spacing: 16
+            spacing: SettingsMetrics.sectionGap
             Label {
                 Layout.topMargin: root.contentTopMargin
                 text: qsTr("Audio")
                 color: ShellTheme.onBackground
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             Label {
@@ -80,8 +76,10 @@ Page {
                 onClicked: root.settings.refresh()
             }
             Card {
+                padding: ControlMetrics.structured ? 0 : SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground { visible: !ControlMetrics.structured }
                 contentItem: ColumnLayout {
-                    spacing: 6
+                    spacing: ControlMetrics.fluid ? 10 : 6
                     SettingsToggleRow {
                         Layout.fillWidth: true
                         controlObjectName: "monoAudioControl"
@@ -92,6 +90,12 @@ Page {
                         enabled: root.writable && root.settings.monoAvailable
                         checked: root.settings.monoEnabled
                         onValueModified: value => root.settings.setMonoEnabled(value)
+                    }
+                    Rectangle {
+                        visible: !ControlMetrics.structured
+                        Layout.fillWidth: true
+                        implicitHeight: 1
+                        color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
                     }
                     SettingsToggleRow {
                         Layout.fillWidth: true
@@ -127,7 +131,7 @@ Page {
                     Label {
                         text: qsTr("Sound cards")
                         color: ShellTheme.onSurface
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                     }

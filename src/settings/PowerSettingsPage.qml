@@ -171,15 +171,16 @@ ScrollView {
     }
 
     ColumnLayout {
-        width: Math.max(0, Math.min(root.availableWidth, 820) - 48)
+        width: Math.max(0, Math.min(root.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
         x: (root.availableWidth - width) / 2
-        spacing: 8
+        spacing: SettingsMetrics.sectionGap
 
         Heading {
             text: qsTr("Power")
-            Layout.topMargin: 24
+            Layout.topMargin: SettingsMetrics.pageTop
             color: ShellTheme.onBackground
-            font.pixelSize: 28
+            font.pixelSize: SettingsMetrics.titleSize
+            font.weight: SettingsMetrics.titleWeight
         }
         BrightnessControl {
             Layout.fillWidth: true

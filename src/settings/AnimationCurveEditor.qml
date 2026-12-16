@@ -58,13 +58,9 @@ ColumnLayout {
     Frame {
         objectName: "animationCurveIdentityCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -74,7 +70,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Curve identity")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -151,23 +147,19 @@ ColumnLayout {
     Frame {
         objectName: "animationCurveParametersCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 14
+            spacing: Math.min(14, SettingsMetrics.rowGap)
 
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Curve shape")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -313,13 +305,9 @@ ColumnLayout {
     Frame {
         objectName: "animationCurveStructureCard"
         Layout.fillWidth: true
-        padding: root.compact ? 14 : 18
+        padding: root.compact ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent

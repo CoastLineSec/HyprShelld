@@ -23,8 +23,8 @@ Frame {
     readonly property bool runtimeFailure: runtime !== null
         && ["failed", "external-owner", "unavailable"].includes(runtime.runtimeStatus)
     objectName: "idleLockingCard"
-    padding: 16
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     function defaults() { return {version: 1, enabled: false, timeoutMinutes: 5, lockBeforeSleep: true}; }
     function copy(value) { return JSON.parse(JSON.stringify(value)); }
@@ -78,7 +78,7 @@ Frame {
         spacing: 12
         Label {
             text: qsTr("Automatic locking")
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             color: ShellTheme.onSurface
             Accessible.role: Accessible.Heading
         }

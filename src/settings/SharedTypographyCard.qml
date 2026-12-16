@@ -22,8 +22,8 @@ Frame {
     readonly property string errorText: configuration.lastErrorOperation === "shared-typography"
         ? configuration.lastErrorMessage : ""
     objectName: "sharedTypographyCard"
-    padding: 22
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     function load() {
         if (!supported) return;
@@ -75,7 +75,7 @@ Frame {
         Label {
             text: qsTr("Typography & icons")
             color: ShellTheme.onSurface
-            font.pixelSize: 18
+            font.pixelSize: SettingsMetrics.headingSize
             font.weight: Font.DemiBold
             Accessible.role: Accessible.Heading
         }

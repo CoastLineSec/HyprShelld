@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import HyprShelld.UI
 import "../../src/settings" as Settings
 
 TestCase {
@@ -153,5 +154,63 @@ TestCase {
             }
         }
         compare(rows.size, styles.length / data.columns);
+    }
+
+    Component {
+        id: tabsHarness
+        Window {
+            width: 340
+            height: 120
+            visible: true
+            property alias tabs: tabs
+            property alias preferences: preferences
+
+            QtObject {
+                id: preferences
+                property string controlStyle: "simple"
+                property string appearanceMode: "dark"
+                property string appearanceAutomationSource: "desktop"
+                property string scheduledAppearanceMode: ""
+                property bool available: false
+            }
+            Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
+
+            Settings.SettingsTabBar {
+                id: tabs
+                width: parent.width
+                Settings.SettingsTabButton { text: "Global" }
+                Settings.SettingsTabButton { text: "Devices" }
+                Settings.SettingsTabButton { text: "Gestures" }
+            }
+        }
+    }
+
+    function test_tabStyleChangesPreserveSelectionAndKeyboardFocus() {
+        const window = createTemporaryObject(tabsHarness, testCase);
+        verify(window !== null);
+        window.requestActivate();
+        tryCompare(window, "active", true);
+        const tabs = window.tabs;
+        const selected = tabs.itemAt(1);
+        mouseClick(selected);
+        compare(tabs.currentIndex, 1);
+        selected.forceActiveFocus();
+        for (const style of ["simple", "fluid", "structured", "precise"]) {
+            window.preferences.controlStyle = style;
+            compare(tabs.currentIndex, 1);
+            verify(selected.activeFocus && selected.checked);
+            verify(selected.height >= 44 && selected.width >= 44);
+            compare(findChild(selected, "tabUnderline").visible, style === "structured");
+            compare(selected.background.radius === selected.background.height / 2, style === "fluid");
+            keyClick(Qt.Key_Right);
+            tryCompare(tabs, "currentIndex", 2);
+            verify(tabs.itemAt(2).activeFocus);
+            compare(tabs.itemAt(2).background.border.width, 2);
+            keyClick(Qt.Key_Left);
+            tryCompare(tabs, "currentIndex", 1);
+            compare(selected.background.border.width, 2);
+            compare(tabs.background.border.width, ControlMetrics.highContrast || style === "precise" ? 1 : 0);
+            compare(findChild(tabs.itemAt(2), "tabUnderline").visible, false);
+        }
     }
 }

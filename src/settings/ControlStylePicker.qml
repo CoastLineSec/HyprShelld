@@ -14,27 +14,30 @@ Frame {
     readonly property string errorText: configuration.lastErrorOperation === "control-style"
         ? configuration.lastErrorMessage : ""
     readonly property var styles: [
-        { key: "simple", name: qsTr("Simple"), description: qsTr("Soft edges") },
-        { key: "fluid", name: qsTr("Fluid"), description: qsTr("Glossy finish") },
-        { key: "structured", name: qsTr("Structured"), description: qsTr("Slim switches") },
-        { key: "precise", name: qsTr("Precise"), description: qsTr("Fine outlines") }
+        { key: "simple", name: qsTr("Simple"), description: qsTr("Soft groups") },
+        { key: "fluid", name: qsTr("Fluid"), description: qsTr("Rounded layers") },
+        { key: "structured", name: qsTr("Structured"), description: qsTr("Distinct rows") },
+        { key: "precise", name: qsTr("Precise"), description: qsTr("Compact outlines") }
     ]
 
+    signal revealRequested(Item option)
+    property string requestedStyle: ""
+
     function select(style) {
-        if (editable && style !== configuration.controlStyle)
-            configuration.setControlStyle(style);
+        if (!editable || style === configuration.controlStyle)
+            return;
+        requestedStyle = style;
+        configuration.setControlStyle(style);
     }
+
+    onErrorTextChanged: if (errorText) requestedStyle = ""
 
     objectName: "controlStylePicker"
-    padding: 18
-    background: Rectangle {
-        color: ShellTheme.card
-        border.color: ShellTheme.outline
-        radius: 16
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     contentItem: ColumnLayout {
-        spacing: 14
+        spacing: Math.min(14, SettingsMetrics.rowGap)
 
         RowLayout {
             Layout.fillWidth: true
@@ -48,7 +51,7 @@ Frame {
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Control style")
-                    font.pixelSize: 17
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap
@@ -56,7 +59,7 @@ Frame {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Style controls in HyprShelld and its apps. Managed Hyprland dialogs follow this choice.")
+                    text: qsTr("Choose a style for shell controls, apps and managed Hyprland dialogs. Settings also adapts its sidebar, tabs and spacing.")
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -111,6 +114,13 @@ Frame {
                     Accessible.checked: checked
 
                     onClicked: root.select(modelData.key)
+                    onActiveFocusChanged: if (activeFocus) root.revealRequested(option)
+                    onCheckedChanged: {
+                        if (checked && root.requestedStyle === modelData.key) {
+                            root.requestedStyle = "";
+                            root.revealRequested(option);
+                        }
+                    }
                     Keys.onPressed: event => {
                         const vertical = grid.columns === choices.count ? 1 : grid.columns;
                         let offset;
@@ -128,7 +138,7 @@ Frame {
                     }
 
                     background: Rectangle {
-                        radius: 12
+                        radius: ControlMetrics.fieldRadius
                         color: option.down ? ShellTheme.surfacePressed
                             : option.hovered ? ShellTheme.surfaceHover : ShellTheme.floating
                         border.width: option.visualFocus ? 3 : option.checked ? 2 : 1

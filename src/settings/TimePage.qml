@@ -25,7 +25,7 @@ Page {
     property var systemLocaleService: systemLocale
     property var sharingService: sharing
     property var timeZoneService: systemZone
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     readonly property bool controlsEnabled: serviceAvailable && preferencesSupported && !busy
     readonly property bool secondsEnabled: controlsEnabled && secondsSupported
     signal preferencesRequested(string hourCycle, string localeName, bool leadingZero, bool showPeriod)
@@ -92,18 +92,18 @@ Page {
         contentWidth: availableWidth
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: 18
-            Item { Layout.preferredHeight: Math.max(0, root.contentTopMargin - 18) }
+            spacing: SettingsMetrics.sectionGap
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.topMargin: root.contentTopMargin
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 spacing: 8
                 Label {
                     text: qsTr("Time")
                     color: ShellTheme.onBackground
-                    font.pixelSize: 28
-                    font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
                     Accessible.role: Accessible.Heading
                 }
                 Label {
@@ -140,8 +140,8 @@ Page {
             ClockSyncCard {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 service: root.clockSyncService
                 manual: root.manualClockService
                 displayFormatter: formatter
@@ -151,24 +151,24 @@ Page {
                 enabled: !root.manualClockService.busy
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 zones: root.timeZoneService
                 displayFormatter: formatter
                 now: clock.now
             }
             Frame {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
-                padding: 22
-                background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
                 contentItem: ColumnLayout {
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
                     Label {
                         text: qsTr("Display & region")
                         color: ShellTheme.onSurface
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                     }
@@ -393,8 +393,8 @@ Page {
             SystemTimeLocaleCard {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.leftMargin: 28
-                Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset
+                Layout.rightMargin: SettingsMetrics.pageInset
                 service: root.systemLocaleService
                 personalLocale: formatter.canonicalLocaleName
             }

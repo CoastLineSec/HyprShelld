@@ -42,19 +42,19 @@ Page {
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
-            width: Math.max(0, Math.min(scroll.availableWidth, 820) - 48)
+            width: Math.max(0, Math.min(scroll.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
             x: (scroll.availableWidth - width) / 2
-            spacing: 10
+            spacing: SettingsMetrics.sectionGap
             ShellButton {
-                Layout.topMargin: 20
+                Layout.topMargin: SettingsMetrics.pageTop
                 text: qsTr("Back to Network")
                 onClicked: root.backRequested()
             }
             Caption {
                 text: qsTr("Hotspot and VPN")
                 color: ShellTheme.onBackground
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
             RowLayout {

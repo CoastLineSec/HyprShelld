@@ -202,11 +202,7 @@ Frame {
     palette.toolTipBase: ShellTheme.floating
     palette.toolTipText: ShellTheme.onSurface
 
-    background: Rectangle {
-        color: ShellTheme.card
-        radius: 16
-        border.color: ShellTheme.outline
-    }
+    background: SettingsSectionBackground {}
 
     function validMinuteOfDay(value) {
         return Number.isInteger(value) && value >= 0 && value < 24 * 60;
@@ -592,7 +588,7 @@ Frame {
                     Layout.fillWidth: true
                     text: qsTr("Night Light")
                     color: ShellTheme.onSurface
-                    font.pixelSize: 17
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
                     Accessible.name: text

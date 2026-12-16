@@ -29,8 +29,8 @@ Frame {
 
     objectName: "timeZoneCard"
     implicitWidth: 560
-    padding: width < 420 ? 14 : 22
-    background: Rectangle { color: ShellTheme.card; radius: 16; border.color: ShellTheme.outline }
+    padding: width < 420 ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
 
     function choose(zone, nearby) {
         if (!zone || zones.busy) return;

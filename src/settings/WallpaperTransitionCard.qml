@@ -13,12 +13,8 @@ Frame {
     readonly property var directionIds: ["left", "right", "up", "down"]
     readonly property bool directional: preferences.effect === "slide" || preferences.effect === "wipe"
     objectName: "wallpaperTransitionCard"
-    padding: 19
-    background: Rectangle {
-        radius: 16
-        color: ShellTheme.card
-        border.color: ShellTheme.outline
-    }
+    padding: SettingsMetrics.sectionPadding
+    background: SettingsSectionBackground {}
     contentItem: ColumnLayout {
         spacing: 12
         Label {

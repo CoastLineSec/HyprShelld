@@ -42,7 +42,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftInputDevices: []
     property var synchronizedInputDevices: []
@@ -1096,20 +1096,15 @@ Page {
 
             ColumnLayout {
                 objectName: "inputDevicesContent"
-                x: Math.max(24, (inputDevicesScrollView.width - width) / 2)
+                x: Math.max(SettingsMetrics.pageInset, (inputDevicesScrollView.width - width) / 2)
                 width: Math.max(
-                    0, Math.min(inputDevicesScrollView.width - 48, 980)
+                    0, Math.min(inputDevicesScrollView.width - 2 * SettingsMetrics.pageInset, 980)
                 )
-                spacing: root.compactPage ? 14 : 18
-
-                Item {
-                    Layout.preferredHeight: root.compactPage
-                        ? Math.min(root.contentTopMargin, 12)
-                        : root.contentTopMargin
-                }
+                spacing: root.compactPage ? Math.min(14, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.topMargin: root.compactPage ? Math.min(root.contentTopMargin, 12) : root.contentTopMargin
                     spacing: 12
 
                     ShellToolButton {
@@ -1132,8 +1127,8 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Input devices")
                             color: root.palette.windowText
-                            font.pixelSize: root.compactPage ? 24 : 28
-                            font.weight: Font.DemiBold
+                            font.pixelSize: root.compactPage ? 24 : SettingsMetrics.titleSize
+                            font.weight: SettingsMetrics.titleWeight
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -1294,13 +1289,9 @@ Page {
                 Frame {
                     objectName: "inputDevicePipelinePreview"
                     Layout.fillWidth: true
-                    padding: root.compactPage ? 14 : 18
+                    padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: ShellTheme.card
-                        radius: 18
-                        border.color: ShellTheme.outlineStrong
-                    }
+                    background: SettingsSectionBackground { emphasis: ShellTheme.outlineStrong }
 
                     GridLayout {
                         anchors.fill: parent
@@ -1431,7 +1422,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Ordered managed devices")
                             color: root.palette.text
-                            font.pixelSize: 18
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -1681,14 +1672,9 @@ Page {
                 Frame {
                     objectName: "inputDevicesDraftActionsCard"
                     Layout.fillWidth: true
-                    padding: root.compactPage ? 14 : 18
+                    padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.draftValid
-                            ? root.palette.mid : ShellTheme.errorOutline
-                    }
+                    background: SettingsSectionBackground { emphasis: root.draftValid ? "transparent" : ShellTheme.errorOutline }
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -1771,8 +1757,8 @@ Page {
 
             InputDeviceEditor {
                 anchors.fill: parent
-                anchors.leftMargin: 24
-                anchors.rightMargin: 24
+                anchors.leftMargin: SettingsMetrics.pageInset
+                anchors.rightMargin: SettingsMetrics.pageInset
                 anchors.topMargin: root.compactPage
                     ? Math.min(root.contentTopMargin, 12)
                     : root.contentTopMargin

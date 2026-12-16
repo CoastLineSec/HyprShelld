@@ -83,13 +83,9 @@ ColumnLayout {
     Frame {
         objectName: "animationCurvesCard"
         Layout.fillWidth: true
-        padding: 18
+        padding: SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -99,7 +95,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Custom curves")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
@@ -251,13 +247,9 @@ ColumnLayout {
     Frame {
         objectName: "animationRulesCard"
         Layout.fillWidth: true
-        padding: 18
+        padding: SettingsMetrics.sectionPadding
 
-        background: Rectangle {
-            color: root.palette.base
-            radius: 16
-            border.color: root.palette.mid
-        }
+        background: SettingsSectionBackground {}
 
         ColumnLayout {
             anchors.fill: parent
@@ -267,7 +259,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: qsTr("Animation rules")
                 color: root.palette.text
-                font.pixelSize: 17
+                font.pixelSize: SettingsMetrics.headingSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText

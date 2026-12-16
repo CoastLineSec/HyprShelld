@@ -69,7 +69,7 @@ Page {
     property bool active: false
     property bool animationsEnabled: true
     property int layoutDirection: Application.layoutDirection
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property int maximumFavorites: 64
     property string currentSection: "experience"
 
@@ -581,19 +581,13 @@ Page {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         ColumnLayout {
-            x: Math.max(24, (pageScroll.availableWidth - width) / 2)
-            width: Math.max(0, Math.min(pageScroll.availableWidth - 48, 980))
-            spacing: root.compact ? 14 : 20
-
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: root.compact
-                    ? Math.min(root.contentTopMargin, 12)
-                    : root.contentTopMargin
-            }
+            x: Math.max(SettingsMetrics.pageInset, (pageScroll.availableWidth - width) / 2)
+            width: Math.max(0, Math.min(pageScroll.availableWidth - 2 * SettingsMetrics.pageInset, 980))
+            spacing: root.compact ? Math.min(14, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
+                Layout.topMargin: root.compact ? Math.min(root.contentTopMargin, 12) : root.contentTopMargin
                 spacing: 16
 
                 ColumnLayout {
@@ -604,8 +598,8 @@ Page {
                         objectName: "searchdPageTitle"
                         text: qsTr("Searchd")
                         color: ShellTheme.onBackground
-                        font.pixelSize: 30
-                        font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
                     }
@@ -1064,14 +1058,9 @@ Page {
                 objectName: "launcherSharedBorderCard"
                 Layout.fillWidth: true
                 visible: root.currentSection === "experience"
-                padding: root.compact ? 16 : 20
+                padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    radius: 18
-                    color: ShellTheme.card
-                    border.width: 1
-                    border.color: ShellTheme.outline
-                }
+                background: SettingsSectionBackground {}
 
                 GridLayout {
                     anchors.fill: parent
@@ -1119,7 +1108,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Shared shell border")
                             color: ShellTheme.onSurface
-                            font.pixelSize: 18
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                             Accessible.role: Accessible.Heading
@@ -1195,24 +1184,19 @@ Page {
                 objectName: "searchdExperienceCard"
                 Layout.fillWidth: true
                 visible: root.currentSection === "experience"
-                padding: root.compact ? 16 : 20
+                padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    radius: 18
-                    color: ShellTheme.card
-                    border.width: 1
-                    border.color: ShellTheme.outline
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 14
+                    spacing: Math.min(14, SettingsMetrics.rowGap)
 
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Default interface")
                         color: ShellTheme.onSurface
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.Heading
@@ -1514,14 +1498,9 @@ Page {
                 objectName: "searchdApplicationsProviderCard"
                 Layout.fillWidth: true
                 visible: root.currentSection === "applications"
-                padding: root.compact ? 16 : 20
+                padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    radius: 18
-                    color: ShellTheme.card
-                    border.width: 1
-                    border.color: ShellTheme.outline
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -1671,18 +1650,13 @@ Page {
                 objectName: "searchdWebProviderCard"
                 Layout.fillWidth: true
                 visible: root.currentSection === "web"
-                padding: root.compact ? 16 : 20
+                padding: root.compact ? Math.min(16, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    radius: 18
-                    color: ShellTheme.card
-                    border.width: 1
-                    border.color: ShellTheme.outline
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 14
+                    spacing: Math.min(14, SettingsMetrics.rowGap)
 
                     SettingsToggleRow {
                         Layout.fillWidth: true
@@ -1862,18 +1836,13 @@ Page {
                     objectName: "launcherFavoritesCard"
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    padding: 20
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        radius: 18
-                        color: ShellTheme.card
-                        border.width: 1
-                        border.color: ShellTheme.outline
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 14
+                        spacing: Math.min(14, SettingsMetrics.rowGap)
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -1887,7 +1856,7 @@ Page {
                                     Layout.fillWidth: true
                                     text: qsTr("Favorite order")
                                     color: ShellTheme.onSurface
-                                    font.pixelSize: 18
+                                    font.pixelSize: SettingsMetrics.headingSize
                                     font.weight: Font.DemiBold
                                     Accessible.role: Accessible.Heading
                                     Accessible.name: text
@@ -2154,14 +2123,9 @@ Page {
                     objectName: "launcherApplicationPickerCard"
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    padding: 20
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        radius: 18
-                        color: ShellTheme.card
-                        border.width: 1
-                        border.color: ShellTheme.outline
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -2181,7 +2145,7 @@ Page {
                                         ? qsTr("Choose a replacement")
                                         : qsTr("Add applications")
                                     color: ShellTheme.onSurface
-                                    font.pixelSize: 18
+                                    font.pixelSize: SettingsMetrics.headingSize
                                     font.weight: Font.DemiBold
                                     Accessible.role: Accessible.Heading
                                     Accessible.name: text

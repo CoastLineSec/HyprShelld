@@ -37,7 +37,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var synchronizedBindings: []
     property var synchronizedSubmaps: []
@@ -843,11 +843,11 @@ Page {
         anchors {
             fill: parent
             topMargin: root.contentTopMargin
-            leftMargin: 28
-            rightMargin: 28
+            leftMargin: SettingsMetrics.pageInset
+            rightMargin: SettingsMetrics.pageInset
             bottomMargin: 20
         }
-        spacing: 14
+        spacing: root.height < 540 ? Math.min(14, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
         RowLayout {
             Layout.fillWidth: true
@@ -870,8 +870,9 @@ Page {
                     Layout.fillWidth: true
                     text: qsTr("Shortcuts & Submaps")
                     color: root.palette.windowText
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize
+                    font.weight: SettingsMetrics.titleWeight
+                    wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
@@ -1036,20 +1037,18 @@ Page {
             }
         }
 
-        TabBar {
+        SettingsTabBar {
             objectName: "bindingsTabBar"
             Layout.fillWidth: true
             currentIndex: root.currentTab
             onCurrentIndexChanged: root.currentTab = currentIndex
 
-            ShellTabButton {
+            SettingsTabButton {
                 objectName: "shortcutsTabButton"
-                implicitHeight: 44
                 text: qsTr("Shortcuts  %1").arg(root.draftBindings.length)
             }
-            ShellTabButton {
+            SettingsTabButton {
                 objectName: "submapsTabButton"
-                implicitHeight: 44
                 text: qsTr("Submaps  %1").arg(root.draftSubmaps.length)
             }
         }

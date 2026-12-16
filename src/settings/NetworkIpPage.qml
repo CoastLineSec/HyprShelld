@@ -137,16 +137,21 @@ Page {
 
         ColumnLayout {
             x: (scroll.availableWidth - width) / 2
-            width: Math.max(0, Math.min(scroll.availableWidth, 820) - 48)
-            spacing: 10
+            width: Math.max(0, Math.min(scroll.availableWidth, 820) - 2 * SettingsMetrics.pageInset)
+            spacing: SettingsMetrics.sectionGap
 
             ShellButton {
                 objectName: "ipBack"
-                Layout.topMargin: 20
+                Layout.topMargin: SettingsMetrics.pageTop
                 text: qsTr("Back to Network")
                 onClicked: root.networkRequested()
             }
-            Heading { color: ShellTheme.onBackground; font.pixelSize: 28; text: qsTr("IP and DNS settings") }
+            Heading {
+                text: qsTr("IP and DNS settings")
+                color: ShellTheme.onBackground
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
+            }
             Caption { text: qsTr("Connection") }
             ShellComboBox {
                 objectName: "ipConnection"

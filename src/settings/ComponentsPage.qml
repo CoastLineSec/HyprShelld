@@ -41,7 +41,7 @@ Page {
     property bool thirdPartySafeMode: false
     property var runtimeStates: []
     property string runtimeRetryBusyComponentId: ""
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property var settingsComponent: null
     property var removalComponent: null
 
@@ -464,10 +464,10 @@ Page {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
         ColumnLayout {
-            x: Math.max(24, (root.width - width) / 2)
+            x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
             y: root.contentTopMargin
-            width: Math.max(0, Math.min(root.width - 48, 980))
-            spacing: 22
+            width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+            spacing: SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
@@ -480,8 +480,8 @@ Page {
                     Label {
                         text: qsTr("Components")
                         color: root.palette.windowText
-                        font.pixelSize: 30
-                        font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
                     }
@@ -588,7 +588,7 @@ Page {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Plugin folders")
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                     }
@@ -708,7 +708,7 @@ Page {
                         objectName: "componentCategory-" + modelData.type
                         text: modelData.title
                         color: root.palette.text
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text

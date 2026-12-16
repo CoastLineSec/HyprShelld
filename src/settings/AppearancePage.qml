@@ -98,7 +98,7 @@ Page {
     property string errorMessage: ""
     property bool retryApplyAvailable: false
     property bool recoveryAvailable: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftValues: ({})
     property var synchronizedValues: ({})
@@ -185,13 +185,13 @@ Page {
             return false;
         nightLightRoute = false;
         root.appearanceTabIndex = index;
-        revealAppearanceItem(appearanceTabBar);
+        revealAppearanceItem(appearanceTabBar, false);
         return true;
     }
 
     function revealNightLight() {
         nightLightRoute = true;
-        revealAppearanceItem(nightLightCard);
+        revealAppearanceItem(nightLightCard, false);
     }
 
     Connections {
@@ -206,8 +206,9 @@ Page {
         }
     }
 
-    function revealAppearanceItem(item: Item) {
+    function revealAppearanceItem(item: Item, onlyIfClipped: bool) {
         appearanceRouteRevealTimer.section = item;
+        appearanceRouteRevealTimer.onlyIfClipped = onlyIfClipped;
         appearanceRouteRevealTimer.attemptsRemaining = 12;
         appearanceRouteRevealTimer.restart();
     }
@@ -215,6 +216,7 @@ Page {
     Timer {
         id: appearanceRouteRevealTimer
         property Item section
+        property bool onlyIfClipped: false
 
         property int attemptsRemaining: 0
 
@@ -232,7 +234,9 @@ Page {
                 return;
             }
             const visibleY = section.mapToItem(flickable, 0, 0).y;
-            const targetY = flickable.contentY + visibleY;
+            const overflow = visibleY + section.height - flickable.height;
+            const offset = onlyIfClipped && visibleY >= 0 ? Math.max(0, overflow) : visibleY;
+            const targetY = flickable.contentY + offset;
             const maximumY = Math.max(0,
                 flickable.contentHeight - flickable.height);
             flickable.contentY = Math.max(0, Math.min(maximumY, targetY));
@@ -318,7 +322,7 @@ Page {
     readonly property int maximumSharedBorderSourceErrorLength:
         maximumSharedSourceErrorLength
     readonly property bool compactPreview:
-        root.width < 560 || root.height < 640
+        root.width < 560 || root.height < 760
     readonly property var expectedOptionIds: [
         root.borderSizeId,
         root.roundingId,
@@ -2272,10 +2276,11 @@ Page {
         anchors.topMargin: root.compactPreview
             ? Math.min(root.contentTopMargin, 12)
             : root.contentTopMargin
-        spacing: root.compactPreview ? 12 : 20
+        spacing: root.compactPreview ? Math.min(12, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
         Item {
-            visible: !root.nightLightRoute
+            // Reserve at least one full style choice plus the compact margins.
+            visible: !root.nightLightRoute && root.height >= stickyPreview.implicitHeight + 128
             Layout.fillWidth: true
             Layout.preferredHeight: stickyPreview.implicitHeight
             Layout.minimumHeight: stickyPreview.implicitHeight
@@ -2285,14 +2290,10 @@ Page {
 
                 objectName: "appearanceStickyPreview"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.max(0, Math.min(parent.width - 48, 980))
-                padding: root.compactPreview ? 8 : 18
+                width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+                padding: root.compactPreview ? 8 : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 contentItem: ColumnLayout {
                     spacing: 12
@@ -2305,7 +2306,7 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Window preview")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2464,9 +2465,9 @@ Page {
 
             ColumnLayout {
                 objectName: "appearanceOptionsContent"
-                x: Math.max(24, (root.width - width) / 2)
-                width: Math.max(0, Math.min(root.width - 48, 980))
-                spacing: 20
+                x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+                width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+                spacing: SettingsMetrics.sectionGap
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -2481,8 +2482,8 @@ Page {
                             Layout.fillWidth: true
                             text: qsTr("Appearance")
                             color: root.palette.windowText
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
+                            font.pixelSize: SettingsMetrics.titleSize
+                            font.weight: SettingsMetrics.titleWeight
                             wrapMode: Text.Wrap
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2645,6 +2646,7 @@ Page {
                     active: root.identityConfiguration !== null
                     sourceComponent: ControlStylePicker {
                         configuration: root.identityConfiguration
+                        onRevealRequested: option => root.revealAppearanceItem(option, true)
                     }
                 }
 
@@ -2801,7 +2803,7 @@ Page {
                     )
                 }
 
-                TabBar {
+                SettingsTabBar {
                     id: appearanceTabBar
 
                     objectName: "appearanceTabBar"
@@ -2811,24 +2813,14 @@ Page {
                     onCurrentIndexChanged:
                         root.appearanceTabIndex = currentIndex
 
-                    ShellTabButton {
+                    SettingsTabButton {
                         objectName: "appearanceVisualsTab"
-                        implicitHeight: Math.max(
-                            root.minimumTargetSize,
-                            implicitBackgroundHeight,
-                            implicitContentHeight + topPadding + bottomPadding
-                        )
                         text: qsTr("Visuals")
                         Accessible.name: qsTr("Window visual settings")
                     }
 
-                    ShellTabButton {
+                    SettingsTabButton {
                         objectName: "appearanceAnimationsTab"
-                        implicitHeight: Math.max(
-                            root.minimumTargetSize,
-                            implicitBackgroundHeight,
-                            implicitContentHeight + topPadding + bottomPadding
-                        )
                         text: qsTr("Animations")
                         Accessible.name: qsTr("Curve and animation settings")
                     }
@@ -2838,22 +2830,18 @@ Page {
                     objectName: "windowSpacingSettingsCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Window spacing")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -3109,22 +3097,18 @@ Page {
                 Frame {
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Window style")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -3299,22 +3283,18 @@ Page {
                 Frame {
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Visual effects")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -3437,22 +3417,18 @@ Page {
                     objectName: "appearanceShadowRenderingCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Window shadow rendering")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -3620,22 +3596,18 @@ Page {
                     objectName: "appearanceGlowRenderingCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             text: qsTr("Window inner glow")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -3704,23 +3676,19 @@ Page {
                     objectName: "appearanceBlurRenderingCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             objectName: "appearanceBlurRenderingHeading"
                             text: qsTr("Blur rendering")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -3838,23 +3806,19 @@ Page {
                     objectName: "appearanceBlurModulationCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             objectName: "appearanceBlurModulationHeading"
                             text: qsTr("Blur color modulation")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -4002,23 +3966,19 @@ Page {
                     objectName: "appearanceBlurContextsCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             objectName: "appearanceBlurContextsHeading"
                             text: qsTr("Blur contexts")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -4163,23 +4123,19 @@ Page {
                     objectName: "appearanceWindowOpacityCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             objectName: "appearanceWindowOpacityHeading"
                             text: qsTr("Window opacity")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -4268,23 +4224,19 @@ Page {
                     objectName: "appearanceContextualDimmingCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 0
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         Label {
                             objectName: "appearanceContextualDimmingHeading"
                             text: qsTr("Contextual dimming")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.Heading
@@ -4366,23 +4318,19 @@ Page {
                     objectName: "appearanceAnimationsOverviewCard"
                     Layout.fillWidth: true
                     visible: root.appearanceTabIndex === 1
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 14
+                        spacing: Math.min(14, SettingsMetrics.rowGap)
 
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Curves and animation rules")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -4493,14 +4441,9 @@ Page {
                 Frame {
                     objectName: "appearanceDraftActions"
                     Layout.fillWidth: true
-                    padding: 18
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.saveEnabled
-                            ? root.palette.highlight : root.palette.mid
-                    }
+                    background: SettingsSectionBackground { emphasis: root.saveEnabled ? ShellTheme.primary : "transparent" }
 
                     ColumnLayout {
                         anchors.fill: parent

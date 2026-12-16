@@ -17,13 +17,9 @@ Frame {
     signal closeRequested()
     signal removeRequested(string id)
 
-    padding: 18
+    padding: SettingsMetrics.sectionPadding
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.issue.length > 0 ? ShellTheme.errorOutline : root.palette.mid
-    }
+    background: SettingsSectionBackground { emphasis: root.issue.length > 0 ? ShellTheme.errorOutline : "transparent" }
 
     function clone(value) {
         try {
@@ -166,7 +162,7 @@ Frame {
                     Layout.fillWidth: true
                     text: qsTr("Edit gesture")
                     color: root.palette.text
-                    font.pixelSize: 17
+                    font.pixelSize: SettingsMetrics.headingSize
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.Heading

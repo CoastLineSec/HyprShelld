@@ -243,15 +243,11 @@ Frame {
     padding: 22
     visible: root.output !== null
 
-    background: Rectangle {
-        color: root.palette.base
-        radius: 16
-        border.color: root.palette.mid
-    }
+    background: SettingsSectionBackground {}
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 18
+        spacing: SettingsMetrics.rowGap
 
         RowLayout {
             Layout.fillWidth: true

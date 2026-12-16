@@ -85,7 +85,7 @@ Page {
     property bool previewAnimationsEnabled: true
     property bool timeShowSeconds: false
     property bool fallbackClockVisible: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property bool borderDraftEnabled: shellBorderEnabled
     property int borderDraftWidth: shellBorderWidth
     property int borderDraftRadius: shellBorderRadius
@@ -408,7 +408,7 @@ Page {
         anchors.topMargin: root.compactPreview
             ? Math.min(root.contentTopMargin, 12)
             : root.contentTopMargin
-        spacing: root.compactPreview ? 12 : 20
+        spacing: root.compactPreview ? Math.min(12, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
         Item {
             Layout.fillWidth: true
@@ -420,7 +420,7 @@ Page {
 
                 objectName: "barStickyPreview"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.max(0, Math.min(parent.width - 48, 980))
+                width: Math.max(0, Math.min(parent.width - 2 * SettingsMetrics.pageInset, 980))
                 spacing: root.compactPreview ? 2 : 10
 
                 GridLayout {
@@ -441,7 +441,7 @@ Page {
                             elide: Text.ElideRight
                             Layout.minimumWidth: 0
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                         }
@@ -585,9 +585,9 @@ Page {
 
             ColumnLayout {
                 objectName: "barOptionsContent"
-                x: Math.max(24, (root.width - width) / 2)
-                width: Math.max(0, Math.min(root.width - 48, 980))
-                spacing: 20
+                x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+                width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+                spacing: SettingsMetrics.sectionGap
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -600,8 +600,8 @@ Page {
                         Label {
                             text: qsTr("Bar")
                             color: root.palette.windowText
-                            font.pixelSize: 30
-                            font.weight: Font.DemiBold
+                            font.pixelSize: SettingsMetrics.titleSize
+                            font.weight: SettingsMetrics.titleWeight
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
                         }
@@ -853,13 +853,9 @@ Page {
 
                 Frame {
                     Layout.fillWidth: true
-                    padding: 22
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     contentItem: ColumnLayout {
                         spacing: 10
@@ -867,7 +863,7 @@ Page {
                         Label {
                             id: outputHeading
                             text: qsTr("Standalone bar display")
-                            font.pixelSize: 18
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                         }
@@ -1001,13 +997,9 @@ Page {
                 Frame {
                     objectName: "barPlacementSettingsCard"
                     Layout.fillWidth: true
-                    padding: 22
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -1016,7 +1008,7 @@ Page {
                         Label {
                             text: qsTr("Placement")
                             color: root.palette.text
-                            font.pixelSize: 18
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                         }
@@ -1074,17 +1066,13 @@ Page {
 
                 Frame {
                     Layout.fillWidth: true
-                    padding: 22
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -1093,7 +1081,7 @@ Page {
                             Label {
                                 text: qsTr("Size")
                                 color: root.palette.text
-                                font.pixelSize: 18
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 Accessible.role: Accessible.Heading
                                 Accessible.name: text
@@ -1137,17 +1125,13 @@ Page {
                 Frame {
                     objectName: "sharedSpacingSettingsCard"
                     Layout.fillWidth: true
-                    padding: 22
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -1156,7 +1140,7 @@ Page {
                             Label {
                                 text: qsTr("Spacing")
                                 color: root.palette.text
-                                font.pixelSize: 18
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 Accessible.role: Accessible.Heading
                                 Accessible.name: text
@@ -1367,17 +1351,13 @@ Page {
 
                     objectName: "sharedBorderSettingsCard"
                     Layout.fillWidth: true
-                    padding: 22
+                    padding: SettingsMetrics.sectionPadding
 
-                    background: Rectangle {
-                        color: root.palette.base
-                        radius: 16
-                        border.color: root.palette.mid
-                    }
+                    background: SettingsSectionBackground {}
 
                     ColumnLayout {
                         anchors.fill: parent
-                        spacing: 18
+                        spacing: SettingsMetrics.rowGap
 
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -1386,7 +1366,7 @@ Page {
                             Label {
                                 text: qsTr("Shared shell border")
                                 color: root.palette.text
-                                font.pixelSize: 18
+                                font.pixelSize: SettingsMetrics.headingSize
                                 font.weight: Font.DemiBold
                                 Accessible.role: Accessible.Heading
                                 Accessible.name: text

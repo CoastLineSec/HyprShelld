@@ -47,7 +47,8 @@ ColumnLayout {
     }
     Heading {
         text: root.settingsPage ? qsTr("Network performance and usage") : qsTr("Network traffic")
-        font.pixelSize: root.settingsPage ? 24 : 16
+        font.pixelSize: root.settingsPage ? SettingsMetrics.titleSize : 16
+        font.weight: root.settingsPage ? SettingsMetrics.titleWeight : Font.Bold
     }
     ShellComboBox {
         objectName: "trafficInterface"

@@ -32,7 +32,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftPermissions: []
     property var synchronizedPermissions: []
@@ -492,9 +492,9 @@ Page {
 
         ColumnLayout {
             objectName: "permissionsContent"
-            x: Math.max(24, (root.width - width) / 2)
-            width: Math.max(0, Math.min(root.width - 48, 980))
-            spacing: root.compactPage ? 14 : 18
+            x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+            width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+            spacing: root.compactPage ? Math.min(14, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
@@ -519,8 +519,8 @@ Page {
                         Layout.fillWidth: true
                         text: qsTr("Permissions")
                         color: root.palette.windowText
-                        font.pixelSize: root.compactPage ? 24 : 28
-                        font.weight: Font.DemiBold
+                        font.pixelSize: root.compactPage ? 24 : SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.Heading
@@ -623,13 +623,9 @@ Page {
             Frame {
                 objectName: "permissionPolicyPreview"
                 Layout.fillWidth: true
-                padding: root.compactPage ? 14 : 18
+                padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 RowLayout {
                     anchors.fill: parent
@@ -780,7 +776,7 @@ Page {
                         Layout.fillWidth: true
                         text: qsTr("Ordered permission rules")
                         color: root.palette.text
-                        font.pixelSize: 18
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.Heading
@@ -1043,13 +1039,9 @@ Page {
             Frame {
                 objectName: "permissionsDraftActionsCard"
                 Layout.fillWidth: true
-                padding: root.compactPage ? 14 : 18
+                padding: root.compactPage ? Math.min(14, SettingsMetrics.sectionPadding) : SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.draftValid ? root.palette.mid : ShellTheme.errorOutline
-                }
+                background: SettingsSectionBackground { emphasis: root.draftValid ? "transparent" : ShellTheme.errorOutline }
 
                 ColumnLayout {
                     anchors.fill: parent

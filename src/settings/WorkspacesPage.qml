@@ -36,7 +36,7 @@ Page {
     property bool recoveryAvailable: false
     property bool sharedMutationBusy: false
     property bool sharedApplySafe: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
 
     property var draftValues: ({})
     property var synchronizedValues: ({})
@@ -1223,9 +1223,9 @@ Page {
 
         ColumnLayout {
             objectName: "workspacesOptionsContent"
-            x: Math.max(24, (root.width - width) / 2)
-            width: Math.max(0, Math.min(root.width - 48, 980))
-            spacing: root.compactPage ? 16 : 20
+            x: Math.max(SettingsMetrics.pageInset, (root.width - width) / 2)
+            width: Math.max(0, Math.min(root.width - 2 * SettingsMetrics.pageInset, 980))
+            spacing: root.compactPage ? Math.min(16, SettingsMetrics.sectionGap) : SettingsMetrics.sectionGap
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1240,8 +1240,8 @@ Page {
                         Layout.fillWidth: true
                         text: qsTr("Workspaces")
                         color: root.palette.windowText
-                        font.pixelSize: 28
-                        font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.titleSize
+                        font.weight: SettingsMetrics.titleWeight
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.Heading
@@ -1390,7 +1390,7 @@ Page {
                 }
             }
 
-            TabBar {
+            SettingsTabBar {
                 id: workspacesTabBar
 
                 objectName: "workspacesTabBar"
@@ -1403,24 +1403,14 @@ Page {
                         root.closeWorkspaceRuleEditor();
                 }
 
-                ShellTabButton {
+                SettingsTabButton {
                     objectName: "workspacesBehaviorTab"
-                    implicitHeight: Math.max(
-                        root.minimumTargetSize,
-                        implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding
-                    )
                     text: qsTr("Behavior")
                     Accessible.name: qsTr("Workspace behavior settings")
                 }
 
-                ShellTabButton {
+                SettingsTabButton {
                     objectName: "workspaceRulesTab"
-                    implicitHeight: Math.max(
-                        root.minimumTargetSize,
-                        implicitBackgroundHeight,
-                        implicitContentHeight + topPadding + bottomPadding
-                    )
                     text: qsTr("Workspace Rules")
                     Accessible.name: qsTr("User Workspace Rules")
                 }
@@ -1493,22 +1483,18 @@ Page {
                 objectName: "workspacesBehaviorCard"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Workspace behavior")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -1557,22 +1543,18 @@ Page {
                 objectName: "workspacesSwitchingHistoryCard"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Switching history")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -1661,17 +1643,13 @@ Page {
                 objectName: "workspacesPointerPlacementCard"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1680,7 +1658,7 @@ Page {
                         Label {
                             text: qsTr("Pointer placement")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -1746,22 +1724,18 @@ Page {
                 objectName: "workspacesLaunchCard"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     Label {
                         text: qsTr("Application placement")
                         color: root.palette.text
-                        font.pixelSize: 17
+                        font.pixelSize: SettingsMetrics.headingSize
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
@@ -1819,17 +1793,13 @@ Page {
                 objectName: "workspacesSwipeCard"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.palette.mid
-                }
+                background: SettingsSectionBackground {}
 
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 18
+                    spacing: SettingsMetrics.rowGap
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -1838,7 +1808,7 @@ Page {
                         Label {
                             text: qsTr("Workspace swipe")
                             color: root.palette.text
-                            font.pixelSize: 17
+                            font.pixelSize: SettingsMetrics.headingSize
                             font.weight: Font.DemiBold
                             Accessible.role: Accessible.Heading
                             Accessible.name: text
@@ -2078,14 +2048,9 @@ Page {
                 objectName: "workspacesDraftActions"
                 Layout.fillWidth: true
                 visible: root.workspacesTabIndex === 0
-                padding: 18
+                padding: SettingsMetrics.sectionPadding
 
-                background: Rectangle {
-                    color: root.palette.base
-                    radius: 16
-                    border.color: root.saveEnabled
-                        ? root.palette.highlight : root.palette.mid
-                }
+                background: SettingsSectionBackground { emphasis: root.saveEnabled ? ShellTheme.primary : "transparent" }
 
                 ColumnLayout {
                     anchors.fill: parent

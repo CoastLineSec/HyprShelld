@@ -38,7 +38,7 @@ Page {
     property string notice: ""
     property string operation: ""
     property bool cancelling: false
-    property real contentTopMargin: 28
+    property real contentTopMargin: SettingsMetrics.pageTop
     property string selectedAccountId: ""
     readonly property var selectedAccount: accountForId(selectedAccountId)
     readonly property var selectedCalendarService: serviceFor(selectedAccount, "calendar")
@@ -616,16 +616,16 @@ Page {
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ColumnLayout {
             width: scroll.availableWidth
-            spacing: 18
-            Item { Layout.preferredHeight: Math.max(0, root.contentTopMargin - 18) }
+            spacing: SettingsMetrics.sectionGap
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28; Layout.rightMargin: 28
+                Layout.topMargin: root.contentTopMargin
+                Layout.leftMargin: SettingsMetrics.pageInset; Layout.rightMargin: SettingsMetrics.pageInset
                 spacing: 8
                 Label {
                     Layout.fillWidth: true
                     text: qsTr("Online Accounts")
-                    font.pixelSize: 28; font.weight: Font.DemiBold
+                    font.pixelSize: SettingsMetrics.titleSize; font.weight: SettingsMetrics.titleWeight
                     color: ShellTheme.onBackground
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.Heading
@@ -670,10 +670,10 @@ Page {
             }
             Frame {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28; Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset; Layout.rightMargin: SettingsMetrics.pageInset
                 visible: root.operation.length > 0 || root.busy
-                padding: 18
-                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
                 contentItem: ColumnLayout {
                     spacing: 12
                     RowLayout {
@@ -734,11 +734,11 @@ Page {
             }
             Frame {
                 Layout.fillWidth: true
-                Layout.leftMargin: 28; Layout.rightMargin: 28
-                padding: 18
-                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                Layout.leftMargin: SettingsMetrics.pageInset; Layout.rightMargin: SettingsMetrics.pageInset
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
                 contentItem: ColumnLayout {
-                    spacing: 14
+                    spacing: Math.min(14, SettingsMetrics.rowGap)
                     RowLayout {
                         Layout.fillWidth: true
                         visible: root.accounts.length === 0
@@ -758,7 +758,7 @@ Page {
                         Layout.fillWidth: true
                         text: root.accounts.length === 0 ? qsTr("Bring your accounts together") : qsTr("Your accounts")
                         color: ShellTheme.onSurface
-                        font.pixelSize: 18; font.weight: Font.DemiBold
+                        font.pixelSize: SettingsMetrics.headingSize; font.weight: Font.DemiBold
                         wrapMode: Text.Wrap
                         Accessible.role: Accessible.Heading
                     }
@@ -846,10 +846,10 @@ Page {
             Frame {
                 objectName: "onlineAccountsDetails"
                 Layout.fillWidth: true
-                Layout.leftMargin: 28; Layout.rightMargin: 28
+                Layout.leftMargin: SettingsMetrics.pageInset; Layout.rightMargin: SettingsMetrics.pageInset
                 visible: root.selectedAccount !== null
-                padding: 18
-                background: Rectangle { radius: 16; color: ShellTheme.card; border.color: ShellTheme.outline }
+                padding: SettingsMetrics.sectionPadding
+                background: SettingsSectionBackground {}
                 contentItem: ColumnLayout {
                     spacing: 12
                     RowLayout {
@@ -863,7 +863,7 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: root.selectedAccount ? qsTr("%1 account").arg(root.providerName(root.selectedAccount.provider)) : ""
-                            font.pixelSize: 18; font.weight: Font.DemiBold
+                            font.pixelSize: SettingsMetrics.headingSize; font.weight: Font.DemiBold
                             color: ShellTheme.onSurface
                             wrapMode: Text.Wrap
                             Accessible.role: Accessible.Heading

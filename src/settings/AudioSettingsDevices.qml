@@ -26,7 +26,7 @@ ColumnLayout {
     Label {
         Layout.fillWidth: true
         text: root.input ? qsTr("Input devices") : qsTr("Output devices")
-        font.pixelSize: 18
+        font.pixelSize: SettingsMetrics.headingSize
         font.weight: Font.DemiBold
         color: ShellTheme.onSurface
         Accessible.role: Accessible.Heading
