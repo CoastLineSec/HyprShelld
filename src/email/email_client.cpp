@@ -562,6 +562,8 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const auto draftId = values.value(u"draftId"_s);
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
+    const bool duplicating = operation == u"duplicate";
+    const auto copyId = duplicating ? newDraftId() : QString{};
     const auto include = values.value(u"includeAttachments"_s);
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
@@ -590,24 +592,26 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             arguments.append(*selected);
         }
     } else if (validUuid(draftId)) {
-        arguments.append(draftId);
+        arguments.append(duplicating ? QVariant(copyId) : draftId);
         if (operation == u"get" && values.size() == 1) {
             method = u"GetDraft"_s;
         } else if (revision.metaType().id() == QMetaType::QString
                    && revision.toString() == QString::number(expected)
                    && expected <= std::numeric_limits<qint64>::max()) {
             // Preserve 64-bit revisions as decimal strings across the JavaScript boundary.
-            arguments.append(QVariant::fromValue(expected));
+            arguments.append(QVariant::fromValue(duplicating ? 0ULL : expected));
             if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
-            } else if (operation == u"save" && values.size() == (withFiles ? 9 : 8) && draftFields(values, true)
-                       && expected < std::numeric_limits<qint64>::max()) {
+            } else if (values.size() == (withFiles ? 9 : 8) && draftFields(values, true)
+                       && ((operation == u"save" && expected < std::numeric_limits<qint64>::max())
+                           || (duplicating && expected && withFiles && !values.value(u"interrupted"_s).toBool()))) {
                 method = u"SaveDraft"_s;
                 auto fields = values;
                 fields.remove(u"draftId"_s);
                 fields.remove(u"revision"_s);
                 if (withFiles) {
-                    submittedFiles = attachments_.forSave(scope, draftId.toString());
+                    submittedFiles = duplicating ? attachments_.forCopy(scope, draftId.toString())
+                                                 : attachments_.forSave(scope, draftId.toString());
                     if (!submittedFiles) {
                         emit draftFinished(operation, scope, {},
                             tr("The attachments are unavailable. Check this draft and try again."));
@@ -655,7 +659,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, submittedFiles, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, copyId, submittedFiles, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -678,6 +682,12 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     result = draftPage(normalizedMap(variantMap(value)), queried);
                 } else if (draftOperation_ == u"get") {
                     result = openDraft(attachments_, draftScope_, draftId.toString(), value);
+                } else if (draftOperation_ == u"duplicate" && value.metaType().id() == QMetaType::ULongLong
+                           && value.toULongLong() == 1 && submittedFiles) {
+                    // Keep editing the original, with its original file IDs, until the
+                    // engine has committed the independent copy and acknowledged it.
+                    if (attachments_.restore(draftScope_, copyId, *submittedFiles))
+                        result = QVariantMap{{u"draftId"_s, copyId}, {u"revision"_s, u"1"_s}};
                 } else if (draftOperation_ == u"save" && value.metaType().id() == QMetaType::ULongLong
                            && value.toULongLong() == expected + 1) {
                     if (submittedFiles)

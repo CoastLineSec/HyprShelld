@@ -1,5 +1,6 @@
 #include "email_attachments.h"
 #include "attachment_pdf.h"
+#include "draft_message.h"
 #include "email_attachment.h"
 
 #include <QBuffer>
@@ -9,6 +10,7 @@
 #include <QFutureWatcher>
 #include <QImageReader>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -27,6 +29,24 @@ struct Import {
     QVariantList files;
     QString error;
 };
+
+QVariantList copiedFiles(QVariantList files)
+{
+    for (auto &file : files) {
+        auto item = file.toMap();
+        item[u"id"_s] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        file = item;
+    }
+    return files;
+}
+
+QUrl suggestedDestination(const QString &name)
+{
+    QDir folder(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+    if (!folder.isAbsolute() || !folder.exists())
+        folder = QDir::home();
+    return QUrl::fromLocalFile(folder.filePath(name));
+}
 
 Import readFiles(const QList<QUrl> &urls, qint64 used)
 {
@@ -214,6 +234,14 @@ std::optional<QVariantList> EmailAttachments::forSave(const QString &scope, cons
     return result;
 }
 
+std::optional<QVariantList> EmailAttachments::forCopy(const QString &scope, const QString &draftId) const
+{
+    if (scope.isEmpty() || scope != scope_ || draftId != draftId_ || importing_ || exporting_)
+        return std::nullopt;
+    // Retained IDs are only meaningful in the source draft.
+    return copiedFiles(files_);
+}
+
 void EmailAttachments::saved(const QString &scope, const QString &draftId, const QVariantList &files)
 {
     if (scope != scope_ || draftId != draftId_)
@@ -248,11 +276,7 @@ void EmailAttachments::copyTo(const QString &draftId)
     importing_ = false;
     draftId_ = draftId;
     retained_.clear();
-    for (auto &file : files_) {
-        auto item = file.toMap();
-        item[u"id"_s] = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        file = item;
-    }
+    files_ = copiedFiles(files_);
     emit changed();
 }
 
@@ -337,12 +361,24 @@ QUrl EmailAttachments::suggestedFile(const QString &id) const
         const auto item = file.toMap();
         if (item.value(u"id"_s).toString() != id)
             continue;
-        QDir folder(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
-        if (!folder.isAbsolute() || !folder.exists())
-            folder = QDir::home();
-        return QUrl::fromLocalFile(folder.filePath(item.value(u"name"_s).toString()));
+        return suggestedDestination(item.value(u"name"_s).toString());
     }
     return {};
+}
+
+QUrl EmailAttachments::suggestedMessage(const QString &subject) const
+{
+    // Keep the suggested name visible and local, even for a path-like subject.
+    auto stem = subject.simplified();
+    stem.replace(QRegularExpression(uR"([<>:"/\\|?*\p{Cc}\p{Cf}])"_s), u"_"_s);
+    if (stem.endsWith(u".eml", Qt::CaseInsensitive))
+        stem.chop(4);
+    stem.remove(QRegularExpression(uR"(^[. ]+|[. ]+$)"_s));
+    while (stem.toUtf8().size() > 251)
+        stem.chop(stem.back().isLowSurrogate() ? 2 : 1);
+    if (!validName(stem))
+        stem = tr("Draft");
+    return suggestedDestination(stem + u".eml"_s);
 }
 
 void EmailAttachments::saveFile(const QString &id, const QUrl &destination)
@@ -360,14 +396,28 @@ void EmailAttachments::saveAll(const QUrl &folder)
     startExport(files_, folder, true);
 }
 
-void EmailAttachments::startExport(const QVariantList &files, const QUrl &destination, bool folder)
+void EmailAttachments::saveMessage(const QString &scope, const QString &draftId,
+                                   const QVariantMap &fields, const QUrl &destination)
 {
-    if (scope_.isEmpty() || importing_ || exporting_ || files.isEmpty())
+    if (importing_ || exporting_)
+        return;
+    if (scope.isEmpty() || scope != scope_ || draftId != draftId_) {
+        finishExport(tr("Draft access changed. Reopen the draft before exporting."), true);
+        return;
+    }
+    startExport(files_, destination, false, fields);
+}
+
+void EmailAttachments::startExport(const QVariantList &files, const QUrl &destination, bool folder,
+                                   const std::optional<QVariantMap> &message)
+{
+    if (scope_.isEmpty() || importing_ || exporting_ || (!message && files.isEmpty()))
         return;
     const auto request = ++exportRequest_;
     exporting_ = true;
+    messageExport_ = message.has_value();
     exportFailed_ = false;
-    exportStatus_ = tr("Checking destination…");
+    exportStatus_ = messageExport_ ? tr("Preparing .eml file…") : tr("Checking destination…");
     auto *job = new QFutureWatcher<AttachmentExport>(this);
     connect(job, &QFutureWatcher<AttachmentExport>::finished, this, [this, job, request] {
         job->deleteLater();
@@ -387,7 +437,12 @@ void EmailAttachments::startExport(const QVariantList &files, const QUrl &destin
         emit exportChanged();
         emit confirmExport(names, plan_->canReplace());
     });
-    job->setFuture(QtConcurrent::run(AttachmentExport::plan, files, destination, folder));
+    job->setFuture(QtConcurrent::run([files, destination, folder, message] {
+        if (!message)
+            return AttachmentExport::plan(files, destination, folder);
+        const auto bytes = DraftMessage::encode(*message, files);
+        return AttachmentExport::planMessage(bytes.value_or(QByteArray{}), destination);
+    }));
     emit exportChanged();
 }
 
@@ -400,7 +455,7 @@ void EmailAttachments::resolveConflict(bool replace)
     const auto plan = std::move(*plan_);
     plan_.reset();
     writing_ = true;
-    exportStatus_ = tr("Saving attachments…");
+    exportStatus_ = messageExport_ ? tr("Saving .eml file…") : tr("Saving attachments…");
     using Result = AttachmentExport::Result;
     auto *job = new QFutureWatcher<Result>(this);
     connect(job, &QFutureWatcher<Result>::finished, this, [this, job, request] {
@@ -409,10 +464,13 @@ void EmailAttachments::resolveConflict(bool replace)
             return;
         const auto result = job->result();
         QString status;
-        if (result.saved)
+        if (messageExport_ && result.saved) {
+            status = result.renamed ? tr("Saved a numbered .eml copy.") : tr("Saved the .eml file.");
+        } else if (result.saved) {
             status = result.saved == 1 ? tr("Saved 1 file.") : tr("Saved %1 files.").arg(result.saved);
-        if (result.renamed)
-            status += u" "_s + tr("Renamed %1 to avoid duplicates.").arg(result.renamed);
+            if (result.renamed)
+                status += u" "_s + tr("Renamed %1 to avoid duplicates.").arg(result.renamed);
+        }
         if (!result.error.isEmpty())
             status = status.isEmpty() ? result.error : status + u" "_s + result.error;
         finishExport(status, !result.error.isEmpty());

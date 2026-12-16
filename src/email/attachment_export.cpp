@@ -1,4 +1,5 @@
 #include "attachment_export.h"
+#include "draft_message.h"
 #include "email_attachment.h"
 
 #include <QCoreApplication>
@@ -143,6 +144,23 @@ struct AttachmentExport::Data {
 
 AttachmentExport AttachmentExport::plan(const QVariantList &files, const QUrl &destination, bool folder)
 {
+    return prepare(files, destination, folder ? Target::Folder : Target::File);
+}
+
+AttachmentExport AttachmentExport::planMessage(const QByteArray &message, const QUrl &destination)
+{
+    if (message.isEmpty() || message.size() > DraftMessage::maxBytes) {
+        AttachmentExport plan;
+        plan.error_ = QCoreApplication::translate("AttachmentExport",
+            "Couldn’t prepare the .eml file. Check the addresses, subject and attachments.");
+        return plan;
+    }
+    return prepare({QVariantMap{{u"data"_s, message}}}, destination, Target::Message);
+}
+
+AttachmentExport AttachmentExport::prepare(const QVariantList &files, const QUrl &destination, Target target)
+{
+    const bool folder = target == Target::Folder;
     AttachmentExport plan;
     plan.error_ = QCoreApplication::translate("AttachmentExport", "Choose a local destination.");
     auto path = destination.toLocalFile();
@@ -153,10 +171,16 @@ AttachmentExport AttachmentExport::plan(const QVariantList &files, const QUrl &d
         return plan;
 
     const auto slash = path.lastIndexOf(u'/');
-    const auto filename = path.mid(slash + 1);
+    auto filename = path.mid(slash + 1);
     if (!folder) {
         if (!validName(filename))
             return plan;
+        if (target == Target::Message && !filename.endsWith(u".eml", Qt::CaseInsensitive))
+            filename += u".eml"_s;
+        if (target == Target::Message && (!validName(filename) || filename.size() == 4)) {
+            plan.error_ = QCoreApplication::translate("AttachmentExport", "Choose a valid name for the .eml file.");
+            return plan;
+        }
         path.truncate(slash + 1);
     }
     while (path.size() > 1 && path.endsWith(u'/'))
@@ -169,13 +193,15 @@ AttachmentExport AttachmentExport::plan(const QVariantList &files, const QUrl &d
         return plan;
     }
 
-    int remaining = maxTotalBytes;
+    // A complete MIME message can exceed both attachment limits after encoding.
+    const auto limit = target == Target::Message ? DraftMessage::maxBytes : maxFileBytes;
+    auto remaining = target == Target::Message ? DraftMessage::maxBytes : maxTotalBytes;
     for (const auto &file : files) {
         const auto item = file.toMap();
         const auto bytes = item.value(u"data"_s);
         Entry entry{folder ? item.value(u"name"_s).toString() : filename, bytes.toByteArray()};
         if (!validName(entry.name) || bytes.metaType().id() != QMetaType::QByteArray
-            || entry.data.size() > maxFileBytes || entry.data.size() > remaining) {
+            || entry.data.size() > limit || entry.data.size() > remaining) {
             plan.error_ = QCoreApplication::translate("AttachmentExport", "This attachment can’t be saved.");
             return plan;
         }

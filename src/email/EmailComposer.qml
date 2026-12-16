@@ -23,15 +23,18 @@ Item {
     property int submitted: 0
     property string pending: ""
     property bool finishing: false
+    property bool copying: false
+    property bool editingCopy: false
+    property string actionError: ""
     property bool closeWindow: false
     property bool conflict: false
     property bool uncertainCreation: false
     property string error: ""
     readonly property bool dirty: edits !== savedEdits
-    readonly property bool unsavedChanges: dirty || !!pending || finishing || confirm.visible || attachments.busy
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || confirm.visible || attachments.busy || actions.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
-    readonly property bool locked: lifecycleBlocked || finishing || pending === "discard" || !available
+    readonly property bool locked: lifecycleBlocked || finishing || copying || pending === "discard" || !available
     readonly property bool small: height < 630 || width < 600
     readonly property var fields: [toField, ccField, bccField]
     readonly property var editingField: fields.find(field => field.editing) || null
@@ -101,6 +104,7 @@ Item {
         if (!initialized)
             return;
         ++edits;
+        actionError = "";
         if (!conflict) {
             error = "";
             schedule();
@@ -113,31 +117,51 @@ Item {
             autosave.start();
     }
 
+    function draftValues(interrupted) {
+        return {draftId, revision, to: toField.text, cc: ccField.text, bcc: bccField.text,
+            subject: subjectField.text, plainBody: message.text, interrupted, includeAttachments: true};
+    }
+
+    function duplicate() {
+        if (locked || conflict || empty || attachments.busy || confirm.visible)
+            return;
+        inputMethod.commit();
+        actionError = "";
+        copying = true;
+        save();
+    }
+
     function save() {
         if (pending || !available || conflict || confirm.visible)
             return;
         autosave.stop();
         if (revision === "0" && empty && !uncertainCreation) {
+            copying = false;
             savedEdits = edits;
             if (finishing)
                 finished(closeWindow);
             return;
         }
-        if (!dirty && !(finishing && checkpoint)) {
-            if (finishing)
+        // Complete any outstanding save before copying. Opening a recovered
+        // draft just to duplicate it should leave its recovery marker intact.
+        const finalize = finishing || (copying && !recovered);
+        if (!dirty && !(finalize && checkpoint)) {
+            if (copying) {
+                pending = "duplicate";
+                mail.requestDraft("duplicate", session.scope, draftValues(false));
+            } else if (finishing) {
                 finished(closeWindow);
+            }
             return;
         }
         error = "";
         submitted = edits;
-        pending = finishing ? "final" : "save";
-        mail.requestDraft("save", session.scope, {draftId, revision, to: toField.text,
-            cc: ccField.text, bcc: bccField.text, subject: subjectField.text,
-            plainBody: message.text, interrupted: !finishing, includeAttachments: true});
+        pending = finishing || copying ? "final" : "save";
+        mail.requestDraft("save", session.scope, draftValues(pending !== "final"));
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || confirm.visible || finishing || pending === "discard" || attachments.busy)
+        if (lifecycleBlocked || confirm.visible || finishing || copying || pending === "discard" || attachments.busy || actions.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -182,9 +206,15 @@ Item {
             schedule();
         else {
             autosave.stop();
+            actions.cancel();
             attachments.cancel();
             finishing = false;
+            copying = false;
         }
+    }
+    onLifecycleBlockedChanged: if (lifecycleBlocked) {
+        actions.cancel();
+        attachments.cancel();
     }
     Timer {
         id: autosave
@@ -194,17 +224,32 @@ Item {
     Connections {
         target: root.mail
         function onDraftFinished(operation, scope, result, error) {
-            if (scope !== root.session.scope || !root.pending
-                    || operation !== (root.pending === "discard" ? "discard" : "save"))
-                return;
             const action = root.pending;
+            if (scope !== root.session.scope || !action
+                    || operation !== (action === "final" ? "save" : action))
+                return;
             root.pending = "";
+            if (action === "duplicate") {
+                root.copying = false;
+                if (error) {
+                    root.actionError = qsTr("Couldn’t confirm the copy. Check Local drafts before trying again.");
+                    return;
+                }
+                root.draftId = result.draftId;
+                root.revision = result.revision;
+                root.recovered = false;
+                root.checkpoint = false;
+                root.editingCopy = true;
+                message.forceActiveFocus(Qt.TabFocusReason);
+                return;
+            }
             if (error) {
                 // A lost reply can leave a first autosave on disk. With no
                 // confirmed revision we can only discard the in-memory edits.
                 if (root.revision === "0")
                     root.uncertainCreation = true;
                 root.finishing = false;
+                root.copying = false;
                 root.conflict = !!result.conflict;
                 root.error = root.conflict ? qsTr("This draft changed or was removed. Save your edits as a new copy.") : error;
                 return;
@@ -219,7 +264,7 @@ Item {
             root.checkpoint = action !== "final";
             root.recovered = false;
             root.savedEdits = root.submitted;
-            if (root.finishing)
+            if (root.finishing || root.copying)
                 root.save();
             else
                 root.schedule();
@@ -228,7 +273,7 @@ Item {
 
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy
+        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy
         onActivated: {
             root.inputMethod.commit();
             root.save();
@@ -237,7 +282,7 @@ Item {
     Shortcut {
         sequence: "Escape"
         enabled: !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible
-            && !attachments.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
+            && !attachments.busy && !actions.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
         onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
 
@@ -284,7 +329,9 @@ Item {
                     Layout.minimumWidth: 0
                     spacing: 2
                     Label {
-                        text: root.session.draft.revision === "0" ? qsTr("New draft") : qsTr("Edit draft")
+                        objectName: "emailDraftTitle"
+                        text: root.editingCopy ? qsTr("Draft copy")
+                            : root.session.draft.revision === "0" ? qsTr("New draft") : qsTr("Edit draft")
                         color: ShellTheme.onSurface
                         font.pixelSize: root.small || ControlMetrics.precise ? 18 : 22
                         font.weight: Font.DemiBold
@@ -304,6 +351,7 @@ Item {
                     objectName: "emailSaveStatus"
                     text: root.pending === "discard" ? qsTr("Discarding…")
                         : !root.available ? qsTr("Read-only")
+                        : root.copying ? qsTr("Duplicating…")
                         : attachments.importing ? qsTr("Attaching…")
                         : root.error ? qsTr("Needs attention")
                         : root.pending ? qsTr("Saving…")
@@ -312,6 +360,29 @@ Item {
                         : root.revision !== "0" ? qsTr("Saved locally") : qsTr("Local only")
                     color: root.error ? ShellTheme.error : ShellTheme.accentText
                     font.weight: Font.Medium
+                }
+                EmailDraftActions {
+                    id: actions
+                    compact: root.small
+                    enabled: !!store && !root.locked && !root.conflict && !root.empty
+                        && !attachments.busy && !confirm.visible
+                    store: attachments.store
+                    scope: root.session.scope
+                    draftId: root.draftId
+                    to: toField.text
+                    cc: ccField.text
+                    subject: subjectField.text
+                    plainBody: message.text
+                    onDuplicate: root.duplicate()
+                    onReviewing: root.actionError = ""
+                    onCheckAddress: (carbonCopy, index) => {
+                        root.actionError = carbonCopy ? qsTr("Check the Cc address before exporting.")
+                            : qsTr("Check the To address before exporting.");
+                        if (carbonCopy)
+                            root.copies = true;
+                        const field = carbonCopy ? ccField : toField;
+                        Qt.callLater(() => field.focusAt(index));
+                    }
                 }
             }
 
@@ -443,17 +514,19 @@ Item {
                 Layout.fillWidth: true
                 visible: !!store
                 store: root.mail.attachmentStore ?? null
-                locked: root.locked || confirm.visible
+                locked: root.locked || confirm.visible || actions.busy
                 compact: root.small
                 onEdited: root.edited()
             }
             Label {
                 Layout.fillWidth: true
+                objectName: "emailDraftNotice"
                 text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
-                    : root.error || attachments.status || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                    : root.error || root.actionError || attachments.status || (root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
+                    : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
                     : qsTr("Drafts stay on this device. Sending is unavailable."))
                 textFormat: Text.PlainText
-                color: !root.available || root.error || attachments.failed ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                color: !root.available || root.error || root.actionError || attachments.failed ? ShellTheme.error : ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
             }
@@ -462,7 +535,7 @@ Item {
                 EmailButton {
                     objectName: "emailDraftDiscard"
                     text: root.leaveOnly || root.uncertainCreation ? qsTr("Leave editor") : qsTr("Discard")
-                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !attachments.busy
+                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !root.copying && !attachments.busy && !actions.busy
                     onClicked: {
                         autosave.stop();
                         confirm.localOnly = root.leaveOnly || root.uncertainCreation;
@@ -484,7 +557,7 @@ Item {
                     objectName: "emailDraftDone"
                     highlighted: true
                     text: root.conflict ? qsTr("Save a copy") : qsTr("Save and close")
-                    enabled: !root.locked && !attachments.busy
+                    enabled: !root.locked && !attachments.busy && !actions.busy
                     onClicked: root.conflict ? root.saveCopy() : root.finish(false)
                 }
             }
@@ -526,12 +599,12 @@ Item {
         property bool localOnly: false
         anchors.centerIn: parent
         width: Math.min(400, parent.width - 20)
-        title: localOnly ? qsTr("Leave without saving changes?") : qsTr("Discard this draft?")
+        title: !visible ? "" : localOnly ? qsTr("Leave without saving changes?") : qsTr("Discard this draft?")
         modal: true
         closePolicy: Popup.CloseOnEscape
         standardButtons: Dialog.Cancel | Dialog.Discard
         contentItem: Label {
-            text: confirm.localOnly ? qsTr("Unsaved edits will be lost. Saved drafts won’t be deleted.")
+            text: !confirm.visible ? "" : confirm.localOnly ? qsTr("Unsaved edits will be lost. Saved drafts won’t be deleted.")
                 : qsTr("This removes the draft, its autosaves and attached copies. Your original files are unchanged.")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

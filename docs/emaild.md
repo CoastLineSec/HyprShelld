@@ -91,6 +91,36 @@ and the attached copies. Original files are unaffected. If a selected draft
 changed elsewhere or disappeared, Emaild cancels the whole operation. Choose
 **Retry** to reload the list and review your selection.
 
+## Duplicate a draft
+
+In a nonempty draft, choose **More → Duplicate draft** or press **Ctrl+D**.
+Emaild finishes saving your latest edits, then opens **Draft copy** in the
+same account. Both drafts keep the same subject, message, To, Cc, Bcc and
+attached files. You can edit or discard either one independently. Duplicating
+an untouched recovered draft leaves the original marked **Recovered**.
+
+If Emaild cannot confirm creation, the original stays open. Check **Local
+drafts** before trying again in case the copy was saved.
+
+## Export a draft as an email file
+
+1. Choose **More → Export .eml…** or press **Ctrl+Shift+E**. Complete or
+   remove any unfinished **To** or **Cc** addresses first. You can leave
+   both fields empty.
+2. Review the subject, visible recipients and attachment count. **Bcc stays
+   private** in the local draft. The file includes the plain-text message
+   and all attached copies, so check their contents before sharing it.
+3. Select **Choose location…** and pick a local folder and filename. Emaild
+   suggests a name based on the subject and adds `.eml` if needed.
+4. If the name is taken, **Keep both** creates a numbered copy, such as
+   `Field notes (2).eml`. **Replace** overwrites the existing regular file
+   after confirmation. **Cancel** leaves it untouched.
+
+Open the file in an email application that supports `.eml`. It is marked
+as an unsent draft. Depending on the application, it may open in a message
+viewer or an editor. Emaild leaves the sender unset. Exporting never sends
+mail or changes the local draft.
+
 ## Add and review recipients
 
 Type an address in **To**, **Cc** or **Bcc**. Press **Enter**, type a comma

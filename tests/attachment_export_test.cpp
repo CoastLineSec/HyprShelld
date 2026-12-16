@@ -1,7 +1,12 @@
 #include "email/attachment_export.h"
+#include "email/draft_message.h"
+#include "email/email_attachments.h"
+#include "email_attachment.h"
 
 #include <QDir>
 #include <QFile>
+#include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -42,6 +47,9 @@ private slots:
     void unsafeDestinations();
     void changedDuringConfirmation();
     void invalidSelections();
+    void messageDestination();
+    void messageCopyAndExport();
+    void suggestedMessageNames();
 };
 
 void AttachmentExportTest::singleFile()
@@ -202,6 +210,132 @@ void AttachmentExportTest::invalidSelections()
     QVERIFY(!AttachmentExport::plan({valid, item(u"../other"_s, "b")}, url, true).error().isEmpty());
     QVERIFY(!AttachmentExport::plan({QVariantMap{{u"name"_s, u"no-data"_s}}}, url, true).error().isEmpty());
     QVERIFY(QDir(folder.path()).isEmpty());
+}
+
+void AttachmentExportTest::messageDestination()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto url = [&](const QString &name) { return QUrl::fromLocalFile(folder.filePath(name)); };
+    const auto target = url(u"Draft.eml"_s).toLocalFile();
+    const QByteArray bytes("Subject: Draft\r\n\r\nMessage\r\n");
+    QVERIFY(put(target, "original"));
+    const auto plan = AttachmentExport::planMessage(bytes, url(u"Draft"_s));
+    QCOMPARE(plan.conflicts(), QStringList{u"Draft.eml"_s});
+    QVERIFY(plan.canReplace());
+    QCOMPARE(readBytes(target), "original");
+    QCOMPARE(plan.write(Choice::KeepBoth).renamed, 1);
+    QCOMPARE(readBytes(folder.filePath(u"Draft (2).eml"_s)), bytes);
+    QVERIFY(put(target, "changed while confirming"));
+    QCOMPARE(plan.write(Choice::Replace).saved, 0);
+    QCOMPARE(readBytes(target), "changed while confirming");
+
+    const auto link = url(u"Draft.EML"_s);
+    QVERIFY(QFile::link(target, link.toLocalFile()));
+    const auto linked = AttachmentExport::planMessage(bytes, link);
+    QCOMPARE(linked.conflicts(), QStringList{u"Draft.EML"_s});
+    QVERIFY(!linked.canReplace());
+    QCOMPARE(linked.write(Choice::Replace).saved, 0);
+    QCOMPARE(linked.write(Choice::KeepBoth).renamed, 1);
+    QCOMPARE(readBytes(folder.filePath(u"Draft (2).EML"_s)), bytes);
+    QCOMPARE(readBytes(target), "changed while confirming");
+    for (const auto &invalid : {QUrl(u"file://host/name.eml"_s), url(u".eml"_s), url(u"dir/"_s),
+                                url(u"x"_s.repeated(252)), url(u"bad\nname"_s)})
+        QVERIFY(!AttachmentExport::planMessage(bytes, invalid).error().isEmpty());
+
+    const QByteArray large(HyprShelld::DraftMessage::maxBytes, 'x');
+    QVERIFY(AttachmentExport::planMessage(large, url(u"large"_s)).error().isEmpty());
+    QVERIFY(!AttachmentExport::plan({item(u"large"_s, large)}, url(u"large.eml"_s), false).error().isEmpty());
+    QVERIFY(!AttachmentExport::planMessage(large + 'x', url(u"huge"_s)).error().isEmpty());
+    QVERIFY(!AttachmentExport::planMessage({}, url(u"empty"_s)).error().isEmpty());
+}
+
+void AttachmentExportTest::messageCopyAndExport()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    HyprShelld::EmailAttachments store;
+    const auto source = u"source"_s;
+    const auto scope = u"scope"_s;
+    const auto id = u"36881165-ab63-49a8-9c4a-1349893f50a2"_s;
+    auto file = item(u"info.txt"_s, "original data");
+    file.insert(u"id"_s, id);
+    QVERIFY(store.restore(scope, source, {file}));
+    QVERIFY(!store.forCopy(u"other"_s, source));
+    QVERIFY(!store.forCopy(scope, u"other"_s));
+    const auto copied = store.forCopy(scope, source);
+    QVERIFY(copied);
+    QCOMPARE(copied->size(), 1);
+    auto copy = copied->first().toMap();
+    QVERIFY(copy.value(u"id"_s) != id);
+    QCOMPARE(copy.value(u"data"_s), file.value(u"data"_s));
+    QCOMPARE(copy.value(u"name"_s), file.value(u"name"_s));
+    const auto retained = store.forSave(scope, source);
+    QVERIFY(retained);
+    QCOMPARE(retained->first().toMap().size(), 1);
+    QCOMPARE(retained->first().toMap().value(u"id"_s), id);
+
+    QSignalSpy conflicts(&store, &HyprShelld::EmailAttachments::confirmExport);
+    const QVariantMap fields{{u"to"_s, u"reader@example.test"_s}, {u"cc"_s, QString{}},
+                             {u"subject"_s, u"Test"_s}, {u"plainBody"_s, u"Text"_s}};
+    const auto target = folder.filePath(u"result.eml"_s);
+    const auto destination = QUrl::fromLocalFile(target);
+    store.saveMessage(u"other"_s, source, fields, destination);
+    QVERIFY(store.exportFailed());
+    store.saveMessage(scope, u"other"_s, fields, destination);
+    QVERIFY(store.exportFailed());
+    auto forbidden = fields;
+    forbidden.insert(u"bcc"_s, u"private@example.test"_s);
+    store.saveMessage(scope, source, forbidden, destination);
+    QTRY_VERIFY(!store.exporting());
+    QVERIFY(store.exportFailed());
+    QVERIFY(!QFile::exists(target));
+    QVERIFY(put(target, "untouched"));
+    store.saveMessage(scope, source, fields, destination);
+    QTRY_COMPARE(conflicts.size(), 1);
+    QVERIFY(!store.forCopy(scope, source));
+    store.cancelExport();
+    store.resolveConflict(true);
+    QVERIFY(!store.exporting());
+    QCOMPARE(readBytes(target), "untouched");
+
+    store.saveMessage(scope, source, fields, destination);
+    QTRY_COMPARE(conflicts.size(), 2);
+    QVERIFY(conflicts.last().last().toBool());
+    store.resolveConflict(true);
+    QTRY_VERIFY(!store.exporting());
+    QVERIFY(!store.exportFailed());
+    const auto message = readBytes(target);
+    QVERIFY(message.contains("Subject: Test\r\n"));
+    QVERIFY(message.contains(QByteArray("original data").toBase64()));
+    QVERIFY(!message.contains(id.toUtf8()));
+    store.begin(scope, source);
+    store.saveMessage(scope, source, fields, destination);
+    QTRY_COMPARE(conflicts.size(), 3);
+    store.resolveConflict(false);
+    QTRY_VERIFY(!store.exporting());
+    QVERIFY(!store.exportFailed());
+    QCOMPARE(readBytes(target), message);
+    const auto textOnly = readBytes(folder.filePath(u"result (2).eml"_s));
+    QVERIFY(textOnly.contains("Subject: Test\r\n"));
+    QVERIFY(!textOnly.contains("multipart/"));
+}
+
+void AttachmentExportTest::suggestedMessageNames()
+{
+    HyprShelld::EmailAttachments store;
+    QStandardPaths::setTestModeEnabled(true);
+    const auto ordinary = store.suggestedMessage(u"Travel notes.EML"_s);
+    QCOMPARE(ordinary.fileName(), u"Travel notes.eml"_s);
+    const auto directory = ordinary.adjusted(QUrl::RemoveFilename);
+    for (const auto &subject : {QString{}, u"..."_s, u"../../dir/new\\file\n\u202e"_s,
+                                u"📷"_s.repeated(100), u".hidden"_s, u"note ?team #1"_s}) {
+        const auto url = store.suggestedMessage(subject);
+        QCOMPARE(url.adjusted(QUrl::RemoveFilename), directory);
+        QVERIFY(HyprShelld::EmailAttachment::validName(url.fileName()));
+        QVERIFY(!url.fileName().startsWith(u'.'));
+        QVERIFY(url.fileName().endsWith(u".eml"));
+    }
 }
 
 QTEST_GUILESS_MAIN(AttachmentExportTest)

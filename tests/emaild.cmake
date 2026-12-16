@@ -30,6 +30,15 @@ foreach(kind IN ITEMS export pdf)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
 
+qt_add_executable(hyprshelld-email-draft-message-test email_draft_message_test.cpp)
+target_include_directories(hyprshelld-email-draft-message-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-email-draft-message-test PRIVATE hyprshelld-email-client Qt6::Test)
+target_compile_definitions(hyprshelld-email-draft-message-test PRIVATE
+    HYPRSHELLD_DRAFT_PYTHON="$<TARGET_FILE:Python3::Interpreter>"
+    HYPRSHELLD_DRAFT_REOPEN="${CMAKE_CURRENT_SOURCE_DIR}/email_draft_reopen.py")
+add_test(NAME email-draft-message COMMAND hyprshelld-email-draft-message-test)
+set_tests_properties(email-draft-message PROPERTIES TIMEOUT 45 LABELS email)
+
 qt_add_executable(hyprshelld-email-drafts-test email_drafts_test.cpp)
 target_compile_definitions(hyprshelld-email-drafts-test PRIVATE
     HYPRSHELLD_DRAFT_IMPORTS="${QT_QML_OUTPUT_DIRECTORY}"
