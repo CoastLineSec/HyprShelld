@@ -17,13 +17,16 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool unsavedChanges: preferencesDialog.dirty
+    readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges
     readonly property bool canClose: !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
-    readonly property var profiles: Array.isArray(mail.profiles) ? mail.profiles : []
-    readonly property var folders: Array.isArray(mail.folders) ? mail.folders : []
-    readonly property var messages: Array.isArray(mail.messages) ? mail.messages : []
+    // Qt exposes the client's QVariantList properties as array-like sequences.
+    readonly property var profiles: Array.from(mail.profiles || [])
+    readonly property var folders: Array.from(mail.folders || [])
+    readonly property var messages: Array.from(mail.messages || [])
     readonly property var selectedProfile: profileById(selectedProfileId)
+    readonly property bool showDrafts: drafts.editing || (!!selectedProfile.draftScope
+        && !selectedFolderId && (!compact || compactPage === 1))
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
@@ -65,13 +68,16 @@ Item {
     }
 
     function reconcileSelection() {
+        // Never retarget an open editor, even while the engine is restarting.
+        if (drafts.editing)
+            return;
         if (!profiles.length) {
             changeFolder("", "");
             compactPage = 0;
         } else if (!selectedProfile.profileId) {
             const id = profiles[0].profileId;
             changeFolder(id, firstFolder(id).folderId || "");
-            compactPage = 0;
+            compactPage = compact && selectedProfile.draftScope ? 1 : 0;
         } else if (!selectedFolder.folderId) {
             changeFolder(selectedProfileId, firstFolder(selectedProfileId).folderId || "");
         } else if (selectedMessageId && !selectedMessage.messageId) {
@@ -80,7 +86,7 @@ Item {
     }
 
     function selectProfile(profileId) {
-        if (lifecycleBlocked || !profileById(profileId).profileId)
+        if (lifecycleBlocked || drafts.editing || !profileById(profileId).profileId)
             return;
         changeFolder(profileId, firstFolder(profileId).folderId || "");
         if (compact)
@@ -89,7 +95,7 @@ Item {
     }
 
     function selectFolder(profileId, folderId) {
-        if (lifecycleBlocked || !profileById(profileId).profileId || !folderById(profileId, folderId).folderId)
+        if (lifecycleBlocked || drafts.editing || !profileById(profileId).profileId || !folderById(profileId, folderId).folderId)
             return;
         changeFolder(profileId, folderId);
         if (compact)
@@ -109,8 +115,11 @@ Item {
     }
 
     function refresh() {
-        if (!lifecycleBlocked && !mail.busy)
+        if (!lifecycleBlocked && !mail.busy) {
             mail.refresh();
+            if (showDrafts)
+                drafts.reload();
+        }
     }
 
     function openAccounts() {
@@ -119,6 +128,10 @@ Item {
     }
 
     function requestClose() {
+        if (drafts.editing) {
+            drafts.finishAndClose();
+            return false;
+        }
         if (!canClose || preferencesDialog.confirmingDiscard)
             return false;
         if (unsavedChanges) {
@@ -134,7 +147,7 @@ Item {
     onCompactChanged: {
         if (compact) {
             compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
-                : selectedFolderId ? 1 : 0;
+                : selectedFolderId || selectedProfile.draftScope || drafts.editing ? 1 : 0;
             readingDialog.close();
         } else if (compactPage === 2 && !sideBySide && selectedMessageId) {
             readingDialog.open();
@@ -149,6 +162,7 @@ Item {
         spacing: ControlMetrics.panelGap + 4
 
         RowLayout {
+            visible: !drafts.editing
             Layout.fillWidth: true
             spacing: ControlMetrics.panelGap
 
@@ -193,7 +207,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: Math.min(statusText.implicitHeight + 20, root.height / 4)
-            visible: !root.showStatus && statusText.text.length > 0
+            visible: !root.showDrafts && !root.showStatus && statusText.text.length > 0
             radius: ControlMetrics.fieldRadius
             color: root.mail.errorMessage ? ShellTheme.errorContainer : ShellTheme.infoContainer
             border.color: root.mail.errorMessage ? ShellTheme.errorOutline : ShellTheme.infoOutline
@@ -224,7 +238,7 @@ Item {
             EmailSidebar {
                 objectName: root.compact ? "emailCompactSidebar" : "emailWideSidebar"
                 manageAccountsObjectName: root.compact ? "emailCompactManageAccounts" : "emailManageAccounts"
-                visible: root.profiles.length > 0 && (!root.compact || root.compactPage === 0)
+                visible: !drafts.editing && root.profiles.length > 0 && (!root.compact || root.compactPage === 0)
                 Layout.preferredWidth: root.width < 1060 ? 218 : root.selectedFolderId ? 260 : 288
                 Layout.fillWidth: root.compact
                 Layout.fillHeight: true
@@ -237,11 +251,23 @@ Item {
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onAccountsRequested: root.openAccounts()
             }
+            EmailDrafts {
+                id: drafts
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.showDrafts
+                mail: root.mail
+                profile: root.selectedProfile
+                lifecycleBlocked: root.lifecycleBlocked
+                compactRows: root.preferences.density === "compact"
+                onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
+                onCloseRequested: root.closeRequested()
+            }
             EmailState {
                 objectName: "emailAccountState"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: root.showStatus
+                visible: !root.showDrafts && root.showStatus
                 profile: root.selectedProfile
                 showAccountsButton: !root.profiles.length || root.compact
                 ready: root.mail.ready

@@ -105,6 +105,34 @@ struct DraftResult final : StorageResult {
   quint64 revision = 0;
 };
 
+struct DraftScope final {
+  QString profileId;
+  QString bindingReceipt;
+  quint64 generation = 0;
+};
+
+struct LocalDraft final {
+  QString draftId;
+  QString to;
+  QString cc;
+  QString bcc;
+  QString subject;
+  QString plainBody;
+  quint64 revision = 0;
+  qint64 updatedUtcMs = 0;
+  // Set by autosave and cleared when the user finishes editing.
+  bool interrupted = false;
+};
+
+struct DraftListResult final : StorageResult {
+  QVector<LocalDraft> drafts;
+  bool hasMore = false;
+};
+
+struct DraftReadResult final : StorageResult {
+  LocalDraft draft;
+};
+
 struct QuiescenceSnapshot final : StorageResult {
   quint64 generation = 0;
   quint64 storageRevision = 0;
@@ -159,6 +187,17 @@ public:
   [[nodiscard]] RevisionResult
   reconcileProfile(const EmailProfileBinding &binding);
 
+  // Summaries omit the body, Cc and Bcc. Saving a new draft requires revision
+  // zero. Changes and discards must match the last committed revision.
+  [[nodiscard]] DraftListResult listDrafts(const DraftScope &scope,
+                                          quint32 offset, quint32 limit) const;
+  [[nodiscard]] DraftReadResult readDraft(const DraftScope &scope,
+                                          QStringView draftId) const;
+  [[nodiscard]] DraftResult saveDraft(const DraftScope &scope,
+                                       const LocalDraft &draft);
+  [[nodiscard]] StorageResult discardDraft(const DraftScope &scope,
+                                            QStringView draftId,
+                                            quint64 expectedRevision);
   [[nodiscard]] DraftResult saveDraft(QStringView profileId,
                                       QStringView draftId,
                                       quint64 expectedRevision,

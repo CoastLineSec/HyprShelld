@@ -19,3 +19,15 @@ add_test(NAME emaild-authorization COMMAND
     -- "$<TARGET_FILE:hyprshelld-emaild-authorization-test>")
 set_tests_properties(emaild-authorization PROPERTIES TIMEOUT 45
     LABELS "email;dbus")
+
+qt_add_executable(hyprshelld-email-drafts-test email_drafts_test.cpp)
+target_compile_definitions(hyprshelld-email-drafts-test PRIVATE
+    HYPRSHELLD_DRAFT_IMPORTS="${QT_QML_OUTPUT_DIRECTORY}"
+    HYPRSHELLD_DRAFT_VIEW="${PROJECT_SOURCE_DIR}/src/email/EmailView.qml")
+target_link_libraries(hyprshelld-email-drafts-test PRIVATE
+    hyprshelld-email-client hyprshelld-emaild-core hyprshelld-ui Qt6::Quick Qt6::Test)
+add_test(NAME email-drafts COMMAND "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-email-drafts-test>")
+set_tests_properties(email-drafts PROPERTIES TIMEOUT 30 LABELS "email;dbus"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")

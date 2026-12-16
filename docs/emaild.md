@@ -20,9 +20,10 @@ On first launch, choose **Open Online Accounts** to set up an account. If
 Emaild cannot read your local account information, it shows an error and
 offers **Reload status**. Reloading checks the local service.
 
-After setup, select an account to see its access and storage status. In a
-narrow window, use **Back** to return to the account list. Choose **Manage
-Online Accounts** there to change access or pause an account.
+After setup, select an enabled account to see **Local drafts**. Paused accounts
+and accounts with a storage problem show their status instead. In a narrow
+window, use **Back** to return to the account list. Choose **Manage Online
+Accounts** there to change access or pause an account.
 
 ## Give an account access
 
@@ -41,9 +42,40 @@ generation. Emaild receives a non-secret profile description. Passwords and
 provider tokens stay under Online Accounts' control; they are not exposed to
 the Emaild window or saved in Emaild's database.
 
-**This version shows account status only.** Emaild creates a private local
-profile for the enabled account. Downloading folders and messages and sending
-mail are unavailable. An enabled account can appear with no downloaded mail.
+## Write a local draft
+
+1. Choose an enabled account and select **New draft**.
+2. Enter any recipients, a subject and your message. Use **Cc / Bcc** to show
+   the extra recipient fields. You can leave fields empty and finish later.
+3. Look for **Saved locally**. Emaild starts an autosave about 650 milliseconds
+   after the first change, even if you continue typing. Press **Ctrl+S** to
+   save immediately and keep writing.
+4. Choose **Save and close** or press **Escape** to return to the list.
+   Closing the window also waits for pending edits to save. An untouched
+   blank draft leaves no entry.
+
+Choose a draft to reopen it. Drafts appear newest first. Use **Next** and
+**Previous** for lists longer than 50. **Discard** asks for confirmation
+and removes the draft and its local revision history. Choose **Cancel** to
+continue editing.
+
+Drafts are plain text, stored only on this device under the selected account.
+Recipient fields can contain unfinished addresses. Emaild does not contact
+recipients, send messages, synchronize drafts or download mail. Attachments
+are unavailable.
+
+## Recover your work
+
+After an unexpected exit, reopen the same account and look for **Recovered**.
+Open the draft to review the last completed autosave. Edits made after that
+save may be missing. **Save and close** clears the recovery marker.
+
+If saving fails, keep the editor open. Correct any reported field or storage
+problem and try again. If a newer revision exists, **Save a copy** preserves
+your text separately. If Emaild loses access to the account, the editor
+becomes read-only. Copy your unsaved text before leaving if access cannot be
+restored. **Leave editor** asks before dropping unsaved changes and keeps
+any copy already saved. A draft never moves to a different account on its own.
 
 ## Change the window layout
 
@@ -51,9 +83,10 @@ Emaild follows the [desktop control style](appearance.md#choose-a-control-style)
 for account selections, panels, dialogs and buttons. Change it in
 **Settings → Appearance**. The choice applies while Emaild is open.
 
-Choose **Preferences** to save the layout to use when messages are available.
+Choose **Preferences** to change list spacing and the future reading layout.
 
-- **Message list density** — Comfortable includes previews. Compact hides them.
+- **Message list density** — Compact reduces spacing in Local drafts. For
+  messages, Comfortable includes previews and Compact hides them.
 - **Reading pane** — show messages beside the list or open them separately.
   A narrow window always uses one page at a time.
 

@@ -1,11 +1,13 @@
 #include "email_engine_service.h"
+#include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDBusReply>
 #include <QMetaType>
 #include <QSet>
-#include <QUuid>
+
+#include <utility>
 
 namespace HyprShelld::Emaild {
 namespace {
@@ -37,6 +39,47 @@ namespace {
     return emailError(u"StorageUnavailable");
   }
   return emailError(u"StorageUnavailable");
+}
+
+[[nodiscard]] QString draftErrorName(const StorageResult &result) {
+  // Only a draft edit conflict should prompt the user to save a new copy.
+  // Account or component changes require rechecking access instead.
+  if ((result.error == StorageError::Conflict &&
+       result.detail != u"draft-revision-conflict") ||
+      (result.error == StorageError::NotFound &&
+       result.detail != u"draft-not-found"))
+    return emailError(u"ProfileUnavailable");
+  return errorName(result.error);
+}
+
+[[nodiscard]] QVariantMap draftSummary(const LocalDraft &draft) {
+  return {{QStringLiteral("draftId"), draft.draftId},
+          {QStringLiteral("revision"), draft.revision},
+          {QStringLiteral("to"), draft.to},
+          {QStringLiteral("subject"), draft.subject},
+          {QStringLiteral("updatedUtcMs"), draft.updatedUtcMs},
+          {QStringLiteral("interrupted"), draft.interrupted}};
+}
+
+[[nodiscard]] bool parseDraftFields(const QVariantMap &fields,
+                                    LocalDraft &draft) {
+  const auto text = [&fields](const QString &key, QString &out) {
+    const auto it = fields.constFind(key);
+    if (it == fields.cend() || it->metaType().id() != QMetaType::QString)
+      return false;
+    out = it->toString();
+    return true;
+  };
+  const auto interrupted = fields.value(QStringLiteral("interrupted"));
+  if (fields.size() != 6 || interrupted.metaType().id() != QMetaType::Bool ||
+      !text(QStringLiteral("to"), draft.to) ||
+      !text(QStringLiteral("cc"), draft.cc) ||
+      !text(QStringLiteral("bcc"), draft.bcc) ||
+      !text(QStringLiteral("subject"), draft.subject) ||
+      !text(QStringLiteral("plainBody"), draft.plainBody))
+    return false;
+  draft.interrupted = interrupted.toBool();
+  return true;
 }
 
 [[nodiscard]] QVariantMap profileMap(const EmailProfileSummary &profile) {
@@ -145,8 +188,10 @@ namespace {
 
 } // namespace
 
-EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent)
-    : QObject(parent), storage_(storage) {}
+EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
+                                       DraftPeerCheck verifyDraftPeer)
+    : QObject(parent), storage_(storage),
+      verifyDraftPeer_(std::move(verifyDraftPeer)) {}
 
 void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (authorityAvailable_ == available)
@@ -201,6 +246,90 @@ qulonglong EmailEngineService::SetPreferences(
   }
   emit SnapshotChanged(result.revision);
   return result.revision;
+}
+
+QVariantMap EmailEngineService::ListDrafts(const QString &profileId,
+                                           const QString &bindingReceipt,
+                                           const qulonglong generation,
+                                           const uint offset) {
+  if (!admitDraftAccess())
+    return {};
+  const auto result =
+      storage_.listDrafts({profileId, bindingReceipt, generation}, offset, 50);
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot list local drafts."));
+    return {};
+  }
+  QVariantList items;
+  items.reserve(result.drafts.size());
+  for (const auto &draft : result.drafts)
+    items.append(draftSummary(draft));
+  return {{QStringLiteral("items"), items},
+          {QStringLiteral("hasMore"), result.hasMore}};
+}
+
+QVariantMap EmailEngineService::GetDraft(const QString &profileId,
+                                         const QString &bindingReceipt,
+                                         const qulonglong generation,
+                                         const QString &draftId) {
+  if (!admitDraftAccess())
+    return {};
+  const auto result =
+      storage_.readDraft({profileId, bindingReceipt, generation}, draftId);
+  if (!result.ok()) {
+    fail(draftErrorName(result),
+         QStringLiteral("Cannot open the local draft."));
+    return {};
+  }
+  auto fields = draftSummary(result.draft);
+  fields.insert(QStringLiteral("cc"), result.draft.cc);
+  fields.insert(QStringLiteral("bcc"), result.draft.bcc);
+  fields.insert(QStringLiteral("plainBody"), result.draft.plainBody);
+  return fields;
+}
+
+qulonglong EmailEngineService::SaveDraft(const QString &profileId,
+                                         const QString &bindingReceipt,
+                                         const qulonglong generation,
+                                         const QString &draftId,
+                                         const qulonglong expectedRevision,
+                                         const QVariantMap &fields) {
+  if (!admitDraftAccess())
+    return 0;
+  LocalDraft draft;
+  draft.draftId = draftId;
+  draft.revision = expectedRevision;
+  if (!parseDraftFields(fields, draft)) {
+    fail(emailError(u"InvalidRequest"),
+         QStringLiteral("Invalid draft fields."));
+    return 0;
+  }
+  const auto result =
+      storage_.saveDraft({profileId, bindingReceipt, generation}, draft);
+  if (!result.ok()) {
+    fail(draftErrorName(result),
+         QStringLiteral("Cannot save the local draft."));
+    return 0;
+  }
+  // Draft revisions are private to the editor and independent of the catalog.
+  return result.revision;
+}
+
+bool EmailEngineService::DiscardDraft(const QString &profileId,
+                                      const QString &bindingReceipt,
+                                      const qulonglong generation,
+                                      const QString &draftId,
+                                      const qulonglong expectedRevision) {
+  if (!admitDraftAccess())
+    return false;
+  const auto result = storage_.discardDraft(
+      {profileId, bindingReceipt, generation}, draftId, expectedRevision);
+  if (!result.ok()) {
+    fail(draftErrorName(result),
+         QStringLiteral("Cannot discard the local draft."));
+    return false;
+  }
+  return true;
 }
 
 QVariantMap EmailEngineService::ReconcileProfile(
@@ -415,6 +544,23 @@ bool EmailEngineService::admitMutation() {
     return true;
   fail(emailError(u"AuthorityUnavailable"),
        QStringLiteral("Component authority is unavailable; Emaild is read-only."));
+  return false;
+}
+
+bool EmailEngineService::admitDraftAccess() {
+  // The bus name alone can be acquired while the application is closed.
+  if (calledFromDBus() && authorizedCaller(u"org.hyprshelld.EmailApp1")) {
+    const auto owner = message().service();
+    const bool trusted =
+        verifyDraftPeer_
+            ? verifyDraftPeer_(owner)
+            : isSessionBusPeer(connection(), owner, "hyprshelld-email.service",
+                               HYPRSHELLD_EMAIL_INSTALL_PATH);
+    if (trusted)
+      return admitMutation();
+  }
+  fail(emailError(u"NotAuthorized"),
+       QStringLiteral("Only the Emaild application may access local drafts."));
   return false;
 }
 

@@ -21,7 +21,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 2 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 3 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 1; no credential-returning public D-Bus method |
 
@@ -83,6 +83,7 @@ mutation rejection, and exact request binding for denial replies.
 | --- | --- | --- |
 | Emaild uses one private catalog and one private SQLite database per profile, rejects unsafe locations and isolates a corrupt profile. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and storage tests |
 | Preferences use complete revisioned snapshots and stale writes cannot overwrite a concurrent save. | **Implemented** | [Email1 service](../../src/emaild/email_engine_service.cpp), [UI client](../../src/email/email_client.cpp), and client/storage tests |
+| Drafts are scoped to one active profile, receipt and generation. Summary pages omit the body, Cc and Bcc. Saves and confirmed discards check the exact revision and cannot modify a queued draft. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp), [Email1 methods](../../src/emaild/org.hyprshelld.Email1.xml), storage, authorization and client tests. The application and engine verify the peer's service and executable. Installed identity checks still require live qualification. |
 | Catalog/profile migration, WAL recovery and restart preserve a valid last state or fail closed. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and migration/crash/recovery storage tests |
 | Disable, pause and profile retirement preserve dirty drafts, queued outbox work, unknown submission outcomes and pending local mutations. | **Implemented** | [storage barriers](../../src/emaild/email_storage.cpp) and storage/lifecycle tests |
 | Folder, message, MIME and synchronization stores are populated, and mail is indexed. | **Deferred** | The schema contains unpopulated folder/message/MIME/synchronization tables, but no full-text index. Adapter-backed population and any accepted indexing path belong to later work. |
@@ -96,7 +97,8 @@ mutation rejection, and exact request binding for denial replies.
 | The Email1 snapshot is strictly parsed and private account/connection/receipt identifiers are removed before QML presentation. | **Implemented** | [UI client](../../src/email/email_client.cpp) and `email-client` malformed/owner-replacement/sentinel cases |
 | Density and reading-pane preferences save to Email1; an unsaved dialog cannot be discarded accidentally. | **Implemented** | [preferences dialog](../../src/email/EmailPreferences.qml), [UI client](../../src/email/email_client.cpp), and QML/client tests |
 | Light/dark, LTR/RTL, compact/wide, minimum-size and 100/125/150/200% scale states can be constructed and captured under the generic Qt theme. | **Implemented; automated matrix and owner visual review passed** | [visual matrix](../../tests/visual/tst_email_visual.qml), QML functional geometry assertions and generated capture inspection |
-| Production mailbox-backed reading, remote images, attachments, composition, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows, but production Email1 publishes no folder or message data and exposes no provider operation. These features require the adapter, MIME/rendering, composer, delivery and desktop-integration work. |
+| Local plain-text composition, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
+| Production mailbox-backed reading, remote images, attachments, provider draft synchronization, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows. Production Email1 exposes no provider operation. |
 
 ## Adapter operation matrix
 

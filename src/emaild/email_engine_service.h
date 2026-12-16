@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QVariantMap>
 
+#include <functional>
+
 namespace HyprShelld::Emaild {
 
 inline constexpr auto emailBusName = "org.hyprshelld.Email1";
@@ -17,8 +19,9 @@ class EmailEngineService final : public QObject, protected QDBusContext {
   Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Email1")
 
 public:
-  explicit EmailEngineService(EmailStorage &storage,
-                              QObject *parent = nullptr);
+  using DraftPeerCheck = std::function<bool(const QString &)>;
+  explicit EmailEngineService(EmailStorage &storage, QObject *parent = nullptr,
+                              DraftPeerCheck verifyDraftPeer = {});
   void setAuthorityAvailable(bool available);
   [[nodiscard]] bool authorityAvailable() const;
 
@@ -27,6 +30,21 @@ public slots:
   [[nodiscard]] qulonglong SetPreferences(
       const QString &requestId, qulonglong expectedRevision,
       const QVariantMap &preferences);
+  [[nodiscard]] QVariantMap ListDrafts(const QString &profileId,
+                                       const QString &bindingReceipt,
+                                       qulonglong generation, uint offset);
+  [[nodiscard]] QVariantMap GetDraft(const QString &profileId,
+                                     const QString &bindingReceipt,
+                                     qulonglong generation,
+                                     const QString &draftId);
+  [[nodiscard]] qulonglong SaveDraft(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &draftId,
+      qulonglong expectedRevision, const QVariantMap &fields);
+  [[nodiscard]] bool DiscardDraft(const QString &profileId,
+                                  const QString &bindingReceipt,
+                                  qulonglong generation, const QString &draftId,
+                                  qulonglong expectedRevision);
   [[nodiscard]] QVariantMap ReconcileProfile(const QString &requestId,
                                              const QVariantMap &binding);
   [[nodiscard]] QVariantMap PrepareDisable(const QString &requestId,
@@ -48,6 +66,7 @@ signals:
 private:
   [[nodiscard]] bool validRequestId(QStringView requestId) const;
   [[nodiscard]] bool admitMutation();
+  [[nodiscard]] bool admitDraftAccess();
   [[nodiscard]] bool admitConfigMutation();
   [[nodiscard]] bool authorizedCaller(QStringView wellKnownService) const;
   void fail(const QString &name, const QString &message);
@@ -55,6 +74,7 @@ private:
       const EmailStorageSnapshot &snapshot) const;
 
   EmailStorage &storage_;
+  DraftPeerCheck verifyDraftPeer_;
   bool authorityAvailable_ = true;
 };
 

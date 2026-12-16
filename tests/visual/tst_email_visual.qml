@@ -45,6 +45,18 @@ TestCase {
                 id: fakeMail
 
                 property bool ready: true
+                property bool available: true
+                signal draftFinished(string operation, string scope, var result, string error)
+                function requestDraft(operation, scope, values) {
+                    const draft = {draftId: "local-one", revision: "1", interrupted: true,
+                        subject: "Winter print workshop", to: "library@example.test",
+                        cc: "morgan@example.test", bcc: "", updatedUtcMs: 1780416120000,
+                        plainBody: "Hello,\n\nIs there still room in the Saturday printmaking class?\n\nThanks,\nAlex"};
+                    if (operation === "list")
+                        draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
+                    else if (operation === "get")
+                        draftFinished(operation, scope, draft, "");
+                }
                 property bool busy: false
                 property string errorMessage: ""
                 property string notice: ""
@@ -131,7 +143,7 @@ TestCase {
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
-            for (const state of ["mail", "empty", "error", "preferences", "reader"])
+            for (const state of ["mail", "empty", "error", "preferences", "reader", "drafts", "composer"])
                 for (const layout of ["wide", "compact", "minimum", "rtl"])
                     rows.push({tag: mode + "-" + state + "-" + layout, mode, state, layout});
         return rows;
@@ -147,7 +159,18 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (data.state !== "empty") {
+        if (data.state === "drafts" || data.state === "composer") {
+            window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Personal"}];
+            const list = findChild(window, "emailDraftList");
+            tryCompare(list, "count", 1);
+            if (data.state === "composer") {
+                list.currentIndex = 0;
+                list.forceActiveFocus();
+                keyClick(Qt.Key_Return);
+                tryVerify(() => findChild(window, "emailDraftBody") !== null);
+                compare(findChild(window, "emailSaveStatus").text, "Recovered");
+            }
+        } else if (data.state !== "empty") {
             window.mail.profiles = profiles();
             window.mail.folders = folders();
             window.mail.messages = messages();
@@ -187,7 +210,10 @@ TestCase {
                 compare(window.view.compactPage, 2);
         }
 
-        waitForRendering(window.view);
+        // The initial draft page can already be idle after loading its list.
+        // Request a frame explicitly before capturing the polished view.
+        window.update();
+        verify(waitForRendering(window.view));
         wait(120);
         const path = "/tmp/hyprshelld-emaild-scale-"
             + Math.round(window.view.Screen.devicePixelRatio * 100) + "-" + data.tag + ".png";

@@ -1,0 +1,400 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+Item {
+    id: root
+
+    required property var mail
+    required property var session
+    required property bool available
+    required property bool lifecycleBlocked
+    property string draftId: session.draft.draftId
+    property string revision: session.draft.revision
+    property bool checkpoint: !!session.draft.interrupted
+    property bool recovered: checkpoint
+    property bool copies: !!session.draft.cc || !!session.draft.bcc
+    property bool initialized: false
+    property int edits: 0
+    property int savedEdits: 0
+    property int submitted: 0
+    property string pending: ""
+    property bool finishing: false
+    property bool closeWindow: false
+    property bool conflict: false
+    property bool uncertainCreation: false
+    property string error: ""
+    readonly property bool dirty: edits !== savedEdits
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || confirm.visible
+        || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
+        || subjectField.inputMethodComposing || message.inputMethodComposing
+    readonly property bool locked: lifecycleBlocked || finishing || pending === "discard" || !available
+    readonly property bool small: height < 570 || width < 600
+    readonly property bool empty: !toField.length && !ccField.length && !bccField.length
+        && !subjectField.length && !message.length
+    readonly property bool leaveOnly: conflict || !available
+    readonly property var inputMethod: Qt.inputMethod
+    signal finished(bool closeWindow)
+
+    Component.onCompleted: {
+        initialized = true;
+        if (revision === "0")
+            toField.forceActiveFocus();
+        else
+            message.forceActiveFocus();
+    }
+
+    // Start on the first edit rather than waiting for a pause in typing.
+    function edited() {
+        if (!initialized)
+            return;
+        ++edits;
+        if (!conflict) {
+            error = "";
+            schedule();
+        }
+    }
+
+    function schedule() {
+        if (dirty && !pending && !finishing && !conflict && !error && available
+                && !confirm.visible && !autosave.running)
+            autosave.start();
+    }
+
+    function save() {
+        if (pending || !available || conflict || confirm.visible)
+            return;
+        autosave.stop();
+        if (revision === "0" && empty && !uncertainCreation) {
+            savedEdits = edits;
+            if (finishing)
+                finished(closeWindow);
+            return;
+        }
+        if (!dirty && !(finishing && checkpoint)) {
+            if (finishing)
+                finished(closeWindow);
+            return;
+        }
+        error = "";
+        submitted = edits;
+        pending = finishing ? "final" : "save";
+        mail.requestDraft("save", session.scope, {draftId, revision, to: toField.text,
+            cc: ccField.text, bcc: bccField.text, subject: subjectField.text,
+            plainBody: message.text, interrupted: !finishing});
+    }
+
+    function finish(quit) {
+        if (lifecycleBlocked || confirm.visible || finishing || pending === "discard")
+            return;
+        inputMethod.commit();
+        if (leaveOnly) {
+            if (!dirty && !pending)
+                finished(quit);
+            return;
+        }
+        closeWindow = quit;
+        finishing = true;
+        save();
+    }
+
+    function saveCopy() {
+        if (locked || pending || !conflict)
+            return;
+        draftId = mail.newDraftId();
+        revision = "0";
+        uncertainCreation = false;
+        checkpoint = false;
+        conflict = false;
+        ++edits;
+        finish(false);
+    }
+
+    function discard() {
+        if (lifecycleBlocked || pending)
+            return;
+        if (confirm.localOnly || revision === "0") {
+            finished(false);
+            return;
+        }
+        if (!available || conflict)
+            return;
+        pending = "discard";
+        mail.requestDraft("discard", session.scope, {draftId, revision});
+    }
+
+    onAvailableChanged: {
+        if (available)
+            schedule();
+        else {
+            autosave.stop();
+            finishing = false;
+        }
+    }
+    Timer {
+        id: autosave
+        interval: 650
+        onTriggered: root.save()
+    }
+    Connections {
+        target: root.mail
+        function onDraftFinished(operation, scope, result, error) {
+            if (scope !== root.session.scope || !root.pending
+                    || operation !== (root.pending === "discard" ? "discard" : "save"))
+                return;
+            const action = root.pending;
+            root.pending = "";
+            if (error) {
+                // A lost reply can leave a first autosave on disk. With no
+                // confirmed revision we can only discard the in-memory edits.
+                if (root.revision === "0")
+                    root.uncertainCreation = true;
+                root.finishing = false;
+                root.conflict = !!result.conflict;
+                root.error = root.conflict ? qsTr("This draft changed or was removed. Save your edits as a new copy.") : error;
+                return;
+            }
+            if (action === "discard") {
+                root.finished(false);
+                return;
+            }
+            // A reply acknowledges only the text sent with that request.
+            root.revision = result.revision;
+            root.uncertainCreation = false;
+            root.checkpoint = action !== "final";
+            root.recovered = false;
+            root.savedEdits = root.submitted;
+            if (root.finishing)
+                root.save();
+            else
+                root.schedule();
+        }
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Save]
+        enabled: !root.locked && !root.conflict && !confirm.visible
+        onActivated: {
+            root.inputMethod.commit();
+            root.save();
+        }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: !root.locked && !root.conflict && !confirm.visible
+        onActivated: root.finish(false)
+    }
+
+    component AddressField: ShellTextField {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        implicitHeight: root.small ? 34 : 42
+        readOnly: root.locked
+        selectByMouse: true
+        font.pixelSize: 15
+        onTextChanged: root.edited()
+    }
+
+    component Caption: Label {
+        Layout.preferredWidth: 60
+        color: ShellTheme.onSurfaceMuted
+        font.weight: Font.Medium
+    }
+
+    ShellSectionBackground {
+        anchors.centerIn: parent
+        width: Math.min(root.width, 960)
+        height: root.height
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: root.small ? 12 : ControlMetrics.precise ? 18 : 26
+            spacing: root.small ? 6 : 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Rectangle {
+                    implicitWidth: root.small ? 38 : 46
+                    implicitHeight: implicitWidth
+                    radius: ControlMetrics.fluid ? height / 2 : ControlMetrics.menuRadius
+                    color: ShellTheme.primaryContainer
+                    EmailIcon {
+                        anchors.centerIn: parent
+                        name: "drafts"
+                        implicitWidth: 22
+                        implicitHeight: 22
+                        color: ShellTheme.primaryContainerForeground
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 2
+                    Label {
+                        text: root.session.draft.revision === "0" ? qsTr("New draft") : qsTr("Edit draft")
+                        color: ShellTheme.onSurface
+                        font.pixelSize: root.small || ControlMetrics.precise ? 18 : 22
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.session.account
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: 13
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                }
+                Label {
+                    objectName: "emailSaveStatus"
+                    text: root.pending === "discard" ? qsTr("Discarding…")
+                        : !root.available ? qsTr("Read-only")
+                        : root.error ? qsTr("Needs attention")
+                        : root.pending ? qsTr("Saving…")
+                        : root.dirty ? qsTr("Unsaved changes")
+                        : root.recovered ? qsTr("Recovered")
+                        : root.revision !== "0" ? qsTr("Saved locally") : qsTr("Local only")
+                    color: root.error ? ShellTheme.error : ShellTheme.accentText
+                    font.weight: Font.Medium
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
+            RowLayout {
+                Layout.fillWidth: true
+                Caption { text: qsTr("To") }
+                AddressField {
+                    id: toField
+                    objectName: "emailDraftTo"
+                    text: root.session.draft.to || ""
+                    placeholderText: qsTr("Recipients")
+                    Accessible.name: qsTr("To")
+                }
+                EmailButton {
+                    objectName: "emailDraftCopies"
+                    implicitHeight: toField.implicitHeight
+                    text: qsTr("Cc / Bcc")
+                    checkable: true
+                    checked: root.copies
+                    enabled: !root.locked
+                    onClicked: root.copies = checked
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.copies
+                Caption { text: qsTr("Cc") }
+                AddressField {
+                    id: ccField
+                    objectName: "emailDraftCc"
+                    text: root.session.draft.cc || ""
+                    Accessible.name: qsTr("Cc")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.copies
+                Caption { text: qsTr("Bcc") }
+                AddressField {
+                    id: bccField
+                    objectName: "emailDraftBcc"
+                    text: root.session.draft.bcc || ""
+                    Accessible.name: qsTr("Bcc")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Caption { text: qsTr("Subject") }
+                AddressField {
+                    id: subjectField
+                    objectName: "emailDraftSubject"
+                    text: root.session.draft.subject || ""
+                    font.weight: Font.DemiBold
+                    Accessible.name: qsTr("Subject")
+                }
+            }
+            ShellScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 52
+                Layout.minimumWidth: 0
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ShellTextArea {
+                    id: message
+                    objectName: "emailDraftBody"
+                    Accessible.name: qsTr("Message")
+                    text: root.session.draft.plainBody || ""
+                    placeholderText: qsTr("Write your message…")
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    padding: 14
+                    font.pixelSize: 16
+                    readOnly: root.locked
+                    selectByMouse: true
+                    tabStopDistance: 42
+                    onTextChanged: root.edited()
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
+                    : root.error || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                    : qsTr("Drafts stay on this device. Sending is unavailable."))
+                textFormat: Text.PlainText
+                color: !root.available || root.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                wrapMode: Text.Wrap
+                font.pixelSize: 13
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                EmailButton {
+                    objectName: "emailDraftDiscard"
+                    text: root.leaveOnly || root.uncertainCreation ? qsTr("Leave editor") : qsTr("Discard")
+                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing
+                    onClicked: {
+                        autosave.stop();
+                        confirm.localOnly = root.leaveOnly || root.uncertainCreation;
+                        confirm.open();
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                EmailButton {
+                    objectName: "emailDraftDone"
+                    highlighted: true
+                    text: root.conflict ? qsTr("Save a copy") : qsTr("Save and close")
+                    enabled: !root.locked
+                    onClicked: root.conflict ? root.saveCopy() : root.finish(false)
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: confirm
+        objectName: "emailDraftConfirm"
+        property bool localOnly: false
+        anchors.centerIn: parent
+        width: Math.min(400, parent.width - 20)
+        title: localOnly ? qsTr("Leave without saving changes?") : qsTr("Discard this draft?")
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        standardButtons: Dialog.Cancel | Dialog.Discard
+        contentItem: Label {
+            text: confirm.localOnly ? qsTr("Unsaved edits will be lost. Saved drafts won’t be deleted.")
+                : qsTr("This removes the draft and its local autosaves. You can’t undo this.")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: ShellTheme.onSurface
+        }
+        onDiscarded: root.discard()
+        onRejected: Qt.callLater(root.schedule)
+    }
+}

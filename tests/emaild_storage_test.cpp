@@ -140,6 +140,11 @@ class EmaildStorageTest final : public QObject {
 private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
+  void draftPersistenceAndPagination();
+  void draftScopeAndOutboxProtection();
+  void draftValidationAndHistory();
+  void upgradesExistingLocalDrafts();
+  void interruptedDraftRecovery();
   void draftOutboxQuiescenceRetention();
   void profilePauseRequiresExactReceipt();
   void profilePauseBlocksNewLocalWork();
@@ -183,7 +188,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
-           2);
+           3);
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -207,6 +212,239 @@ void EmaildStorageTest::revisionedPreferences() {
   const auto lostReplyRetry = storage.setPreferences(1, preferences);
   QVERIFY(lostReplyRetry.ok());
   QCOMPARE(lostReplyRetry.revision, quint64(2));
+}
+
+void EmaildStorageTest::draftPersistenceAndPagination() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  const auto profile = binding();
+  const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  LocalDraft draft{.draftId = id(),
+                   .to = QStringLiteral("Pat <pat@example.test>, another"),
+                   .cc = QStringLiteral("Lee"),
+                   .bcc = QStringLiteral("private@example.test"),
+                   .subject = QStringLiteral("Subject \U0001f4e8"),
+                   .plainBody = QStringLiteral("First line\n\t<b>Not HTML</b>"),
+                   .interrupted = true};
+  const auto saved = storage.saveDraft(scope, draft);
+  QVERIFY2(saved.ok(), qPrintable(saved.detail));
+  QCOMPARE(saved.revision, quint64(1));
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto reopened = storage.readDraft(scope, draft.draftId);
+  QVERIFY(reopened.ok());
+  QCOMPARE(reopened.draft.to, draft.to);
+  QCOMPARE(reopened.draft.cc, draft.cc);
+  QCOMPARE(reopened.draft.bcc, draft.bcc);
+  QCOMPARE(reopened.draft.subject, draft.subject);
+  QCOMPARE(reopened.draft.plainBody, draft.plainBody);
+  QVERIFY(reopened.draft.interrupted);
+  QVERIFY(reopened.draft.updatedUtcMs > 0);
+  draft = reopened.draft;
+  draft.interrupted = false;
+  QCOMPARE(storage.saveDraft(scope, draft).revision, quint64(2));
+  QCOMPARE(storage.discardDraft(scope, draft.draftId, 1).error,
+           StorageError::Conflict);
+  QVERIFY(!storage.readDraft(scope, draft.draftId).draft.interrupted);
+  const auto secondId = id();
+  QVERIFY(storage.saveDraft(scope, {.draftId = secondId}).ok());
+  const auto first = storage.listDrafts(scope, 0, 1);
+  const auto second = storage.listDrafts(scope, 1, 1);
+  QVERIFY(first.ok() && first.hasMore);
+  QVERIFY(second.ok() && !second.hasMore);
+  QCOMPARE(first.drafts.size(), 1);
+  QCOMPARE(second.drafts.size(), 1);
+  QVERIFY(first.drafts.first().updatedUtcMs >= second.drafts.first().updatedUtcMs);
+  QVERIFY(first.drafts.first().draftId != second.drafts.first().draftId);
+  const auto &summary = first.drafts.first().draftId == draft.draftId
+                            ? first.drafts.first() : second.drafts.first();
+  QCOMPARE(summary.draftId, draft.draftId);
+  QCOMPARE(summary.to, draft.to);
+  QCOMPARE(summary.subject, draft.subject);
+  QVERIFY(summary.plainBody.isEmpty() && summary.cc.isEmpty() && summary.bcc.isEmpty());
+  QVERIFY(storage.listDrafts(scope, 2, 50).drafts.isEmpty());
+  QCOMPARE(storage.listDrafts(scope, 0, 0).error, StorageError::InvalidValue);
+  QCOMPARE(storage.listDrafts(scope, 0, 51).error, StorageError::InvalidValue);
+  QVERIFY(storage.discardDraft(scope, draft.draftId, 2).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).error, StorageError::NotFound);
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
+  QCOMPARE(storage.listDrafts(scope, 0, 50).drafts.first().draftId, secondId);
+}
+
+void EmaildStorageTest::draftScopeAndOutboxProtection() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  const auto other = binding();
+  const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const DraftScope otherScope{other.profileId, other.bindingReceipt, 1};
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  LocalDraft draft{.draftId = id(), .subject = QStringLiteral("Original")};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  draft.subject = QStringLiteral("Separate profile");
+  QVERIFY(storage.saveDraft(otherScope, draft).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.subject, u"Original");
+  draft.revision = 1;
+  const auto blocked = [&](const DraftScope &stale) {
+    QVERIFY(!storage.listDrafts(stale, 0, 1).ok());
+    QVERIFY(!storage.readDraft(stale, draft.draftId).ok());
+    QVERIFY(!storage.saveDraft(stale, draft).ok());
+    QVERIFY(!storage.discardDraft(stale, draft.draftId, 1).ok());
+  };
+  blocked({profile.profileId, other.bindingReceipt, 1});
+  blocked({profile.profileId, profile.bindingReceipt, 0});
+  blocked({profile.profileId, profile.bindingReceipt, 2});
+  QVERIFY(storage.prepareProfilePause(profile.profileId, profile.bindingReceipt, 2).ok());
+  blocked(scope);
+  QVERIFY(storage.queueOutbox(other.profileId, id(), draft.draftId,
+                              other.bindingReceipt).ok());
+  QVERIFY(storage.listDrafts(otherScope, 0, 1).drafts.isEmpty());
+  QCOMPARE(storage.readDraft(otherScope, draft.draftId).error, StorageError::NotFound);
+  QCOMPARE(storage.saveDraft(otherScope, draft).error, StorageError::Conflict);
+  QCOMPARE(storage.discardDraft(otherScope, draft.draftId, 1).error, StorageError::Conflict);
+  const auto prepared = storage.prepareDisable(id(), 1);
+  QVERIFY(prepared.ok());
+  QCOMPARE(prepared.dirtyDrafts, quint64(2));
+  QCOMPARE(prepared.queuedOutbox, quint64(1));
+  blocked(otherScope);
+}
+
+void EmaildStorageTest::draftValidationAndHistory() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  const auto profile = binding();
+  const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        profile.profileId + QStringLiteral("/mail.sqlite");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  LocalDraft draft{.draftId = id()};
+  for (const auto &invalid : {QString(4097, u'a'), QStringLiteral("A\nB"),
+                              QStringLiteral("A\rB"), QStringLiteral("A\u2028B"),
+                              QStringLiteral("A\tB"), QString(1, QChar::Null)}) {
+    draft.to = invalid;
+    QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::InvalidValue);
+  }
+  draft.to = QStringLiteral("to");
+  draft.subject = QString(999, u'b');
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::InvalidValue);
+  draft.subject.clear();
+  draft.plainBody = QString(1024 * 1024 + 1, u'x');
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::InvalidValue);
+  for (int i = 1; i <= 12; ++i) {
+    draft.bcc = QString::number(i);
+    draft.plainBody = QStringLiteral("Body %1").arg(i);
+    const auto saved = storage.saveDraft(scope, draft);
+    QVERIFY(saved.ok());
+    QCOMPARE(saved.revision, quint64(i));
+    draft.revision = saved.revision;
+  }
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), qint64(8));
+  QCOMPARE(scalar(database, "SELECT min(revision) FROM draft_revisions"), qint64(5));
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions WHERE "
+                            "recipients_bcc='11' AND plain_body='Body 11'"), qint64(1));
+  QVERIFY(storage.discardDraft(scope, draft.draftId, 12).ok());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM drafts"), qint64(0));
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), qint64(0));
+}
+
+void EmaildStorageTest::upgradesExistingLocalDrafts() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  const auto profile = binding();
+  const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        profile.profileId + QStringLiteral("/mail.sqlite");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto draftId = id();
+  QVERIFY(storage.saveDraft(profile.profileId, draftId, 0, u"Before", u"Legacy body").ok());
+  storage.close();
+  // Restore the exact pre-composer columns while preserving the draft and
+  // the profile's original cascading foreign key.
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+DROP INDEX drafts_recent;
+DROP INDEX outbox_draft;
+ALTER TABLE drafts DROP COLUMN recipients_to;
+ALTER TABLE drafts DROP COLUMN recipients_cc;
+ALTER TABLE drafts DROP COLUMN recipients_bcc;
+ALTER TABLE drafts DROP COLUMN interrupted;
+ALTER TABLE draft_revisions DROP COLUMN recipients_to;
+ALTER TABLE draft_revisions DROP COLUMN recipients_cc;
+ALTER TABLE draft_revisions DROP COLUMN recipients_bcc;
+PRAGMA user_version=2;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  auto loaded = storage.readDraft(scope, draftId);
+  QVERIFY(loaded.ok());
+  QCOMPARE(userVersion(database), 3);
+  QCOMPARE(loaded.draft.subject, u"Before");
+  QCOMPARE(loaded.draft.plainBody, u"Legacy body");
+  QVERIFY(loaded.draft.to.isEmpty() && loaded.draft.cc.isEmpty() &&
+          loaded.draft.bcc.isEmpty() && !loaded.draft.interrupted);
+  loaded.draft.cc = QStringLiteral("Pat");
+  QCOMPARE(storage.saveDraft(scope, loaded.draft).revision, quint64(2));
+  QCOMPARE(storage.saveDraft(profile.profileId, draftId, 2, u"After", u"Body").revision,
+           quint64(3));
+  QCOMPARE(storage.readDraft(scope, draftId).draft.cc, u"Pat");
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), qint64(3));
+}
+
+void EmaildStorageTest::interruptedDraftRecovery() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  const auto profile = binding();
+  const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
+  LocalDraft draft{.draftId = id(), .plainBody = QStringLiteral("Keep this"),
+                   .interrupted = true};
+  {
+    EmailStorage storage(root);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+  }
+  // Exit abruptly after one complete autosave, during an edit, then during
+  // discard. Neither incomplete transaction may replace the complete save.
+  for (int stage = 0; stage < 3; ++stage) {
+    const pid_t child = ::fork();
+    QVERIFY(child >= 0);
+    if (!child) {
+      EmailStorage storage(root, [stage](QStringView point) {
+        if ((stage == 1 && point == u"draft-before-commit") ||
+            (stage == 2 && point == u"discard-before-commit"))
+          ::_exit(73);
+        return false;
+      });
+      if (!storage.open().ok())
+        ::_exit(1);
+      if (stage == 0 && storage.saveDraft(scope, draft).ok())
+        ::_exit(73);
+      if (stage == 1) {
+        draft.revision = 1;
+        draft.plainBody = QStringLiteral("Interrupted update");
+        draft.interrupted = false;
+        static_cast<void>(storage.saveDraft(scope, draft));
+      }
+      if (stage == 2)
+        static_cast<void>(storage.discardDraft(scope, draft.draftId, 1));
+      ::_exit(2);
+    }
+    int status = 0;
+    QCOMPARE(::waitpid(child, &status, 0), child);
+    QVERIFY(WIFEXITED(status));
+    QCOMPARE(WEXITSTATUS(status), 73);
+    EmailStorage recovered(root);
+    QVERIFY(recovered.open().ok());
+    const auto result = recovered.readDraft(scope, draft.draftId);
+    QVERIFY(result.ok());
+    QCOMPARE(result.draft.revision, quint64(1));
+    QCOMPARE(result.draft.plainBody, draft.plainBody);
+    QVERIFY(result.draft.interrupted);
+  }
 }
 
 void EmaildStorageTest::draftOutboxQuiescenceRetention() {
@@ -401,7 +639,7 @@ PRAGMA user_version=1;
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
-  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 2);
+  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 3);
 }
 
 void EmaildStorageTest::corruptProfileIsIsolated() {
