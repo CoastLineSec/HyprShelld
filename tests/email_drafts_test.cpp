@@ -33,6 +33,7 @@ class EmailDraftsTest final : public QObject {
 
 private slots:
     void attachmentIntake();
+    void attachmentSaving();
     void recoverAcrossWindows();
 };
 
@@ -91,11 +92,75 @@ void EmailDraftsTest::attachmentIntake()
         else if (i == 3) {
             QVERIFY(preview.value(u"truncated"_s).toBool());
             QCOMPARE(preview.value(u"text"_s).toString(), QString::fromUtf8(prefix));
-        } else
+        } else if (i == 4)
+            QVERIFY(!preview.value(u"error"_s).toString().isEmpty());
+        else
             QVERIFY(preview.isEmpty());
     }
     files.clear();
     QVERIFY(files.items().isEmpty());
+}
+
+void EmailDraftsTest::attachmentSaving()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto url = QUrl::fromLocalFile(folder.path());
+    const auto name = u"notes ☕.txt"_s;
+    const auto destination = QUrl::fromLocalFile(folder.filePath(name));
+    const auto first = id();
+    const auto second = id();
+    const QVariantList copies{
+        QVariantMap{{u"id"_s, first}, {u"name"_s, name}, {u"data"_s, QByteArray("first")}},
+        QVariantMap{{u"id"_s, second}, {u"name"_s, name}, {u"data"_s, QByteArray("second")}}};
+    const auto read = [&](const QString &filename) {
+        QFile file(folder.filePath(filename));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    EmailAttachments files;
+    QVERIFY(files.restore(id(), id(), copies));
+    QSignalSpy edits(&files, &EmailAttachments::edited);
+    QSignalSpy conflicts(&files, &EmailAttachments::confirmExport);
+    QCOMPARE(files.suggestedFile(second).fileName(), name);
+    files.saveFile(second, destination);
+    QTRY_VERIFY(!files.exporting());
+    QVERIFY(!files.exportFailed());
+    QCOMPARE(read(name), QByteArray("second"));
+    files.saveAll(url);
+    QTRY_COMPARE(conflicts.size(), 1);
+    QCOMPARE(conflicts.first()[0].toStringList(), QStringList{name});
+    QVERIFY(conflicts.first()[1].toBool());
+    files.remove(first);
+    QCOMPARE(files.items().size(), 2);
+    files.cancelExport();
+    files.resolveConflict(true);
+    QVERIFY(!files.exporting());
+    QCOMPARE(read(name), QByteArray("second"));
+    QCOMPARE(QDir(folder.path()).entryList(QDir::Files), QStringList{name});
+    files.saveAll(url);
+    QTRY_COMPARE(conflicts.size(), 2);
+    files.resolveConflict(false);
+    QTRY_VERIFY(!files.exporting());
+    QVERIFY(!files.exportFailed());
+    QCOMPARE(read(u"notes ☕ (2).txt"_s), QByteArray("first"));
+    QCOMPARE(read(u"notes ☕ (3).txt"_s), QByteArray("second"));
+    files.saveFile(first, destination);
+    QTRY_COMPARE(conflicts.size(), 3);
+    files.resolveConflict(true);
+    QTRY_VERIFY(!files.exporting());
+    QCOMPARE(read(name), QByteArray("first"));
+    files.saveAll(QUrl(u"https://example.test/"_s));
+    QTRY_VERIFY(!files.exporting());
+    QVERIFY(files.exportFailed());
+    QVERIFY(!files.exportStatus().isEmpty());
+    files.saveAll(url);
+    QTRY_COMPARE(conflicts.size(), 4);
+    files.begin(id(), id());
+    files.resolveConflict(true);
+    QVERIFY(!files.exporting());
+    QVERIFY(files.exportStatus().isEmpty());
+    QVERIFY(edits.isEmpty());
+    QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 3);
 }
 
 void EmailDraftsTest::recoverAcrossWindows()
@@ -220,6 +285,16 @@ void EmailDraftsTest::recoverAcrossWindows()
             QCOMPARE(body->property("text").toString(), original);
             QCOMPARE(control("emailDraftTo")->property("text").toString(), u"writer@example.test"_s);
             QCOMPARE(files->items().size(), 2);
+            QTemporaryDir exports;
+            QVERIFY(exports.isValid());
+            files->saveAll(QUrl::fromLocalFile(exports.path()));
+            QTRY_VERIFY(!files->exporting());
+            QVERIFY(!files->exportFailed());
+            QCOMPARE(QImage(exports.filePath(u"picture.png"_s)).pixelColor(0, 0), QColor(Qt::cyan));
+            QFile exported(exports.filePath(u"notes.txt"_s));
+            QVERIFY(exported.open(QFile::ReadOnly));
+            QCOMPARE(exported.readAll(), QByteArray("Sunday at noon"));
+            QVERIFY(!view->property("unsavedChanges").toBool());
             QSignalSpy previews(files, &EmailAttachments::previewReady);
             files->preview(files->items()[1].toMap().value(u"id"_s).toString());
             QTRY_COMPARE(previews.size(), 1);

@@ -75,14 +75,50 @@ are unsupported.
 Select a filename to preview its saved content. Use the arrows to reach
 files that don't fit across the editor. Emaild can preview PNG, JPEG and
 WebP images when a suitable image reader is available, and up to 16 KiB of
-UTF-8 text. It displays text literally. For PDFs, other unsupported formats
-and oversized images, you can still check the name and size.
+UTF-8 text. It displays text literally.
+
+For PDFs, use the page arrows to view one page at a time. Previews are
+static images. Password-protected documents, PDFs over 1,000 pages and
+unusually large pages may have no preview. You can still save the whole
+file, including when the preview is unavailable.
 
 Emaild saves a copy with the draft. Wait for the autosave to finish or use
 **Save and close** before moving or deleting an original. Later changes to
 the original won't change the copy. Select **×** beside a file to remove
 it from the draft. Removing a copy or discarding the draft leaves the
 original untouched.
+
+## Save attachments to a folder
+
+To save one attachment, select its name, choose **Save as…** and pick a
+filename and location. To save every attachment, choose **Save all…** in
+the editor and pick a local folder. Either action leaves the draft intact.
+
+If several attachments have the same name, Emaild numbers the copies, for
+example `notes (2).txt`. If names already exist in the destination folder,
+review the list before saving.
+
+- **Keep both** preserves existing files and numbers the new copies.
+- **Replace** or **Replace all** overwrites the listed files. This choice
+  is unavailable if any listed item is a folder, link or special file.
+- **Cancel** stops the entire selection before any files are written.
+
+If a file changes while you decide, Emaild may ask you to choose the
+destination again. If saving stops partway through a batch, check the
+reported count and the destination folder. Completed files remain there.
+
+### Attachment keyboard controls
+
+| Where | Keys | Action |
+| --- | --- | --- |
+| Editor | **Tab** / **Shift+Tab** | Move between controls |
+| Editor | **Ctrl+Shift+S** | Save all attachments |
+| Attachment | **Left** / **Right**, **Home** / **End** | Move between files, or jump to the first or last |
+| Attachment | **Enter** / **Delete** | Preview the file or remove it from the draft |
+| Preview | **Ctrl+S** | Save a copy of the file |
+| PDF preview | **Page Up** / **Page Down**, **Left** / **Right** | Change pages |
+| PDF preview | **Home** / **End** | Jump to the first or last page |
+| Preview or confirmation | **Escape** | Close the preview or cancel the pending choice |
 
 ## Recover your work
 

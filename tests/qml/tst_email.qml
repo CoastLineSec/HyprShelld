@@ -53,6 +53,11 @@ TestCase {
                 property QtObject attachmentStore: QtObject {
                     property var items: []
                     property bool importing: false
+                    property bool exporting: false
+                    property bool exportFailed: false
+                    property string exportStatus: ""
+                    property string choice: ""
+                    property string selectedId: ""
                     property string error: ""
                     readonly property int fileLimit: 10
                     readonly property int byteLimit: 10485760
@@ -60,11 +65,30 @@ TestCase {
                     readonly property int totalBytes: items.reduce((sum, file) => sum + file.size, 0)
                     signal edited()
                     signal previewReady(string id, var content)
+                    signal confirmExport(var names, bool canReplace)
+                    function suggestedFile(id) { return Qt.resolvedUrl("tst_email.qml"); }
+                    function saveFile(id, url) {
+                        selectedId = id;
+                        exporting = true;
+                        Qt.callLater(() => confirmExport(["tst_email.qml"], true));
+                    }
+                    function saveAll(url) {
+                        exporting = true;
+                        confirmExport(["notes.txt", "notes.pdf"], true);
+                    }
+                    function cancelExport() { exporting = false; choice = ""; }
+                    function resolveConflict(replace) {
+                        choice = replace ? "replace" : "keep";
+                        exporting = false;
+                    }
                     function begin(scope, draftId) { clear(); }
                     function clear() { items = []; }
                     function cancelImport() { importing = false; }
                     function copyTo(draftId) {}
-                    function preview(id) { previewReady(id, {text: "<b>literal</b>"}); }
+                    function preview(id, page) {
+                        previewReady(id, id === "pdf" ? {page: page || 0, pageCount: 3}
+                            : {text: "<b>literal</b>"});
+                    }
                     function remove(id) {
                         items = items.filter(file => file.id !== id);
                         edited();
@@ -307,6 +331,121 @@ TestCase {
         mail.acknowledge();
         compare(window.closeRequestCount, 1);
         compare(files.items.length, 0);
+    }
+
+    function test_attachmentKeyboardNavigation() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const files = window.mail.attachmentStore;
+        files.items = [{id: "pdf", name: "guide.pdf", size: 32}, {id: "two", name: "notes.txt", size: 14}];
+        const entry = i => findChild(window.contentItem, "emailAttachmentPreview-" + i);
+        entry(0).forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Right);
+        tryVerify(() => !!entry(1)?.activeFocus);
+        keyClick(Qt.Key_Home);
+        tryVerify(() => !!entry(0)?.activeFocus);
+        keyClick(Qt.Key_Return);
+        const dialog = findChild(window, "emailAttachmentDialog");
+        tryCompare(dialog, "opened", true);
+        const save = findChild(window, "emailAttachmentSaveAs");
+        tryCompare(save, "activeFocus", true);
+        compare(dialog.page, 0);
+        keyClick(Qt.Key_PageDown);
+        compare(dialog.page, 1);
+        keyClick(Qt.Key_End);
+        compare(dialog.page, 2);
+        verify(!findChild(window, "emailAttachmentNextPage").enabled);
+        keyClick(Qt.Key_Left);
+        compare(dialog.page, 1);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !!entry(0)?.activeFocus);
+        keyClick(Qt.Key_Delete);
+        compare(files.items.length, 1);
+        tryVerify(() => !!entry(0)?.activeFocus);
+        keyClick(Qt.Key_Delete);
+        tryCompare(findChild(window, "emailAttachFiles"), "activeFocus", true);
+        compare(files.items.length, 0);
+    }
+
+    function test_attachmentSavePickers() {
+        const window = draftWindow();
+        compose(window);
+        const files = window.mail.attachmentStore;
+        files.items = [{id: "one", name: "notes.txt", size: 32}];
+        const file = findChild(window, "emailAttachmentSaveFile");
+        const folder = findChild(window, "emailAttachmentSaveFolder");
+        const conflict = findChild(window, "emailAttachmentConflict");
+        findChild(window.contentItem, "emailAttachmentPreview-0").forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        const dialog = findChild(window, "emailAttachmentDialog");
+        tryCompare(dialog, "opened", true);
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        tryCompare(file, "visible", true);
+        tryCompare(file, "selectedFile", Qt.resolvedUrl("tst_email.qml"));
+        file.accept();
+        // The offscreen platform has no window manager to reactivate the editor.
+        window.requestActivate();
+        tryCompare(file, "visible", false);
+        tryCompare(conflict, "opened", true);
+        tryCompare(findChild(window, "emailAttachmentCancel"), "activeFocus", true);
+        compare(files.selectedId, "one");
+        keyClick(Qt.Key_Escape);
+        tryCompare(conflict, "visible", false);
+        verify(dialog.opened);
+        tryCompare(findChild(window, "emailAttachmentSaveAs"), "activeFocus", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        folder.currentFolder = Qt.resolvedUrl(".");
+        keyClick(Qt.Key_S, Qt.ControlModifier | Qt.ShiftModifier);
+        tryCompare(folder, "visible", true);
+        folder.accept();
+        window.requestActivate();
+        tryCompare(folder, "visible", false);
+        tryCompare(conflict, "opened", true);
+        tryCompare(findChild(window, "emailAttachmentCancel"), "activeFocus", true);
+        compare(conflict.names.length, 2);
+        keyClick(Qt.Key_Escape);
+        tryCompare(conflict, "visible", false);
+        compare(window.mail.writes.length, 0);
+    }
+
+    function test_attachmentOverwriteChoices() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const files = window.mail.attachmentStore;
+        files.items = [{id: "one", name: "notes.txt", size: 32}];
+        const conflict = findChild(window, "emailAttachmentConflict");
+        const cancel = findChild(window, "emailAttachmentCancel");
+        const replace = findChild(window, "emailAttachmentReplace");
+        const keep = findChild(window, "emailAttachmentKeep");
+        files.saveAll("");
+        tryCompare(conflict, "opened", true);
+        verify(cancel.activeFocus);
+        verify(!draftControl(window, "Done").enabled);
+        verify(!window.view.requestClose());
+        keyClick(Qt.Key_Escape);
+        tryCompare(files, "exporting", false);
+        compare(files.choice, "");
+        tryCompare(findChild(window, "emailAttachmentSaveAll"), "activeFocus", true);
+        files.exporting = true;
+        files.confirmExport(["link", "<b>name</b>"], false);
+        tryCompare(conflict, "opened", true);
+        verify(!replace.visible);
+        keep.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        tryCompare(files, "choice", "keep");
+        files.saveAll("");
+        tryCompare(conflict, "opened", true);
+        verify(replace.visible);
+        replace.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        tryCompare(files, "choice", "replace");
+        files.saveAll("");
+        window.mail.profiles = [];
+        tryCompare(conflict, "visible", false);
+        verify(!files.exporting);
+        compare(files.choice, "");
+        compare(window.mail.writes.length, 0);
     }
 
     function test_importBlocksClosingAndStopsOnPause() {

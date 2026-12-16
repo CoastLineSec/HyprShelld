@@ -13,8 +13,9 @@ Item {
     required property bool locked
     required property bool compact
     readonly property bool importing: !!store && store.importing
-    readonly property bool busy: importing || picker.visible || viewer.visible
-    readonly property string error: store ? store.error : ""
+    readonly property bool busy: importing || picker.visible || viewer.visible || exporter.busy
+    readonly property string status: exporter.status || store?.error || ""
+    readonly property bool failed: exporter.status ? exporter.failed : !!store?.error
     readonly property var files: store ? Array.from(store.items) : []
     readonly property int count: files.length
     readonly property int columns: width >= 820 ? 3 : width >= 630 ? 2 : 1
@@ -24,6 +25,7 @@ Item {
     property int offset: 0
     readonly property int first: Math.min(offset, Math.max(0, count - columns))
     property int previousCount: 0
+    property int current: 0
     signal edited()
 
     implicitHeight: row.implicitHeight
@@ -34,6 +36,7 @@ Item {
             store.addFiles(urls);
     }
     function cancel() {
+        exporter.cancel();
         if (picker.visible)
             picker.close();
         if (viewer.visible)
@@ -42,18 +45,39 @@ Item {
             store.cancelImport();
     }
 
+    function focusFile(index) {
+        if (!count) {
+            attach.forceActiveFocus(Qt.TabFocusReason);
+            return;
+        }
+        current = Math.max(0, Math.min(index, count - 1));
+        if (current < first || current >= first + columns)
+            offset = current;
+        Qt.callLater(() => {
+            if (!locked && !busy)
+                (entries.itemAt(current - first) as AttachmentEntry)?.focusPreview();
+        });
+    }
+
+    function removeFile(index) {
+        if (!locked && !busy && files[index]) {
+            store.remove(files[index].id);
+            focusFile(index);
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+S"
+        enabled: saveAllButton.visible && saveAllButton.enabled
+        onActivated: exporter.saveAll()
+    }
+
     Connections {
         target: root.store
         function onEdited() {
             root.offset = root.count > root.previousCount ? Math.max(0, root.count - root.columns) : root.first;
             root.previousCount = root.count;
             root.edited();
-        }
-        function onPreviewReady(id, content) {
-            if (viewer.visible && viewer.file.id === id) {
-                viewer.content = content;
-                viewer.loading = false;
-            }
         }
     }
 
@@ -77,7 +101,7 @@ Item {
             text: qsTr("Attach files")
             enabled: !!root.store && !root.locked && !root.busy && root.count < root.store.fileLimit
             implicitHeight: root.compact ? 38 : 44
-            implicitWidth: contentItem.implicitWidth + 22
+            implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
             Accessible.description: root.limits
             onClicked: picker.open()
             contentItem: RowLayout {
@@ -93,6 +117,17 @@ Item {
                     color: attach.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
                 }
             }
+        }
+        EmailButton {
+            id: saveAllButton
+            objectName: "emailAttachmentSaveAll"
+            visible: root.count > 0
+            enabled: !root.locked && !root.busy
+            text: qsTr("Save all…")
+            implicitHeight: root.compact ? 38 : 44
+            implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+            Accessible.description: qsTr("Save all attachments to a folder · Ctrl+Shift+S")
+            onClicked: exporter.saveAll()
         }
         Label {
             Layout.fillWidth: true
@@ -118,166 +153,128 @@ Item {
             text: mirrored ? "›" : "‹"
             Accessible.name: qsTr("Previous attachment")
             enabled: root.first > 0
-            onClicked: root.offset = Math.max(0, root.first - root.columns)
+            onClicked: root.focusFile(root.first - root.columns)
         }
         Repeater {
+            id: entries
             model: root.files.slice(root.first, root.first + root.columns)
-            Rectangle {
-                id: entry
-                required property var modelData
-                required property int index
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.preferredWidth: 200
-                implicitHeight: root.compact ? 44 : 54
-                color: ShellTheme.overlay(ShellTheme.primary, 0.08, ShellTheme.card)
-                border.color: ShellTheme.outline
-                radius: ControlMetrics.fieldRadius
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    spacing: 1
-                    ShellItemDelegate {
-                        objectName: "emailAttachmentPreview-" + (root.first + entry.index)
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.minimumWidth: 0
-                        enabled: !root.locked
-                        horizontalPadding: 7
-                        verticalPadding: 1
-                        Accessible.name: qsTr("Preview %1").arg(entry.modelData.name)
-                        Accessible.description: detail.text
-                        onClicked: {
-                            viewer.file = entry.modelData;
-                            viewer.loading = true;
-                            viewer.open();
-                            root.store.preview(entry.modelData.id);
-                        }
-                        contentItem: ColumnLayout {
-                            spacing: 1
-                            Label {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: entry.modelData.name
-                                textFormat: Text.PlainText
-                                elide: Text.ElideMiddle
-                                font.weight: Font.DemiBold
-                                color: ShellTheme.onSurface
-                            }
-                            Label {
-                                id: detail
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: (root.paged ? qsTr("%1 of %2 · ").arg(root.first + entry.index + 1).arg(root.count) : "")
-                                    + Qt.locale().formattedDataSize(entry.modelData.size, 1)
-                                font.pixelSize: 12
-                                elide: Text.ElideRight
-                                color: ShellTheme.onSurfaceMuted
-                            }
-                        }
-                    }
-                    EmailButton {
-                        objectName: "emailAttachmentRemove-" + (root.first + entry.index)
-                        Layout.rightMargin: 2
-                        implicitWidth: 32
-                        implicitHeight: 32
-                        horizontalPadding: 0
-                        enabled: !root.locked && !root.busy
-                        flat: true
-                        text: "×"
-                        font.pixelSize: 19
-                        Accessible.name: qsTr("Remove %1").arg(entry.modelData.name)
-                        onClicked: root.store.remove(entry.modelData.id)
-                    }
-                }
-            }
+            delegate: AttachmentEntry {}
         }
         PageButton {
             objectName: "emailNextAttachment"
             text: mirrored ? "‹" : "›"
             Accessible.name: qsTr("Next attachment")
             enabled: root.first + root.columns < root.count
-            onClicked: root.offset = Math.min(root.count - root.columns, root.first + root.columns)
+            onClicked: root.focusFile(root.first + root.columns)
         }
     }
 
-    ShellAppDialog {
-        id: viewer
-        objectName: "emailAttachmentDialog"
-        property var file: ({})
-        property var content: ({})
-        property bool loading: false
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(720, parent ? parent.width - 32 : 720)
-        height: Math.min(560, parent ? parent.height - 32 : 560)
-        modal: true
-        focus: true
-        title: qsTr("Attachment preview")
-        standardButtons: Dialog.Close
-        closePolicy: Popup.CloseOnEscape
-        onClosed: {
-            file = {};
-            content = {};
+    component AttachmentEntry: Rectangle {
+        id: entry
+        required property var modelData
+        required property int index
+        readonly property int position: root.first + index
+        function focusPreview() { preview.forceActiveFocus(Qt.TabFocusReason); }
+        Keys.onPressed: event => {
+            if (root.locked || root.busy)
+                return;
+            switch (event.key) {
+            case Qt.Key_Left: root.focusFile(position + (preview.mirrored ? 1 : -1)); break;
+            case Qt.Key_Right: root.focusFile(position + (preview.mirrored ? -1 : 1)); break;
+            case Qt.Key_Home: root.focusFile(0); break;
+            case Qt.Key_End: root.focusFile(root.count - 1); break;
+            case Qt.Key_Delete:
+                if (!event.isAutoRepeat)
+                    root.removeFile(position);
+                break;
+            default: return;
+            }
+            event.accepted = true;
         }
-        contentItem: ColumnLayout {
-            spacing: 8
-            Label {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                text: viewer.file.name || ""
-                textFormat: Text.PlainText
-                font.weight: Font.DemiBold
-                elide: Text.ElideMiddle
-                color: ShellTheme.onSurface
-            }
-            Label {
-                Layout.fillWidth: true
-                text: Qt.locale().formattedDataSize(viewer.file.size || 0, 1)
-                    + (viewer.content.truncated ? qsTr(" · Showing the first 16 KiB") : "")
-                color: ShellTheme.onSurfaceMuted
-            }
-            Image {
-                objectName: "emailAttachmentImage"
-                visible: !!viewer.content.image
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 200
+        implicitHeight: root.compact ? 44 : 54
+        color: ShellTheme.overlay(ShellTheme.primary, 0.08, ShellTheme.card)
+        border.color: ShellTheme.outline
+        radius: ControlMetrics.fieldRadius
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 2
+            spacing: 1
+            ShellItemDelegate {
+                id: preview
+                objectName: "emailAttachmentPreview-" + (root.first + entry.index)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
-                Layout.minimumHeight: 0
-                fillMode: Image.PreserveAspectFit
-                source: viewer.content.image || ""
-                cache: false
-                Accessible.name: viewer.file.name || ""
-            }
-            ShellScrollView {
-                visible: !!viewer.content.text
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumWidth: 0
-                Layout.minimumHeight: 0
-                clip: true
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ShellTextArea {
-                    objectName: "emailAttachmentText"
-                    text: viewer.content.text || ""
-                    textFormat: TextEdit.PlainText
-                    wrapMode: TextEdit.Wrap
-                    padding: 12
-                    readOnly: true
-                    selectByMouse: true
+                enabled: !root.locked && !exporter.busy && !root.importing
+                activeFocusOnTab: true
+                horizontalPadding: 7
+                verticalPadding: 1
+                Accessible.name: qsTr("Preview %1").arg(entry.modelData.name)
+                Accessible.description: detail.text + " · " + qsTr("Enter to preview and save, Delete to remove")
+                Keys.onReturnPressed: click()
+                Keys.onEnterPressed: click()
+                onClicked: {
+                    root.current = entry.position;
+                    viewer.showFile(entry.modelData);
+                }
+                contentItem: ColumnLayout {
+                    spacing: 1
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: entry.modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        font.weight: Font.DemiBold
+                        color: ShellTheme.onSurface
+                    }
+                    Label {
+                        id: detail
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: (root.paged ? qsTr("%1 of %2 · ").arg(root.first + entry.index + 1).arg(root.count) : "")
+                            + Qt.locale().formattedDataSize(entry.modelData.size, 1)
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        color: ShellTheme.onSurfaceMuted
+                    }
                 }
             }
-            Label {
-                visible: !viewer.content.image && !viewer.content.text
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                text: viewer.loading ? qsTr("Preparing preview…")
-                    : viewer.file.size === 0 ? qsTr("This file is empty.") : qsTr("No inline preview is available for this file.")
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                wrapMode: Text.Wrap
-                color: ShellTheme.onSurfaceMuted
+            EmailButton {
+                objectName: "emailAttachmentRemove-" + (root.first + entry.index)
+                Layout.rightMargin: 2
+                implicitWidth: 32
+                implicitHeight: 32
+                horizontalPadding: 0
+                enabled: !root.locked && !root.busy
+                flat: true
+                text: "×"
+                font.pixelSize: 19
+                Accessible.name: qsTr("Remove %1").arg(entry.modelData.name)
+                onClicked: root.removeFile(entry.position)
             }
         }
+    }
+
+    EmailAttachmentSave {
+        id: exporter
+        store: root.store
+        locked: root.locked
+        onReturnFocus: {
+            if (viewer.visible)
+                viewer.focusSave();
+            else if (saveAllButton.enabled && saveAllButton.visible)
+                saveAllButton.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
+    EmailAttachmentViewer {
+        id: viewer
+        store: root.store
+        saver: exporter
+        onClosed: if (!root.locked) root.focusFile(root.current)
     }
 }

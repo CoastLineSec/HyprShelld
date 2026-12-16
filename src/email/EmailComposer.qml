@@ -359,10 +359,10 @@ Item {
             Label {
                 Layout.fillWidth: true
                 text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
-                    : root.error || attachments.error || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                    : root.error || attachments.status || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
                     : qsTr("Drafts stay on this device. Sending is unavailable."))
                 textFormat: Text.PlainText
-                color: !root.available || root.error || attachments.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                color: !root.available || root.error || attachments.failed ? ShellTheme.error : ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
             }
