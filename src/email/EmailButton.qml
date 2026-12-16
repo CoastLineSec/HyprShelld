@@ -19,6 +19,6 @@ ShellButton {
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
         color: !root.enabled ? ShellTheme.onSurfaceDisabled
-            : root.highlighted ? ShellTheme.primaryForeground : ShellTheme.onSurface
+            : root.highlighted || root.checked ? ShellTheme.primaryForeground : ShellTheme.onSurface
     }
 }

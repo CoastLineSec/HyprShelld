@@ -1,8 +1,10 @@
 #include "email_client.h"
 
 #include <QDBusConnectionInterface>
+#include <QDBusContext>
 #include <QSignalSpy>
 #include <QTest>
+#include <QUuid>
 
 using HyprShelld::EmailClient;
 
@@ -63,7 +65,24 @@ QVariantMap snapshot(const qulonglong revision = 7)
     };
 }
 
-class FakeEmailRuntime final : public QObject {
+QDBusConnection draftBus()
+{
+    return QDBusConnection::connectToBus(QDBusConnection::SessionBus, "draft-test-client");
+}
+
+bool testEngine(const QDBusConnection &, const QString &owner)
+{
+    return owner == QDBusConnection::sessionBus().baseService();
+}
+
+QVariantMap draftValues(const QString &id)
+{
+    return {{"draftId", id}, {"revision", "0"}, {"to", "first@example.test"},
+            {"cc", "Partial entry"}, {"bcc", "private@example.test"}, {"subject", "✉"},
+            {"plainBody", "Hello\n\t<b>plain text</b>"}, {"interrupted", true}};
+}
+
+class FakeEmailRuntime final : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Email1")
 
@@ -112,8 +131,60 @@ public:
     int readCount = 0;
     bool failSave = false;
     bool unchangedRevision = false;
+    QVariantMap draft;
+    QVariantMap page;
+    QDBusMessage delayed;
+    int draftCalls = 0;
+    bool delaySave = false;
+    bool conflict = false;
+    bool badAck = false;
 
 public slots:
+    QVariantMap ListDrafts(const QString &id, const QString &receipt, qulonglong generation, uint offset)
+    {
+        ++draftCalls;
+        if (id != profileId || receipt != bindingReceipt || generation != 4 || offset != 50)
+            return {};
+        return page;
+    }
+
+    QVariantMap GetDraft(const QString &id, const QString &receipt, qulonglong generation,
+                         const QString &)
+    {
+        ++draftCalls;
+        return id == profileId && receipt == bindingReceipt && generation == 4 ? draft : QVariantMap{};
+    }
+
+    qulonglong SaveDraft(const QString &id, const QString &receipt, qulonglong generation,
+                         const QString &draftId, qulonglong revision, const QVariantMap &fields)
+    {
+        ++draftCalls;
+        if (id != profileId || receipt != bindingReceipt || generation != 4)
+            return 0;
+        if (delaySave) {
+            setDelayedReply(true);
+            delayed = message();
+            return 0;
+        }
+        if (conflict) {
+            sendErrorReply("org.hyprshelld.Email1.Error.RevisionConflict", "private engine detail");
+            return 0;
+        }
+        draft = fields;
+        draft["draftId"] = draftId;
+        draft["revision"] = QVariant::fromValue(revision + 1);
+        draft["updatedUtcMs"] = QVariant::fromValue<qlonglong>(1720000000000);
+        return badAck ? revision : revision + 1;
+    }
+
+    bool DiscardDraft(const QString &id, const QString &receipt, qulonglong generation,
+                      const QString &draftId, qulonglong revision)
+    {
+        ++draftCalls;
+        return !badAck && id == profileId && receipt == bindingReceipt && generation == 4
+            && draftId == draft.value("draftId").toString() && revision == draft.value("revision").toULongLong();
+    }
+
     QVariantMap GetSnapshot()
     {
         ++readCount;
@@ -176,7 +247,8 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 4);
+        QCOMPARE(projected.size(), 5);
+        QVERIFY(!projected.value("draftScope").toString().isEmpty());
         QCOMPARE(projected.value(QStringLiteral("profileId")).toString(), profileId);
         QCOMPARE(projected.value(QStringLiteral("accountName")).toString(), QStringLiteral("Personal mail"));
         QCOMPARE(projected.value(QStringLiteral("statusText")).toString(),
@@ -230,6 +302,7 @@ private slots:
             QStringLiteral("Local mail storage needs attention"), 3000);
         QVERIFY(client.notice().contains("attention"));
         QVERIFY(!client.notice().contains("is ready"));
+        QVERIFY(client.profiles().first().toMap().value("draftScope").toString().isEmpty());
     }
 
     void authorityLossMakesPreferencesReadOnly()
@@ -271,6 +344,206 @@ private slots:
                      .value(QStringLiteral("statusText")).toString(),
             QStringLiteral("Paused in Online Accounts"));
         QVERIFY(client.notice().contains(QStringLiteral("paused")));
+        QVERIFY(client.profiles().first().toMap().value("draftScope").toString().isEmpty());
+    }
+
+    void draftRoundTripRetainsExactRevisionAndLimitsSummary()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        QVERIFY(!QUuid(id).isNull());
+        auto values = draftValues(id);
+        values["revision"] = "9007199254740992";
+        client.requestDraft("save", scope, values);
+        QVERIFY(client.busy());
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last()[0].toString(), "save");
+        QCOMPARE(done.last()[1].toString(), scope);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(done.last()[2].toMap().value("revision").toString(), "9007199254740993");
+        QVERIFY(!client.busy());
+        values["revision"] = "9007199254740993";
+
+        auto summary = runtime.draft;
+        summary.remove("plainBody");
+        summary.remove("cc");
+        summary.remove("bcc");
+        runtime.page = {{"items", QVariantList{summary}}, {"hasMore", false}};
+        client.requestDraft("list", scope, {{"offset", 50.0}});
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last()[3].toString(), "");
+        summary.remove("revision");
+        QCOMPARE(done.last()[2].toMap().value("drafts").toList(), QVariantList{summary});
+        client.requestDraft("get", scope, {{"draftId", id}});
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last()[2].toMap(), values);
+        client.requestDraft("discard", scope, {{"draftId", id}, {"revision", values.value("revision")}});
+        QTRY_COMPARE(done.size(), 4);
+        QVERIFY(done.last()[2].toMap().isEmpty());
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(runtime.draftCalls, 4);
+    }
+
+    void invalidDraftRequestsStayLocal()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        const QVariantMap badFields{
+            {"draftId", "invalid"}, {"to", "line\nbreak"}, {"cc", QString(4097, u'a')},
+            {"bcc", "bad\u2028line"}, {"subject", QString(999, u'a')},
+            {"plainBody", QString(1024 * 1024 + 1, u'a')}, {"interrupted", 1},
+            {"revision", "0001"}, {"extra", true}};
+        for (auto it = badFields.cbegin(); it != badFields.cend(); ++it) {
+            auto values = draftValues(id);
+            values[it.key()] = it.value();
+            client.requestDraft("save", scope, values);
+        }
+        client.requestDraft("list", scope, {{"offset", -1}});
+        client.requestDraft("list", scope, {{"offset", 1.5}});
+        client.requestDraft("discard", scope, {{"draftId", id}, {"revision", "0"}});
+        client.requestDraft("save", profileId, draftValues(id));
+        QCOMPARE(done.size(), badFields.size() + 4);
+        for (const auto &reply : done)
+            QVERIFY(!reply[3].toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 0);
+        QVERIFY(!client.busy());
+    }
+
+    void badDraftRepliesCannotConfirmOrExposeWork()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        runtime.badAck = true;
+        client.requestDraft("save", scope, draftValues(id));
+        QTRY_COMPARE(done.size(), 1);
+        client.requestDraft("discard", scope, {{"draftId", id}, {"revision", "1"}});
+        QTRY_COMPARE(done.size(), 2);
+        client.requestDraft("get", scope, {{"draftId", client.newDraftId()}});
+        QTRY_COMPARE(done.size(), 3);
+        runtime.page = {{"items", QVariantList{runtime.draft}}, {"hasMore", false}};
+        client.requestDraft("list", scope, {{"offset", 50}});
+        QTRY_COMPARE(done.size(), 4);
+        for (const auto &reply : done) {
+            QVERIFY(!reply[3].toString().isEmpty());
+            QVERIFY(reply[2].toMap().isEmpty());
+        }
+        runtime.conflict = true;
+        client.requestDraft("save", scope, draftValues(id));
+        QTRY_COMPARE(done.size(), 5);
+        QVERIFY(done.last()[2].toMap().value("conflict").toBool());
+        QVERIFY(!done.last()[3].toString().contains("private engine detail"));
+    }
+
+    void engineReplacementRequiresFreshVerification()
+    {
+        FakeEmailRuntime runtime;
+        runtime.delaySave = true;
+        QVERIFY(runtime.start());
+        int verifications = 0;
+        EmailClient client(draftBus(), nullptr, [&](const auto &bus, const QString &owner) {
+            return ++verifications == 1 && testEngine(bus, owner);
+        });
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto values = draftValues(client.newDraftId());
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(runtime.draftCalls, 1);
+        QVERIFY(client.busy());
+        runtime.stop();
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.first()[3].toString().isEmpty());
+        QVERIFY(!client.busy());
+        QVERIFY(runtime.start());
+        QTRY_VERIFY(client.available());
+        QCOMPARE(client.profiles().first().toMap().value("draftScope").toString(), scope);
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant::fromValue<qulonglong>(1))));
+        client.requestDraft("save", scope, values);
+        QCOMPARE(verifications, 2);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(done.size(), 2);
+        QCOMPARE(runtime.draftCalls, 1);
+    }
+
+    void changedBindingCancelsPendingDraftAndRejectsOldScope()
+    {
+        FakeEmailRuntime runtime;
+        runtime.delaySave = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto values = draftValues(client.newDraftId());
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(runtime.draftCalls, 1);
+        auto changed = snapshot(8);
+        auto item = profile();
+        item["generation"] = QVariant::fromValue<qulonglong>(5);
+        changed["profiles"] = QVariantList{item};
+        runtime.replaceSnapshot(changed);
+        QTRY_COMPARE(done.size(), 1);
+        const auto next = client.profiles().first().toMap().value("draftScope").toString();
+        QVERIFY(!next.isEmpty() && next != scope);
+        QVERIFY(!done.first()[3].toString().isEmpty());
+        client.requestDraft("save", scope, values);
+        QCOMPARE(done.size(), 2);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 1);
+    }
+
+    void draftAuthorityLossProtectsThePendingSave()
+    {
+        FakeEmailRuntime runtime;
+        runtime.delaySave = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto values = draftValues(client.newDraftId());
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(runtime.draftCalls, 1);
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!client.busy());
+        QVERIFY(!client.available());
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        client.requestDraft("save", scope, values);
+        QCOMPARE(done.size(), 2);
+        QCOMPARE(runtime.draftCalls, 1);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant::fromValue<qulonglong>(1))));
+        runtime.delaySave = false;
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.busy());
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(runtime.draftCalls, 2);
+        QCOMPARE(done.last()[3].toString(), "");
     }
 
     void preferenceSavePreservesCompletePrivatePolicy()

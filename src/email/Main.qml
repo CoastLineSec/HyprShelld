@@ -44,7 +44,8 @@ ApplicationWindow {
         lifecycleBlocked: root.lifecycleBlocked
         onCloseRequested: {
             root.confirmedClose = true;
-            root.close();
+            // A clean draft can finish synchronously inside onClosing.
+            Qt.callLater(root.close);
         }
     }
 

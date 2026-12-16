@@ -34,6 +34,7 @@ TestCase {
                 id: fakeMail
 
                 property bool ready: true
+                property bool available: true
                 property bool busy: false
                 property string errorMessage: ""
                 property string notice: ""
@@ -45,6 +46,40 @@ TestCase {
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
                 property string requestedMessageId: ""
+                property var writes: []
+                property var drafts: []
+                property bool delaySave: false
+                property int identifiers: 0
+                signal draftFinished(string operation, string scope, var result, string error)
+
+                function newDraftId() { return "draft-" + (++identifiers); }
+                function requestDraft(operation, scope, values) {
+                    if (operation === "list") {
+                        const page = drafts.filter(row => row.scope === scope);
+                        draftFinished(operation, scope, {drafts: page.slice(values.offset, values.offset + 50),
+                                      hasMore: page.length > values.offset + 50}, "");
+                        return;
+                    }
+                    const index = drafts.findIndex(row => row.scope === scope && row.draftId === values.draftId);
+                    if (operation === "get") {
+                        draftFinished(operation, scope, drafts[index], "");
+                        return;
+                    }
+                    writes.push({scope, operation, values});
+                    if (operation === "discard") {
+                        drafts.splice(index, 1);
+                        draftFinished(operation, scope, {}, "");
+                    } else if (!delaySave) {
+                        acknowledge();
+                    }
+                }
+                function acknowledge() {
+                    const {scope, values} = writes[writes.length - 1];
+                    const revision = String(Number(values.revision) + 1);
+                    drafts = [Object.assign({}, values, {scope, revision, updatedUtcMs: Date.now()})]
+                        .concat(drafts.filter(row => row.scope !== scope || row.draftId !== values.draftId));
+                    draftFinished("save", scope, {revision}, "");
+                }
 
                 function selectProfile(profileId) { requestedProfileId = profileId; }
                 function selectFolder(profileId, folderId) {
@@ -141,6 +176,197 @@ TestCase {
         ControlMetrics.active = false;
         ControlMetrics.contrastPreference = ControlMetrics.systemContrast;
         ControlMetrics.animationsEnabled = true;
+    }
+
+    function draftWindow(properties) {
+        const window = openWindow(properties || {}, false);
+        window.mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local"}];
+        tryCompare(window.view, "showDrafts", true);
+        return window;
+    }
+
+    function draftControl(window, name) {
+        const element = findChild(window, "emailDraft" + name);
+        verify(element !== null, name);
+        return element;
+    }
+
+    function compose(window) {
+        const button = findChild(window, "emailCompose");
+        tryCompare(button, "enabled", true);
+        window.update();
+        verify(waitForRendering(button));
+        mouseClick(button);
+        tryVerify(() => findChild(window, "emailDraftTo") !== null);
+    }
+
+    function test_autosaveReopenAndConfirmDiscard() {
+        const window = draftWindow();
+        compose(window);
+        const mail = window.mail;
+        const to = draftControl(window, "To");
+        to.text = "mara@example.test";
+        mouseClick(draftControl(window, "Copies"));
+        draftControl(window, "Cc").text = "alex@example.test";
+        draftControl(window, "Bcc").text = "sam@example.test";
+        draftControl(window, "Subject").text = "A walk";
+        const body = "Hi!\n\n<b>Just text</b> ✓";
+        draftControl(window, "Body").text = body;
+        verify(window.view.unsavedChanges);
+        tryCompare(window.view, "unsavedChanges", false);
+        compare(mail.writes.length, 1);
+        verify(mail.writes[0].values.interrupted);
+        mouseClick(draftControl(window, "Done"));
+        tryCompare(draftControl(window, "List"), "count", 1);
+        compare(mail.writes.length, 2);
+        verify(!mail.drafts[0].interrupted);
+        const list = draftControl(window, "List");
+        list.forceActiveFocus();
+        list.currentIndex = 0;
+        keyClick(Qt.Key_Return);
+        tryVerify(() => findChild(window, "emailDraftBody") !== null);
+        compare(draftControl(window, "To").text, "mara@example.test");
+        compare(draftControl(window, "Cc").text, "alex@example.test");
+        compare(draftControl(window, "Bcc").text, "sam@example.test");
+        compare(draftControl(window, "Subject").text, "A walk");
+        compare(draftControl(window, "Body").text, body);
+        verify(!window.view.unsavedChanges);
+        waitForRendering(draftControl(window, "Discard"));
+        mouseClick(draftControl(window, "Discard"));
+        const dialog = draftControl(window, "Confirm");
+        tryCompare(dialog, "opened", true);
+        verify(!window.view.requestClose());
+        waitForRendering(dialog.standardButton(Dialog.Cancel));
+        mouseClick(dialog.standardButton(Dialog.Cancel));
+        tryCompare(dialog, "visible", false);
+        compare(mail.drafts.length, 1);
+        mouseClick(draftControl(window, "Discard"));
+        tryCompare(dialog, "opened", true);
+        waitForRendering(dialog.standardButton(Dialog.Cancel));
+        mouseClick(dialog.standardButton(Dialog.Discard));
+        tryCompare(list, "count", 0);
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2].values.revision, "2");
+    }
+
+    function test_closeQueuesFinalTextBehindAutosave() {
+        const window = draftWindow();
+        compose(window);
+        const mail = window.mail;
+        mail.delaySave = true;
+        const body = draftControl(window, "Body");
+        body.text = "Earlier";
+        tryVerify(() => mail.writes.length === 1);
+        body.text = "Last edit";
+        verify(!window.view.requestClose());
+        compare(window.closeRequestCount, 0);
+        mail.acknowledge();
+        compare(mail.writes.length, 2);
+        compare(mail.writes[1].values.plainBody, "Last edit");
+        compare(mail.writes[1].values.revision, "1");
+        verify(!mail.writes[1].values.interrupted);
+        compare(window.closeRequestCount, 0);
+        mail.acknowledge();
+        compare(window.closeRequestCount, 1);
+    }
+
+    function test_pauseOrReplacementNeverRedirectsEdits() {
+        const window = draftWindow();
+        compose(window);
+        const mail = window.mail;
+        const body = draftControl(window, "Body");
+        body.text = "Personal";
+        const original = mail.profiles;
+        mail.profiles = [];
+        tryCompare(body, "readOnly", true);
+        mail.profiles = [{profileId: "one", accountName: "Other", draftScope: "different"}];
+        wait(720);
+        compare(mail.writes.length, 0);
+        verify(!window.view.requestClose());
+        compare(window.closeRequestCount, 0);
+        verify(body.visible && body.readOnly);
+        compare(body.text, "Personal");
+        mail.profiles = original;
+        tryCompare(body, "readOnly", false);
+        tryCompare(window.view, "unsavedChanges", false);
+        compare(mail.writes[0].scope, "local");
+    }
+
+    function test_failedSaveAndConflictKeepLocalEdits() {
+        const window = draftWindow();
+        compose(window);
+        const mail = window.mail;
+        mail.delaySave = true;
+        const body = draftControl(window, "Body");
+        body.text = "Save me";
+        mouseClick(draftControl(window, "Done"));
+        compare(mail.writes.length, 1);
+        mail.draftFinished("save", "local", {}, "Storage is full");
+        verify(!body.readOnly);
+        compare(window.closeRequestCount, 0);
+        verify(window.view.unsavedChanges);
+        mouseClick(draftControl(window, "Done"));
+        mail.draftFinished("save", "local", {conflict: true}, "Conflict");
+        verify(!window.view.requestClose());
+        compare(body.text, "Save me");
+        mail.delaySave = false;
+        mouseClick(draftControl(window, "Done"));
+        compare(mail.drafts.length, 1);
+        compare(mail.drafts[0].plainBody, "Save me");
+        verify(mail.drafts[0].draftId !== mail.writes[0].values.draftId);
+    }
+
+    function test_uncertainFirstSaveDoesNotPromiseDeletion() {
+        const window = draftWindow();
+        compose(window);
+        window.mail.delaySave = true;
+        draftControl(window, "Body").text = "Unconfirmed";
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        compare(window.mail.writes.length, 1);
+        window.mail.draftFinished("save", "local", {}, "No acknowledgement");
+        const leave = draftControl(window, "Discard");
+        compare(leave.text, "Leave editor");
+        mouseClick(leave);
+        const dialog = draftControl(window, "Confirm");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.localOnly);
+        waitForRendering(dialog.standardButton(Dialog.Discard));
+        mouseClick(dialog.standardButton(Dialog.Discard));
+        tryCompare(findChild(window, "emailCompose"), "visible", true);
+        compare(window.mail.writes.length, 1);
+    }
+
+    function test_cancelDiscardResumesAutosave() {
+        const window = draftWindow();
+        compose(window);
+        draftControl(window, "Subject").text = "Keep";
+        mouseClick(draftControl(window, "Discard"));
+        const dialog = draftControl(window, "Confirm");
+        tryCompare(dialog, "opened", true);
+        wait(700);
+        compare(window.mail.writes.length, 0);
+        waitForRendering(dialog.standardButton(Dialog.Cancel));
+        mouseClick(dialog.standardButton(Dialog.Cancel));
+        tryCompare(window.view, "unsavedChanges", false);
+        compare(window.mail.writes.length, 1);
+        compare(window.mail.drafts[0].subject, "Keep");
+    }
+
+    function test_emptyDraftAndMinimumWindow() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        mouseClick(draftControl(window, "Copies"));
+        waitForRendering(window.view);
+        for (const name of ["To", "Cc", "Bcc", "Subject", "Body", "Discard", "Done"]) {
+            const field = draftControl(window, name);
+            verify(field.visible, name);
+            const p = field.mapToItem(window.view, 0, 0);
+            verify(p.y >= 0 && p.y + field.height <= 480.5 && p.x >= 0 && p.x + field.width <= 480.5, name);
+        }
+        mouseClick(draftControl(window, "Done"));
+        compare(window.mail.writes.length, 0);
+        compare(window.mail.drafts.length, 0);
+        tryCompare(findChild(window, "emailCompose"), "visible", true);
     }
 
     function test_emptyStateNeedsExplicitAccountActivation() {

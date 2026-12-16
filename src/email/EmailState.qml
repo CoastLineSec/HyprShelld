@@ -104,7 +104,7 @@ ShellScrollView {
                     visible: root.setup || root.hasProfile || (!root.ready && !root.waiting && !!root.errorMessage)
                     text: !root.ready ? qsTr("Choose Reload status to try again.")
                         : root.hasProfile ? qsTr("Manage access and background permissions in Online Accounts.")
-                        : qsTr("Emaild shows account status. It can’t download or send mail yet.")
+                        : qsTr("Write drafts on this device. Downloading and sending mail are unavailable.")
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap

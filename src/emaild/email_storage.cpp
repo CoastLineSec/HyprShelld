@@ -30,8 +30,9 @@ constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
 constexpr auto currentCatalogSchema = 4;
-constexpr auto currentProfileSchema = 2;
+constexpr auto currentProfileSchema = 3;
 constexpr auto maximumStoredText = 1024 * 1024;
+constexpr auto maximumDraftHistory = 8;
 // Retirement receipts are a bounded replay cache, not part of the active
 // profile limit. Keeping the newest receipt per completed retirement preserves
 // exact retry acknowledgement while preventing lifetime account churn from
@@ -701,19 +702,14 @@ CREATE TABLE offline_mutations (
   created_utc_ms INTEGER NOT NULL,
   updated_utc_ms INTEGER NOT NULL
 );
-PRAGMA user_version=2;
 )SQL";
   return execute(database, sql);
 }
 
-[[nodiscard]] bool migrateProfile(sqlite3 *database, int version) {
-  if (version == 0)
-    return begin(database) &&
-           (createProfileSchema(database) ? commit(database)
-                                          : (rollback(database), false));
-  if (version != 1)
-    return version == currentProfileSchema;
-  if (!begin(database))
+[[nodiscard]] bool migrateProfile(sqlite3 *database, const int version) {
+  if (version == currentProfileSchema)
+    return true;
+  if (version < 0 || version > currentProfileSchema || !begin(database))
     return false;
   constexpr auto additionalTables = R"SQL(
 CREATE TABLE IF NOT EXISTS sending_identities (
@@ -746,9 +742,21 @@ CREATE TABLE IF NOT EXISTS offline_mutations (
  state TEXT NOT NULL CHECK(state IN ('pending','admitted','unknown','complete')),
  created_utc_ms INTEGER NOT NULL, updated_utc_ms INTEGER NOT NULL);
 )SQL";
-  const bool okay = execute(database, additionalTables) &&
-                    execute(database, "PRAGMA user_version=2") &&
-                    commit(database);
+  constexpr auto draftColumns = R"SQL(
+ALTER TABLE drafts ADD COLUMN recipients_to TEXT NOT NULL DEFAULT '';
+ALTER TABLE drafts ADD COLUMN recipients_cc TEXT NOT NULL DEFAULT '';
+ALTER TABLE drafts ADD COLUMN recipients_bcc TEXT NOT NULL DEFAULT '';
+ALTER TABLE drafts ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0 CHECK(interrupted IN (0,1));
+ALTER TABLE draft_revisions ADD COLUMN recipients_to TEXT NOT NULL DEFAULT '';
+ALTER TABLE draft_revisions ADD COLUMN recipients_cc TEXT NOT NULL DEFAULT '';
+ALTER TABLE draft_revisions ADD COLUMN recipients_bcc TEXT NOT NULL DEFAULT '';
+CREATE INDEX drafts_recent ON drafts(updated_utc_ms DESC, draft_id);
+CREATE INDEX outbox_draft ON outbox(draft_id);
+PRAGMA user_version=3;
+)SQL";
+  const bool okay = (version != 0 || createProfileSchema(database)) &&
+                    (version != 1 || execute(database, additionalTables)) &&
+                    execute(database, draftColumns) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -763,8 +771,39 @@ CREATE TABLE IF NOT EXISTS offline_mutations (
 [[nodiscard]] QString readTextColumn(sqlite3_stmt *statement,
                                     const int column) {
   const auto *value = sqlite3_column_text(statement, column);
-  return value ? QString::fromUtf8(reinterpret_cast<const char *>(value))
+  return value ? QString::fromUtf8(reinterpret_cast<const char *>(value),
+                                   sqlite3_column_bytes(statement, column))
                : QString{};
+}
+
+[[nodiscard]] bool validDraft(const LocalDraft &draft) {
+  const auto header = [](QStringView value, qsizetype maximum) {
+    return validBoundedText(value, maximum, true) &&
+           !value.contains(u'\t') && !value.contains(u'\r') &&
+           !value.contains(u'\n') && !value.contains(QChar::LineSeparator) &&
+           !value.contains(QChar::ParagraphSeparator);
+  };
+  return validUuid(draft.draftId) && header(draft.to, 4096) &&
+         header(draft.cc, 4096) && header(draft.bcc, 4096) &&
+         header(draft.subject, 998) &&
+         validBoundedText(draft.plainBody, maximumStoredText, true);
+}
+
+[[nodiscard]] bool readDraftRow(sqlite3_stmt *row, LocalDraft &draft) {
+  draft.draftId = readTextColumn(row, 0);
+  draft.revision = readUnsignedColumn(row, 1);
+  draft.updatedUtcMs = sqlite3_column_int64(row, 2);
+  const auto interrupted = sqlite3_column_int(row, 3);
+  draft.interrupted = interrupted == 1;
+  draft.to = readTextColumn(row, 4);
+  draft.subject = readTextColumn(row, 5);
+  if (sqlite3_column_count(row) > 6) {
+    draft.cc = readTextColumn(row, 6);
+    draft.bcc = readTextColumn(row, 7);
+    draft.plainBody = readTextColumn(row, 8);
+  }
+  return draft.revision && draft.updatedUtcMs > 0 &&
+         (interrupted == 0 || interrupted == 1) && validDraft(draft);
 }
 
 [[nodiscard]] bool bindText(sqlite3_stmt *statement, const int index,
@@ -996,10 +1035,14 @@ CREATE TABLE IF NOT EXISTS offline_mutations (
   return hasColumns(database, u"drafts",
                     {QStringLiteral("draft_id"), QStringLiteral("revision"),
                      QStringLiteral("subject"), QStringLiteral("plain_body"),
-                     QStringLiteral("dirty")}) &&
+                     QStringLiteral("dirty"), QStringLiteral("updated_utc_ms"),
+                     QStringLiteral("recipients_to"), QStringLiteral("recipients_cc"),
+                     QStringLiteral("recipients_bcc"), QStringLiteral("interrupted")}) &&
          hasColumns(database, u"draft_revisions",
                     {QStringLiteral("draft_id"), QStringLiteral("revision"),
-                     QStringLiteral("subject"), QStringLiteral("plain_body")}) &&
+                     QStringLiteral("subject"), QStringLiteral("plain_body"),
+                     QStringLiteral("updated_utc_ms"), QStringLiteral("recipients_to"),
+                     QStringLiteral("recipients_cc"), QStringLiteral("recipients_bcc")}) &&
          hasColumns(database, u"outbox",
                     {QStringLiteral("outbox_id"), QStringLiteral("draft_id"),
                      QStringLiteral("binding_receipt"),
@@ -1053,11 +1096,11 @@ public:
 
   [[nodiscard]] StorageResult
   ensureProfileActive(QStringView profileId,
-                      QStringView bindingReceipt = {}) const {
+                      QStringView bindingReceipt = {}, quint64 generation = 0) const {
     Statement profile;
     if (!profile.prepare(
             catalog.get(),
-            "SELECT activation_state,binding_receipt FROM profiles "
+            "SELECT activation_state,binding_receipt,binding_generation FROM profiles "
             "WHERE profile_id=?") ||
         !bindText(profile.get(), 1, profileId))
       return {StorageError::StorageFailure, sqliteDetail(catalog.get())};
@@ -1068,11 +1111,14 @@ public:
       return {StorageError::StorageFailure, sqliteDetail(catalog.get())};
     const auto activationState = readTextColumn(profile.get(), 0);
     const auto storedReceipt = readTextColumn(profile.get(), 1);
+    const auto storedGeneration = readUnsignedColumn(profile.get(), 2);
     if (sqlite3_step(profile.get()) != SQLITE_DONE)
       return {StorageError::StorageFailure, sqliteDetail(catalog.get())};
     if (!bindingReceipt.isEmpty() && storedReceipt != bindingReceipt)
       return {StorageError::Conflict,
               QStringLiteral("binding-receipt-mismatch")};
+    if (generation && generation != storedGeneration)
+      return {StorageError::Conflict, QStringLiteral("binding-generation-mismatch")};
     if (activationState != QStringLiteral("active"))
       return {StorageError::Conflict, QStringLiteral("profile-not-active")};
     return {};
@@ -1130,6 +1176,25 @@ public:
       return ProfileStorageHealth::Corrupt;
     }
     return ProfileStorageHealth::Ready;
+  }
+
+  [[nodiscard]] StorageResult openDraftProfile(const DraftScope &scope,
+                                                Database &database) const {
+    if (!validUuid(scope.profileId) || !validUuid(scope.bindingReceipt) ||
+        !scope.generation || scope.generation > std::numeric_limits<quint32>::max())
+      return {StorageError::InvalidValue, QStringLiteral("invalid-draft-scope")};
+    const auto ready = ensureMutable();
+    if (!ready.ok())
+      return ready;
+    const auto active = ensureProfileActive(scope.profileId,
+                                            scope.bindingReceipt, scope.generation);
+    if (!active.ok())
+      return active;
+    QString error;
+    if (openProfile(scope.profileId, database, false, error) !=
+        ProfileStorageHealth::Ready)
+      return {StorageError::ProfileUnavailable, error};
+    return {};
   }
 
   [[nodiscard]] bool cacheObjectCount(QStringView profileId,
@@ -1796,71 +1861,237 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   return {{}, next};
 }
 
+DraftListResult EmailStorage::listDrafts(const DraftScope &scope,
+                                         const quint32 offset,
+                                         const quint32 limit) const {
+  QMutexLocker lock(&impl_->mutex);
+  if (!limit || limit > 50)
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-limit")}};
+  Database database;
+  const auto opened = impl_->openDraftProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+  Statement page;
+  if (!page.prepare(database.get(),
+                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
+                    "recipients_to,subject FROM drafts WHERE NOT EXISTS "
+                    "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id) "
+                    "ORDER BY updated_utc_ms DESC,draft_id LIMIT ? OFFSET ?") ||
+      !bindUnsigned(page.get(), 1, limit + 1) ||
+      !bindUnsigned(page.get(), 2, offset))
+    return {{StorageError::StorageFailure, QStringLiteral("draft-list-failed")}};
+  DraftListResult result;
+  int step;
+  while ((step = sqlite3_step(page.get())) == SQLITE_ROW) {
+    if (result.drafts.size() == limit) {
+      result.hasMore = true;
+      break;
+    }
+    LocalDraft draft;
+    if (!readDraftRow(page.get(), draft))
+      return {{StorageError::StorageFailure, QStringLiteral("invalid-draft-row")}};
+    result.drafts.push_back(std::move(draft));
+  }
+  if (!result.hasMore && step != SQLITE_DONE)
+    return {{StorageError::StorageFailure, QStringLiteral("draft-list-failed")}};
+  return result;
+}
+
+DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
+                                        QStringView draftId) const {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(draftId))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-id")}};
+  Database database;
+  const auto opened = impl_->openDraftProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+  Statement row;
+  if (!row.prepare(database.get(),
+                   "SELECT draft_id,revision,updated_utc_ms,interrupted,"
+                   "recipients_to,subject,recipients_cc,recipients_bcc,plain_body "
+                   "FROM drafts WHERE draft_id=? AND NOT EXISTS "
+                   "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
+      !bindText(row.get(), 1, draftId))
+    return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
+  const int step = sqlite3_step(row.get());
+  if (step == SQLITE_DONE)
+    return {{StorageError::NotFound, QStringLiteral("draft-not-found")}};
+  LocalDraft draft;
+  if (step != SQLITE_ROW || !readDraftRow(row.get(), draft) ||
+      sqlite3_step(row.get()) != SQLITE_DONE)
+    return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
+  return {{}, std::move(draft)};
+}
+
 DraftResult EmailStorage::saveDraft(QStringView profileId, QStringView draftId,
                                     const quint64 expectedRevision,
                                     QStringView subject, QStringView plainBody) {
+  DraftScope scope{.profileId = profileId.toString()};
+  {
+    QMutexLocker lock(&impl_->mutex);
+    const auto ready = impl_->ensureMutable();
+    if (!ready.ok())
+      return {ready};
+    if (!validUuid(profileId))
+      return {{StorageError::InvalidValue, QStringLiteral("invalid-profile-id")}};
+    Statement profile;
+    if (!profile.prepare(impl_->catalog.get(),
+                         "SELECT binding_receipt,binding_generation FROM profiles "
+                         "WHERE profile_id=?") ||
+        !bindText(profile.get(), 1, profileId))
+      return {{StorageError::StorageFailure, QStringLiteral("profile-read-failed")}};
+    const int step = sqlite3_step(profile.get());
+    if (step == SQLITE_DONE)
+      return {{StorageError::NotFound, QStringLiteral("profile-not-found")}};
+    if (step != SQLITE_ROW)
+      return {{StorageError::StorageFailure, QStringLiteral("profile-read-failed")}};
+    scope.bindingReceipt = readTextColumn(profile.get(), 0);
+    scope.generation = readUnsignedColumn(profile.get(), 1);
+  }
+  // The subject/body-only entry point must preserve fields it cannot edit.
+  LocalDraft draft;
+  if (expectedRevision) {
+    auto current = readDraft(scope, draftId);
+    if (!current.ok())
+      return {{current.error, current.detail}};
+    draft = std::move(current.draft);
+  }
+  draft.draftId = draftId.toString();
+  draft.subject = subject.toString();
+  draft.plainBody = plainBody.toString();
+  draft.revision = expectedRevision;
+  return saveDraft(scope, draft);
+}
+
+DraftResult EmailStorage::saveDraft(const DraftScope &scope,
+                                    const LocalDraft &draft) {
   QMutexLocker lock(&impl_->mutex);
-  const auto opened = impl_->ensureMutable();
-  if (!opened.ok())
-    return {{opened.error, opened.detail}, 0};
-  if (!validUuid(profileId) || !validUuid(draftId) ||
-      !validBoundedText(subject, 998, true) ||
-      !validBoundedText(plainBody, maximumStoredText, true))
-    return {{StorageError::InvalidValue, QStringLiteral("invalid-draft")}, 0};
-  const auto active = impl_->ensureProfileActive(profileId);
-  if (!active.ok())
-    return {{active.error, active.detail}, 0};
+  if (!validDraft(draft))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-draft")}};
   Database database;
-  QString error;
-  if (impl_->openProfile(profileId, database, false, error) !=
-      ProfileStorageHealth::Ready)
-    return {{StorageError::ProfileUnavailable, error}, 0};
+  const auto opened = impl_->openDraftProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+
+  // Reserve the writer before checking the revision. A stale editor must never
+  // overwrite newer work or resurrect a discarded draft.
+  if (!begin(database.get()))
+    return {{StorageError::StorageFailure, QStringLiteral("draft-begin-failed")}};
   Statement existing;
   if (!existing.prepare(database.get(),
-                        "SELECT revision FROM drafts WHERE draft_id=?") ||
-      !bindText(existing.get(), 1, draftId))
-    return {{StorageError::StorageFailure, sqliteDetail(database.get())}, 0};
+                        "SELECT revision,EXISTS(SELECT 1 FROM outbox WHERE "
+                        "outbox.draft_id=drafts.draft_id) FROM drafts WHERE draft_id=?") ||
+      !bindText(existing.get(), 1, draft.draftId)) {
+    rollback(database.get());
+    return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
+  }
   const int step = sqlite3_step(existing.get());
   const quint64 current =
       step == SQLITE_ROW ? readUnsignedColumn(existing.get(), 0) : 0;
-  if ((step != SQLITE_ROW && step != SQLITE_DONE) || current != expectedRevision)
+  const bool queued = step == SQLITE_ROW && sqlite3_column_int(existing.get(), 1);
+  if (step != SQLITE_DONE &&
+      (step != SQLITE_ROW || !current || sqlite3_step(existing.get()) != SQLITE_DONE)) {
+    rollback(database.get());
+    return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
+  }
+  if (queued || current != draft.revision) {
+    rollback(database.get());
     return {{StorageError::Conflict, QStringLiteral("draft-revision-conflict")},
             current};
-  if (current >= static_cast<quint64>(std::numeric_limits<sqlite3_int64>::max()))
+  }
+  if (current >= static_cast<quint64>(std::numeric_limits<sqlite3_int64>::max())) {
+    rollback(database.get());
     return {{StorageError::GenerationExhausted,
              QStringLiteral("draft-revision-exhausted")},
             current};
-  const quint64 next = current + 1;
-  const qint64 updated = nowMilliseconds();
-  if (!begin(database.get()))
-    return {{StorageError::StorageFailure, sqliteDetail(database.get())}, current};
-  Statement draft;
+  }
+
+  const auto next = current + 1;
+  Statement update;
   Statement history;
+  Statement trim;
   const bool okay =
-      draft.prepare(
+      update.prepare(
           database.get(),
-          "INSERT INTO drafts(draft_id,revision,subject,plain_body,dirty,updated_utc_ms) "
-          "VALUES(?,?,?,?,1,?) ON CONFLICT(draft_id) DO UPDATE SET "
-          "revision=excluded.revision,subject=excluded.subject,"
-          "plain_body=excluded.plain_body,dirty=1,updated_utc_ms=excluded.updated_utc_ms") &&
-      bindText(draft.get(), 1, draftId) && bindUnsigned(draft.get(), 2, next) &&
-      bindText(draft.get(), 3, subject) && bindText(draft.get(), 4, plainBody) &&
-      sqlite3_bind_int64(draft.get(), 5, updated) == SQLITE_OK &&
-      sqlite3_step(draft.get()) == SQLITE_DONE &&
+          "INSERT INTO drafts(draft_id,revision,subject,plain_body,dirty,updated_utc_ms,"
+          "recipients_to,recipients_cc,recipients_bcc,interrupted) "
+          "VALUES(?,?,?,?,1,?,?,?,?,?) ON CONFLICT(draft_id) DO UPDATE SET "
+          "revision=excluded.revision,subject=excluded.subject,plain_body=excluded.plain_body,"
+          "dirty=1,updated_utc_ms=excluded.updated_utc_ms,recipients_to=excluded.recipients_to,"
+          "recipients_cc=excluded.recipients_cc,recipients_bcc=excluded.recipients_bcc,"
+          "interrupted=excluded.interrupted") &&
+      bindText(update.get(), 1, draft.draftId) &&
+      bindUnsigned(update.get(), 2, next) &&
+      bindText(update.get(), 3, draft.subject) &&
+      bindText(update.get(), 4, draft.plainBody) &&
+      sqlite3_bind_int64(update.get(), 5, nowMilliseconds()) == SQLITE_OK &&
+      bindText(update.get(), 6, draft.to) &&
+      bindText(update.get(), 7, draft.cc) &&
+      bindText(update.get(), 8, draft.bcc) &&
+      sqlite3_bind_int(update.get(), 9, draft.interrupted) == SQLITE_OK &&
+      sqlite3_step(update.get()) == SQLITE_DONE &&
+      sqlite3_changes(database.get()) == 1 &&
       history.prepare(
           database.get(),
-          "INSERT INTO draft_revisions(draft_id,revision,subject,plain_body,updated_utc_ms) "
-          "VALUES(?,?,?,?,?)") &&
-      bindText(history.get(), 1, draftId) &&
-      bindUnsigned(history.get(), 2, next) && bindText(history.get(), 3, subject) &&
-      bindText(history.get(), 4, plainBody) &&
-      sqlite3_bind_int64(history.get(), 5, updated) == SQLITE_OK &&
-      sqlite3_step(history.get()) == SQLITE_DONE && commit(database.get());
+          "INSERT INTO draft_revisions(draft_id,revision,subject,plain_body,updated_utc_ms,"
+          "recipients_to,recipients_cc,recipients_bcc) "
+          "SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,"
+          "recipients_cc,recipients_bcc FROM drafts WHERE draft_id=?") &&
+      bindText(history.get(), 1, draft.draftId) &&
+      sqlite3_step(history.get()) == SQLITE_DONE &&
+      sqlite3_changes(database.get()) == 1 &&
+      trim.prepare(database.get(),
+                   "DELETE FROM draft_revisions WHERE draft_id=? AND revision<=?") &&
+      bindText(trim.get(), 1, draft.draftId) &&
+      sqlite3_bind_int64(trim.get(), 2, static_cast<qint64>(next) - maximumDraftHistory) ==
+          SQLITE_OK &&
+      sqlite3_step(trim.get()) == SQLITE_DONE &&
+      !impl_->injectFailure(u"draft-before-commit") && commit(database.get());
   if (!okay) {
     rollback(database.get());
-    return {{StorageError::StorageFailure, sqliteDetail(database.get())}, current};
+    return {{StorageError::StorageFailure, QStringLiteral("draft-save-failed")},
+            current};
   }
   return {{}, next};
+}
+
+StorageResult EmailStorage::discardDraft(const DraftScope &scope,
+                                         QStringView draftId,
+                                         const quint64 expectedRevision) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(draftId) || !expectedRevision)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-draft")};
+  Database database;
+  const auto opened = impl_->openDraftProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  Statement remove;
+  Statement history;
+  // Legacy stores do not all have cascading foreign keys. Explicitly remove
+  // revisions only after the exact, unqueued draft was removed.
+  if (!remove.prepare(database.get(),
+                      "DELETE FROM drafts WHERE draft_id=? AND revision=? AND NOT EXISTS "
+                      "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
+      !bindText(remove.get(), 1, draftId) ||
+      !bindUnsigned(remove.get(), 2, expectedRevision) ||
+      !history.prepare(database.get(), "DELETE FROM draft_revisions WHERE draft_id=?") ||
+      !bindText(history.get(), 1, draftId) || !begin(database.get()))
+    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
+  if (sqlite3_step(remove.get()) != SQLITE_DONE) {
+    rollback(database.get());
+    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
+  }
+  if (sqlite3_changes(database.get()) != 1) {
+    rollback(database.get());
+    return {StorageError::Conflict, QStringLiteral("draft-revision-conflict")};
+  }
+  if (sqlite3_step(history.get()) != SQLITE_DONE ||
+      impl_->injectFailure(u"discard-before-commit") || !commit(database.get())) {
+    rollback(database.get());
+    return {StorageError::StorageFailure, QStringLiteral("draft-discard-failed")};
+  }
+  return {};
 }
 
 StorageResult EmailStorage::queueOutbox(QStringView profileId,

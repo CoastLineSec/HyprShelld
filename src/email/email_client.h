@@ -2,9 +2,14 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QHash>
 #include <QObject>
 #include <QVariantList>
 #include <QVariantMap>
+
+#include <functional>
+
+class QDBusPendingCallWatcher;
 
 namespace HyprShelld {
 
@@ -23,11 +28,12 @@ class EmailClient final : public QObject {
 
 public:
     explicit EmailClient(QObject *parent = nullptr);
-    EmailClient(QDBusConnection connection, QObject *parent);
+    using EngineVerifier = std::function<bool(const QDBusConnection &, const QString &)>;
+    EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine = {});
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
-    [[nodiscard]] bool busy() const { return refreshing_ || saving_; }
+    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_; }
     [[nodiscard]] QString errorMessage() const { return error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
@@ -39,6 +45,9 @@ public:
     void start();
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE QString newDraftId() const;
+    Q_INVOKABLE void requestDraft(const QString &operation, const QString &scope,
+                                  const QVariantMap &values);
     Q_INVOKABLE void save(const QString &density, const QString &readingPane);
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
@@ -49,6 +58,8 @@ signals:
     void changed();
     void saved();
     void saveFailed();
+    void draftFinished(const QString &operation, const QString &scope,
+                       const QVariantMap &result, const QString &error);
 
 private slots:
     void snapshotChanged(qulonglong revision);
@@ -61,8 +72,16 @@ private:
                          quint64 requestSerial);
     void saveFinished(const QDBusMessage &reply, quint64 ownerGeneration,
                       QVariantMap requestedPreferences);
+    void finishDraft(const QVariantMap &result, const QString &error);
+    void cancelUnavailableDraft();
 
     QDBusConnection connection_;
+    EngineVerifier verifyEngine_;
+    QString verifiedOwner_;
+    QHash<QString, QVariantList> draftBindings_;
+    QDBusPendingCallWatcher *draftCall_ = nullptr;
+    QString draftOperation_;
+    QString draftScope_;
     quint64 ownerGeneration_ = 0;
     quint64 refreshSerial_ = 0;
     quint64 revision_ = 0;

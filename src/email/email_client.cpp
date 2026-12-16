@@ -1,8 +1,12 @@
 #include "email_client.h"
 
+#include "application/session_bus_peer.h"
+
+#include <QCryptographicHash>
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QProcess>
@@ -11,8 +15,10 @@
 
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace HyprShelld {
+using namespace Qt::StringLiterals;
 namespace {
 
 constexpr auto service = "org.hyprshelld.Email1";
@@ -187,6 +193,93 @@ QVariantMap normalizedMap(const QVariantMap &map)
     return result;
 }
 
+QString draftScope(const QString &profileId, const QString &receipt, quint64 generation)
+{
+    const auto binding = profileId.toLatin1() + ':' + receipt.toLatin1() + ':'
+        + QByteArray::number(generation);
+    return QString::fromLatin1(QCryptographicHash::hash(binding, QCryptographicHash::Sha256).toHex());
+}
+
+bool draftText(const QVariant &value, qsizetype limit, bool multiline = false)
+{
+    if (value.metaType().id() != QMetaType::QString)
+        return false;
+    const auto text = value.toString();
+    if (text.size() > limit || !text.isValidUtf16())
+        return false;
+    for (const auto ch : text) {
+        if (multiline && (ch == u'\n' || ch == u'\r' || ch == u'\t'))
+            continue;
+        if (ch.category() == QChar::Other_Control
+            || (!multiline && (ch == QChar::LineSeparator || ch == QChar::ParagraphSeparator)))
+            return false;
+    }
+    return true;
+}
+
+bool draftFields(const QVariantMap &values, bool full)
+{
+    return draftText(values.value(u"to"_s), 4096)
+        && draftText(values.value(u"subject"_s), 998)
+        && values.value(u"interrupted"_s).metaType().id() == QMetaType::Bool
+        && (!full || (draftText(values.value(u"cc"_s), 4096)
+                      && draftText(values.value(u"bcc"_s), 4096)
+                      && draftText(values.value(u"plainBody"_s), 1024 * 1024, true)));
+}
+
+bool validDraft(const QVariantMap &values, bool full)
+{
+    const auto revision = values.value(u"revision"_s);
+    const auto timestamp = values.value(u"updatedUtcMs"_s);
+    return values.size() == (full ? 9 : 6) && validUuid(values.value(u"draftId"_s))
+        && draftFields(values, full) && unsignedInteger(revision)
+        && revision.toULongLong() > 0 && revision.toULongLong() <= std::numeric_limits<qint64>::max()
+        && timestamp.metaType().id() == QMetaType::LongLong && timestamp.toLongLong() > 0
+        && timestamp.toLongLong() <= 8640000000000000LL;
+}
+
+std::optional<QVariantMap> draftPage(const QVariantMap &page)
+{
+    const auto items = variantList(page.value(u"items"_s));
+    const auto more = page.value(u"hasMore"_s);
+    if (page.size() != 2 || !items || items->size() > 50 || !boolean(more)
+        || (more.toBool() && items->size() != 50))
+        return std::nullopt;
+    QVariantList drafts;
+    QSet<QString> ids;
+    for (const auto &item : *items) {
+        auto summary = normalizedMap(variantMap(item));
+        const auto id = summary.value(u"draftId"_s).toString();
+        if (!validDraft(summary, false) || ids.contains(id))
+            return std::nullopt;
+        ids.insert(id);
+        summary.remove(u"revision"_s);
+        drafts.append(summary);
+    }
+    return QVariantMap{{u"drafts"_s, drafts}, {u"hasMore"_s, more}};
+}
+
+std::optional<QVariantMap> draftReply(const QString &operation, const QString &draftId,
+                                      qulonglong revision, const QVariant &reply)
+{
+    if (operation == u"list")
+        return draftPage(normalizedMap(variantMap(reply)));
+    if (operation == u"get") {
+        auto draft = normalizedMap(variantMap(reply));
+        if (validDraft(draft, true) && draft.value(u"draftId"_s).toString() == draftId) {
+            draft.remove(u"updatedUtcMs"_s);
+            draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
+            return draft;
+        }
+    } else if (operation == u"save") {
+        if (reply.metaType().id() == QMetaType::ULongLong && reply.toULongLong() == revision + 1)
+            return QVariantMap{{u"revision"_s, QString::number(revision + 1)}};
+    } else if (operation == u"discard" && reply.metaType().id() == QMetaType::Bool && reply.toBool()) {
+        return QVariantMap{};
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 EmailClient::EmailClient(QObject *parent)
@@ -194,9 +287,14 @@ EmailClient::EmailClient(QObject *parent)
 {
 }
 
-EmailClient::EmailClient(QDBusConnection connection, QObject *parent)
-    : QObject(parent), connection_(std::move(connection))
+EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine)
+    : QObject(parent), connection_(std::move(connection)), verifyEngine_(std::move(verifyEngine))
 {
+    if (!verifyEngine_) {
+        verifyEngine_ = [](const QDBusConnection &bus, const QString &owner) {
+            return isSessionBusPeer(bus, owner, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_INSTALL_PATH);
+        };
+    }
 }
 
 void EmailClient::start()
@@ -223,10 +321,13 @@ void EmailClient::start()
             revision_ = 0;
             preferences_.clear();
             profiles_.clear();
+            draftBindings_.clear();
+            verifiedOwner_.clear();
             notice_.clear();
             error_ = owner.isEmpty()
-                ? tr("Emaild is unavailable. No mailbox data was changed.")
+                ? tr("Emaild is unavailable. Reload status when it reconnects.")
                 : QString();
+            cancelUnavailableDraft();
             emit changed();
             if (failedSave)
                 emit saveFailed();
@@ -296,12 +397,13 @@ void EmailClient::refreshFinished(const QDBusMessage &reply,
         return;
     refreshing_ = false;
     if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1) {
-        invalidate(tr("Emaild is unavailable. Local mail storage and queued work were not changed."));
+        invalidate(tr("Emaild is unavailable. Reload status when it reconnects."));
     } else {
         const auto snapshot = variantMap(reply.arguments().first());
         if (!applySnapshot(snapshot))
             invalidate(tr("Emaild returned incompatible status. Update the application and background service together."));
     }
+    cancelUnavailableDraft();
     emit changed();
     if (refreshQueued_) {
         refreshQueued_ = false;
@@ -336,6 +438,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         return false;
 
     QVariantList projectedProfiles;
+    QHash<QString, QVariantList> draftBindings;
     projectedProfiles.reserve(profileValues->size());
     QSet<QString> ids;
     bool hasActiveProfile = false;
@@ -360,8 +463,16 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
             : activation == QStringLiteral("pause-unconfirmed")
             ? tr("Pause needs attention")
             : tr("Access enabled · no mail downloaded");
+        QString scope;
+        if (state.toString() == u"ready" && activation == u"active" && health == u"ready") {
+            const auto receipt = profile.value(u"bindingReceipt"_s).toString();
+            const auto generation = profile.value(u"generation"_s);
+            scope = draftScope(profileId, receipt, generation.toULongLong());
+            draftBindings.insert(scope, {profileId, receipt, generation});
+        }
         projectedProfiles.push_back(QVariantMap{
             {QStringLiteral("profileId"), profileId},
+            {QStringLiteral("draftScope"), scope},
             {QStringLiteral("accountName"), profile.value(QStringLiteral("displayName"))},
             {QStringLiteral("statusText"), status},
             {QStringLiteral("unread"), 0}});
@@ -371,6 +482,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     revision_ = revision.toULongLong();
     preferences_ = preferences;
     profiles_ = std::move(projectedProfiles);
+    draftBindings_ = std::move(draftBindings);
     if (!preserveSaveError_)
         error_.clear();
     if (!ready())
@@ -380,10 +492,140 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     else if (profiles_.isEmpty())
         notice_.clear();
     else if (hasActiveProfile)
-        notice_ = tr("Emaild shows account status. It can’t download or send mail yet.");
+        notice_ = tr("Drafts stay on this device. Emaild can’t download or send mail yet.");
     else
         notice_ = tr("Email access is paused in Online Accounts. No mailbox data has been requested.");
     return true;
+}
+
+QString EmailClient::newDraftId() const
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+void EmailClient::requestDraft(const QString &operation, const QString &scope,
+                               const QVariantMap &values)
+{
+    if (draftCall_) {
+        emit draftFinished(operation, scope, {}, tr("Wait for the current draft operation to finish."));
+        return;
+    }
+    auto arguments = draftBindings_.value(scope);
+    if (!available() || arguments.isEmpty()) {
+        emit draftFinished(operation, scope, {}, tr("Local drafts are unavailable. Check account access and reload status."));
+        return;
+    }
+
+    const auto draftId = values.value(u"draftId"_s);
+    const auto revision = values.value(u"revision"_s);
+    const auto expected = revision.toULongLong();
+    QString method;
+    if (operation == u"list" && values.size() == 1) {
+        const auto offset = values.value(u"offset"_s);
+        const auto type = offset.metaType().id();
+        if ((type == QMetaType::Int || type == QMetaType::UInt || type == QMetaType::Double)
+            && offset.toDouble() >= 0 && offset.toDouble() <= std::numeric_limits<uint>::max()
+            && offset.toDouble() == offset.toUInt()) {
+            method = u"ListDrafts"_s;
+            arguments.append(offset.toUInt());
+        }
+    } else if (validUuid(draftId)) {
+        arguments.append(draftId);
+        if (operation == u"get" && values.size() == 1) {
+            method = u"GetDraft"_s;
+        } else if (revision.metaType().id() == QMetaType::QString
+                   && revision.toString() == QString::number(expected)
+                   && expected <= std::numeric_limits<qint64>::max()) {
+            // Preserve 64-bit revisions as decimal strings across the JavaScript boundary.
+            arguments.append(QVariant::fromValue(expected));
+            if (operation == u"discard" && values.size() == 2 && expected > 0) {
+                method = u"DiscardDraft"_s;
+            } else if (operation == u"save" && values.size() == 8 && draftFields(values, true)
+                       && expected < std::numeric_limits<qint64>::max()) {
+                method = u"SaveDraft"_s;
+                auto fields = values;
+                fields.remove(u"draftId"_s);
+                fields.remove(u"revision"_s);
+                arguments.append(fields);
+            }
+        }
+    }
+    if (method.isEmpty()) {
+        QString error = tr("The draft request is invalid. Reload your drafts and try again.");
+        if (operation == u"save") {
+            if (!draftText(values.value(u"subject"_s), 998))
+                error = tr("Use one line of up to 998 characters for the subject.");
+            else if (!draftText(values.value(u"plainBody"_s), 1024 * 1024, true))
+                error = tr("The message is too long or contains unsupported control characters.");
+            else if (!draftFields(values, true))
+                error = tr("Use one line of up to 4,096 characters for each recipient field.");
+        }
+        emit draftFinished(operation, scope, {}, error);
+        return;
+    }
+
+    // Address the verified unique owner directly, so a name handoff cannot
+    // redirect a pending save. The service watcher drops this pin on handoff.
+    if (verifiedOwner_.isEmpty()) {
+        auto lookup = QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,
+            u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"GetNameOwner"_s);
+        lookup << QString::fromLatin1(service);
+        const QDBusReply<QString> owner = connection_.call(lookup, QDBus::Block, 1000);
+        if (!owner.isValid() || !owner.value().startsWith(u':') || !verifyEngine_(connection_, owner.value())) {
+            emit draftFinished(operation, scope, {}, tr("Could not verify the local Emaild service."));
+            return;
+        }
+        verifiedOwner_ = owner.value();
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), method);
+    call.setAutoStartService(false);
+    call.setArguments(arguments);
+    draftOperation_ = operation;
+    draftScope_ = scope;
+    draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
+        [this, draftId, expected](QDBusPendingCallWatcher *watcher) {
+            if (watcher != draftCall_)
+                return;
+            const auto reply = watcher->reply();
+            const auto name = reply.errorName();
+            if (name == u"org.hyprshelld.Email1.Error.RevisionConflict"
+                || name == u"org.hyprshelld.Email1.Error.NotFound") {
+                finishDraft({{u"conflict"_s, true}}, tr("This draft changed or was removed elsewhere."));
+                return;
+            }
+            if (name == u"org.hyprshelld.Email1.Error.ProfileUnavailable") {
+                finishDraft({}, tr("Draft access changed. Reload the account status and try again."));
+                return;
+            }
+            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1) {
+                const auto result = draftReply(draftOperation_, draftId.toString(), expected,
+                                               reply.arguments().first());
+                if (result) {
+                    finishDraft(*result, {});
+                    return;
+                }
+            }
+            finishDraft({}, tr("Emaild couldn’t confirm the draft operation. Check local storage and try again."));
+        });
+    emit changed();
+}
+
+void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
+{
+    draftCall_->deleteLater();
+    draftCall_ = nullptr;
+    const auto operation = std::exchange(draftOperation_, {});
+    const auto scope = std::exchange(draftScope_, {});
+    emit draftFinished(operation, scope, result, error);
+    emit changed();
+}
+
+void EmailClient::cancelUnavailableDraft()
+{
+    if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_)))
+        finishDraft({}, tr("Emaild or account access changed. Check your local drafts before retrying."));
 }
 
 void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane)
@@ -463,6 +705,7 @@ void EmailClient::authorityChanged(bool available)
     if (authorityAvailable_ == available)
         return;
     authorityAvailable_ = available;
+    cancelUnavailableDraft();
     if (available)
         refresh();
     else
@@ -478,6 +721,7 @@ void EmailClient::invalidate(const QString &message, const bool failedSave)
     preserveSaveError_ = false;
     preferences_.clear();
     profiles_.clear();
+    draftBindings_.clear();
     notice_.clear();
     saving_ = false;
     error_ = message;

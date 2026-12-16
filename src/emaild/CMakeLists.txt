@@ -7,9 +7,10 @@ set_target_properties(hyprshelld-emaild-core PROPERTIES POSITION_INDEPENDENT_COD
 target_include_directories(hyprshelld-emaild-core PUBLIC
     "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(hyprshelld-emaild-core PRIVATE
+    HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_ACCOUNTSD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
 target_link_libraries(hyprshelld-emaild-core PUBLIC Qt6::Core Qt6::DBus
-    PRIVATE Qt6::Network SQLite3::SQLite3 PkgConfig::Systemd)
+    PRIVATE Qt6::Network SQLite3::SQLite3 PkgConfig::Systemd hyprshelld-application-gate)
 
 qt_add_dbus_adaptor(email1_adaptor_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/org.hyprshelld.Email1.xml"
