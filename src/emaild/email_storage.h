@@ -13,7 +13,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 4;
+inline constexpr quint32 emailStorageSchemaVersion = 5;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 enum class StorageError {
@@ -113,6 +113,18 @@ struct DraftScope final {
   quint64 generation = 0;
 };
 
+struct DraftQuery final {
+  QString search;
+  bool recovered = false;
+  bool attachments = false;
+  bool created = false;
+};
+
+struct DraftSelection final {
+  QString draftId;
+  quint64 revision = 0;
+};
+
 struct DraftAttachment final {
   QString id;
   // On save, an ID alone retains a file from this draft. An empty file has
@@ -130,6 +142,7 @@ struct LocalDraft final {
   QString plainBody;
   quint64 revision = 0;
   qint64 updatedUtcMs = 0;
+  qint64 createdUtcMs = 0;
   // Set by autosave and cleared when the user finishes editing.
   bool interrupted = false;
   quint32 attachmentCount = 0;
@@ -203,8 +216,9 @@ public:
 
   // Summaries omit the body, Cc and Bcc. Saving a new draft requires revision
   // zero. Changes and discards must match the last committed revision.
-  [[nodiscard]] DraftListResult listDrafts(const DraftScope &scope,
-                                          quint32 offset, quint32 limit) const;
+  [[nodiscard]] DraftListResult listDrafts(
+      const DraftScope &scope, quint32 offset, quint32 limit,
+      const DraftQuery &query = {}) const;
   [[nodiscard]] DraftReadResult readDraft(const DraftScope &scope,
                                           QStringView draftId) const;
   [[nodiscard]] DraftResult saveDraft(const DraftScope &scope,
@@ -212,6 +226,8 @@ public:
   [[nodiscard]] StorageResult discardDraft(const DraftScope &scope,
                                             QStringView draftId,
                                             quint64 expectedRevision);
+  [[nodiscard]] StorageResult discardDrafts(
+      const DraftScope &scope, const QVector<DraftSelection> &selection);
   [[nodiscard]] DraftResult saveDraft(QStringView profileId,
                                       QStringView draftId,
                                       quint64 expectedRevision,

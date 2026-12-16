@@ -54,14 +54,42 @@ the Emaild window or saved in Emaild's database.
    Closing the window also waits for pending edits to save. An untouched
    blank draft leaves no entry.
 
-Choose a draft to reopen it. Drafts appear newest first. Use **Next** and
-**Previous** for lists longer than 50. **Discard** asks for confirmation
-and removes the draft and its local revision history. Choose **Cancel** to
-continue editing.
+Choose a draft to reopen it. **Discard** asks for confirmation and removes
+the draft and its local revision history. Choose **Cancel** to continue editing.
 
 Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Emaild does not contact
 recipients, send messages, synchronize drafts or download mail.
+
+## Find and organize drafts
+
+Press **Ctrl+F** in **Local drafts** and type part of a subject, recipient
+or attachment filename. Search checks the entire selected account, including
+**To**, **Cc** and **Bcc**. The list keeps Cc and Bcc private. Search ignores
+case and treats characters such as `%` and `_` literally. Message bodies and
+file contents are excluded. Press **Escape** in the search field to clear it.
+
+Combine **Recovered** and **Attachments** to find interrupted drafts with
+files. Click a filter again to clear it. **Last modified** shows the most
+recent edits first. Choose **Date created** to see the newest drafts first
+and display their creation times. For older drafts, Emaild uses the earliest
+saved revision still available, falling back to the last edit time.
+
+Use **Next** and **Previous** to move through pages of up to 50 drafts.
+Choose **Select** and check individual drafts, or choose **Select page**.
+You can still open a draft by clicking its subject. Returning from the editor
+keeps your search, filters, order and page. Checks stay with drafts still
+on that page, including your own saved edit. Changing pages, search terms,
+filters, sort order or accounts clears the selection.
+
+With the list focused, use the arrow keys to move, **Enter** to open,
+**Ctrl+A** to select the page and **Space** to toggle a check in selection
+mode. **Escape** leaves selection mode. Choose **Discard** or press
+**Delete** to review the count and account. **Cancel** has focus first.
+Confirming permanently removes the selected drafts, their saved revisions
+and the attached copies. Original files are unaffected. If a selected draft
+changed elsewhere or disappeared, Emaild cancels the whole operation. Choose
+**Retry** to reload the list and review your selection.
 
 ## Add and review recipients
 

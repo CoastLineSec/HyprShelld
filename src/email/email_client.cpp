@@ -228,6 +228,12 @@ bool draftFields(const QVariantMap &values, bool full)
                       && draftText(values.value(u"plainBody"_s), 1024 * 1024, true)));
 }
 
+bool validDraftTime(const QVariant &timestamp)
+{
+    return timestamp.metaType().id() == QMetaType::LongLong && timestamp.toLongLong() > 0
+        && timestamp.toLongLong() <= 8640000000000000LL;
+}
+
 bool validDraft(const QVariantMap &values, bool full)
 {
     const auto revision = values.value(u"revision"_s);
@@ -242,11 +248,10 @@ bool validDraft(const QVariantMap &values, bool full)
     return values.size() == fields && validUuid(values.value(u"draftId"_s))
         && draftFields(values, full) && unsignedInteger(revision)
         && revision.toULongLong() > 0 && revision.toULongLong() <= std::numeric_limits<qint64>::max()
-        && timestamp.metaType().id() == QMetaType::LongLong && timestamp.toLongLong() > 0
-        && timestamp.toLongLong() <= 8640000000000000LL;
+        && validDraftTime(timestamp);
 }
 
-std::optional<QVariantMap> draftPage(const QVariantMap &page)
+std::optional<QVariantMap> draftPage(const QVariantMap &page, bool queried)
 {
     const auto items = variantList(page.value(u"items"_s));
     const auto more = page.value(u"hasMore"_s);
@@ -258,13 +263,38 @@ std::optional<QVariantMap> draftPage(const QVariantMap &page)
     for (const auto &item : *items) {
         auto summary = normalizedMap(variantMap(item));
         const auto id = summary.value(u"draftId"_s).toString();
+        const auto created = queried ? summary.take(u"createdUtcMs"_s) : QVariant{};
+        if (queried && (!validDraftTime(created) || !summary.contains(u"attachmentCount"_s)))
+            return std::nullopt;
         if (!validDraft(summary, false) || ids.contains(id))
             return std::nullopt;
         ids.insert(id);
-        summary.remove(u"revision"_s);
+        const auto revision = summary.take(u"revision"_s);
+        if (queried) {
+            summary.insert(u"createdUtcMs"_s, created);
+            summary.insert(u"revision"_s, revision.toString());
+        }
         drafts.append(summary);
     }
     return QVariantMap{{u"drafts"_s, drafts}, {u"hasMore"_s, more}};
+}
+
+std::optional<QVariantMap> selectedRevisions(const QVariant &selection)
+{
+    if (selection.metaType().id() != QMetaType::QVariantMap)
+        return std::nullopt;
+    auto revisions = selection.toMap();
+    if (revisions.isEmpty() || revisions.size() > 50)
+        return std::nullopt;
+    for (auto it = revisions.begin(); it != revisions.end(); ++it) {
+        const auto revision = it->toULongLong();
+        if (!validUuid(it.key()) || it->metaType().id() != QMetaType::QString
+            || !revision || revision > std::numeric_limits<qint64>::max()
+            || it->toString() != QString::number(revision))
+            return std::nullopt;
+        it.value() = QVariant::fromValue(revision);
+    }
+    return revisions;
 }
 
 std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QString &scope,
@@ -536,14 +566,28 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
     QString method;
-    if (operation == u"list" && values.size() == 1) {
+    if (operation == u"list") {
         const auto offset = values.value(u"offset"_s);
         const auto type = offset.metaType().id();
         if ((type == QMetaType::Int || type == QMetaType::UInt || type == QMetaType::Double)
             && offset.toDouble() >= 0 && offset.toDouble() <= std::numeric_limits<uint>::max()
             && offset.toDouble() == offset.toUInt()) {
-            method = u"ListDrafts"_s;
             arguments.append(offset.toUInt());
+            if (values.size() == 1) {
+                method = u"ListDrafts"_s;
+            } else if (values.size() == 5 && draftText(values.value(u"search"_s), 256)
+                       && boolean(values.value(u"recovered"_s)) && boolean(values.value(u"attachments"_s))
+                       && boolean(values.value(u"created"_s))) {
+                method = u"QueryDrafts"_s;
+                auto query = values;
+                query.remove(u"offset"_s);
+                arguments.append(query);
+            }
+        }
+    } else if (operation == u"discardMany" && values.size() == 1) {
+        if (const auto selected = selectedRevisions(values.value(u"revisions"_s))) {
+            method = u"DiscardDrafts"_s;
+            arguments.append(*selected);
         }
     } else if (validUuid(draftId)) {
         arguments.append(draftId);
@@ -611,14 +655,16 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, submittedFiles](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, submittedFiles, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
             const auto name = reply.errorName();
             if (name == u"org.hyprshelld.Email1.Error.RevisionConflict"
                 || name == u"org.hyprshelld.Email1.Error.NotFound") {
-                finishDraft({{u"conflict"_s, true}}, tr("This draft changed or was removed elsewhere."));
+                finishDraft({{u"conflict"_s, true}}, draftOperation_ == u"discardMany"
+                    ? tr("A selected draft changed or was removed. Nothing was discarded. Review the list and try again.")
+                    : tr("This draft changed or was removed elsewhere."));
                 return;
             }
             if (name == u"org.hyprshelld.Email1.Error.ProfileUnavailable") {
@@ -629,7 +675,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 const auto value = reply.arguments().first();
                 std::optional<QVariantMap> result;
                 if (draftOperation_ == u"list") {
-                    result = draftPage(normalizedMap(variantMap(value)));
+                    result = draftPage(normalizedMap(variantMap(value)), queried);
                 } else if (draftOperation_ == u"get") {
                     result = openDraft(attachments_, draftScope_, draftId.toString(), value);
                 } else if (draftOperation_ == u"save" && value.metaType().id() == QMetaType::ULongLong
@@ -637,7 +683,8 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     if (submittedFiles)
                         attachments_.saved(draftScope_, draftId.toString(), *submittedFiles);
                     result = QVariantMap{{u"revision"_s, QString::number(expected + 1)}};
-                } else if (draftOperation_ == u"discard" && value.metaType().id() == QMetaType::Bool && value.toBool()) {
+                } else if ((draftOperation_ == u"discard" || draftOperation_ == u"discardMany")
+                           && value.metaType().id() == QMetaType::Bool && value.toBool()) {
                     result = QVariantMap{};
                 }
                 if (result) {

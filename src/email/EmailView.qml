@@ -86,7 +86,7 @@ Item {
     }
 
     function selectProfile(profileId) {
-        if (lifecycleBlocked || drafts.editing || !profileById(profileId).profileId)
+        if (lifecycleBlocked || drafts.editing || drafts.discarding || !profileById(profileId).profileId)
             return;
         changeFolder(profileId, firstFolder(profileId).folderId || "");
         if (compact)
@@ -95,7 +95,8 @@ Item {
     }
 
     function selectFolder(profileId, folderId) {
-        if (lifecycleBlocked || drafts.editing || !profileById(profileId).profileId || !folderById(profileId, folderId).folderId)
+        if (lifecycleBlocked || drafts.editing || drafts.discarding || !profileById(profileId).profileId
+                || !folderById(profileId, folderId).folderId)
             return;
         changeFolder(profileId, folderId);
         if (compact)
@@ -132,7 +133,7 @@ Item {
             drafts.finishAndClose();
             return false;
         }
-        if (!canClose || preferencesDialog.confirmingDiscard)
+        if (!canClose || drafts.confirmingDiscard || drafts.discarding || preferencesDialog.confirmingDiscard)
             return false;
         if (unsavedChanges) {
             closeDialog.open();
@@ -163,6 +164,7 @@ Item {
 
         RowLayout {
             visible: !drafts.editing
+            enabled: !drafts.discarding
             Layout.fillWidth: true
             spacing: ControlMetrics.panelGap
 
@@ -246,7 +248,7 @@ Item {
                 folders: root.folders
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
-                lifecycleBlocked: root.lifecycleBlocked
+                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding
                 onProfileSelected: profileId => root.selectProfile(profileId)
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onAccountsRequested: root.openAccounts()

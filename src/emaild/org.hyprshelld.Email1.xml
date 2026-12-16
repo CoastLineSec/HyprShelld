@@ -21,6 +21,16 @@
       <arg name="page" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="QueryDrafts">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="query" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In4" value="QVariantMap"/>
+      <arg name="page" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="GetDraft">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>
@@ -45,6 +55,14 @@
       <arg name="generation" type="t" direction="in"/>
       <arg name="draftId" type="s" direction="in"/>
       <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="discarded" type="b" direction="out"/>
+    </method>
+    <method name="DiscardDrafts">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="revisions" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In3" value="QVariantMap"/>
       <arg name="discarded" type="b" direction="out"/>
     </method>
     <method name="ReconcileProfile">

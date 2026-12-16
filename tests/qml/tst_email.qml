@@ -48,6 +48,9 @@ TestCase {
                 property string requestedMessageId: ""
                 property var writes: []
                 property var drafts: []
+                property bool delayList: false
+                property bool delayDiscard: false
+                property var pages: []
                 property bool delaySave: false
                 property int identifiers: 0
                 property QtObject attachmentStore: QtObject {
@@ -99,9 +102,33 @@ TestCase {
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
                     if (operation === "list") {
-                        const page = drafts.filter(row => row.scope === scope);
-                        draftFinished(operation, scope, {drafts: page.slice(values.offset, values.offset + 50),
-                                      hasMore: page.length > values.offset + 50}, "");
+                        const key = values.created ? "createdUtcMs" : "updatedUtcMs";
+                        const matches = drafts.filter(row => row.scope === scope
+                            && (!values.recovered || row.interrupted)
+                            && (!values.attachments || row.attachmentCount)
+                            && [row.subject, row.to, row.cc, row.bcc, row.filename].some(value =>
+                                (value || "").toLowerCase().includes(values.search.toLowerCase())))
+                            .sort((a, b) => b[key] - a[key]);
+                        const page = {drafts: matches.slice(values.offset, values.offset + 50),
+                            hasMore: matches.length > values.offset + 50};
+                        if (delayList)
+                            pages.push({scope, page});
+                        else
+                            draftFinished(operation, scope, page, "");
+                        return;
+                    }
+                    if (operation === "discardMany") {
+                        writes.push({scope, operation, values});
+                        if (delayDiscard)
+                            return;
+                        const ids = Object.keys(values.revisions);
+                        if (ids.some(id => !drafts.some(row => row.draftId === id && row.scope === scope
+                                && row.revision === values.revisions[id]))) {
+                            draftFinished(operation, scope, {conflict: true}, "Draft changed");
+                            return;
+                        }
+                        drafts = drafts.filter(row => row.scope !== scope || !ids.includes(row.draftId));
+                        draftFinished(operation, scope, {}, "");
                         return;
                     }
                     const index = drafts.findIndex(row => row.scope === scope && row.draftId === values.draftId);
@@ -120,7 +147,9 @@ TestCase {
                 function acknowledge() {
                     const {scope, values} = writes[writes.length - 1];
                     const revision = String(Number(values.revision) + 1);
-                    drafts = [Object.assign({}, values, {scope, revision, updatedUtcMs: Date.now()})]
+                    const old = drafts.find(row => row.scope === scope && row.draftId === values.draftId);
+                    drafts = [Object.assign({}, values, {scope, revision, updatedUtcMs: Date.now(),
+                        createdUtcMs: old?.createdUtcMs || Date.now()})]
                         .concat(drafts.filter(row => row.scope !== scope || row.draftId !== values.draftId));
                     draftFinished("save", scope, {revision}, "");
                 }
@@ -242,6 +271,195 @@ TestCase {
         verify(waitForRendering(button));
         mouseClick(button);
         tryVerify(() => findChild(window, "emailDraftTo") !== null);
+    }
+
+    function draftRows(window, count) {
+        window.mail.drafts = Array.from({length: count}, (_, i) => ({
+            scope: "local", draftId: "draft-" + i, revision: "9007199254740993",
+            createdUtcMs: 1710000000000 + i, updatedUtcMs: 1720000000000 - i,
+            subject: "Trip " + i, to: "mara@example.test", cc: "", bcc: i === 51 ? "private@" : "",
+            interrupted: i % 3 === 0, attachmentCount: i % 2, filename: i % 2 ? "ticket.pdf" : "",
+            plainBody: "No search here"
+        }));
+        window.view.refresh();
+        const list = draftControl(window, "List");
+        tryCompare(list, "count", Math.min(50, count));
+        return list;
+    }
+
+    function test_draftSearchFiltersAndSort() {
+        const window = draftWindow({width: 480, height: 480});
+        const list = draftRows(window, 54);
+        const search = draftControl(window, "Search");
+        const sort = draftControl(window, "Sort");
+        const next = draftControl(window, "Next");
+        waitForRendering(list);
+        verify(list.height >= 60);
+        mouseClick(next);
+        tryCompare(list, "count", 4);
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        tryVerify(() => search.activeFocus);
+        search.text = "PRIVATE";
+        tryCompare(list, "count", 1);
+        compare(list.model[0].subject, "Trip 51");
+        verify(!next.visible);
+        search.text = "ticket.pdf";
+        tryCompare(list, "count", 27);
+        keyClick(Qt.Key_Escape);
+        tryCompare(list, "count", 50);
+        mouseClick(draftControl(window, "Recovered"));
+        tryCompare(list, "count", 18);
+        mouseClick(draftControl(window, "Attachments"));
+        tryCompare(list, "count", 9);
+        compare(list.model[0].subject, "Trip 3");
+        sort.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        tryCompare(sort, "currentIndex", 1);
+        tryVerify(() => list.model[0].subject === "Trip 51");
+    }
+
+    function test_draftSelectionSurvivesEditingAndConfirmsDiscard() {
+        const window = draftWindow();
+        const list = draftRows(window, 6);
+        const search = draftControl(window, "Search");
+        search.text = "Trip";
+        tryCompare(list, "count", 6);
+        const discard = draftControl(window, "DiscardSelected");
+        const confirm = draftControl(window, "DiscardConfirm");
+        mouseClick(draftControl(window, "Select"));
+        const check = () => findChild(window.contentItem, "emailDraftCheck-2");
+        tryVerify(() => !!check()?.visible);
+        waitForRendering(check());
+        mouseClick(check());
+        tryCompare(check(), "checked", true);
+        compare(list.currentIndex, 2);
+        keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 3);
+        verify(list.activeFocus);
+        keyClick(Qt.Key_Space);
+        compare(discard.text, "Discard (2)");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(draftControl(window, "Subject").text, "Trip 3");
+        draftControl(window, "Body").text = "Rescheduled";
+        waitForRendering(draftControl(window, "Done"));
+        mouseClick(draftControl(window, "Done"));
+        tryVerify(() => list.visible && list.activeFocus);
+        compare(search.text, "Trip");
+        compare(list.currentIndex, 0);
+        compare(discard.text, "Discard (2)");
+        keyClick(Qt.Key_Delete);
+        tryCompare(confirm, "opened", true);
+        verify(!window.view.requestClose());
+        verify(confirm.standardButton(Dialog.Cancel).activeFocus);
+        keyClick(Qt.Key_Escape);
+        tryCompare(confirm, "visible", false);
+        compare(window.mail.drafts.length, 6);
+        mouseClick(discard);
+        tryCompare(confirm, "opened", true);
+        waitForRendering(confirm.standardButton(Dialog.Discard));
+        mouseClick(confirm.standardButton(Dialog.Discard));
+        tryCompare(list, "count", 4);
+        compare(window.mail.drafts.length, 4);
+        const removed = window.mail.writes[window.mail.writes.length - 1].values.revisions;
+        compare(removed["draft-2"], "9007199254740993");
+        verify(!window.mail.drafts.some(row => row.subject === "Trip 3" || row.subject === "Trip 2"));
+        verify(!discard.visible);
+    }
+
+    function test_draftPageSelectionConflictAndLastPage() {
+        const window = draftWindow({width: 480, height: 480});
+        const list = draftRows(window, 52);
+        waitForRendering(list);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        const discard = draftControl(window, "DiscardSelected");
+        const confirm = draftControl(window, "DiscardConfirm");
+        tryCompare(discard, "text", "Discard (50)");
+        mouseClick(draftControl(window, "Next"));
+        tryCompare(list, "count", 2);
+        verify(!discard.visible);
+        function discardPage(stale) {
+            list.forceActiveFocus();
+            keyClick(Qt.Key_A, Qt.ControlModifier);
+            tryCompare(discard, "text", "Discard (2)");
+            keyClick(Qt.Key_Delete);
+            tryCompare(confirm, "opened", true);
+            if (stale)
+                window.mail.drafts[51].revision = "21";
+            waitForRendering(confirm.standardButton(Dialog.Discard));
+            mouseClick(confirm.standardButton(Dialog.Discard));
+            tryCompare(confirm, "visible", false);
+        }
+        discardPage(true);
+        compare(window.mail.drafts.length, 52);
+        verify(!discard.visible);
+        window.view.refresh();
+        tryCompare(list, "count", 2);
+        discardPage(false);
+        tryCompare(list, "count", 50);
+        verify(!draftControl(window, "Next").visible);
+    }
+
+    function test_draftQueriesIgnoreStaleResultsAndResetAcrossAccounts() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const list = draftRows(window, 5);
+        const search = draftControl(window, "Search");
+        mail.delayList = true;
+        search.text = "Trip 3";
+        tryVerify(() => mail.pages.length === 1);
+        search.text = "Trip 1";
+        mail.draftFinished("list", "local", mail.pages[0].page, "");
+        compare(list.count, 0);
+        tryVerify(() => mail.pages.length === 2);
+        mail.delayList = false;
+        mail.draftFinished("list", "local", mail.pages[1].page, "");
+        tryCompare(list, "count", 1);
+        compare(list.model[0].subject, "Trip 1");
+        list.forceActiveFocus();
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        keyClick(Qt.Key_Delete);
+        const confirm = draftControl(window, "DiscardConfirm");
+        tryCompare(confirm, "opened", true);
+        mail.profiles = [{profileId: "one", accountName: "Other", draftScope: "different"}];
+        tryCompare(confirm, "visible", false);
+        tryCompare(search, "text", "");
+        tryCompare(list, "count", 0);
+        verify(!draftControl(window, "DiscardSelected").visible);
+        compare(mail.writes.length, 0);
+    }
+
+    function test_draftPendingDiscardAndPausedAccess() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const list = draftRows(window, 5);
+        const back = findChild(window, "emailCompactBack");
+        const search = draftControl(window, "Search");
+        mail.profiles = mail.profiles.concat([{profileId: "two", accountName: "Other", draftScope: "other"}]);
+        mail.delayDiscard = true;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        keyClick(Qt.Key_Delete);
+        const confirm = draftControl(window, "DiscardConfirm");
+        tryCompare(confirm, "opened", true);
+        waitForRendering(confirm.standardButton(Dialog.Discard));
+        mouseClick(confirm.standardButton(Dialog.Discard));
+        verify(!back.enabled);
+        verify(!window.view.requestClose());
+        window.view.selectProfile("two");
+        compare(window.view.selectedProfileId, "one");
+        mail.draftFinished("discardMany", "local", {}, "Could not confirm discard");
+        verify(back.enabled);
+        compare(draftControl(window, "Error").text, "Could not confirm discard");
+        compare(mail.drafts.length, 5);
+        search.text = "Trip";
+        tryCompare(list, "count", 5);
+        mail.available = false;
+        tryCompare(list, "count", 0);
+        compare(search.text, "");
+        mail.available = true;
+        tryCompare(list, "count", 5);
     }
 
     function test_autosaveReopenAndConfirmDiscard() {

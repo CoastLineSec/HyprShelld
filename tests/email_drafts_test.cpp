@@ -350,6 +350,52 @@ void EmailDraftsTest::recoverAcrossWindows()
             QCOMPARE(saved.draft.attachmentCount, 1);
             QCOMPARE(saved.draft.attachments->front().data.value(), QByteArray("Sunday at noon"));
             QVERIFY(files->items().isEmpty());
+
+            auto *search = control("emailDraftSearch");
+            auto *discard = control("emailDraftDiscardSelected");
+            auto *confirm = view->findChild<QObject *>(u"emailDraftDiscardConfirm"_s);
+            QVERIFY(search && discard && confirm);
+            const auto other = id();
+            QVERIFY(storage.saveDraft(scope, {.draftId = other, .subject = u"Private notes"_s}).ok());
+            const auto keep = id();
+            QVERIFY(storage.saveDraft(scope, {.draftId = keep, .plainBody = u"Private notes"_s}).ok());
+            QSignalSpy replies(&mail, &EmailClient::draftFinished);
+            for (const auto &term : {u"PRIVATE@"_s, u"NOTES.TXT"_s, u"notes"_s}) {
+                replies.clear();
+                QVERIFY(search->setProperty("text", term));
+                QTRY_COMPARE(replies.size(), 1);
+                QCOMPARE(replies.first()[0].toString(), "list");
+                QCOMPARE(replies.first()[3].toString(), "");
+                const auto rows = replies.first()[2].toMap().value("drafts").toList();
+                QCOMPARE(rows.size(), term == u"notes" ? 2 : 1);
+                const auto summary = rows.first().toMap();
+                if (rows.size() == 1)
+                    QCOMPARE(summary.value("draftId").toString(), draftId);
+                QVERIFY(summary.value("createdUtcMs").toLongLong() > 0);
+                QCOMPARE(summary.value("revision").metaType().id(), QMetaType::QString);
+                for (const auto key : {"cc", "bcc", "plainBody", "attachments"})
+                    QVERIFY(!summary.contains(key));
+            }
+            QCOMPARE(list->property("count").toInt(), 2);
+            list->forceActiveFocus();
+            QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+            QTRY_VERIFY(discard->isVisible() && discard->isEnabled());
+            QTest::keyClick(&window, Qt::Key_Delete);
+            QTRY_VERIFY(confirm->property("opened").toBool());
+            QVERIFY(window.activeFocusItem());
+            QCOMPARE(window.activeFocusItem()->property("text").toString(), "Cancel");
+            QTest::keyClick(&window, Qt::Key_Tab);
+            QVERIFY(window.activeFocusItem());
+            QCOMPARE(window.activeFocusItem()->property("text").toString(), "Discard");
+            QTest::keyClick(&window, Qt::Key_Space);
+            QTRY_COMPARE(replies.size(), 3);
+            QCOMPARE(replies.at(1)[0].toString(), "discardMany");
+            QCOMPARE(replies.at(1)[3].toString(), "");
+            QCOMPARE(list->property("count").toInt(), 0);
+            const auto remaining = storage.listDrafts(scope, 0, 50);
+            QVERIFY(remaining.ok());
+            QCOMPARE(remaining.drafts.size(), 1);
+            QCOMPARE(remaining.drafts.first().draftId, keep);
         }
     }
 }

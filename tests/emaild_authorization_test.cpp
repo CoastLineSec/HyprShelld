@@ -12,6 +12,8 @@
 #include <QTest>
 #include <QUuid>
 
+#include <limits>
+
 using namespace HyprShelld::Emaild;
 
 namespace {
@@ -246,8 +248,15 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   const QVariantList discard = draft + QVariantList{1ULL};
   const QString save = QStringLiteral("SaveDraft");
   const QString list = QStringLiteral("ListDrafts");
+  const QString query = QStringLiteral("QueryDrafts");
   const QString get = QStringLiteral("GetDraft");
   const QString remove = QStringLiteral("DiscardDraft");
+  const QString removeMany = QStringLiteral("DiscardDrafts");
+  const QVariantMap filters{{QStringLiteral("search"), QStringLiteral("Private")},
+                            {QStringLiteral("recovered"), true},
+                            {attachments, true},
+                            {QStringLiteral("created"), true}};
+  const QVariantMap selection{{draftId, 1ULL}};
   const auto denied =
       QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized");
   const auto conflict =
@@ -258,9 +267,12 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
       QStringLiteral("org.hyprshelld.Email1.Error.ProfileUnavailable");
   const auto blocked = [&](const QDBusConnection &bus, const QString &error) {
     QCOMPARE(invoke(bus, list, page).errorName(), error);
+    QCOMPARE(invoke(bus, query, page + QVariantList{filters}).errorName(), error);
     QCOMPARE(invoke(bus, get, draft).errorName(), error);
     QCOMPARE(invoke(bus, save, create).errorName(), error);
     QCOMPARE(invoke(bus, remove, discard).errorName(), error);
+    QCOMPARE(invoke(bus, removeMany, scope + QVariantList{selection}).errorName(),
+             error);
   };
   blocked(editor, denied);
   QVERIFY(editor.registerService(appName));
@@ -319,6 +331,66 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QCOMPARE(summary.value(QStringLiteral("to")),
            fields.value(QStringLiteral("to")));
   QCOMPARE(summary.value(QStringLiteral("interrupted")), QVariant(true));
+  reply = invoke(editor, query, page + QVariantList{filters});
+  QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
+  const auto matches = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  QCOMPARE(matches.size(), 2);
+  QCOMPARE(matches.value(QStringLiteral("hasMore")), QVariant(false));
+  const auto rows =
+      qdbus_cast<QVariantList>(matches.value(QStringLiteral("items")));
+  QCOMPARE(rows.size(), 1);
+  auto match = qdbus_cast<QVariantMap>(rows.first());
+  const auto created = match.take(QStringLiteral("createdUtcMs"));
+  QCOMPARE(created.metaType().id(), QMetaType::LongLong);
+  QVERIFY(created.toLongLong() > 0);
+  QCOMPARE(match, summary);
+  QCOMPARE(invoke(editor, query, {profileId, uuid(), 1ULL, 0U, filters})
+               .errorName(),
+           unavailable);
+  QCOMPARE(invoke(editor, removeMany, {profileId, receipt, 2ULL, selection})
+               .errorName(),
+           unavailable);
+
+  const auto rejectQuery = [&](const QVariantMap &values) {
+    const auto rejection = invoke(editor, query, page + QVariantList{values});
+    QCOMPARE(rejection.errorName(), invalid);
+    QVERIFY(!rejection.errorMessage().contains(QStringLiteral("Private")));
+  };
+  auto badQuery = filters;
+  badQuery.insert(QStringLiteral("extra"), true);
+  rejectQuery(badQuery);
+  badQuery.remove(QStringLiteral("recovered"));
+  rejectQuery(badQuery);
+  for (auto it = filters.cbegin(); it != filters.cend(); ++it) {
+    badQuery = filters;
+    badQuery[it.key()] = 1U;
+    rejectQuery(badQuery);
+  }
+  for (const auto &text : {QStringLiteral("Private\nquery"),
+                           QStringLiteral("Private\u2028query"),
+                           QString(257, QChar('x'))}) {
+    badQuery = filters;
+    badQuery[QStringLiteral("search")] = text;
+    rejectQuery(badQuery);
+  }
+  const auto rejectSelection = [&](const QVariantMap &values) {
+    const auto rejection =
+        invoke(editor, removeMany, scope + QVariantList{values});
+    QCOMPARE(rejection.errorName(), invalid);
+    QVERIFY(!rejection.errorMessage().contains(draftId));
+  };
+  rejectSelection({});
+  rejectSelection({{QStringLiteral("invalid"), 1ULL}});
+  rejectSelection({{draftId, 1U}});
+  rejectSelection({{draftId, 1LL}});
+  rejectSelection({{draftId, QStringLiteral("1")}});
+  rejectSelection({{draftId, 0ULL}});
+  rejectSelection({{draftId, std::numeric_limits<qulonglong>::max()}});
+  auto tooManyDrafts = selection;
+  for (int i = 0; i < 50; ++i)
+    tooManyDrafts.insert(uuid(), 1ULL);
+  rejectSelection(tooManyDrafts);
+
   reply = invoke(editor, get, draft);
   QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
   auto opened = qdbus_cast<QVariantMap>(reply.arguments().value(0));
@@ -420,6 +492,30 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QCOMPARE(reply.arguments().value(0), QVariant(true));
   QCOMPARE(invoke(editor, get, draft).errorName(),
            QStringLiteral("org.hyprshelld.Email1.Error.NotFound"));
+  // Only discard the reviewed revisions, even if one of them has since changed.
+  const auto secondId = uuid();
+  const auto second = scope + QVariantList{secondId};
+  QCOMPARE(invoke(editor, save, create).arguments().value(0), QVariant(1ULL));
+  QCOMPARE(invoke(editor, save, second + QVariantList{0ULL, fields})
+               .arguments().value(0),
+           QVariant(1ULL));
+  auto batch = selection;
+  batch.insert(secondId, 1ULL);
+  QCOMPARE(invoke(editor, save, second + QVariantList{1ULL, finished})
+               .arguments().value(0),
+           QVariant(2ULL));
+  reply = invoke(editor, removeMany, scope + QVariantList{batch});
+  QCOMPARE(reply.errorName(), conflict);
+  QVERIFY(!reply.errorMessage().contains(secondId));
+  reply = invoke(editor, get, draft);
+  checkFiles(qdbus_cast<QVariantMap>(reply.arguments().value(0)).value(attachments),
+             {file, emptyFile});
+  batch[secondId] = 2ULL;
+  reply = invoke(editor, removeMany, scope + QVariantList{batch});
+  QCOMPARE(reply.arguments().value(0), QVariant(true));
+  for (const auto &removed : {draft, second})
+    QCOMPARE(invoke(editor, get, removed).errorName(),
+             QStringLiteral("org.hyprshelld.Email1.Error.NotFound"));
   QCOMPARE(changed.count(), 0);
   const auto request = uuid();
   QVERIFY(storage.prepareDisable(request, 1).ok());

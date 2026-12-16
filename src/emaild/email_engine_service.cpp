@@ -319,16 +319,50 @@ QVariantMap EmailEngineService::ListDrafts(const QString &profileId,
                                            const uint offset) {
   if (!admitDraftAccess())
     return {};
-  const auto result =
-      storage_.listDrafts({profileId, bindingReceipt, generation}, offset, 50);
+  return draftPage(
+      storage_.listDrafts({profileId, bindingReceipt, generation}, offset, 50),
+      false);
+}
+
+QVariantMap EmailEngineService::QueryDrafts(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const uint offset, const QVariantMap &query) {
+  if (!admitDraftAccess())
+    return {};
+  const auto search = query.value(QStringLiteral("search"));
+  const auto recovered = query.value(QStringLiteral("recovered"));
+  const auto attachments = query.value(QStringLiteral("attachments"));
+  const auto created = query.value(QStringLiteral("created"));
+  if (query.size() != 4 || search.metaType().id() != QMetaType::QString ||
+      recovered.metaType().id() != QMetaType::Bool ||
+      attachments.metaType().id() != QMetaType::Bool ||
+      created.metaType().id() != QMetaType::Bool) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid draft query."));
+    return {};
+  }
+  const DraftQuery filters{.search = search.toString(),
+                           .recovered = recovered.toBool(),
+                           .attachments = attachments.toBool(),
+                           .created = created.toBool()};
+  return draftPage(storage_.listDrafts({profileId, bindingReceipt, generation},
+                                       offset, 50, filters),
+                   true);
+}
+
+QVariantMap EmailEngineService::draftPage(const DraftListResult &result,
+                                          const bool includeCreated) {
   if (!result.ok()) {
     fail(draftErrorName(result), QStringLiteral("Cannot list local drafts."));
     return {};
   }
   QVariantList items;
   items.reserve(result.drafts.size());
-  for (const auto &draft : result.drafts)
-    items.append(draftSummary(draft));
+  for (const auto &draft : result.drafts) {
+    auto item = draftSummary(draft);
+    if (includeCreated)
+      item.insert(QStringLiteral("createdUtcMs"), draft.createdUtcMs);
+    items.append(std::move(item));
+  }
   return {{QStringLiteral("items"), items},
           {QStringLiteral("hasMore"), result.hasMore}};
 }
@@ -410,6 +444,36 @@ bool EmailEngineService::DiscardDraft(const QString &profileId,
   if (!result.ok()) {
     fail(draftErrorName(result),
          QStringLiteral("Cannot discard the local draft."));
+    return false;
+  }
+  return true;
+}
+
+bool EmailEngineService::DiscardDrafts(const QString &profileId,
+                                       const QString &bindingReceipt,
+                                       const qulonglong generation,
+                                       const QVariantMap &revisions) {
+  if (!admitDraftAccess())
+    return false;
+  const auto reject = [this] {
+    fail(emailError(u"InvalidRequest"),
+         QStringLiteral("Invalid draft selection."));
+    return false;
+  };
+  if (revisions.isEmpty() || revisions.size() > 50)
+    return reject();
+  QVector<DraftSelection> selection;
+  selection.reserve(revisions.size());
+  for (auto it = revisions.cbegin(); it != revisions.cend(); ++it) {
+    if (it->metaType().id() != QMetaType::ULongLong)
+      return reject();
+    selection.append({it.key(), it->toULongLong()});
+  }
+  const auto result =
+      storage_.discardDrafts({profileId, bindingReceipt, generation}, selection);
+  if (!result.ok()) {
+    fail(draftErrorName(result),
+         QStringLiteral("Cannot discard the selected drafts."));
     return false;
   }
   return true;
