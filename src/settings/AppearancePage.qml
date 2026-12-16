@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import HyprShelld.Client
 
 Page {
     id: root
@@ -2645,6 +2646,18 @@ Page {
                     sourceComponent: ControlStylePicker {
                         configuration: root.identityConfiguration
                     }
+                }
+
+                HyprtoolkitClient {
+                    id: dialogAppearance
+                    active: root.visible && root.identityConfiguration !== null
+                }
+
+                HyprtoolkitCard {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.identityConfiguration !== null
+                    client: dialogAppearance
                 }
 
                 ShellButton {

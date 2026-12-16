@@ -325,6 +325,20 @@
     </method>
     <signal name="TimeFormatSharingStatusChanged"/>
 
+    <!-- An intact block in hyprtoolkit.conf is the saved opt-in. The opaque
+         token binds the edit to the observed file and palette preview.
+         The result is empty on success. No shell preferences are changed. -->
+    <method name="GetHyprtoolkitStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetHyprtoolkitSync">
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="token" type="s" direction="in"/>
+      <arg name="error" type="s" direction="out"/>
+    </method>
+    <signal name="HyprtoolkitStatusChanged"/>
+
     <!-- One of automatic, light, or dark. -->
     <property name="AppearanceMode" type="s" access="read">
       <annotation

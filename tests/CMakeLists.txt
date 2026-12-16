@@ -494,6 +494,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkSample.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/PowerSettingsPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BluetoothSettingsPage.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/AuthenticationPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ScreenSharingPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/BarNetworkWidgetDialog.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/NetworkSharingPage.qml"
@@ -584,6 +585,7 @@ add_test(
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeAutomationCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ThemeModeSelector.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/ControlStylePicker.qml"
+        "${PROJECT_SOURCE_DIR}/src/settings/HyprtoolkitCard.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WindowsLayoutPage.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleEditor.qml"
         "${PROJECT_SOURCE_DIR}/src/settings/WorkspaceRuleSummaryList.qml"
@@ -2031,6 +2033,18 @@ add_test(NAME colord-dbus COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     -- "$<TARGET_FILE:hyprshelld-colord-dbus-test>")
 set_tests_properties(colord-dbus PROPERTIES TIMEOUT 35)
 
+qt_add_executable(hyprshelld-hyprtoolkit-sync-test hyprtoolkit_sync_test.cpp)
+target_link_libraries(hyprshelld-hyprtoolkit-sync-test PRIVATE
+    hyprshelld-configd-core hyprshelld-client Qt6::Test)
+target_compile_definitions(hyprshelld-hyprtoolkit-sync-test PRIVATE
+    CONFIGD_EXECUTABLE="$<TARGET_FILE:hyprshelld-configd>"
+    COLORD_EXECUTABLE="$<TARGET_FILE:hyprshelld-colord>")
+add_dependencies(hyprshelld-hyprtoolkit-sync-test hyprshelld-configd hyprshelld-colord)
+add_test(NAME hyprtoolkit-sync COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-hyprtoolkit-sync-test>")
+set_tests_properties(hyprtoolkit-sync PROPERTIES TIMEOUT 60)
+
 qt_add_executable(hyprshelld-colord-wallpaper-test colord_wallpaper_test.cpp)
 target_link_libraries(hyprshelld-colord-wallpaper-test PRIVATE hyprshelld-colord-core Qt6::Gui Qt6::Test)
 target_compile_definitions(hyprshelld-colord-wallpaper-test PRIVATE
@@ -2493,6 +2507,13 @@ add_test(NAME system-time-zone COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-system-time-zone-test>")
 set_tests_properties(system-time-zone PROPERTIES TIMEOUT 60)
+
+qt_add_executable(hyprshelld-authentication-readiness-test authentication_readiness_test.cpp)
+target_link_libraries(hyprshelld-authentication-readiness-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Network Qt6::Test)
+add_test(NAME authentication-readiness COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-authentication-readiness-test>")
+set_tests_properties(authentication-readiness PROPERTIES TIMEOUT 60)
 
 qt_add_executable(hyprshelld-screen-portal-test screen_portal_test.cpp)
 target_link_libraries(hyprshelld-screen-portal-test PRIVATE hyprshelld-client Qt6::DBus Qt6::Test)
@@ -3074,7 +3095,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget screen_sharing power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
+foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray control_style_picker control_styles hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3298,6 +3319,7 @@ target_compile_definitions(
         HYPRSHELLD_ACCOUNTS1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Accounts1.service"
         HYPRSHELLD_EMAIL1_ACTIVATION_FILE="${PROJECT_BINARY_DIR}/data/dbus/org.hyprshelld.Email1.service"
         HYPRSHELLD_INSTALL_COORDINATOR="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld"
+        HYPRSHELLD_INSTALL_AUTH_AGENT="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-auth-agent"
         HYPRSHELLD_INSTALL_SESSION_VERIFY="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-session-verify"
         HYPRSHELLD_INSTALL_CONFIGD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-configd"
         HYPRSHELLD_INSTALL_COMPONENTD="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-componentd"
@@ -3337,6 +3359,10 @@ add_test(NAME session-start COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/data/login/login-start-shell")
 set_tests_properties(session-start PROPERTIES TIMEOUT 20)
 
+add_test(NAME session-auth-agent COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/session_auth_agent_test.py")
+set_tests_properties(session-auth-agent PROPERTIES TIMEOUT 20)
+
 find_program(
     HYPRSHELLD_SYSTEMD_ANALYZE_EXECUTABLE
     NAMES systemd-analyze
@@ -3351,6 +3377,7 @@ add_test(
         "-DSOURCE_UNIT_DIRECTORY=${HYPRSHELLD_GENERATED_SYSTEMD_DIRECTORY}"
         "-DVERIFY_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/systemd-verify"
         "-DCOORDINATOR_EXECUTABLE=$<TARGET_FILE:hyprshelld>"
+        "-DAUTH_AGENT_EXECUTABLE=${PROJECT_BINARY_DIR}/data/login/hyprshelld-auth-agent"
         "-DCONFIGD_EXECUTABLE=$<TARGET_FILE:hyprshelld-configd>"
         "-DCOMPONENTD_EXECUTABLE=$<TARGET_FILE:hyprshelld-componentd>"
         "-DCOMPOSITORD_EXECUTABLE=$<TARGET_FILE:hyprshelld-compositord>"

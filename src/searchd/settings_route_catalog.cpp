@@ -118,6 +118,7 @@ struct Candidate final {
 [[nodiscard]] bool isKnownDestination(const SettingsRouteDestination value) {
   switch (value) {
   case SettingsRouteDestination::Network:
+  case SettingsRouteDestination::Authentication:
   case SettingsRouteDestination::ScreenSharing:
   case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
@@ -295,6 +296,7 @@ struct Candidate final {
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
+  case SettingsRouteDestination::Authentication:
   case SettingsRouteDestination::ScreenSharing:
   case SettingsRouteDestination::Bluetooth:
   case SettingsRouteDestination::Power:
@@ -407,6 +409,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "Check screen sharing, screenshots and file dialogs.", "video-display",
       {"screencast", "screen capture", "screenshot", "desktop portal", "xdg-desktop-portal-hyprland",
        "share screen", "file chooser"}, D::ScreenSharing);
+  add("settings.authentication", "", "Authentication",
+      "Check Polkit and the graphical authentication agent.", "security-high",
+      {"polkit", "hyprpolkitagent", "authentication agent", "authorization", "password prompt"},
+      D::Authentication);
   add("settings.power", "", "Power",
       "Adjust display brightness for the built-in backlight and manage battery health, charging and power profiles.", "system-shutdown",
       {"power menu", "power profile", "power saver", "balanced", "performance", "low battery", "critical battery",

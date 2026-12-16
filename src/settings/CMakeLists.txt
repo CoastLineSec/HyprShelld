@@ -77,6 +77,7 @@ qt_add_qml_module(
         ComponentsPage.qml
         ColorsPage.qml
         ControlStylePicker.qml
+        HyprtoolkitCard.qml
         DisplayAdoptionDialog.qml
         DisplaysPage.qml
         DisplaySettingsCard.qml
@@ -87,6 +88,7 @@ qt_add_qml_module(
         NetworkIpPage.qml
         PowerSettingsPage.qml
         BluetoothSettingsPage.qml
+        AuthenticationPage.qml
         ScreenSharingPage.qml
         NetworkPerformancePage.qml
         NetworkSharingPage.qml

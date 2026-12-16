@@ -12,6 +12,7 @@
 #include "config/search_settings.h"
 #include "geoclue_client.h"
 #include "hour_cycle_publisher.h"
+#include "hyprtoolkit_sync.h"
 #include "hyprsunset_controller.h"
 #include "desktop_appearance_observer.h"
 
@@ -412,6 +413,20 @@ QString ConfigService::nightLightSunset() const { return nightLightSunset_; }
 QString ConfigService::nightLightStatus() const { return nightLightStatus_; }
 
 qulonglong ConfigService::revision() const { return state_.revision; }
+
+void ConfigService::startHyprtoolkitSync(const QString &path) {
+  hyprtoolkit_ = new HyprtoolkitSync(*this, connection_, path);
+  connect(hyprtoolkit_, &HyprtoolkitSync::changed, this, &ConfigService::HyprtoolkitStatusChanged);
+}
+
+QVariantMap ConfigService::GetHyprtoolkitStatus() {
+  return hyprtoolkit_ ? hyprtoolkit_->status() : QVariantMap{};
+}
+
+QString ConfigService::SetHyprtoolkitSync(bool enabled, const QString &token) {
+  return hyprtoolkit_ ? hyprtoolkit_->setEnabled(enabled, token)
+                      : QStringLiteral("Hyprtoolkit synchronization is unavailable.");
+}
 
 QString ConfigService::recoveryState() const { return recoveryState_; }
 

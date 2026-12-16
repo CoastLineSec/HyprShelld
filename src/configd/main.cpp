@@ -12,6 +12,7 @@
 #include "power/battery_warnings.h"
 
 #include <QCoreApplication>
+#include <QStandardPaths>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
@@ -154,6 +155,8 @@ int main(int argc, char *argv[]) {
   // Only the public owner can start location and compositor companions.
   service.attachAppearanceRuntime(&geoClue, &hyprsunset, &automaticTimeZone);
   service.attachDesktopAppearance(&desktopAppearance);
+  service.startHyprtoolkitSync(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                              + QStringLiteral("/hypr/hyprtoolkit.conf"));
   loginPublication.start();
 
   HyprShelld::ComponentCatalogClient catalogClient(connection);

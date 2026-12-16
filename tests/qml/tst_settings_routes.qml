@@ -79,6 +79,7 @@ TestCase {
             {tag: "dock", destination: "dock", page: "dock"},
             {tag: "frame", destination: "frame", page: "frame"},
             {tag: "power", destination: "power", page: "power"},
+            {tag: "authentication", destination: "authentication", page: "authentication"},
             {tag: "screen-sharing", destination: "screen-sharing", page: "screen-sharing"},
             {tag: "network", destination: "network", page: "network"},
             {tag: "audio", destination: "audio", page: "audio"},
@@ -106,16 +107,20 @@ TestCase {
     function test_topLevelDestinations(data) {
         const application = createRoute(data.destination, "");
         verifyRoute(application, data);
-        if (data.destination === "screen-sharing") {
+        if (data.destination === "screen-sharing" || data.destination === "authentication") {
+            const pageName = data.destination === "authentication" ? "authenticationPage" : "screenSharingPage";
             compare(application.navigationItem(data.page).checked, true);
-            compare(findChild(application, "screenSharingPage"), null);
+            compare(findChild(application, pageName), null);
             application.visible = true;
-            tryVerify(() => findChild(application, "screenSharingPage") !== null);
-            const page = findChild(application, "screenSharingPage");
+            tryVerify(() => findChild(application, pageName) !== null);
+            const page = findChild(application, pageName);
             verify(page.visible);
-            verify(!page.portal.busy);
+            if (data.destination === "screen-sharing")
+                verify(!page.portal.busy);
+            else
+                verify(page.readiness !== null);
             application.currentPage = "bar";
-            tryVerify(() => findChild(application, "screenSharingPage") === null);
+            tryVerify(() => findChild(application, pageName) === null);
         }
         if (data.destination === "frame" || data.destination === "dock") {
             const page = findChild(application, data.page + "SettingsPage");

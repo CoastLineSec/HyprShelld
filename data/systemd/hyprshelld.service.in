@@ -1,7 +1,7 @@
 [Unit]
 Description=HyprShelld service coordinator
 PartOf=hyprshelld.target graphical-session.target
-Wants=hyprshelld.target
+Wants=hyprshelld.target hyprshelld-auth-agent.service
 Requisite=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=30s

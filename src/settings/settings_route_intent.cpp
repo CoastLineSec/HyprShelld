@@ -14,6 +14,8 @@ namespace {
 destinationToken(const Searchd::SettingsRouteDestination destination) {
   using Destination = Searchd::SettingsRouteDestination;
   switch (destination) {
+  case Destination::Authentication:
+    return QStringLiteral("authentication");
   case Destination::ScreenSharing:
     return QStringLiteral("screen-sharing");
   case Destination::Bluetooth:

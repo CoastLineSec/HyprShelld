@@ -23,6 +23,8 @@ already installed, open [Settings basics](settings.md) or choose a topic below.
 - [Settings basics](settings.md) — find a page, understand previews, save
   changes, and handle a conflicting draft.
 - [Bar](bar.md) — size, spacing, widget order, [active window](bar.md#show-the-active-window), [CPU and memory](bar.md#monitor-cpu-and-memory), [media playback](bar.md#control-media-playback) and workspace switching.
+- [Graphical authentication](settings.md#check-graphical-authentication) — check Polkit and the desktop agent.
+- [Match Hyprland dialogs](appearance.md#match-hyprland-dialogs) — preview, share or restore the toolkit appearance.
 - [Screen sharing and capture](settings.md#check-screen-sharing-and-capture) — check desktop portals and test the native picker.
 - [Audio](settings.md#customize-audio-devices) — outputs, microphones, device names, volume limits and server compatibility.
 - [Time](time.md) — set the clock and time zone, choose personal and system

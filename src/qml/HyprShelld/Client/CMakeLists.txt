@@ -63,6 +63,8 @@ qt_add_qml_module(
     SOURCES
         accounts_client.cpp
         accounts_client.h
+        authentication_readiness.cpp
+        authentication_readiness.h
         audio_client.cpp
         audio_client.h
         audio_settings_client.cpp
@@ -198,6 +200,8 @@ qt_add_qml_module(
         system_time_locale.h
         time_format_sharing.cpp
         time_format_sharing.h
+        hyprtoolkit_client.cpp
+        hyprtoolkit_client.h
         system_time_zone.cpp
         system_time_zone.h
         time_zone_catalog.cpp
@@ -223,6 +227,7 @@ file(RELATIVE_PATH builtin_wallpaper_relative_directory
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
+        HYPRSHELLD_AUTH_AGENT="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-auth-agent"
         HYPRSHELLD_NETWORK_SHARING="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-network-sharing"
         HYPRSHELLD_IWD_ENROLL="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-iwd-enroll"
         HYPRSHELLD_NM_PROFILE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-nm-profile"

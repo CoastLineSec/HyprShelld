@@ -1,0 +1,99 @@
+#!/usr/bin/bash
+set -euo pipefail
+export LC_ALL=C SYSTEMD_COLORS=0 SYSTEMD_URLIFY=0
+
+if [[ $# != 1 || ( $1 != --status && $1 != --ensure ) ]]; then
+    printf 'Usage: hyprshelld-auth-agent --status | --ensure\n' >&2
+    exit 2
+fi
+
+manager() {
+    /usr/bin/timeout 1s "@HYPRSHELLD_SESSION_SYSTEMCTL@" --user --no-ask-password "$@"
+}
+
+# Polkit has no public list of registered agents. Look for both user units
+# and standalone agents, without reading command lines or inspecting prompts.
+agent_status() {
+    local units files processes name load state rest
+    local hypr=0 other=0 running=0 configured=0 available=missing
+    local -a options=(--no-legend --no-pager --plain --full --type=service)
+    local -a patterns=('*polkit*' '*policykit*' '*Polkit*' '*PolicyKit*')
+    files=$(manager "${options[@]}" list-unit-files "${patterns[@]}") || return 1
+    units=$(manager "${options[@]}" list-units --all "${patterns[@]}") || return 1
+    processes=$(/usr/bin/timeout 1s /usr/bin/ps -ww -u "$UID" -o exe=) || return 1
+
+    while read -r name state rest; do
+        [[ -n $name ]] || continue
+        if [[ $name == hyprpolkitagent.service ]]; then
+            case $state in
+                enabled|enabled-runtime|disabled) available=inactive ;;
+                masked|masked-runtime) available=masked ;;
+                *) available=unknown ;;
+            esac
+        elif [[ $state == enabled* || $state == generated ]]; then
+            configured=1
+        fi
+    done <<< "$files"
+
+    while read -r name load state rest; do
+        [[ -n $name ]] || continue
+        if [[ $name == hyprpolkitagent.service ]]; then
+            case $state in
+                active|reloading) hypr=1 ;;
+                failed) available=failed ;;
+                inactive)
+                    case $load in
+                        loaded) ;;
+                        masked) available=masked ;;
+                        not-found) available=missing ;;
+                        *) available=unknown ;;
+                    esac ;;
+                *) available=unknown ;;
+            esac
+        elif [[ $state == active || $state == reloading ]]; then
+            other=1
+        elif [[ $state != inactive ]]; then
+            configured=1
+        fi
+    done <<< "$units"
+
+    while IFS= read -r name; do
+        name=${name##*/}
+        case ${name%" (deleted)"} in
+            hyprpolkitagent) hypr=1 ;;
+            polkit-*-authentication-agent-*|polkit-*-agent|polkit-agent|lxpolkit|lxqt-policykit-agent|\
+            *-polkit|polkit-gnome|gnome-shell|cinnamon) other=1 ;;
+            *) continue ;;
+        esac
+        (( ++running ))
+    done <<< "$processes"
+
+    if (( running > 1 || (hypr && other) )); then
+        echo multiple
+    elif (( hypr )); then
+        echo hyprland
+    elif (( other )); then
+        echo other
+    elif (( configured )); then
+        echo configured
+    else
+        echo "$available"
+    fi
+}
+
+status=$(agent_status 2>/dev/null) || status=unknown
+if [[ $1 == --status ]]; then
+    printf '%s\n' "$status"
+    exit 0
+fi
+
+case $status in
+    inactive)
+        # The upstream unit follows graphical-session.target. Never enable,
+        # restart or stop an agent when starting or stopping the shell.
+        if ! manager --no-block --job-mode=fail start hyprpolkitagent.service; then
+            printf 'Could not request graphical authentication. Check the user service hyprpolkitagent.service.\n' >&2
+        fi ;;
+    failed|missing|unknown|multiple)
+        printf 'Graphical authentication needs attention (%s). Check Authentication in Settings.\n' "$status" >&2 ;;
+esac
