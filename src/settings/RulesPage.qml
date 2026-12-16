@@ -1350,7 +1350,7 @@ Page {
                 onSaveRequested: root.submitDraft()
             }
 
-            ScrollView {
+            SettingsScrollView {
                 id: rulesEditorScrollView
 
                 objectName: "rulesEditorScrollView"

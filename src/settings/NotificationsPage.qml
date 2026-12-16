@@ -18,7 +18,7 @@ Page {
 
     objectName: "notificationsPage"
     background: Rectangle { color: ShellTheme.canvas }
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         anchors.fill: parent
         clip: true

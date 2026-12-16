@@ -37,8 +37,20 @@ and use the arrow keys to choose another style.
 | **Precise** | Fine outlines, compact switches and distinct hover borders | Tighter spacing, smaller headings and outlines around the current page, groups and tabs |
 
 The saved choice updates controls in the running shell, Settings, Calendar
-and Email. The extra layout changes apply only to Settings. Open **Input**
-to compare the sidebar, tabs and keyboard controls together.
+and Email. Settings also uses the style for its layout, sliders, search fields,
+dropdown lists, scrollbars and dialogs. Open **Input** to compare the sidebar,
+tabs and keyboard controls together.
+
+Simple uses gentle fades and a round slider handle. Fluid adds a wider handle,
+tinted menus and a slight spring as dialogs open. Structured uses a ring on
+sliders, accent lines and quicker transitions. Precise adds scale marks where
+space allows and responds immediately. Dragging a slider always follows the
+pointer. Closing a dialog takes effect immediately in every style.
+
+Turn off **Animations** in **Appearance** and save the change to skip these
+control transitions. Settings also skips them when Qt reports a preference
+for reduced motion. In a search field, use the clear button or press **Esc**
+to empty a query without leaving the field.
 
 Try **Settings → Time → Hour format** to see how the same choice can appear
 as two adjoining buttons, a menu or radio buttons. Narrow controls use a menu

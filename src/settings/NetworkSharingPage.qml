@@ -35,7 +35,7 @@ Page {
         textFormat: Text.PlainText
         color: ShellTheme.onSurface
     }
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         anchors.fill: parent
         clip: true

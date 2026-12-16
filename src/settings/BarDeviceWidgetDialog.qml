@@ -292,7 +292,7 @@ BarWidgetSettingsDialog {
             }
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: scroll
             objectName: "bar" + root.widgetName + "WidgetScroll"
             Layout.fillWidth: true

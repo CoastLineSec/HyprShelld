@@ -1121,10 +1121,9 @@ Page {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            ShellTextField {
+                            SettingsSearchField {
                                 objectName: "bindingSearchField"
                                 Layout.fillWidth: true
-                                implicitHeight: 42
                                 text: root.bindingSearchText
                                 placeholderText: qsTr("Search shortcuts…")
                                 Accessible.name: qsTr("Search shortcuts")
@@ -1156,7 +1155,7 @@ Page {
                             textFormat: Text.PlainText
                         }
 
-                        ScrollView {
+                        SettingsScrollView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             contentWidth: availableWidth
@@ -1305,7 +1304,7 @@ Page {
                         }
                     }
 
-                    ScrollView {
+                    SettingsScrollView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: root.selectedBinding !== null
@@ -1340,7 +1339,7 @@ Page {
                     anchors.fill: parent
                     spacing: 10
 
-                    ScrollView {
+                    SettingsScrollView {
                         objectName: "submapsScrollView"
                         Layout.fillWidth: true
                         Layout.fillHeight: true

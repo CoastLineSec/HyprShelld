@@ -37,7 +37,7 @@ BarWidgetSettingsDialog {
             edge: root.barEdge
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true

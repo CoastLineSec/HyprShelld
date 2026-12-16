@@ -32,7 +32,7 @@ Page {
         padding: SettingsMetrics.sectionPadding
         background: SettingsSectionBackground {}
     }
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         anchors.fill: parent
         clip: true
@@ -172,7 +172,7 @@ Page {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: rename
         objectName: "audioRenameDialog"
         property bool input: false
@@ -238,7 +238,7 @@ Page {
             }
         }
     }
-    ShellDialog {
+    SettingsDialog {
         id: disable
         objectName: "disableAudioCardDialog"
         property string token: ""

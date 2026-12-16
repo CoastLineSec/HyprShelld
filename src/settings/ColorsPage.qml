@@ -351,7 +351,7 @@ Page {
             else root.localError = qsTr("Choose a local PNG or JPEG image.");
         }
     }
-    ShellDialog {
+    SettingsDialog {
         id: resetDialog
         objectName: "colorsResetDialog"
         parent: Overlay.overlay
@@ -426,7 +426,7 @@ Page {
         }
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         objectName: "colorsOptionsScrollView"
         anchors.fill: parent

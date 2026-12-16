@@ -454,7 +454,7 @@ Page {
         color: root.palette.window
     }
 
-    ScrollView {
+    SettingsScrollView {
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true

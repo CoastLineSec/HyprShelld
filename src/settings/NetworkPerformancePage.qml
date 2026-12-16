@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import HyprShelld.UI
 import HyprShelld.Client
 
-ScrollView {
+SettingsScrollView {
     id: root
     signal backRequested()
     clip: true

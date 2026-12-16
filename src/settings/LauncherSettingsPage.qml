@@ -570,7 +570,7 @@ Page {
     LayoutMirroring.enabled: layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
-    ScrollView {
+    SettingsScrollView {
         id: pageScroll
 
         objectName: "searchdSettingsScroll"
@@ -2170,29 +2170,15 @@ Page {
                             }
                         }
 
-                        ShellTextField {
+                        SettingsSearchField {
                             id: pickerSearch
 
                             objectName: "launcherApplicationFilter"
                             Layout.fillWidth: true
                             placeholderText: qsTr("Filter installed applications")
                             enabled: root.active && root.catalogUsable
-                            selectByMouse: true
-                            leftPadding: 42
                             Accessible.name: qsTr("Filter installed applications")
                             onTextEdited: root.filterRequested(text)
-
-                            Label {
-                                anchors {
-                                    left: parent.left
-                                    leftMargin: 15
-                                    verticalCenter: parent.verticalCenter
-                                }
-                                text: "⌕"
-                                color: ShellTheme.onSurfaceMuted
-                                font.pixelSize: 20
-                                Accessible.ignored: true
-                            }
                         }
 
                         Frame {
@@ -2291,7 +2277,7 @@ Page {
                             spacing: 7
                             model: root.applicationModel
                             boundsBehavior: Flickable.StopAtBounds
-                            ScrollBar.vertical: ScrollBar {}
+                            ScrollBar.vertical: SettingsScrollBar {}
 
                             delegate: ShellItemDelegate {
                                 id: applicationRow

@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     property var review: ({})
@@ -76,7 +76,7 @@ ShellDialog {
     onRejected: root.cancelRequested()
     onOpened: cancelButton.forceActiveFocus(Qt.PopupFocusReason)
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         clip: true
         contentWidth: availableWidth
 

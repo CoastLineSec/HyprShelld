@@ -16120,7 +16120,8 @@ TestCase {
         roundingPower.forceActiveFocus();
         roundingPower.text = "2e0";
         roundingPower.textEdited();
-        wait(0);
+        // A newly visible validation label gets its constrained width at polish.
+        verify(waitForPolish(testWindow));
         compare(roundingPowerValidation.visible, true);
         const roundingValidationPosition = roundingPowerValidation.mapToItem(
             content, 0, 0
@@ -16247,7 +16248,7 @@ TestCase {
         compactBrightness.forceActiveFocus();
         compactBrightness.text = "1e0";
         compactBrightness.textEdited();
-        wait(0);
+        verify(waitForPolish(testWindow));
         compare(compactValidation.visible, true);
         const validationPosition = compactValidation.mapToItem(
             content, 0, 0
@@ -24839,6 +24840,9 @@ TestCase {
         verify(sidebarScroll !== null);
         verify(sidebarScroll.contentItem.contentHeight
             > sidebarScroll.contentItem.height);
+        verify(sidebarScroll.effectiveScrollBarWidth > 0);
+        verify(barNavigation.width + sidebarScroll.effectiveScrollBarWidth
+            <= sidebarScroll.width + 0.01);
         componentsNavigation.clicked();
         wait(0);
         verify(sidebarScroll.contentItem.contentY > 0);

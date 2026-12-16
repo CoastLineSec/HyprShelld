@@ -308,7 +308,7 @@ Page {
         color: root.palette.window
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: overviewScroll
 
         anchors.fill: parent

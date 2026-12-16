@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     objectName: "desktopServicesDialog"
@@ -58,7 +58,7 @@ ShellDialog {
             wrapMode: Text.Wrap
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: servicesScroll
             Layout.fillWidth: true
             Layout.fillHeight: true

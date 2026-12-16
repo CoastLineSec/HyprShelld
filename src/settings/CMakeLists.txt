@@ -30,6 +30,9 @@ qt_add_qml_module(
     URI HyprShelld.Settings
     QML_FILES
         Main.qml
+        SettingsDialog.qml
+        SettingsScrollView.qml
+        SettingsSearchField.qml
         SettingsNavigationItem.qml
         SettingsRow.qml
         SettingsSectionBackground.qml

@@ -834,7 +834,7 @@ Page {
         onAccepted: root.acceptFolder(selectedFolder, root.folderPickerContext)
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: resetDialog
         objectName: "wallpaperResetDialog"
         parent: Overlay.overlay
@@ -847,7 +847,7 @@ Page {
         palette: root.palette
         closePolicy: Popup.CloseOnEscape
         onOpened: resetCancelButton.forceActiveFocus()
-        contentItem: ScrollView {
+        contentItem: SettingsScrollView {
             contentWidth: availableWidth
             clip: true
             Label {
@@ -857,7 +857,7 @@ Page {
                 textFormat: Text.PlainText
             }
         }
-        footer: DialogButtonBox {
+        footer: SettingsDialog.Actions {
             ShellButton {
                 id: resetCancelButton
                 text: qsTr("Cancel")
@@ -879,7 +879,7 @@ Page {
         }
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         objectName: "wallpaperScrollView"
         anchors.fill: parent

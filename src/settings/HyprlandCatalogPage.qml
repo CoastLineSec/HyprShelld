@@ -410,7 +410,7 @@ Page {
             Layout.fillWidth: true
             spacing: 10
 
-            ScrollView {
+            SettingsScrollView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
                 contentHeight: moduleRow.implicitHeight
@@ -464,13 +464,11 @@ Page {
             Layout.fillWidth: true
             spacing: 10
 
-            ShellTextField {
+            SettingsSearchField {
                 objectName: "hyprlandCatalogSearch"
                 Layout.fillWidth: true
-                implicitHeight: 44
                 text: root.searchText
                 placeholderText: qsTr("Search this category by name, path, or description")
-                selectByMouse: true
                 Accessible.name: qsTr("Search Hyprland options")
                 onTextEdited: root.searchText = text
             }
@@ -486,7 +484,7 @@ Page {
             }
         }
 
-        ScrollView {
+        SettingsScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth

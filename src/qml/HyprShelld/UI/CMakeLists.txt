@@ -42,6 +42,8 @@ qt_add_qml_module(
     QML_FILES
         ControlMetrics.qml
         SettingsMetrics.qml
+        SettingsPopupEnter.qml
+        SettingsScrollBar.qml
         ShellChoice.qml
         ControlSurface.qml
         ChoiceIndicator.qml

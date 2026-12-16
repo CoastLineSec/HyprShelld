@@ -2452,7 +2452,7 @@ Page {
             }
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: appearanceOptionsScrollView
 
             objectName: "appearanceOptionsScrollView"

@@ -59,7 +59,7 @@ Page {
         Accessible.role: Accessible.Heading
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: scroll
         anchors.fill: parent
         clip: true
@@ -253,7 +253,7 @@ Page {
                         }
                     }
                 }
-                ShellTextField {
+                SettingsSearchField {
                     id: serviceFilter
                     objectName: "firewallServiceFilter"
                     Layout.fillWidth: true

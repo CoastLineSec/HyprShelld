@@ -480,7 +480,7 @@ Page {
         color: root.palette.window
     }
 
-    ScrollView {
+    SettingsScrollView {
         id: permissionsScrollView
 
         objectName: "permissionsScrollView"

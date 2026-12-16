@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
 
     property bool recoveryAvailable: false
@@ -50,7 +50,7 @@ ShellDialog {
             root.close();
     }
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -107,7 +107,7 @@ ShellDialog {
         }
     }
 
-    footer: DialogButtonBox {
+    footer: SettingsDialog.Actions {
         ShellButton {
             id: cancelButton
 

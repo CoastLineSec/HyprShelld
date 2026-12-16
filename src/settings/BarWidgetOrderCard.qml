@@ -63,7 +63,7 @@ Frame {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: chooser
         objectName: "barCombineChooser"
         property string anchorId
@@ -127,7 +127,7 @@ Frame {
         }
     }
 
-    ShellDialog {
+    SettingsDialog {
         id: removal
         objectName: "bar" + copyKind + "Removal"
         property string copyKind: "Monitor"

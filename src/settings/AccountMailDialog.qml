@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ShellDialog {
+SettingsDialog {
     id: root
     objectName: "onlineAccountsMailDialog"
     parent: Overlay.overlay
@@ -89,7 +89,7 @@ ShellDialog {
     onClosed: clearSecrets()
     onOpened: Qt.callLater(() => { if (opened) incomingLogin.forceActiveFocus(); })
 
-    contentItem: ScrollView {
+    contentItem: SettingsScrollView {
         id: scroll
         LayoutMirroring.enabled: root.mirrorLayout
         LayoutMirroring.childrenInherit: true
@@ -288,7 +288,7 @@ ShellDialog {
         }
     }
 
-    footer: DialogButtonBox {
+    footer: SettingsDialog.Actions {
         LayoutMirroring.enabled: root.mirrorLayout
         LayoutMirroring.childrenInherit: true
         ShellButton {

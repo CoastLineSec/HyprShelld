@@ -1692,7 +1692,7 @@ Page {
             }
         }
 
-        ScrollView {
+        SettingsScrollView {
             id: windowsOptionsScrollView
 
             objectName: "windowsOptionsScrollView"

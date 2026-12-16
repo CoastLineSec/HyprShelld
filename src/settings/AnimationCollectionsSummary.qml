@@ -132,7 +132,7 @@ ColumnLayout {
                 spacing: 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Frame {
                     id: curveCard
@@ -312,7 +312,7 @@ ColumnLayout {
                 spacing: 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: SettingsScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Frame {
                     id: animationCard
