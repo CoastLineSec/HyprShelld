@@ -2,10 +2,15 @@
 #include "emaild/email_engine_service.h"
 
 #include <QDBusConnection>
+#include <QDragEnterEvent>
+#include <QFile>
+#include <QImage>
+#include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
@@ -27,8 +32,71 @@ class EmailDraftsTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void attachmentIntake();
     void recoverAcrossWindows();
 };
+
+void EmailDraftsTest::attachmentIntake()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    auto makeFile = [&](const QString &name, const QByteArray &data) {
+        QFile file(temporary.filePath(name));
+        if (!file.open(QFile::WriteOnly) || file.write(data) != data.size())
+            return QUrl{};
+        return QUrl::fromLocalFile(file.fileName());
+    };
+    EmailAttachments files;
+    files.begin(id(), id());
+    QSignalSpy changes(&files, &EmailAttachments::edited);
+    QSignalSpy previews(&files, &EmailAttachments::previewReady);
+    const auto notes = makeFile(u"notes ☕.txt"_s, "<b>plain</b>\n");
+    const auto binary = makeFile(u"sample.bin"_s, QByteArray("x\0y", 3));
+    const auto link = temporary.filePath(u"link"_s);
+    QVERIFY(QFile::link(notes.toLocalFile(), link));
+    QFile large(temporary.filePath(u"large"_s));
+    QVERIFY(large.open(QFile::WriteOnly));
+    QVERIFY(large.resize(files.byteLimit() + 1));
+    large.close();
+    for (const auto &bad : {QUrl(u"https://example.test/notes"_s),
+                            QUrl::fromLocalFile(link), QUrl::fromLocalFile(large.fileName()),
+                            QUrl::fromLocalFile(temporary.path()), QUrl::fromLocalFile(temporary.filePath(u"missing"_s))}) {
+        files.addFiles({notes, bad});
+        QTRY_VERIFY(!files.importing());
+        QVERIFY(!files.error().isEmpty());
+        QCOMPARE(changes.count(), 0);
+        QVERIFY(files.items().isEmpty());
+    }
+    files.addFiles(QList<QUrl>(files.fileLimit() + 1, notes));
+    QVERIFY(!files.error().isEmpty());
+    QVERIFY(!files.importing());
+    files.addFiles({notes});
+    files.cancelImport();
+    const QByteArray prefix(16 * 1024 - 1, 'a');
+    const auto longText = makeFile(u"long.txt"_s, prefix + u"☕ more"_s.toUtf8());
+    files.addFiles({notes, binary, makeFile(u"empty.txt"_s, {}), longText,
+                    makeFile(u"document.pdf"_s, "%PDF-1.7\n")});
+    QTRY_COMPARE(changes.size(), 1);
+    const auto items = files.items();
+    QCOMPARE(items.size(), 5);
+    QCOMPARE(items.first().toMap().value(u"name"_s).toString(), u"notes ☕.txt"_s);
+    QVERIFY(!items.first().toMap().contains(u"data"_s));
+    QVERIFY(QFile::remove(notes.toLocalFile()));
+    for (int i = 0; i < items.size(); ++i) {
+        files.preview(items[i].toMap().value(u"id"_s).toString());
+        QTRY_COMPARE(previews.size(), 1);
+        const auto preview = previews.takeFirst()[1].toMap();
+        if (i == 0)
+            QCOMPARE(preview.value(u"text"_s).toString(), u"<b>plain</b>\n"_s);
+        else if (i == 3) {
+            QVERIFY(preview.value(u"truncated"_s).toBool());
+            QCOMPARE(preview.value(u"text"_s).toString(), QString::fromUtf8(prefix));
+        } else
+            QVERIFY(preview.isEmpty());
+    }
+    files.clear();
+    QVERIFY(files.items().isEmpty());
+}
 
 void EmailDraftsTest::recoverAcrossWindows()
 {
@@ -58,6 +126,15 @@ void EmailDraftsTest::recoverAcrossWindows()
 
     const auto original = u"First line\n\n<hello> ☕"_s;
     QString draftId;
+    quint64 revision = 0;
+    QFile notes(temporary.filePath(u"notes.txt"_s));
+    QVERIFY(notes.open(QFile::WriteOnly));
+    QCOMPARE(notes.write("Sunday at noon"), 14);
+    notes.close();
+    const auto photo = temporary.filePath(u"picture.png"_s);
+    QImage thumbnail(128, 96, QImage::Format_RGB32);
+    thumbnail.fill(Qt::cyan);
+    QVERIFY(thumbnail.save(photo));
     for (const bool reopening : {false, true}) {
         EmailClient mail(frontend, nullptr, [&](const QDBusConnection &, const QString &owner) {
             return owner == backend.baseService();
@@ -86,8 +163,39 @@ void EmailDraftsTest::recoverAcrossWindows()
         auto *compose = control("emailCompose");
         QVERIFY(list && compose);
         QTRY_VERIFY(compose->isVisible() && compose->isEnabled());
+        auto *files = qobject_cast<EmailAttachments *>(mail.attachmentStore());
+        QVERIFY(files);
         if (!reopening) {
             QVERIFY(QMetaObject::invokeMethod(compose, "click"));
+            auto *picker = view->findChild<QObject *>(u"emailAttachmentPicker"_s);
+            QVERIFY(picker);
+            QVERIFY(picker->setProperty("currentFolder", QUrl::fromLocalFile(temporary.path())));
+            const auto selection = QUrl::fromLocalFile(notes.fileName());
+            QVERIFY(picker->setProperty("selectedFile", selection));
+            QSignalSpy accepted(picker, SIGNAL(accepted()));
+            QVERIFY(QMetaObject::invokeMethod(control("emailAttachFiles"), "click"));
+            QTRY_VERIFY(picker->property("visible").toBool());
+            QTRY_COMPARE(picker->property("selectedFiles").value<QList<QUrl>>(), QList<QUrl>{selection});
+            QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
+            QCOMPARE(accepted.count(), 1);
+            QCOMPARE(picker->property("selectedFiles").value<QList<QUrl>>(), QList<QUrl>{selection});
+            QTRY_COMPARE(files->items().size(), 1);
+            QVERIFY(QFile::remove(notes.fileName()));
+            QMimeData dropData;
+            dropData.setUrls({QUrl::fromLocalFile(photo)});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+            const QPointF point(300, 300);
+#else
+            const QPoint point(300, 300);
+#endif
+            QDragEnterEvent enter(point, Qt::CopyAction, &dropData, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(point, Qt::CopyAction, &dropData, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &drop);
+            QVERIFY(drop.isAccepted());
+            QTRY_COMPARE(files->items().size(), 2);
+            QVERIFY(QFile::remove(photo));
             auto *to = control("emailDraftTo");
             auto *body = control("emailDraftBody");
             QVERIFY(to && body);
@@ -98,6 +206,8 @@ void EmailDraftsTest::recoverAcrossWindows()
             QVERIFY(page.ok());
             QCOMPARE(page.drafts.size(), 1);
             draftId = page.drafts.front().draftId;
+            revision = page.drafts.front().revision;
+            QCOMPARE(page.drafts.front().attachmentCount, 2);
             QVERIFY(page.drafts.front().interrupted);
             // Destroy the first window without its normal Save and close.
         } else {
@@ -109,6 +219,15 @@ void EmailDraftsTest::recoverAcrossWindows()
             auto *body = control("emailDraftBody");
             QCOMPARE(body->property("text").toString(), original);
             QCOMPARE(control("emailDraftTo")->property("text").toString(), u"writer@example.test"_s);
+            QCOMPARE(files->items().size(), 2);
+            QSignalSpy previews(files, &EmailAttachments::previewReady);
+            files->preview(files->items()[1].toMap().value(u"id"_s).toString());
+            QTRY_COMPARE(previews.size(), 1);
+            const auto data = previews.first()[1].toMap().value(u"image"_s).toString();
+            QVERIFY(data.startsWith(u"data:image/png;base64,"));
+            const auto pixels = QImage::fromData(QByteArray::fromBase64(data.section(u',', 1).toLatin1()));
+            QCOMPARE(pixels.pixelColor(0, 0), QColor(Qt::cyan));
+            files->remove(files->items()[1].toMap().value(u"id"_s).toString());
             QVERIFY(body->setProperty("text", u"Completed edit"_s));
             QVERIFY(QMetaObject::invokeMethod(control("emailDraftDone"), "click"));
             QTRY_VERIFY(compose->isVisible() && !mail.busy());
@@ -116,7 +235,10 @@ void EmailDraftsTest::recoverAcrossWindows()
             QVERIFY(saved.ok());
             QCOMPARE(saved.draft.plainBody, u"Completed edit"_s);
             QVERIFY(!saved.draft.interrupted);
-            QCOMPARE(saved.draft.revision, 2);
+            QCOMPARE(saved.draft.revision, revision + 1);
+            QCOMPARE(saved.draft.attachmentCount, 1);
+            QCOMPARE(saved.draft.attachments->front().data.value(), QByteArray("Sunday at noon"));
+            QVERIFY(files->items().isEmpty());
         }
     }
 }

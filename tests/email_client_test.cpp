@@ -1,5 +1,6 @@
 #include "email_client.h"
 
+#include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
 #include <QSignalSpy>
@@ -7,6 +8,7 @@
 #include <QUuid>
 
 using HyprShelld::EmailClient;
+using HyprShelld::EmailAttachments;
 
 namespace {
 
@@ -82,6 +84,16 @@ QVariantMap draftValues(const QString &id)
             {"plainBody", "Hello\n\t<b>plain text</b>"}, {"interrupted", true}};
 }
 
+QVariantMap storedDraft(const QString &id, const QVariantList &files)
+{
+    auto draft = draftValues(id);
+    draft["revision"] = QVariant::fromValue<qulonglong>(1);
+    draft["updatedUtcMs"] = QVariant::fromValue<qlonglong>(1720000000000);
+    draft["attachmentCount"] = static_cast<uint>(files.size());
+    draft["attachments"] = files;
+    return draft;
+}
+
 class FakeEmailRuntime final : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Email1")
@@ -132,6 +144,7 @@ public:
     bool failSave = false;
     bool unchangedRevision = false;
     QVariantMap draft;
+    QVariantList submittedFiles;
     QVariantMap page;
     QDBusMessage delayed;
     int draftCalls = 0;
@@ -161,6 +174,12 @@ public slots:
         ++draftCalls;
         if (id != profileId || receipt != bindingReceipt || generation != 4)
             return 0;
+        submittedFiles.clear();
+        if (fields.contains("attachments")) {
+            const auto items = qdbus_cast<QVariantList>(fields.value("attachments"));
+            for (const auto &item : items)
+                submittedFiles.append(qdbus_cast<QVariantMap>(item));
+        }
         if (delaySave) {
             setDelayedReply(true);
             delayed = message();
@@ -390,6 +409,162 @@ private slots:
         QCOMPARE(runtime.draftCalls, 4);
     }
 
+    void attachmentBytesStayPrivateAndOnlyNewFilesTravelOnSave()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        const auto fileId = client.newDraftId();
+        const auto bytes = QByteArray::fromHex("4100ff4200");
+        const QVariantMap file{{"id", fileId}, {"name", "Tide chart.bin"}, {"data", bytes}};
+        runtime.draft = storedDraft(id, {file});
+        auto summary = runtime.draft;
+        for (const auto &field : {"plainBody", "cc", "bcc", "attachments"})
+            summary.remove(field);
+        runtime.page = {{"items", QVariantList{summary}}, {"hasMore", false}};
+        client.requestDraft("list", scope, {{"offset", 50}});
+        QTRY_COMPARE(done.size(), 1);
+        summary.remove("revision");
+        QCOMPARE(done.last()[2].toMap().value("drafts").toList(), QVariantList{summary});
+
+        client.requestDraft("get", scope, {{"draftId", id}});
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last()[3].toString(), "");
+        auto values = draftValues(id);
+        values["revision"] = "1";
+        QCOMPARE(done.last()[2].toMap(), values);
+        auto *store = static_cast<EmailAttachments *>(client.attachmentStore());
+        const QVariantMap metadata{{"id", fileId}, {"name", "Tide chart.bin"}, {"size", bytes.size()}};
+        QCOMPARE(store->items(), QVariantList{metadata});
+        values["includeAttachments"] = true;
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 3);
+        QVERIFY(!runtime.draft.contains("includeAttachments"));
+        const QVariantMap reference{{"id", fileId}};
+        QCOMPARE(runtime.submittedFiles, QVariantList{reference});
+
+        // Saving a conflict as a copy needs the full bytes once, even after
+        // a failed reply. Only the confirmed revision can reuse references.
+        const auto copy = client.newDraftId();
+        store->copyTo(copy);
+        values["draftId"] = copy;
+        values["revision"] = "0";
+        runtime.badAck = true;
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 4);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QCOMPARE(runtime.submittedFiles.size(), 1);
+        QCOMPARE(runtime.submittedFiles.first().toMap().value("data").toByteArray(), bytes);
+        runtime.badAck = false;
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 5);
+        QCOMPARE(runtime.submittedFiles.size(), 1);
+        QCOMPARE(runtime.submittedFiles.first().toMap().value("data").toByteArray(), bytes);
+        values["revision"] = "1";
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 6);
+        const auto copyId = store->items().first().toMap().value("id").toString();
+        const QVariantMap copyReference{{"id", copyId}};
+        QCOMPARE(runtime.submittedFiles, QVariantList{copyReference});
+        store->remove(copyId);
+        values["revision"] = "2";
+        client.requestDraft("save", scope, values);
+        QTRY_COMPARE(done.size(), 7);
+        QVERIFY(runtime.draft.contains("attachments"));
+        QVERIFY(runtime.submittedFiles.isEmpty());
+        QCOMPARE(done.last()[3].toString(), "");
+    }
+
+    void attachmentSubmissionRequiresCurrentEditorAndTrustedEngine()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        int verifications = 0;
+        EmailClient client(draftBus(), nullptr, [&](const auto &, const QString &) {
+            ++verifications;
+            return false;
+        });
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        auto values = draftValues(id);
+        values["includeAttachments"] = true;
+        auto *store = static_cast<EmailAttachments *>(client.attachmentStore());
+        store->begin(scope, client.newDraftId());
+        client.requestDraft("save", scope, values);
+        store->begin("retired", id);
+        client.requestDraft("save", scope, values);
+        store->begin(scope, id);
+        values["includeAttachments"] = "true";
+        client.requestDraft("save", scope, values);
+        values.remove("includeAttachments");
+        values["attachments"] = QVariantList{};
+        client.requestDraft("save", scope, values);
+        QCOMPARE(verifications, 0);
+        values.remove("attachments");
+        values["includeAttachments"] = true;
+        client.requestDraft("save", scope, values);
+        QCOMPARE(verifications, 1);
+        QCOMPARE(done.size(), 5);
+        for (const auto &reply : done)
+            QVERIFY(!reply[3].toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 0);
+    }
+
+    void malformedAttachmentRepliesAreRejected()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        const QVariantMap file{{"id", client.newDraftId()}, {"name", "Empty.txt"}, {"data", QByteArray{}}};
+        const auto check = [&](const QVariantMap &draft) {
+            runtime.draft = draft;
+            done.clear();
+            client.requestDraft("get", scope, {{"draftId", id}});
+            QTRY_COMPARE(done.size(), 1);
+            QVERIFY(!done.last()[3].toString().isEmpty());
+            QVERIFY(done.last()[2].toMap().isEmpty());
+        };
+        auto bad = storedDraft(id, {file});
+        bad.remove("attachmentCount");
+        check(bad);
+        bad = storedDraft(id, {file});
+        bad.remove("attachments");
+        check(bad);
+        bad = storedDraft(id, {file});
+        bad["attachmentCount"] = 1;
+        check(bad);
+        bad["attachmentCount"] = 0u;
+        check(bad);
+        bad["attachments"] = QStringList{};
+        check(bad);
+        check(storedDraft(id, {file, file}));
+        for (const auto &entry : QList<QVariantMap>{
+                 {{"name", "folder/name"}}, {{"id", "not-a-uuid"}}, {{"data", "text"}}, {{"extra", true}}}) {
+            auto altered = file;
+            altered.insert(entry);
+            check(storedDraft(id, {altered}));
+        }
+        runtime.draft = storedDraft(id, {file});
+        done.clear();
+        client.requestDraft("get", scope, {{"draftId", id}});
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(static_cast<EmailAttachments *>(client.attachmentStore())->items().size(), 1);
+    }
+
     void invalidDraftRequestsStayLocal()
     {
         FakeEmailRuntime runtime;
@@ -496,7 +671,13 @@ private slots:
         client.start();
         QTRY_VERIFY(client.available());
         const auto scope = client.profiles().first().toMap().value("draftScope").toString();
-        const auto values = draftValues(client.newDraftId());
+        const auto id = client.newDraftId();
+        auto values = draftValues(id);
+        values["includeAttachments"] = true;
+        auto *store = static_cast<EmailAttachments *>(client.attachmentStore());
+        const QVariantMap file{{"id", client.newDraftId()}, {"name", "notes.txt"}, {"data", QByteArray("notes")}};
+        QVERIFY(store->restore(scope, client.newDraftId(), {file}));
+        store->copyTo(id);
         client.requestDraft("save", scope, values);
         QTRY_COMPARE(runtime.draftCalls, 1);
         auto changed = snapshot(8);
@@ -511,6 +692,16 @@ private slots:
         client.requestDraft("save", scope, values);
         QCOMPARE(done.size(), 2);
         QVERIFY(!done.last()[3].toString().isEmpty());
+        client.requestDraft("save", next, values);
+        QCOMPARE(done.size(), 3);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant::fromValue<qulonglong>(1))));
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(done.size(), 3);
+        const auto pending = store->forSave(scope, id);
+        QVERIFY(pending && pending->size() == 1);
+        QVERIFY(pending->first().toMap().contains("data"));
         QCOMPARE(runtime.draftCalls, 1);
     }
 

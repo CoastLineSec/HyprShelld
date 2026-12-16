@@ -28,13 +28,13 @@ Item {
     property bool uncertainCreation: false
     property string error: ""
     readonly property bool dirty: edits !== savedEdits
-    readonly property bool unsavedChanges: dirty || !!pending || finishing || confirm.visible
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || confirm.visible || attachments.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
     readonly property bool locked: lifecycleBlocked || finishing || pending === "discard" || !available
     readonly property bool small: height < 570 || width < 600
     readonly property bool empty: !toField.length && !ccField.length && !bccField.length
-        && !subjectField.length && !message.length
+        && !subjectField.length && !message.length && !attachments.count
     readonly property bool leaveOnly: conflict || !available
     readonly property var inputMethod: Qt.inputMethod
     signal finished(bool closeWindow)
@@ -84,11 +84,11 @@ Item {
         pending = finishing ? "final" : "save";
         mail.requestDraft("save", session.scope, {draftId, revision, to: toField.text,
             cc: ccField.text, bcc: bccField.text, subject: subjectField.text,
-            plainBody: message.text, interrupted: !finishing});
+            plainBody: message.text, interrupted: !finishing, includeAttachments: true});
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || confirm.visible || finishing || pending === "discard")
+        if (lifecycleBlocked || confirm.visible || finishing || pending === "discard" || attachments.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -102,9 +102,11 @@ Item {
     }
 
     function saveCopy() {
-        if (locked || pending || !conflict)
+        if (locked || pending || !conflict || attachments.busy)
             return;
         draftId = mail.newDraftId();
+        if (attachments.store)
+            attachments.store.copyTo(draftId);
         revision = "0";
         uncertainCreation = false;
         checkpoint = false;
@@ -131,6 +133,7 @@ Item {
             schedule();
         else {
             autosave.stop();
+            attachments.cancel();
             finishing = false;
         }
     }
@@ -176,7 +179,7 @@ Item {
 
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: !root.locked && !root.conflict && !confirm.visible
+        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy
         onActivated: {
             root.inputMethod.commit();
             root.save();
@@ -184,7 +187,7 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !root.locked && !root.conflict && !confirm.visible
+        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy
         onActivated: root.finish(false)
     }
 
@@ -255,6 +258,7 @@ Item {
                     objectName: "emailSaveStatus"
                     text: root.pending === "discard" ? qsTr("Discarding…")
                         : !root.available ? qsTr("Read-only")
+                        : attachments.importing ? qsTr("Attaching…")
                         : root.error ? qsTr("Needs attention")
                         : root.pending ? qsTr("Saving…")
                         : root.dirty ? qsTr("Unsaved changes")
@@ -343,13 +347,22 @@ Item {
                 }
             }
 
+            EmailAttachmentBar {
+                id: attachments
+                Layout.fillWidth: true
+                visible: !!store
+                store: root.mail.attachmentStore ?? null
+                locked: root.locked || confirm.visible
+                compact: root.small
+                onEdited: root.edited()
+            }
             Label {
                 Layout.fillWidth: true
                 text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
-                    : root.error || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                    : root.error || attachments.error || (root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
                     : qsTr("Drafts stay on this device. Sending is unavailable."))
                 textFormat: Text.PlainText
-                color: !root.available || root.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                color: !root.available || root.error || attachments.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
             }
@@ -358,21 +371,60 @@ Item {
                 EmailButton {
                     objectName: "emailDraftDiscard"
                     text: root.leaveOnly || root.uncertainCreation ? qsTr("Leave editor") : qsTr("Discard")
-                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing
+                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !attachments.busy
                     onClicked: {
                         autosave.stop();
                         confirm.localOnly = root.leaveOnly || root.uncertainCreation;
                         confirm.open();
                     }
                 }
-                Item { Layout.fillWidth: true }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    horizontalAlignment: Text.AlignHCenter
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                    text: attachments.count ? qsTr("%1 / %2 MiB")
+                        .arg(Qt.locale().formattedDataSize(attachments.store.totalBytes, 1))
+                        .arg(attachments.store.totalLimit / 1048576) : ""
+                }
                 EmailButton {
                     objectName: "emailDraftDone"
                     highlighted: true
                     text: root.conflict ? qsTr("Save a copy") : qsTr("Save and close")
-                    enabled: !root.locked
+                    enabled: !root.locked && !attachments.busy
                     onClicked: root.conflict ? root.saveCopy() : root.finish(false)
                 }
+            }
+        }
+    }
+
+    DropArea {
+        id: fileDrop
+        objectName: "emailDraftDrop"
+        anchors.fill: parent
+        enabled: !!attachments.store && !attachments.locked && !attachments.busy
+        onEntered: drag => { drag.accepted = drag.hasUrls && !!(drag.supportedActions & Qt.CopyAction); }
+        onDropped: drop => {
+            if (drop.hasUrls && (drop.supportedActions & Qt.CopyAction)) {
+                drop.accept(Qt.CopyAction);
+                attachments.addFiles(drop.urls);
+            }
+        }
+        Rectangle {
+            visible: fileDrop.containsDrag
+            anchors.fill: parent
+            color: Qt.alpha(ShellTheme.primaryContainer, 0.94)
+            radius: ControlMetrics.menuRadius
+            border.width: 2
+            border.color: ShellTheme.primary
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Drop files to attach")
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+                color: ShellTheme.primaryContainerForeground
             }
         }
     }
@@ -389,7 +441,7 @@ Item {
         standardButtons: Dialog.Cancel | Dialog.Discard
         contentItem: Label {
             text: confirm.localOnly ? qsTr("Unsaved edits will be lost. Saved drafts won’t be deleted.")
-                : qsTr("This removes the draft and its local autosaves. You can’t undo this.")
+                : qsTr("This removes the draft, its autosaves and attached copies. Your original files are unchanged.")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: ShellTheme.onSurface
