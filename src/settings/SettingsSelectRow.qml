@@ -26,6 +26,7 @@ SettingsRow {
         currentIndex: root.currentIndex
         enabled: root.enabled
         Accessible.name: root.accessibleName
+        Accessible.description: root.description
 
         onActivated: index => root.valueModified(index)
     }

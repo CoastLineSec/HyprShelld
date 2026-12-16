@@ -63,6 +63,22 @@ login screens keep their own controls. Fluid works without a compositor plugin.
 If saving fails, the previous style stays selected. If the settings service
 disconnects, open windows keep their last confirmed style until it reconnects.
 
+### Navigate Settings with the keyboard
+
+Use **Tab** and **Shift+Tab** to move between controls. Long pages scroll
+to bring the focused control into view. In **Control style**, **Color mode**
+and the appearance schedule, Tab enters the group at the selected option.
+Use the arrow keys to choose an available option. The outline follows keyboard
+focus. The check mark identifies the saved choice while a change is pending.
+
+Use **Up** or **Down** on a numeric stepper to adjust its value. In an
+editable stepper, type a value and press **Enter** to confirm it. Changing
+the control style keeps the current edit in place.
+
+When Qt reports a high-contrast preference, Settings strengthens control
+outlines and uses solid surfaces in place of reflective highlights. The
+selected style and saved color palette stay in place.
+
 ## Hyprland dialogs
 
 On Hyprland, the share picker and [authentication prompts](settings.md#check-graphical-authentication)

@@ -33,6 +33,7 @@ qt_add_qml_module(
         SettingsDialog.qml
         SettingsScrollView.qml
         SettingsSearchField.qml
+        SettingsChoiceButton.qml
         SettingsNavigationItem.qml
         SettingsRow.qml
         SettingsSectionBackground.qml

@@ -7,8 +7,9 @@ Basic.Slider {
     id: slider
 
     readonly property bool settings: SettingsMetrics.active
+    readonly property bool strongContrast: settings && SettingsMetrics.highContrast
     readonly property bool marked: settings && ControlMetrics.precise
-    readonly property bool glass: settings && ControlMetrics.fluid && !ControlMetrics.highContrast
+    readonly property bool glass: settings && ControlMetrics.fluid && !SettingsMetrics.highContrast
     readonly property bool ring: settings && ControlMetrics.structured
 
     handle: Rectangle {
@@ -28,12 +29,13 @@ Basic.Slider {
             NumberAnimation { duration: SettingsMetrics.feedbackDuration; easing.type: SettingsMetrics.easing }
         }
         color: !slider.enabled ? ShellTheme.onSurfaceDisabled
+            : slider.strongContrast ? ShellTheme.card
             : slider.marked ? ShellTheme.card : slider.settings && ControlMetrics.simple ? ShellTheme.onSurface
             : ControlMetrics.fluid ? "white" : ControlMetrics.structured ? ShellTheme.floating : ShellTheme.primary
-        border.color: slider.settings && ControlMetrics.highContrast ? ShellTheme.onSurface
+        border.color: slider.strongContrast ? ShellTheme.onSurface
             : slider.marked ? (slider.enabled ? ShellTheme.primary : ShellTheme.onSurfaceDisabled)
             : ControlMetrics.precise ? ShellTheme.primaryForeground : ShellTheme.outlineStrong
-        border.width: slider.marked ? 2 : 1
+        border.width: slider.marked || slider.strongContrast ? 2 : 1
         gradient: slider.glass && slider.enabled ? sheen : null
         Gradient {
             id: sheen
@@ -55,11 +57,11 @@ Basic.Slider {
         }
         Rectangle {
             anchors.fill: parent
-            anchors.margins: -3
+            anchors.margins: slider.strongContrast ? -5 : -3
             visible: slider.visualFocus
             radius: slider.marked ? 5 : Math.min(width, height) / 2
-            border.width: 2
-            border.color: ShellTheme.primary
+            border.width: SettingsMetrics.focusWidth
+            border.color: SettingsMetrics.focusColor
             color: "transparent"
         }
     }
@@ -73,14 +75,17 @@ Basic.Slider {
         x: slider.leftPadding + (slider.availableWidth - width) / 2
         y: slider.topPadding + (slider.availableHeight - height) / 2
         radius: thickness / 2
-        color: slider.settings && !ControlMetrics.highContrast ? ShellTheme.track : ShellTheme.outline
+        color: slider.strongContrast ? ShellTheme.card : slider.settings ? ShellTheme.track : ShellTheme.outline
+        border.width: slider.strongContrast ? 1 : 0
+        border.color: ShellTheme.onSurface
         Rectangle {
             x: slider.horizontal && slider.mirrored ? parent.width - width : 0
             y: slider.horizontal ? 0 : parent.height - height
             width: parent.width * (slider.horizontal ? slider.position : 1)
             height: parent.height * (slider.horizontal ? 1 : slider.position)
             radius: parent.radius
-            color: slider.enabled ? ShellTheme.primary : ShellTheme.onSurfaceDisabled
+            color: !slider.enabled ? ShellTheme.onSurfaceDisabled
+                : slider.strongContrast ? ShellTheme.onSurface : ShellTheme.primary
         }
 
         // Place marks on reachable values along the actual thumb travel.
@@ -110,7 +115,7 @@ Basic.Slider {
                 height: slider.horizontal ? length : 1
                 x: slider.horizontal ? Math.round(knob.width / 2 + (rail.width - knob.width) * fraction) : rail.width + 3
                 y: slider.horizontal ? rail.height + 3 : Math.round(knob.height / 2 + (rail.height - knob.height) * fraction)
-                color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outlineStrong
+                color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outlineStrong
             }
         }
     }

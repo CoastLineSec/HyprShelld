@@ -38,22 +38,22 @@ ShellTextField {
         radius: ControlMetrics.radius(height)
         color: !field.enabled ? ShellTheme.track
             : ControlMetrics.simple ? ShellTheme.overlay(ShellTheme.onSurface, 0.07, ShellTheme.well)
-            : ControlMetrics.fluid && !ControlMetrics.highContrast
+            : ControlMetrics.fluid && !SettingsMetrics.highContrast
             ? ShellTheme.overlay(ShellTheme.primary, field.activeFocus ? 0.10 : 0.045, ShellTheme.well)
             : ControlMetrics.structured ? ShellTheme.floating : ShellTheme.well
-        border.width: field.activeFocus && !ControlMetrics.structured ? 2
-            : ControlMetrics.simple && !ControlMetrics.highContrast && !field.hovered ? 0 : 1
-        border.color: field.activeFocus && !ControlMetrics.structured ? ShellTheme.primary
-            : ControlMetrics.highContrast ? ShellTheme.onSurface
+        border.width: field.activeFocus && (!ControlMetrics.structured || SettingsMetrics.highContrast) ? SettingsMetrics.focusWidth
+            : ControlMetrics.simple && !SettingsMetrics.highContrast && !field.hovered ? 0 : 1
+        border.color: field.activeFocus && !ControlMetrics.structured ? SettingsMetrics.focusColor
+            : SettingsMetrics.highContrast ? ShellTheme.onSurface
             : field.hovered || ControlMetrics.precise ? ShellTheme.outlineStrong : ShellTheme.outline
 
         Behavior on border.color {
-            enabled: SettingsMetrics.motionEnabled
+            enabled: SettingsMetrics.motionEnabled && !SettingsMetrics.highContrast
             ColorAnimation { duration: SettingsMetrics.feedbackDuration }
         }
 
         Rectangle {
-            visible: ControlMetrics.structured
+            visible: ControlMetrics.structured && !SettingsMetrics.highContrast
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width - 2 * parent.radius
@@ -62,7 +62,7 @@ ShellTextField {
             Rectangle {
                 anchors.fill: parent
                 scale: field.activeFocus ? 1 : 0
-                color: ShellTheme.primary
+                color: SettingsMetrics.focusColor
                 Behavior on scale {
                     enabled: SettingsMetrics.motionEnabled
                     NumberAnimation { duration: SettingsMetrics.feedbackDuration; easing.type: SettingsMetrics.easing }
@@ -90,7 +90,8 @@ ShellTextField {
             color: "transparent"
             border.width: 2
             border.color: !field.enabled ? ShellTheme.onSurfaceDisabled
-                : field.activeFocus ? ShellTheme.primary : ShellTheme.onSurfaceMuted
+                : SettingsMetrics.highContrast ? ShellTheme.onSurface
+                : field.activeFocus ? SettingsMetrics.focusColor : ShellTheme.onSurfaceMuted
         }
         Rectangle {
             x: 9
@@ -123,8 +124,8 @@ ShellTextField {
                 radius: ControlMetrics.radius(height)
                 color: reset.down ? ShellTheme.surfacePressed : reset.hovered ? ShellTheme.surfaceHover
                     : ControlMetrics.fluid ? ShellTheme.track : "transparent"
-                border.width: reset.visualFocus ? 2 : 0
-                border.color: ShellTheme.primary
+                border.width: reset.visualFocus ? SettingsMetrics.focusWidth : 0
+                border.color: SettingsMetrics.focusColor
                 Repeater {
                     model: 2
                     Rectangle {

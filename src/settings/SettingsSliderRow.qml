@@ -61,6 +61,7 @@ SettingsRow {
             snapMode: Slider.SnapAlways
             enabled: root.enabled
             Accessible.name: root.accessibleName
+        Accessible.description: root.description
 
             onMoved: root.valueModified(value)
         }

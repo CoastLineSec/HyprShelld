@@ -279,6 +279,7 @@ Frame {
 
             ShellSwitch {
                 objectName: "displayEnabledSwitch"
+                Accessible.name: qsTr("Enable display %1").arg(root.output?.selector ?? "")
                 text: checked ? qsTr("Enabled") : qsTr("Disabled")
                 checked: root.output ? root.output.enabled === true : false
                 enabled: root.controlsEnabled
@@ -302,6 +303,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: modeLabel
                     text: qsTr("Resolution and refresh rate")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -310,6 +312,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayModeComboBox"
+                    Accessible.name: modeLabel.text
                     Layout.fillWidth: true
                     model: root.availableModes
                     textRole: "label"
@@ -326,6 +329,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: scaleLabel
                     text: qsTr("Scale")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -334,6 +338,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayScaleComboBox"
+                    Accessible.name: scaleLabel.text
                     Layout.fillWidth: true
                     model: root.availableScales
                     textRole: "label"
@@ -350,6 +355,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: orientationLabel
                     text: qsTr("Orientation")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -360,6 +366,7 @@ Frame {
                     id: orientationControl
 
                     objectName: "displayOrientationComboBox"
+                    Accessible.name: orientationLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -409,6 +416,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: arrangementLabel
                     text: qsTr("Arrangement")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -430,6 +438,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayAutomaticPositionComboBox"
+                    Accessible.name: arrangementLabel.text
                     Layout.fillWidth: true
                     visible: root.automaticPosition
                     model: root.automaticPositionChoices
@@ -474,6 +483,7 @@ Frame {
 
             ShellSpinBox {
                 objectName: "displayPositionXSpinBox"
+                Accessible.name: qsTr("Horizontal display position in logical pixels")
                 from: -1000000
                 to: 1000000
                 value: root.positionPart(0)
@@ -490,6 +500,7 @@ Frame {
 
             ShellSpinBox {
                 objectName: "displayPositionYSpinBox"
+                Accessible.name: qsTr("Vertical display position in logical pixels")
                 from: -1000000
                 to: 1000000
                 value: root.positionPart(1)
@@ -559,6 +570,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: mirrorLabel
                     text: qsTr("Mirror")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -567,6 +579,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayMirrorComboBox"
+                    Accessible.name: mirrorLabel.text
                     Layout.fillWidth: true
                     model: root.availableMirrors
                     textRole: "label"
@@ -583,6 +596,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: depthLabel
                     text: qsTr("Bit depth")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -591,6 +605,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayBitDepthComboBox"
+                    Accessible.name: depthLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -616,6 +631,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: vrrLabel
                     text: qsTr("Variable refresh rate")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -624,6 +640,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayVrrComboBox"
+                    Accessible.name: vrrLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -661,6 +678,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: colorManagementLabel
                     text: qsTr("Color management")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -671,6 +689,7 @@ Frame {
                     id: colorManagementControl
 
                     objectName: "displayColorManagementComboBox"
+                    Accessible.name: colorManagementLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -724,6 +743,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: wideColorLabel
                     text: qsTr("Wide color support")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -732,6 +752,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayWideColorComboBox"
+                    Accessible.name: wideColorLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -761,6 +782,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: hdrLabel
                     text: qsTr("HDR support")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -769,6 +791,7 @@ Frame {
 
                 ShellComboBox {
                     objectName: "displayHdrComboBox"
+                    Accessible.name: hdrLabel.text
                     Layout.fillWidth: true
                     model: [
                         {
@@ -798,6 +821,7 @@ Frame {
                 spacing: 6
 
                 Label {
+                    id: iccLabel
                     text: qsTr("ICC profile")
                     color: root.palette.text
                     font.pixelSize: 13
@@ -806,6 +830,8 @@ Frame {
 
                 ShellTextField {
                     objectName: "displayIccProfileTextField"
+                    Accessible.name: iccLabel.text
+                    Accessible.description: iccHelp.text
                     Layout.fillWidth: true
                     text: root.output ? String(root.output.icc || "") : ""
                     placeholderText: qsTr("No profile")
@@ -817,6 +843,7 @@ Frame {
                 }
 
                 Label {
+                    id: iccHelp
                     Layout.fillWidth: true
                     text: qsTr("Enter a profile path. Leave empty to use no ICC profile.")
                     color: root.palette.placeholderText

@@ -881,10 +881,10 @@ ApplicationWindow {
             Layout.preferredWidth: root.sidebarWidth - 2 * inset
             radius: ControlMetrics.fluid ? 16 : 0
             color: ControlMetrics.structured ? ShellTheme.canvas
-                : ControlMetrics.fluid && !ControlMetrics.highContrast
+                : ControlMetrics.fluid && !SettingsMetrics.highContrast
                     ? ShellTheme.overlay(ShellTheme.primary, 0.07, ShellTheme.card) : ShellTheme.card
             border.width: ControlMetrics.fluid ? 1 : 0
-            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
+            border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.14)
 
             ColumnLayout {
                 anchors.fill: parent
@@ -944,8 +944,10 @@ ApplicationWindow {
                     objectName: "sidebarNavigationScroll"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    leftPadding: mirrored ? effectiveScrollBarWidth : 0
-                    rightPadding: mirrored ? 0 : effectiveScrollBarWidth
+                    // Keep navigation width independent of scrollbar visibility
+                    // while Qt measures the column and its scroll range.
+                    leftPadding: mirrored ? ScrollBar.vertical.implicitWidth : 0
+                    rightPadding: mirrored ? 0 : ScrollBar.vertical.implicitWidth
                     contentWidth: availableWidth
                     clip: true
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -2074,8 +2076,8 @@ ApplicationWindow {
                         radius: ControlMetrics.fieldRadius
                         color: desktopStatusButton.hovered ? ShellTheme.surfaceHover
                             : Qt.rgba(root.palette.text.r, root.palette.text.g, root.palette.text.b, 0.04)
-                        border.color: desktopStatusButton.activeFocus || (ControlMetrics.precise && desktopStatusButton.hovered)
-                            ? root.palette.highlight : root.palette.mid
+                        border.width: desktopStatusButton.visualFocus ? SettingsMetrics.focusWidth : 1
+                        border.color: SettingsMetrics.optionOutline(desktopStatusButton.visualFocus, false, desktopStatusButton.hovered)
                     }
 
                     contentItem: RowLayout {
@@ -2110,7 +2112,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             visible: ControlMetrics.simple || ControlMetrics.precise
-            color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
+            color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.16)
         }
 
         ColumnLayout {

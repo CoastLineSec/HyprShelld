@@ -69,6 +69,7 @@ ColumnLayout {
         maximumLength: 17
         inputMethodHints: Qt.ImhFormattedNumbersOnly
         Accessible.name: root.accessibleName
+        Accessible.description: root.inputValid ? qsTr("Enter a whole number.") : validation.text
 
         onTextEdited: {
             const parsed = root.parseCanonicalInteger(text);
@@ -81,10 +82,11 @@ ColumnLayout {
     }
 
     Label {
+        id: validation
         Layout.fillWidth: true
         visible: !root.inputValid
-        text: qsTr("Enter a canonical whole number from −9007199254740991 through 9007199254740991.")
-        color: ShellTheme.errorContainerForeground
+        text: qsTr("Enter a whole number from −9007199254740991 through 9007199254740991 without a plus sign or leading zeros.")
+        color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.errorContainerForeground
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         Accessible.role: Accessible.AlertMessage

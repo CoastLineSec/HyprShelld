@@ -708,11 +708,9 @@ Page {
                                 : sectionButton.hovered
                                     ? ShellTheme.surfaceHover
                                     : ShellTheme.card
-                            border.width: sectionButton.activeFocus ? 2 : 1
-                            border.color: sectionButton.selected
-                                || sectionButton.activeFocus
-                                || (ControlMetrics.precise && sectionButton.hovered)
-                                ? ShellTheme.primary : ShellTheme.outline
+                            border.width: sectionButton.activeFocus ? SettingsMetrics.focusWidth : 1
+                            border.color: SettingsMetrics.optionOutline(sectionButton.activeFocus,
+                                sectionButton.selected, sectionButton.hovered)
                         }
 
                         contentItem: Label {
@@ -1242,12 +1240,9 @@ Page {
                                 color: fullLauncherMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
-                                border.width: fullLauncherMode.activeFocus
-                                    ? 2 : 1
-                                border.color: fullLauncherMode.checked
-                                    || fullLauncherMode.activeFocus
-                                    || (ControlMetrics.precise && fullLauncherMode.hovered)
-                                    ? ShellTheme.primary : ShellTheme.outline
+                                border.width: fullLauncherMode.activeFocus ? SettingsMetrics.focusWidth : 1
+                                border.color: SettingsMetrics.optionOutline(fullLauncherMode.activeFocus,
+                                    fullLauncherMode.checked, fullLauncherMode.hovered)
                             }
 
                             contentItem: ColumnLayout {
@@ -1300,12 +1295,9 @@ Page {
                                 color: searchBarMode.checked
                                     ? ShellTheme.primaryContainer
                                     : ShellTheme.well
-                                border.width: searchBarMode.activeFocus
-                                    ? 2 : 1
-                                border.color: searchBarMode.checked
-                                    || searchBarMode.activeFocus
-                                    || (ControlMetrics.precise && searchBarMode.hovered)
-                                    ? ShellTheme.primary : ShellTheme.outline
+                                border.width: searchBarMode.activeFocus ? SettingsMetrics.focusWidth : 1
+                                border.color: SettingsMetrics.optionOutline(searchBarMode.activeFocus,
+                                    searchBarMode.checked, searchBarMode.hovered)
                             }
 
                             contentItem: ColumnLayout {
@@ -2324,12 +2316,9 @@ Page {
                                         : applicationRow.hovered
                                             ? ShellTheme.surfaceHover
                                             : ShellTheme.well
-                                    border.width: applicationRow.activeFocus
-                                        ? 2 : 1
-                                    border.color: applicationRow.activeFocus
-                                        || (ControlMetrics.precise && applicationRow.hovered)
-                                        ? ShellTheme.primary
-                                        : ShellTheme.outline
+                                    border.width: applicationRow.activeFocus ? SettingsMetrics.focusWidth : 1
+                                    border.color: SettingsMetrics.optionOutline(applicationRow.activeFocus,
+                                        false, applicationRow.hovered)
                                 }
 
                                 contentItem: RowLayout {

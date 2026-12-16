@@ -49,8 +49,8 @@ Basic.Control {
         visible: !choice.useMenu
         radius: ControlMetrics.radius(height)
         color: ControlMetrics.precise ? "transparent" : ShellTheme.well
-        border.width: choice.visualFocus ? 2 : 0
-        border.color: ShellTheme.primary
+        border.width: choice.visualFocus ? SettingsMetrics.focusWidth : 0
+        border.color: SettingsMetrics.focusColor
     }
     contentItem: Item {
         ShellComboBox {
@@ -66,8 +66,8 @@ Basic.Control {
                 anchors.fill: parent
                 radius: ControlMetrics.radius(height)
                 color: "transparent"
-                border.width: choice.visualFocus ? 2 : 0
-                border.color: ShellTheme.primary
+                border.width: choice.visualFocus ? SettingsMetrics.focusWidth : 0
+                border.color: SettingsMetrics.focusColor
             }
             Accessible.name: choice.Accessible.name
             model: choice.model
@@ -109,6 +109,7 @@ Basic.Control {
                         visible: !ControlMetrics.precise
                         hovered: segment.hovered
                         pressed: segment.down
+                        emphasized: SettingsMetrics.active && SettingsMetrics.highContrast && segment.checked
                         restingColor: ShellTheme.neutralButtonHover
                     }
                     contentItem: RowLayout {
@@ -124,6 +125,8 @@ Basic.Control {
                             text: segment.text
                             font: choice.font
                             color: !segment.enabled ? ShellTheme.onSurfaceDisabled
+                                : SettingsMetrics.active && SettingsMetrics.highContrast
+                                ? (segment.checked && !ControlMetrics.precise ? ShellTheme.primaryForeground : ShellTheme.onSurface)
                                 : segment.checked ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                             elide: Text.ElideRight
                             Accessible.ignored: true

@@ -593,9 +593,9 @@ Page {
                         background: Rectangle {
                             radius: ControlMetrics.menuRadius
                             color: categoryCard.hovered ? root.translucent(categoryCard.categoryAccent, 0.09) : root.palette.base
-                            border.width: categoryCard.activeFocus ? 2 : 1
-                            border.color: categoryCard.activeFocus
-                                ? root.palette.highlight
+                            border.width: categoryCard.activeFocus ? SettingsMetrics.focusWidth : 1
+                            border.color: categoryCard.activeFocus || SettingsMetrics.highContrast
+                                ? SettingsMetrics.focusColor
                                 : categoryCard.hovered
                                     ? root.translucent(
                                           categoryCard.categoryAccent, 0.62
@@ -614,20 +614,23 @@ Page {
                                 opacity: categoryCard.hovered ? 0.9 : 0.48
 
                                 Behavior on width {
+                                    enabled: SettingsMetrics.motionEnabled
                                     NumberAnimation {
-                                        duration: 120
+                                        duration: SettingsMetrics.feedbackDuration
                                     }
                                 }
                             }
 
                             Behavior on color {
+                                enabled: SettingsMetrics.motionEnabled
                                 ColorAnimation {
-                                    duration: 120
+                                    duration: SettingsMetrics.feedbackDuration
                                 }
                             }
                             Behavior on border.color {
+                                enabled: SettingsMetrics.motionEnabled && !categoryCard.activeFocus && !SettingsMetrics.highContrast
                                 ColorAnimation {
-                                    duration: 120
+                                    duration: SettingsMetrics.feedbackDuration
                                 }
                             }
                         }

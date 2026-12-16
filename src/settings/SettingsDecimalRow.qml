@@ -124,7 +124,7 @@ SettingsRow {
             Layout.fillWidth: true
             visible: !root.inputValid
             text: root.validationMessage
-            color: ShellTheme.errorContainerForeground
+            color: SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.errorContainerForeground
             font.pixelSize: 12
             wrapMode: Text.Wrap
             textFormat: Text.PlainText

@@ -28,6 +28,7 @@ SettingsRow {
         stepSize: root.stepSize
         enabled: root.enabled
         Accessible.name: root.accessibleName
+        Accessible.description: root.description
 
         onValueModified: root.valueModified(value)
     }

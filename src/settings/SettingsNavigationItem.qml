@@ -7,7 +7,7 @@ ShellItemDelegate {
 
     readonly property bool filled: checked && ControlMetrics.fluid
     readonly property color ink: filled ? ShellTheme.primaryForeground
-        : checked && ControlMetrics.precise && !ControlMetrics.highContrast ? ShellTheme.accentText
+        : checked && ControlMetrics.precise && !SettingsMetrics.highContrast ? ShellTheme.accentText
         : ControlMetrics.structured && !checked && !hovered && !down ? ShellTheme.onBackground
         : ShellTheme.onSurface
     readonly property color detail: filled ? ink : ShellTheme.onSurfaceMuted
@@ -43,9 +43,10 @@ ShellItemDelegate {
                 return ShellTheme.overlay(ShellTheme.primary, 0.13, ShellTheme.card);
             return ShellTheme.overlay(ShellTheme.onSurface, 0.10, ShellTheme.card);
         }
-        border.width: entry.visualFocus ? 2
-            : (entry.checked || entry.hovered) && (ControlMetrics.precise || ControlMetrics.highContrast) ? 1 : 0
-        border.color: entry.visualFocus || ControlMetrics.highContrast ? entry.ink : ShellTheme.primary
+        border.width: entry.visualFocus ? SettingsMetrics.focusWidth
+            : (entry.checked || entry.hovered) && (ControlMetrics.precise || SettingsMetrics.highContrast) ? 1 : 0
+        border.color: entry.visualFocus && !entry.filled ? SettingsMetrics.focusColor
+            : entry.visualFocus || SettingsMetrics.highContrast ? entry.ink : ShellTheme.primary
 
         Rectangle {
             visible: entry.checked && ControlMetrics.structured

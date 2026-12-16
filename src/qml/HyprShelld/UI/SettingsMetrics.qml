@@ -6,6 +6,20 @@ QtObject {
     // Each application owns its QML engine. Only Settings opts shared controls
     // into the settings presentation, including those inside embedded panels.
     property bool active: false
+    property int contrastPreference: Application.styleHints.accessibility?.contrastPreference ?? 0
+    readonly property bool highContrast: active ? contrastPreference === Qt.HighContrast : ControlMetrics.highContrast
+    readonly property int focusWidth: active && highContrast ? 3 : 2
+    readonly property color focusColor: !active ? ShellTheme.primary
+        : highContrast ? ShellTheme.onSurface : ShellTheme.accentText
+
+    function optionOutline(focused: bool, selected: bool, hovered: bool): color {
+        if (focused)
+            return focusColor;
+        if (highContrast)
+            return ShellTheme.onSurface;
+        return selected || (ControlMetrics.precise && hovered) ? ShellTheme.primary : ShellTheme.outline;
+    }
+
     property bool animationsEnabled: true
     readonly property bool motionEnabled: active && animationsEnabled && !ControlMetrics.precise
         && !prefersReducedMotion(Application.styleHints.accessibility)
