@@ -94,7 +94,7 @@ ScrollView {
             columns: column.width < 420 ? 1 : 2
             Caption {
                 text: qsTr("Authentication")
-                color: ShellTheme.onSurface
+                color: ShellTheme.onBackground
                 font.pixelSize: 28
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

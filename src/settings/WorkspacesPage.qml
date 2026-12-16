@@ -1239,7 +1239,7 @@ Page {
                     Label {
                         Layout.fillWidth: true
                         text: qsTr("Workspaces")
-                        color: root.palette.text
+                        color: root.palette.windowText
                         font.pixelSize: 28
                         font.weight: Font.DemiBold
                         wrapMode: Text.Wrap

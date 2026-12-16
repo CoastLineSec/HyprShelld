@@ -24,6 +24,7 @@ ApplicationWindow {
     visible: true
     title: qsTr("HyprShelld Settings")
     color: ShellTheme.canvas
+    palette: ShellPalette {}
     font.family: ShellTheme.fontFamily
 
     component NavigationBackground: Rectangle {
@@ -789,47 +790,6 @@ ApplicationWindow {
         ConfigClient.setAppearanceMode(mode);
     }
 
-    palette.window: ShellTheme.canvas
-    palette.windowText: ShellTheme.onSurface
-    palette.base: ShellTheme.card
-    palette.alternateBase: ShellTheme.floating
-    palette.text: ShellTheme.onSurface
-    palette.brightText: ShellTheme.onSurface
-    palette.button: ShellTheme.floating
-    palette.buttonText: ShellTheme.onSurface
-    palette.highlight: ShellTheme.primary
-    palette.highlightedText: ShellTheme.primaryForeground
-    palette.placeholderText: ShellTheme.onSurfaceMuted
-    palette.light: ShellTheme.floating
-    palette.midlight: ShellTheme.track
-    palette.mid: ShellTheme.outline
-    palette.dark: ShellTheme.outlineStrong
-    palette.shadow: ShellTheme.shadow
-    palette.link: ShellTheme.primary
-    palette.linkVisited: ShellTheme.primary
-    palette.toolTipBase: ShellTheme.floating
-    palette.toolTipText: ShellTheme.onSurface
-    palette.disabled.window: ShellTheme.canvas
-    palette.disabled.windowText: ShellTheme.onSurfaceDisabled
-    palette.disabled.base: ShellTheme.card
-    palette.disabled.alternateBase: ShellTheme.floating
-    palette.disabled.text: ShellTheme.onSurfaceDisabled
-    palette.disabled.brightText: ShellTheme.onSurfaceDisabled
-    palette.disabled.button: ShellTheme.floating
-    palette.disabled.buttonText: ShellTheme.onSurfaceDisabled
-    palette.disabled.highlight: ShellTheme.track
-    palette.disabled.highlightedText: ShellTheme.onSurfaceDisabled
-    palette.disabled.placeholderText: ShellTheme.onSurfaceDisabled
-    palette.disabled.light: ShellTheme.floating
-    palette.disabled.midlight: ShellTheme.track
-    palette.disabled.mid: ShellTheme.outline
-    palette.disabled.dark: ShellTheme.outlineStrong
-    palette.disabled.shadow: ShellTheme.shadow
-    palette.disabled.link: ShellTheme.onSurfaceDisabled
-    palette.disabled.linkVisited: ShellTheme.onSurfaceDisabled
-    palette.disabled.toolTipBase: ShellTheme.floating
-    palette.disabled.toolTipText: ShellTheme.onSurfaceDisabled
-
     Component.onCompleted: {
         root.lastEffectiveThemeMode = ShellTheme.effectiveMode
         if (root.startupRouteRequested) {
@@ -1087,6 +1047,9 @@ ApplicationWindow {
                                     Item {
                                         Layout.preferredWidth: 22
                                         Layout.preferredHeight: 22
+                                        // The software renderer can paint shape paths past
+                                        // the scroll clip and over the sidebar heading.
+                                        layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
                                         SpeakerIcon {
                                             anchors.centerIn: parent
                                             visible: layoutItem.modelData === "audio"

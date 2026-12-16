@@ -81,7 +81,7 @@ Frame {
         }
         Label {
             Layout.fillWidth: true
-            text: qsTr("One choice for HyprShelld, your next lock screen and the login appearance draft. Other applications keep their own settings.")
+            text: qsTr("Applies to HyprShelld, managed Hyprland dialogs, your next lock screen and the login appearance draft.")
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }

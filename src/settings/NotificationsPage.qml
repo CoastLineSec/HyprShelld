@@ -32,7 +32,7 @@ Page {
                 Layout.topMargin: root.contentTopMargin
                 Layout.leftMargin: 24
                 text: qsTr("Notifications")
-                color: ShellTheme.onSurface
+                color: ShellTheme.onBackground
                 font.pixelSize: 28
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

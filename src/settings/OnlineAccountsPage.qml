@@ -626,7 +626,7 @@ Page {
                     Layout.fillWidth: true
                     text: qsTr("Online Accounts")
                     font.pixelSize: 28; font.weight: Font.DemiBold
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                     wrapMode: Text.Wrap
                     Accessible.role: Accessible.Heading
                 }

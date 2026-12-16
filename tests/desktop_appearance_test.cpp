@@ -119,27 +119,31 @@ private slots:
       }
     }
   }
-  void qualifiedThemeSelection() {
+  void onlyHyprlandUsesThePortal() {
     using Observer = HyprShelld::DesktopAppearanceObserver;
-    for (const auto &theme :
-         {QString(), QStringLiteral("generic"), QStringLiteral("qt6ct"),
-          QStringLiteral("gtk3"), QStringLiteral("kde"),
-          QStringLiteral("unknown"), QStringLiteral("qt6ct;xdgdesktopportal")})
-      QCOMPARE(Observer::sourceForEnvironment(theme, "Hyprland"),
-               Observer::Source::Unknown);
-    for (const auto &theme :
-         {QStringLiteral("xdgdesktopportal"), QStringLiteral("flatpak"),
-          QStringLiteral("snap")}) {
-      QCOMPARE(Observer::sourceForEnvironment(theme, "Hyprland"),
-               Observer::Source::Portal);
-      QCOMPARE(Observer::sourceForEnvironment(theme, "KDE"),
-               Observer::Source::Unknown);
-    }
-    Observer ignored(client_, Observer::Source::Unknown);
+    QCOMPARE(Observer::sourceForDesktop("Hyprland"), Observer::Source::Portal);
+    QCOMPARE(Observer::sourceForDesktop("hyprland"), Observer::Source::Portal);
+    for (const auto &desktop :
+         {QString(), QStringLiteral("KDE"), QStringLiteral("GNOME"),
+          QStringLiteral("Hyprland:KDE"), QStringLiteral("KDE:Hyprland")})
+      QCOMPARE(Observer::sourceForDesktop(desktop), Observer::Source::Unknown);
+    Observer ignored(client_, Observer::sourceForDesktop("KDE"));
     ignored.start();
     QTest::qWait(30);
     QCOMPARE(portal_.reads, 0);
     QCOMPARE(ignored.mode(), QString());
+  }
+  void followsPortalThatStartsAfterTheObserver() {
+    using Observer = HyprShelld::DesktopAppearanceObserver;
+    QVERIFY(bus_.unregisterService(portalName));
+    Observer observer(client_, Observer::sourceForDesktop("Hyprland"));
+    observer.start();
+    QTest::qWait(30);
+    QCOMPARE(portal_.reads, 0);
+    QCOMPARE(observer.mode(), QString());
+    QVERIFY(bus_.registerService(portalName));
+    QTRY_COMPARE(observer.mode(), QStringLiteral("light"));
+    QCOMPARE(portal_.reads, 1);
   }
   void observesTypedChangesWithoutPolling() {
     HyprShelld::DesktopAppearanceObserver observer(
@@ -250,13 +254,13 @@ private slots:
     QTRY_COMPARE(service.effectiveAppearanceMode(), QStringLiteral("light"));
     QCOMPARE(service.nightLightEnabled(), false);
   }
-  void matchesInstalledQtPlatformTheme_data() {
+  void desktopPreferenceIsIndependentOfQtHints_data() {
     QTest::addColumn<QString>("theme");
     QTest::addColumn<uint>("preference");
-    QTest::addColumn<QString>("expected");
-    QTest::newRow("generic-ignores-light-portal")
+    QTest::addColumn<QString>("qtHint");
+    QTest::newRow("generic-hint-unknown")
         << QStringLiteral("generic") << uint(2) << QString();
-    QTest::newRow("qt6ct-ignores-light-portal")
+    QTest::newRow("qt6ct-hint-unknown")
         << QStringLiteral("qt6ct") << uint(2) << QString();
     QTest::newRow("portal-light") << QStringLiteral("xdgdesktopportal")
                                   << uint(2) << QStringLiteral("light");
@@ -265,10 +269,10 @@ private slots:
     QTest::newRow("portal-unknown")
         << QStringLiteral("xdgdesktopportal") << uint(0) << QString();
   }
-  void matchesInstalledQtPlatformTheme() {
+  void desktopPreferenceIsIndependentOfQtHints() {
     QFETCH(QString, theme);
     QFETCH(uint, preference);
-    QFETCH(QString, expected);
+    QFETCH(QString, qtHint);
     if (theme == "qt6ct" &&
         !QFile::exists(
             QStringLiteral("/usr/lib/qt6/plugins/platformthemes/libqt6ct.so")))
@@ -297,17 +301,18 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(sample.state(), QProcess::NotRunning, 5000);
     QCOMPARE(sample.exitCode(), 0);
     QCOMPARE(QString::fromUtf8(sample.readAllStandardOutput()).trimmed(),
-             expected);
-    HyprShelld::DesktopAppearanceObserver observer(
-        client_, HyprShelld::DesktopAppearanceObserver::sourceForEnvironment(
-                     theme, "Hyprland"));
+             qtHint);
+    using Observer = HyprShelld::DesktopAppearanceObserver;
+    Observer observer(client_, Observer::sourceForDesktop("Hyprland"));
+    const auto previousReads = portal_.reads;
     observer.start();
-    if (!expected.isEmpty())
-      QTRY_COMPARE(observer.mode(), expected);
-    else {
-      QTest::qWait(30);
-      QCOMPARE(observer.mode(), expected);
-    }
+    QTRY_COMPARE(portal_.reads, previousReads + 1);
+    if (preference == 2)
+      QTRY_COMPARE(observer.mode(), QStringLiteral("light"));
+    else if (preference == 1)
+      QTRY_COMPARE(observer.mode(), QStringLiteral("dark"));
+    else
+      QCOMPARE(observer.mode(), QString());
   }
 
 private:

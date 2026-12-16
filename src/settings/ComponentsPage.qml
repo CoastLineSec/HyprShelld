@@ -479,7 +479,7 @@ Page {
 
                     Label {
                         text: qsTr("Components")
-                        color: root.palette.text
+                        color: root.palette.windowText
                         font.pixelSize: 30
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading

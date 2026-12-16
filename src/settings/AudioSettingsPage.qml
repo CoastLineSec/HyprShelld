@@ -49,7 +49,7 @@ Page {
             Label {
                 Layout.topMargin: root.contentTopMargin
                 text: qsTr("Audio")
-                color: ShellTheme.onSurface
+                color: ShellTheme.onBackground
                 font.pixelSize: 28
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

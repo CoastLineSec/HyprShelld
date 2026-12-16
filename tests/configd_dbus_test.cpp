@@ -2220,11 +2220,11 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal(false));
 
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     QCOMPARE(proxy.appearanceMode(), QStringLiteral("dark"));
     QCOMPARE(proxy.revision(), 0ULL);
+    QVERIFY(connectPropertiesSignal(false));
     const auto originalActive = readFile(activeFile_);
     const auto originalRecovery = readFile(recoveryFile_);
 
@@ -2403,10 +2403,12 @@ private slots:
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
-    QVERIFY(connectPropertiesSignal(false));
 
+    // Name registration precedes initial runtime publication. Finish a
+    // round trip before counting signals from the requests under test.
     OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
     QCOMPARE(proxy.revision(), 0ULL);
+    QVERIFY(connectPropertiesSignal(false));
     const auto originalActive = readFile(activeFile_);
     const auto originalRecovery = readFile(recoveryFile_);
 

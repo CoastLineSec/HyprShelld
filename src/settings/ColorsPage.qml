@@ -439,7 +439,7 @@ Page {
             spacing: 16
             Item { Layout.preferredHeight: 12 }
             ShellButton { objectName: "colorsBackButton"; text: qsTr("Back to Appearance"); implicitHeight: 44; onClicked: root.backRequested() }
-            Heading { text: qsTr("Colors"); font.pixelSize: 27 }
+            Heading { color: ShellTheme.onBackground; text: qsTr("Colors"); font.pixelSize: 27 }
             Description { text: qsTr("Generate your palette from a wallpaper, choose a preset, or make it your own. Colors are shared by the shell; theme layouts and light/dark schedules stay separate.") }
             Card {
                 id: statusCard

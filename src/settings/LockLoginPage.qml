@@ -145,7 +145,7 @@ Page {
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Lock & Login")
-                color: ShellTheme.onSurface
+                color: ShellTheme.onBackground
                 font.pixelSize: root.width < 560 ? 23 : 28
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading

@@ -18,8 +18,7 @@ public:
   explicit DesktopAppearanceObserver(QDBusConnection connection, Source source,
                                      QObject *parent = nullptr);
   ~DesktopAppearanceObserver() override;
-  [[nodiscard]] static Source sourceForEnvironment(const QString &theme,
-                                                   const QString &desktop);
+  [[nodiscard]] static Source sourceForDesktop(const QString &desktop);
   [[nodiscard]] QString mode() const { return mode_; }
   void start();
 

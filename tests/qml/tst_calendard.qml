@@ -21,14 +21,7 @@ TestCase {
             property alias calendar: fakeCalendar
             property alias preferences: fakePreferences
             color: ShellTheme.canvas
-            palette.window: ShellTheme.canvas
-            palette.windowText: ShellTheme.onSurface
-            palette.base: ShellTheme.card
-            palette.text: ShellTheme.onSurface
-            palette.button: ShellTheme.floating
-            palette.buttonText: ShellTheme.onSurface
-            palette.highlight: ShellTheme.primary
-            palette.highlightedText: ShellTheme.primaryForeground
+            palette: ShellPalette {}
             QtObject {
                 id: fakeCalendar
                 property bool ready: true

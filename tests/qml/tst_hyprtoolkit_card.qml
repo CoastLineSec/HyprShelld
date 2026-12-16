@@ -19,7 +19,7 @@ TestCase {
 
             QtObject {
                 id: client
-                property var status: ({ enabled: false, token: "token", preview: testCase.preview })
+                property var status: ({ enabled: false, personal: true, token: "token", preview: testCase.preview })
                 property bool busy: false
                 property string errorText: ""
                 property int reads: 0
@@ -43,22 +43,42 @@ TestCase {
         return host;
     }
 
-    function test_optInAndRestoreRequireConfirmationFromService() {
+    function test_automaticHasNoSeparateSetting() {
         const host = openCard();
-        const toggle = findChild(host.card, "matchHyprlandDialogs");
-        verify(toggle.enabled && !toggle.checked);
+        verify(!findChild(host.card, "matchHyprlandDialogs"));
+        host.client.status = { token: "auto", enabled: true, current: true, preview: preview };
+        verify(!host.card.visible);
+        host.client.status = { enabled: true, current: false, preview: "" };
+        verify(!host.card.visible);
+        host.client.status = {};
+        verify(!host.card.visible);
         compare(host.client.requests, []);
-        mouseClick(toggle);
+    }
+
+    function test_reviewIsBoundToFileAndPalette() {
+        const host = openCard();
+        const review = findChild(host.card, "hyprtoolkitDetails");
+        const adopt = findChild(host.card, "hyprtoolkitAdopt");
+        const restore = findChild(host.card, "hyprtoolkitRestore");
+        verify(review.enabled && !adopt.visible && !restore.visible);
+        mouseClick(review);
+        tryVerify(() => adopt.visible);
+        host.client.status = { token: "updated", personal: true, enabled: false, preview: preview };
+        verify(!adopt.visible);
+        compare(host.client.requests, []);
+        mouseClick(review);
+        waitForRendering(adopt);
+        mouseClick(adopt);
         compare(host.client.requests, [true]);
-        verify(!toggle.checked);
-        host.client.status = { token: "next", enabled: true, preview: preview, current: true };
-        verify(toggle.checked);
+        verify(!restore.visible);
+        host.client.status = { token: "next", personal: true, enabled: true, preview: preview, current: true };
+        verify(!adopt.visible && restore.visible);
         host.client.busy = true;
-        verify(!toggle.enabled);
+        verify(!restore.enabled);
         host.client.busy = false;
-        mouseClick(toggle);
+        waitForRendering(restore);
+        mouseClick(restore);
         compare(host.client.requests, [true, false]);
-        verify(toggle.checked);
     }
 
     function test_previewAndCompactLayout() {
@@ -77,14 +97,14 @@ TestCase {
 
     function test_conflictAndUnavailablePalette() {
         const host = openCard();
-        const toggle = findChild(host.card, "matchHyprlandDialogs");
+        const review = findChild(host.card, "hyprtoolkitDetails");
         host.client.status = { token: "", error: "Edited configuration" };
-        verify(!toggle.enabled);
+        verify(!review.visible);
         compare(findChild(host.card, "hyprtoolkitStatus").text, "Edited configuration");
-        host.client.status = { token: "new", enabled: false, preview: "" };
-        verify(!toggle.enabled);
-        host.client.status = { token: "existing", enabled: true, preview: "" };
-        verify(toggle.enabled && toggle.checked);
+        host.client.status = { token: "new", personal: true, enabled: false, preview: "" };
+        verify(!review.enabled);
+        host.client.status = { token: "existing", personal: true, enabled: true, preview: "" };
+        verify(findChild(host.card, "hyprtoolkitRestore").enabled);
         host.client.status = { token: "existing", enabled: true, preview: preview, current: false };
         const retry = findChild(host.card, "hyprtoolkitRetry");
         tryVerify(() => retry.visible && retry.enabled);

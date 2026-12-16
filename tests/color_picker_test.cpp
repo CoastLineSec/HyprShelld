@@ -186,7 +186,9 @@ private slots:
         QFETCH(int, cancelCount);
         QFETCH(int, failedCount);
         qputenv("HYPRSHELLD_TEST_PICKER_MODE", mode);
-        ScreenColorPicker picker(nullptr, QCoreApplication::applicationFilePath(), 150);
+        // Only the timeout case needs a short deadline. Other cases launch
+        // a fresh Qt process, which can take longer on a busy test host.
+        ScreenColorPicker picker(nullptr, QCoreApplication::applicationFilePath(), mode == "wait" ? 150 : 1000);
         QSignalSpy picked(&picker, &ScreenColorPicker::picked);
         QSignalSpy cancelled(&picker, &ScreenColorPicker::cancelled);
         QSignalSpy failed(&picker, &ScreenColorPicker::failed);

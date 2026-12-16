@@ -101,7 +101,7 @@ Page {
                 spacing: 8
                 Label {
                     text: qsTr("Time")
-                    color: ShellTheme.onSurface
+                    color: ShellTheme.onBackground
                     font.pixelSize: 28
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading

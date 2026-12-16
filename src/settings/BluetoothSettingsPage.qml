@@ -27,7 +27,7 @@ ScrollView {
         Label {
             Layout.topMargin: 24
             text: qsTr("Bluetooth")
-            color: ShellTheme.onSurface
+            color: ShellTheme.onBackground
             font.pixelSize: 28
             font.weight: Font.DemiBold
             Accessible.role: Accessible.Heading

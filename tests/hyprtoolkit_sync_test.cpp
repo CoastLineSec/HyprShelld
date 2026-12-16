@@ -60,13 +60,32 @@ private slots:
     QVERIFY(hyprtoolkitTheme(colors_.dark, "fluid", {}, "$CONFIG").isEmpty());
   }
 
-  void reversibleOptIn() {
+  void customDialogText() {
+    auto palette = colors_.dark;
+    palette["onBackground"] = *Colors::parseHex("#aaddff");
+    palette["onSurface"] = *Colors::parseHex("#ffeecc");
+    const auto theme = hyprtoolkitTheme(palette, "fluid", {}, {});
+    QVERIFY(theme.contains("\ntext = rgb(aaddff)\n"));
+    palette["card"] = *Colors::parseHex("#ffffff");
+    palette["floating"] = *Colors::parseHex("#fafafa");
+    const auto mixed = hyprtoolkitTheme(palette, "simple", {}, {});
+    const auto color = [&](const QString &role) {
+      return *Colors::parseHex("#" + mixed.section("\n" + role + " = rgb(", 1, 1).left(6));
+    };
+    QVERIFY(Colors::contrastRatio(color("text"), color("base")) >= 4.5);
+    QVERIFY(Colors::contrastRatio(color("text"), color("alternate_base")) >= 4.5);
+  }
+
+  void automaticCreationAndPersonalFiles() {
     const auto path = home_.filePath("nested/hyprtoolkit.conf");
     const HyprtoolkitFile file(path);
-    QVERIFY(file.synchronize(dark_).isEmpty());
+    QVERIFY(file.synchronize({}).isEmpty());
     QVERIFY(!QFileInfo::exists(path));
-    QVERIFY(file.setEnabled(true, dark_, token(file, dark_)).isEmpty());
+    QVERIFY(file.synchronize(dark_).isEmpty());
     QVERIFY(contents(path).contains(dark_.toUtf8()));
+    QVERIFY(file.status(dark_).value("current").toBool());
+    QVERIFY(!file.status(dark_).value("personal").toBool());
+    QVERIFY(!(QFileInfo(path).permissions() & (QFile::ReadGroup | QFile::ReadOther)));
     const auto before = contents(path);
     QVERIFY(file.synchronize({}).isEmpty());
     QCOMPARE(contents(path), before);
@@ -78,11 +97,18 @@ private slots:
     for (const QByteArray &custom : {QByteArray{}, QByteArray("accent = rgb(123456)\n"),
                                      QByteArray("# comment\r\nfont_size = 11")}) {
       QVERIFY(save(path, custom));
+      QVERIFY(file.synchronize(dark_).isEmpty());
+      QCOMPARE(contents(path), custom);
+      QVERIFY(file.status(dark_).value("personal").toBool());
+      QVERIFY(!file.status(dark_).value("enabled").toBool());
       QVERIFY(file.setEnabled(true, dark_, token(file, dark_)).isEmpty());
+      QVERIFY(file.status(dark_).value("personal").toBool());
       QVERIFY(file.synchronize(light_).isEmpty());
       QCOMPARE(contents(path).count("# HyprShelld theme begin"), 1);
       QVERIFY(file.setEnabled(false, light_, token(file, light_)).isEmpty());
       QVERIFY(QFileInfo::exists(path));
+      QCOMPARE(contents(path), custom);
+      QVERIFY(HyprtoolkitFile(path).synchronize(dark_).isEmpty());
       QCOMPARE(contents(path), custom);
     }
   }
@@ -116,6 +142,7 @@ private slots:
     const HyprtoolkitFile file(path);
     QVERIFY(save(target, "unrelated"));
     QVERIFY(QFile::link(target, path));
+    QVERIFY(!file.synchronize(dark_).isEmpty());
     QVERIFY(!file.setEnabled(true, dark_, token(file, dark_)).isEmpty());
     QVERIFY(QFile::remove(path));
     QCOMPARE(::link(QFile::encodeName(target), QFile::encodeName(path)), 0);
@@ -137,6 +164,7 @@ private slots:
                              "XDG_DATA_HOME", "XDG_RUNTIME_DIR"})
       environment.insert(key, home_.path());
     environment.insert("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent");
+    environment.insert("XDG_CURRENT_DESKTOP", "Hyprland");
     for (const auto *key : {"DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
                              "HYPRSHELLD_NOTIFICATION_BUS_ADDRESS"})
       environment.remove(key);
@@ -145,13 +173,12 @@ private slots:
     settings_.start(QStringLiteral(CONFIGD_EXECUTABLE), {});
     colorsService_.start(QStringLiteral(COLORD_EXECUTABLE), {});
     const auto path = home_.filePath("hypr/hyprtoolkit.conf");
+    // No Settings client or enable request is needed at first login.
+    QTRY_VERIFY_WITH_TIMEOUT(contents(path).contains("rounding_large = 12"), 10000);
     HyprtoolkitClient client(bus, nullptr);
     client.setActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(!client.busy() && !client.status().value("preview").toString().isEmpty(), 10000);
-    QVERIFY(!QFileInfo::exists(path));
-    client.setEnabled(true);
     QTRY_VERIFY(!client.busy() && client.status().value("current").toBool());
-    QVERIFY(contents(path).contains("rounding_large = 12"));
     const auto change = [&](const QString &method, const QVariantList &args) {
       auto request = QDBusMessage::createMethodCall("org.hyprshelld.Config1", "/org/hyprshelld/Config1",
                                                    "org.hyprshelld.Config1", method);
@@ -182,9 +209,20 @@ private slots:
     QVERIFY(change("SetControlStyle", {QString("structured")}).isValid());
     QTRY_VERIFY(contents(path).contains("rounding_large = 8"));
     QTRY_VERIFY(!client.busy() && client.status().value("preview").toString().contains("rounding_large = 8"));
+    const QByteArray personal = "# personal theme\n";
+    QVERIFY(save(path, personal));
+    client.refresh();
+    QTRY_VERIFY(!client.busy() && client.status().value("personal").toBool());
+    QVERIFY(!client.status().value("enabled").toBool());
+    client.setEnabled(true);
+    QTRY_VERIFY(!client.busy() && client.status().value("current").toBool());
+    QVERIFY(contents(path).startsWith(personal));
     client.setEnabled(false);
     QTRY_VERIFY(!client.busy() && !client.status().value("enabled").toBool());
-    QVERIFY(!QFileInfo::exists(path));
+    QCOMPARE(contents(path), personal);
+    QVERIFY(change("SetControlStyle", {QString("simple")}).isValid());
+    QTRY_VERIFY(!client.busy() && client.status().value("preview").toString().contains("rounding_large = 12"));
+    QCOMPARE(contents(path), personal);
   }
 
   void cleanupTestCase() {

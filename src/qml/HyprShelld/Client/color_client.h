@@ -52,6 +52,7 @@ private:
     quint64 observation_ = 0;
     quint64 paletteGeneration_ = 0;
     bool generationEstablished_ = false;
+    bool hasSavedPalette_ = false;
     quint64 previewSerial_ = 0;
     bool available_ = false;
     bool previewBusy_ = false;

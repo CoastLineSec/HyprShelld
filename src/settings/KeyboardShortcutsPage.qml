@@ -118,7 +118,7 @@ Page {
             Layout.minimumWidth: 0
             text: qsTr("Keyboard Shortcuts")
             textFormat: Text.PlainText
-            color: root.palette.text
+            color: root.palette.windowText
             font.pixelSize: root.width < 520 ? 24 : 30
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap

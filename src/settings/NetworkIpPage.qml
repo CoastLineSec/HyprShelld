@@ -146,7 +146,7 @@ Page {
                 text: qsTr("Back to Network")
                 onClicked: root.networkRequested()
             }
-            Heading { font.pixelSize: 28; text: qsTr("IP and DNS settings") }
+            Heading { color: ShellTheme.onBackground; font.pixelSize: 28; text: qsTr("IP and DNS settings") }
             Caption { text: qsTr("Connection") }
             ShellComboBox {
                 objectName: "ipConnection"

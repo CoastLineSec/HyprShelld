@@ -60,7 +60,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Media Player display, cover art, width and automatic hiding | **[Bar → Widget order](bar.md#customize-media-player)** |
 | Play, pause, previous, next and stop keys | **[Hyprland → Shortcuts & Submaps](keyboard-shortcuts.md#use-the-media-keys)** |
 | Graphical authorization and agent detection | **[Authentication](#check-graphical-authentication)** |
-| Share picker and authentication prompt colors | **[Appearance → Match Hyprland dialogs](appearance.md#match-hyprland-dialogs)** |
+| Share picker and authentication prompt colors | **[Appearance](appearance.md#hyprland-dialogs)** |
 | Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
@@ -115,7 +115,7 @@ an agent or changes authorization rules.
 Only a real request can confirm that a prompt reaches the current session.
 HyprShelld leaves credential entry to the graphical agent. If a prompt
 doesn't appear, see [authentication troubleshooting](troubleshooting.md#an-authentication-prompt-is-missing).
-To change the appearance, see [Match Hyprland dialogs](appearance.md#match-hyprland-dialogs).
+To change the appearance, see [Hyprland dialogs](appearance.md#hyprland-dialogs).
 
 ## Check screen sharing and capture
 

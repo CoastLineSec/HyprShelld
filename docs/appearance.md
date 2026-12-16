@@ -11,7 +11,7 @@ colors does not require taking over your Hyprland configuration.
 | I want to… | Open |
 | --- | --- |
 | Change the look of buttons, switches, menus and fields | [Control style](#choose-a-control-style) |
-| Coordinate the share picker and authentication prompts | [Match Hyprland dialogs](#match-hyprland-dialogs) |
+| Coordinate the share picker and authentication prompts | [Hyprland dialogs](#hyprland-dialogs) |
 | Use light or dark mode, or switch automatically | [Appearance schedules](appearance-automation.md) |
 | Choose an accent, extract wallpaper colors, or use the picker | [Appearance → Colors](colors.md) |
 | Warm the display at night | [Night Light](appearance-automation.md#configure-night-light) |
@@ -48,44 +48,52 @@ login screens keep their own controls. Fluid works without a compositor plugin.
 If saving fails, the previous style stays selected. If the settings service
 disconnects, open windows keep their last confirmed style until it reconnects.
 
-## Match Hyprland dialogs
+## Hyprland dialogs
 
-Under **Settings → Appearance**, find **Match Hyprland dialogs** below the
-control styles. This option starts off. The example shows how the saved colors
-will look. Choose **Preview changes** to inspect the actual values.
+On Hyprland, the share picker and [authentication prompts](settings.md#check-graphical-authentication)
+automatically follow **Settings → Appearance**. Choose a control style,
+[colors](colors.md), a font family or an icon theme there. Scheduled mode
+changes and new wallpaper palettes reach [Hyprtoolkit](https://wiki.hypr.land/hypr-ecosystem/user/hyprtoolkit/)
+apps even when Settings is closed. Unsaved color previews stay in Settings.
 
-Turn the switch on to share the active palette, corner sizes and any explicitly
-chosen font family and icon theme with [Hyprtoolkit](https://wiki.hypr.land/hypr-ecosystem/user/hyprtoolkit/)
-applications. Simple, Fluid, Structured and Precise each use their own corner
-sizes. Accent shades can adjust for label contrast. Scheduled mode changes
-and saved wallpaper colors continue to update dialogs with Settings closed.
-An unsaved color preview stays local to Settings.
+The style sets the corners of fields and buttons. The Polkit window itself
+uses the [normal window corners](#match-window-borders-and-spacing-to-the-shell),
+including any window border override. Personal Hyprland rules still apply.
+Hyprtoolkit uses a single text color on several surfaces, so a dialog may
+adjust a shade for readability. GTK file choosers, the region outline and
+other authentication agents use their own controls.
 
-Try [Test sharing](settings.md#check-screen-sharing-and-capture) and cancel
-the picker. The [Hyprland authentication agent](settings.md#check-graphical-authentication)
-uses the same theme. Applications still choose the layout and controls.
-GTK file dialogs, other authentication agents and the region outline have
-their own styling. Already running applications may need a new login if
-the toolkit configuration was first created or removed during this session.
+To check a change, open [Test sharing](settings.md#check-screen-sharing-and-capture)
+and cancel the picker. On first login the shell allows up to one second for
+the theme file to appear before checking for an authentication agent. If the
+file arrives later, a running app may need to reopen or wait until the next
+login. HyprShelld leaves existing agents running.
 
-HyprShelld adds one marked section to `$XDG_CONFIG_HOME/hypr/hyprtoolkit.conf`
-(normally `~/.config/hypr/hyprtoolkit.conf`). Existing settings stay in the
-file. Turn the switch off to remove the section and restore them. A file
-created solely for this feature is removed if nothing else was added.
-Removing the entire section manually also ends synchronization.
+### Keep or restore personal dialog settings
 
-After an outside edit, select **Refresh**. If the marked section was changed,
-HyprShelld leaves it untouched. Back up the file, then restore the original
-section or remove the section including its two markers. Refresh and review
-the preview before enabling again. **Apply again** retries a pending update.
-HyprShelld skips linked files, linked `hypr` directories and files over 256 KiB.
+HyprShelld creates `$XDG_CONFIG_HOME/hypr/hyprtoolkit.conf` (normally
+`~/.config/hypr/hyprtoolkit.conf`) when missing. It updates only its marked
+section. If you already have a personal file, HyprShelld leaves it alone.
+
+- To use the shell theme with an existing file, open **Settings → Appearance →
+  Personal Hyprtoolkit settings**. Choose **Review changes**, then **Use shell
+  appearance**. Your original lines stay in the file. Review again if the file
+  or saved theme changes.
+- **Restore personal settings** removes the managed section and keeps your
+  other lines. Your personal file stays independent through future changes.
+- If you edit the marked section by hand, updates stop to protect your work.
+  Back up the file, restore the intact section or remove it including both
+  markers, then choose **Refresh**. Leave the file in place to keep personal
+  control. Deleting the file allows automatic creation again.
+- **Apply again** retries a pending update. HyprShelld skips linked files,
+  linked `hypr` directories and files over 256 KiB.
 
 ## Shared fonts and icons
 
 In **Typography & icons**, choose a system-installed font family and icon theme,
-then select **Save typography and icons**. These choices update HyprShelld and
-are used for the next lock screen and the personal login appearance draft.
-Other applications retain their own preferences. **Use desktop defaults**
+then select **Save typography and icons**. These choices update HyprShelld
+and managed Hyprtoolkit dialogs. They also apply to the next lock screen
+and the personal login appearance draft. **Use desktop defaults**
 changes the draft; save it to apply. **Discard** restores the saved choices.
 
 If a selected font or icon theme is no longer installed, the desktop default

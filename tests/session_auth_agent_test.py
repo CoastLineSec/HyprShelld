@@ -42,9 +42,18 @@ set -eu
 [[ $* == "-ww -u $UID -o exe=" ]]
 cat processes
 """)
+        sleep = self.executable("sleep", """#!/usr/bin/bash
+set -eu
+[[ $1 == 0.05 ]]
+echo wait >> waits
+if [[ -f publish ]]; then
+    touch "$XDG_CONFIG_HOME/hypr/hyprtoolkit.conf"
+    echo 'alt-polkit.service loaded active running Alternative' > units
+fi
+""")
         self.helper = self.executable("agent", TEMPLATE.replace(
             "@HYPRSHELLD_SESSION_SYSTEMCTL@", str(manager)
-        ).replace("/usr/bin/ps", str(ps)))
+        ).replace("/usr/bin/ps", str(ps)).replace("/usr/bin/sleep", str(sleep)))
 
     def executable(self, name, content):
         script = self.root / name
@@ -52,9 +61,33 @@ cat processes
         script.chmod(0o700)
         return script
 
-    def invoke(self, *args):
-        return subprocess.run([self.helper, *args], env={}, cwd=self.root,
+    def invoke(self, *args, env=None):
+        return subprocess.run([self.helper, *args], env=env or {}, cwd=self.root,
                               capture_output=True, text=True, timeout=6)
+
+    def test_first_login_theme_wait_is_bounded_and_never_blocks_authentication(self):
+        env = {"XDG_CONFIG_HOME": str(self.root), "XDG_CURRENT_DESKTOP": "Hyprland"}
+        waits = self.root / "waits"
+        self.assertEqual(self.invoke("--status", env=env).stdout, "inactive\n")
+        self.assertFalse(waits.exists())
+        self.assertEqual(self.invoke("--ensure", env=env).returncode, 0)
+        self.assertEqual(len(waits.read_text().splitlines()), 20)
+        self.assertIn(START, self.log.read_text())
+        self.assertFalse((self.root / "hypr").exists())
+
+    def test_first_login_rechecks_providers_and_skips_wait_when_file_exists(self):
+        env = {"HOME": str(self.root), "XDG_CURRENT_DESKTOP": "Hyprland"}
+        config = self.root / ".config"
+        (config / "hypr").mkdir(parents=True)
+        (self.root / "publish").touch()
+        env["XDG_CONFIG_HOME"] = str(config)
+        self.assertEqual(self.invoke("--ensure", env=env).returncode, 0)
+        self.assertNotIn(START, self.log.read_text())
+        del env["XDG_CONFIG_HOME"]
+        self.units.write_text("")
+        self.assertEqual(self.invoke("--ensure", env=env).returncode, 0)
+        self.assertIn(START, self.log.read_text())
+        self.assertEqual((self.root / "waits").read_text(), "wait\n")
 
     def assert_selection(self, status, start=False):
         self.log.write_text("")

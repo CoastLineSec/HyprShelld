@@ -71,10 +71,15 @@ bool ColorClient::acceptSnapshot(const QString &json) {
     generationEstablished_ = true;
     paletteGeneration_ = generation;
     available_ = true;
-    palettes_ = value.value("palettes").toMap();
-    sources_ = value.value("sources").toMap();
     status_ = value.value("status").toString();
     error_ = value.value("error").toString();
+    // A late subscriber can use the service's retained pair. A restarted
+    // service initially publishes defaults, so keep an existing pair until ready.
+    if (!hasSavedPalette_ || status_ == "ready") {
+        palettes_ = value.value("palettes").toMap();
+        sources_ = value.value("sources").toMap();
+        hasSavedPalette_ = true;
+    }
     // The caller binds the accepted sender before notifying consumers, which
     // may synchronously request a preview on first availability.
     return true;

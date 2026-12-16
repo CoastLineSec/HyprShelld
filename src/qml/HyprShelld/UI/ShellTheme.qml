@@ -64,6 +64,8 @@ QtObject {
         root.colorFor(root.effectiveMode, "floating")
     readonly property color track: root.colorFor(root.effectiveMode, "track")
 
+    readonly property color onBackground:
+        root.colorFor(root.effectiveMode, "onBackground")
     readonly property color onSurface:
         root.colorFor(root.effectiveMode, "onSurface")
     readonly property color onSurfaceMuted:
