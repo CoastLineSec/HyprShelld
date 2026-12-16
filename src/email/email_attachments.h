@@ -41,6 +41,7 @@ public:
 
     bool restore(const QString &scope, const QString &draftId, const QVariantList &files);
     [[nodiscard]] std::optional<QVariantList> forSave(const QString &scope, const QString &draftId) const;
+    [[nodiscard]] std::optional<QVariantList> forCopy(const QString &scope, const QString &draftId) const;
     void saved(const QString &scope, const QString &draftId, const QVariantList &files);
 
     Q_INVOKABLE void clear();
@@ -51,8 +52,11 @@ public:
     Q_INVOKABLE void cancelImport();
     Q_INVOKABLE void preview(const QString &id, int page = 0);
     Q_INVOKABLE QUrl suggestedFile(const QString &id) const;
+    Q_INVOKABLE QUrl suggestedMessage(const QString &subject) const;
     Q_INVOKABLE void saveFile(const QString &id, const QUrl &destination);
     Q_INVOKABLE void saveAll(const QUrl &folder);
+    Q_INVOKABLE void saveMessage(const QString &scope, const QString &draftId,
+                                 const QVariantMap &fields, const QUrl &destination);
     Q_INVOKABLE void resolveConflict(bool replace);
     Q_INVOKABLE void cancelExport();
 
@@ -64,7 +68,8 @@ signals:
     void confirmExport(const QStringList &names, bool canReplace);
 
 private:
-    void startExport(const QVariantList &files, const QUrl &destination, bool folder);
+    void startExport(const QVariantList &files, const QUrl &destination, bool folder,
+                     const std::optional<QVariantMap> &message = std::nullopt);
     void finishExport(const QString &status = {}, bool failed = false);
     void resetExport();
 
@@ -79,6 +84,7 @@ private:
     quint64 exportRequest_ = 0;
     std::optional<AttachmentExport> plan_;
     bool exporting_ = false;
+    bool messageExport_ = false;
     bool writing_ = false;
     bool exportFailed_ = false;
     QString exportStatus_;

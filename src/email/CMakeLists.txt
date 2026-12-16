@@ -1,6 +1,7 @@
 qt_add_library(hyprshelld-email-client STATIC
     attachment_export.cpp attachment_export.h
     attachment_pdf.cpp attachment_pdf.h
+    draft_message.cpp draft_message.h
     email_attachments.cpp email_attachments.h
     email_client.cpp email_client.h)
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -22,6 +23,7 @@ qt_add_qml_module(hyprshelld-email
         EmailView.qml
         EmailDrafts.qml
         EmailComposer.qml
+        EmailDraftActions.qml
         EmailRecipientField.qml
         EmailRecipients.js
         EmailAttachmentBar.qml

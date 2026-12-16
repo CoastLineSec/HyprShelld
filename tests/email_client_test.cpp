@@ -480,6 +480,57 @@ private slots:
         QCOMPARE(runtime.draftCalls, 3);
     }
 
+    void duplicateKeepsOriginalFilesUntilCreationIsConfirmed()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto source = client.newDraftId();
+        const auto fileId = client.newDraftId();
+        const auto bytes = QByteArray::fromHex("0041ff");
+        const QVariantMap file{{"id", fileId}, {"name", "Postcard.bin"}, {"data", bytes}};
+        runtime.draft = storedDraft(source, {file});
+        client.requestDraft("get", scope, {{"draftId", source}});
+        QTRY_COMPARE(done.size(), 1);
+        auto values = done.last()[2].toMap();
+        values["includeAttachments"] = true;
+        values["interrupted"] = false;
+        values["bcc"] = "private@example.test";
+        auto *store = static_cast<EmailAttachments *>(client.attachmentStore());
+        runtime.badAck = true;
+        client.requestDraft("duplicate", scope, values);
+        QTRY_COMPARE(done.size(), 2);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QCOMPARE(store->items().first().toMap().value("id").toString(), fileId);
+        QVERIFY(store->forSave(scope, source).has_value());
+        runtime.badAck = false;
+        client.requestDraft("duplicate", scope, values);
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last()[3].toString(), "");
+        const auto result = done.last()[2].toMap();
+        const auto copy = result.value("draftId").toString();
+        QVERIFY(!QUuid(copy).isNull() && copy != source);
+        QCOMPARE(result.value("revision").toString(), "1");
+        QCOMPARE(runtime.draft.value("draftId").toString(), copy);
+        QCOMPARE(runtime.draft.value("bcc"), values.value("bcc"));
+        QCOMPARE(runtime.submittedFiles.size(), 1);
+        const auto saved = runtime.submittedFiles.first().toMap();
+        QCOMPARE(saved.value("data").toByteArray(), bytes);
+        QVERIFY(saved.value("id").toString() != fileId);
+        QVERIFY(!store->items().first().toMap().contains("data"));
+        const QVariantMap reference{{"id", saved.value("id")}};
+        QVERIFY(store->forSave(scope, copy).has_value());
+        QCOMPARE(*store->forSave(scope, copy), QVariantList{reference});
+        client.requestDraft("duplicate", scope, values);
+        QCOMPARE(done.size(), 4);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 3);
+    }
+
     void attachmentBytesStayPrivateAndOnlyNewFilesTravelOnSave()
     {
         FakeEmailRuntime runtime;

@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -396,6 +397,90 @@ void EmailDraftsTest::recoverAcrossWindows()
             QVERIFY(remaining.ok());
             QCOMPARE(remaining.drafts.size(), 1);
             QCOMPARE(remaining.drafts.first().draftId, keep);
+
+            // Copy the current edit through the real client, then modify the
+            // copy and check both independent rows and their attachment data.
+            QVERIFY(QMetaObject::invokeMethod(compose, "click"));
+            QTRY_VERIFY(control("emailDraftBody"));
+            QVERIFY(control("emailDraftSubject")->setProperty("text", u"Field notes"_s));
+            QVERIFY(control("emailDraftTo")->setProperty("text", u"sam@example.test"_s));
+            QVERIFY(control("emailDraftCc")->setProperty("text", u"kim@example.test"_s));
+            QVERIFY(control("emailDraftBcc")->setProperty("text", u"hidden@example.test"_s));
+            QVERIFY(control("emailDraftBody")->setProperty("text", u"Original text"_s));
+            QVERIFY(notes.open(QFile::WriteOnly));
+            const auto payload = QByteArray::fromHex("00ff616200");
+            QCOMPARE(notes.write(payload), payload.size());
+            notes.close();
+            files->addFiles({QUrl::fromLocalFile(notes.fileName())});
+            QTRY_COMPARE(files->items().size(), 1);
+            const auto initialId = files->items().first().toMap().value("id").toString();
+            QVERIFY(QFile::remove(notes.fileName()));
+            replies.clear();
+            window.requestActivate();
+            control("emailDraftBody")->forceActiveFocus();
+            QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
+            QTRY_COMPARE(control("emailDraftTitle")->property("text").toString(), "Draft copy");
+            QCOMPARE(replies.last()[0].toString(), "duplicate");
+            const auto copy = replies.last()[2].toMap().value("draftId").toString();
+            const auto matches = storage.listDrafts(scope, 0, 50, {.search = u"Field notes"_s});
+            QVERIFY(matches.ok());
+            QCOMPARE(matches.drafts.size(), 2);
+            const auto originalId = matches.drafts[0].draftId == copy
+                ? matches.drafts[1].draftId : matches.drafts[0].draftId;
+            const auto originalRow = storage.readDraft(scope, originalId);
+            const auto copyRow = storage.readDraft(scope, copy);
+            QVERIFY(originalRow.ok() && copyRow.ok());
+            QCOMPARE(originalRow.draft.bcc, u"hidden@example.test"_s);
+            QCOMPARE(copyRow.draft.bcc, originalRow.draft.bcc);
+            QCOMPARE(copyRow.draft.plainBody, originalRow.draft.plainBody);
+            QCOMPARE(copyRow.draft.attachmentCount, 1);
+            QCOMPARE(originalRow.draft.attachmentCount, 1);
+            const auto copyFile = copyRow.draft.attachments->first();
+            QVERIFY(copyFile.id != initialId);
+            QCOMPARE(copyFile.data.value(), payload);
+            QCOMPARE(originalRow.draft.attachments->first().id, initialId);
+            QVERIFY(control("emailDraftBody")->setProperty("text", u"New text"_s));
+            // The platform chooser owns its selection once opened. Supply a
+            // temporary home first and accept only our proposed test path.
+            const auto home = qgetenv("HOME");
+            const auto restoreHome = qScopeGuard([&] { qputenv("HOME", home); });
+            QVERIFY(qputenv("HOME", QFile::encodeName(temporary.path())));
+            const auto output = temporary.filePath(u"Field notes.eml"_s);
+            const auto url = QUrl::fromLocalFile(output);
+            QCOMPARE(files->suggestedMessage(u"Field notes"_s), url);
+            QTest::keyClick(&window, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+            auto *review = view->findChild<QObject *>(u"emailDraftExportReview"_s);
+            auto *destination = view->findChild<QObject *>(u"emailDraftExportFile"_s);
+            QVERIFY(review && destination);
+            QTRY_VERIFY(review->property("opened").toBool());
+            QVERIFY(QMetaObject::invokeMethod(control("emailDraftExportChoose"), "click"));
+            QTRY_VERIFY(destination->property("visible").toBool());
+            QTRY_COMPARE(destination->property("selectedFile").toUrl(), url);
+            QVERIFY(QMetaObject::invokeMethod(destination, "accept"));
+            QCOMPARE(destination->property("selectedFile").toUrl(), url);
+            QTRY_VERIFY(!files->exporting());
+            QVERIFY2(!files->exportFailed(), qPrintable(files->exportStatus()));
+            QCOMPARE(files->exportStatus(), u"Saved the .eml file."_s);
+            QFile exportedCopy(output);
+            QVERIFY(exportedCopy.open(QIODevice::ReadOnly));
+            const auto wire = exportedCopy.readAll();
+            QVERIFY(wire.contains("Subject: Field notes\r\n"));
+            QVERIFY(wire.contains("To: sam@example.test\r\n"));
+            QVERIFY(wire.contains("Cc: kim@example.test\r\n"));
+            QVERIFY(!wire.contains("hidden@example.test") && !wire.contains("Bcc:"));
+            QVERIFY(wire.contains(QByteArray("New text").toBase64()));
+            QVERIFY(wire.contains(payload.toBase64()));
+            files->remove(copyFile.id);
+            QVERIFY(QMetaObject::invokeMethod(control("emailDraftDone"), "click"));
+            QTRY_VERIFY(compose->isVisible() && !mail.busy());
+            const auto changed = storage.readDraft(scope, copy);
+            const auto untouched = storage.readDraft(scope, originalId);
+            QVERIFY(changed.ok() && untouched.ok());
+            QCOMPARE(changed.draft.plainBody, u"New text"_s);
+            QCOMPARE(changed.draft.attachmentCount, 0);
+            QCOMPARE(untouched.draft.plainBody, u"Original text"_s);
+            QCOMPARE(untouched.draft.revision, originalRow.draft.revision);
+            QCOMPARE(untouched.draft.attachments->first().data.value(), payload);
         }
     }
 }

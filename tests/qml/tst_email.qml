@@ -61,6 +61,7 @@ TestCase {
                     property string exportStatus: ""
                     property string choice: ""
                     property string selectedId: ""
+                    property var savedMessage: null
                     property string error: ""
                     readonly property int fileLimit: 10
                     readonly property int byteLimit: 10485760
@@ -70,6 +71,12 @@ TestCase {
                     signal previewReady(string id, var content)
                     signal confirmExport(var names, bool canReplace)
                     function suggestedFile(id) { return Qt.resolvedUrl("tst_email.qml"); }
+                    function suggestedMessage(subject) { return Qt.resolvedUrl("draft.eml"); }
+                    function saveMessage(scope, draftId, fields, url) {
+                        savedMessage = {scope, draftId, fields, url};
+                        exporting = true;
+                        Qt.callLater(() => confirmExport(["draft.eml"], true));
+                    }
                     function saveFile(id, url) {
                         selectedId = id;
                         exporting = true;
@@ -145,7 +152,14 @@ TestCase {
                     }
                 }
                 function acknowledge() {
-                    const {scope, values} = writes[writes.length - 1];
+                    const {scope, values, operation} = writes[writes.length - 1];
+                    if (operation === "duplicate") {
+                        const draftId = newDraftId();
+                        drafts = [Object.assign({}, values, {draftId, scope, revision: "1",
+                            createdUtcMs: Date.now(), updatedUtcMs: Date.now()})].concat(drafts);
+                        draftFinished("duplicate", scope, {draftId, revision: "1"}, "");
+                        return;
+                    }
                     const revision = String(Number(values.revision) + 1);
                     const old = drafts.find(row => row.scope === scope && row.draftId === values.draftId);
                     drafts = [Object.assign({}, values, {scope, revision, updatedUtcMs: Date.now(),
@@ -460,6 +474,137 @@ TestCase {
         compare(search.text, "");
         mail.available = true;
         tryCompare(list, "count", 5);
+    }
+
+    function test_duplicateWaitsForAutosaveAndKeepsTheOriginal() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        compose(window);
+        const button = draftControl(window, "Actions");
+        verify(!button.enabled);
+        mail.delaySave = true;
+        draftControl(window, "To").text = "unfinished@";
+        draftControl(window, "Bcc").text = "private@example.test";
+        const body = draftControl(window, "Body");
+        body.text = "First";
+        tryVerify(() => mail.writes.length === 1);
+        body.text = "Latest";
+        keyClick(Qt.Key_D, Qt.ControlModifier);
+        tryCompare(button, "enabled", false);
+        verify(!window.view.requestClose());
+        verify(body.readOnly);
+        compare(mail.writes.length, 1);
+        mail.acknowledge();
+        compare(mail.writes[1].operation, "save");
+        compare(mail.writes[1].values.interrupted, false);
+        compare(mail.writes[1].values.plainBody, "Latest");
+        mail.acknowledge();
+        compare(mail.writes[2].operation, "duplicate");
+        compare(mail.writes[2].values.revision, "2");
+        mail.acknowledge();
+        tryCompare(draftControl(window, "Title"), "text", "Draft copy");
+        verify(!body.readOnly);
+        compare(mail.drafts.length, 2);
+        const source = mail.drafts[1];
+        verify(mail.drafts[0].draftId !== source.draftId);
+        compare(mail.drafts[0].bcc, "private@example.test");
+        compare(mail.drafts[0].to, "unfinished@");
+        mail.delaySave = false;
+        body.text = "Only the copy";
+        waitForRendering(draftControl(window, "Done"));
+        mouseClick(draftControl(window, "Done"));
+        tryCompare(draftControl(window, "List"), "count", 2);
+        compare(mail.drafts[0].plainBody, "Only the copy");
+        compare(mail.drafts[1].plainBody, "Latest");
+        compare(mail.drafts[1].draftId, source.draftId);
+    }
+
+    function test_duplicateFailureAndRecoveredDraft() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const list = draftRows(window, 1);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        mail.delaySave = true;
+        const more = draftControl(window, "Actions");
+        waitForRendering(more);
+        mouseClick(more);
+        const menu = draftControl(window, "Menu");
+        tryCompare(menu, "opened", true);
+        const duplicate = draftControl(window, "Duplicate");
+        waitForRendering(duplicate);
+        mouseClick(duplicate);
+        tryCompare(menu, "visible", false);
+        compare(mail.writes.length, 1);
+        compare(mail.writes[0].operation, "duplicate");
+        mail.draftFinished("duplicate", "local", {}, "Uncertain outcome");
+        verify(draftControl(window, "Notice").text.includes("Check Local drafts"));
+        compare(mail.drafts.length, 1);
+        verify(mail.drafts[0].interrupted);
+        draftControl(window, "Body").text = "Still the original";
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        compare(mail.writes[1].values.draftId, mail.drafts[0].draftId);
+        mail.draftFinished("save", "local", {conflict: true}, "Conflict");
+        verify(!more.enabled);
+        compare(mail.writes.length, 2);
+    }
+
+    function test_exportReviewPreservesBccAndCancelsOnPause() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const mail = window.mail;
+        const store = mail.attachmentStore;
+        const to = draftControl(window, "To");
+        const bcc = draftControl(window, "Bcc");
+        const review = draftControl(window, "ExportReview");
+        to.text = "incomplete@";
+        bcc.text = "hidden@";
+        keyClick(Qt.Key_E, Qt.ControlModifier | Qt.ShiftModifier);
+        verify(!review.visible);
+        verify(draftControl(window, "Notice").text.includes("To address"));
+        to.text = '"Bell, Casey" <casey@example.test>; sam@example.test';
+        draftControl(window, "Cc").text = "avery@example.test";
+        draftControl(window, "Subject").text = "Plan";
+        draftControl(window, "Body").text = "At noon";
+        keyClick(Qt.Key_E, Qt.ControlModifier | Qt.ShiftModifier);
+        tryCompare(review, "opened", true);
+        verify(!window.view.requestClose());
+        const choose = draftControl(window, "ExportChoose");
+        verify(choose.activeFocus);
+        keyClick(Qt.Key_Escape);
+        tryCompare(review, "visible", false);
+        compare(store.savedMessage, null);
+        const button = draftControl(window, "Actions");
+        waitForRendering(button);
+        mouseClick(button);
+        tryCompare(draftControl(window, "Menu"), "opened", true);
+        const save = draftControl(window, "Export");
+        waitForRendering(save);
+        mouseClick(save);
+        tryCompare(review, "opened", true);
+        waitForRendering(choose);
+        mouseClick(choose);
+        const picker = draftControl(window, "ExportFile");
+        tryCompare(picker, "visible", true);
+        picker.accept();
+        tryVerify(() => !!store.savedMessage);
+        const saved = store.savedMessage;
+        compare(saved.scope, "local");
+        compare(saved.draftId, "draft-1");
+        compare(Object.keys(saved.fields).sort(), ["cc", "plainBody", "subject", "to"]);
+        compare(saved.fields.to, '"Bell, Casey" <casey@example.test>,sam@example.test');
+        compare(saved.fields.cc, "avery@example.test");
+        compare(saved.fields.subject, "Plan");
+        compare(saved.fields.plainBody, "At noon");
+        compare(bcc.text, "hidden@");
+        const conflict = findChild(window, "emailAttachmentConflict");
+        tryCompare(conflict, "opened", true);
+        mail.available = false;
+        tryCompare(conflict, "visible", false);
+        verify(!store.exporting);
+        verify(!button.enabled);
+        compare(store.choice, "");
     }
 
     function test_autosaveReopenAndConfirmDiscard() {
