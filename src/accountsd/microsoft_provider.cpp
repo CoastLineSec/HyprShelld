@@ -458,6 +458,9 @@ void MicrosoftProvider::completeService(const QJsonObject &object) {
     fail(QStringLiteral("invalid-response")); return;
   }
   Accounts::RegisteredServiceDetails details;
+  if (serviceKind_ == QStringLiteral("files") && values.toArray().isEmpty()) {
+    fail(QStringLiteral("drive-unavailable")); return;
+  }
   if (!values.toArray().isEmpty()) {
     const auto row = values.toArray().first().toObject();
     details.resourceId = row.value(QStringLiteral("id")).toString();

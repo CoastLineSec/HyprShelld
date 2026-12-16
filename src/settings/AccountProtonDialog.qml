@@ -84,7 +84,7 @@ SettingsDialog {
         Label {
             Layout.fillWidth: true
             leftPadding: 20; rightPadding: 20; bottomPadding: 8
-            text: qsTr("Official companion · managed separately")
+            text: qsTr("Proton Mail Bridge and Proton Drive CLI appear as separate accounts.")
             horizontalAlignment: heading.horizontalAlignment
             color: ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap

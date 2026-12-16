@@ -1766,6 +1766,37 @@ private slots:
         QCOMPARE(client.accounts(), retained);
         QCOMPARE(client.serviceModelVersion(), 3);
     }
+    void microsoftFilesFailuresKeepAccountManagementAvailable_data() {
+        QTest::addColumn<QString>("result");
+        QTest::addColumn<QString>("connectionError");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("empty") << QString("drive-unavailable") << QString("discovery-unavailable") << QString("no OneDrive");
+        QTest::newRow("changed") << QString("drive-changed") << QString("identity-mismatch") << QString("different drive");
+    }
+    void microsoftFilesFailuresKeepAccountManagementAvailable() {
+        QFETCH(QString, result);
+        QFETCH(QString, connectionError);
+        QFETCH(QString, message);
+        auto row = v3Account("microsoft");
+        auto services = row["services"].toObject();
+        auto files = services["files"].toObject();
+        files.insert("authorization", "authorized");
+        files.insert("validation", "failed");
+        files.insert("connectionErrorCode", connectionError);
+        services.insert("files", files);
+        row.insert("services", services);
+        service_.current = v3Snapshot({row});
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true);
+        QTRY_VERIFY(client.available());
+        client.checkFiles(accountId);
+        QTRY_COMPARE(service_.methods, QStringList{"CheckFiles"});
+        QVERIFY(service_.complete(server_, result));
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.errorMessage().contains(message));
+        QVERIFY(client.available() && client.storeReady());
+        QCOMPARE(client.accounts().first().toMap()["files"].toMap()["resourceId"].toString(), QString("resource-123"));
+    }
     void v3RoutesRegisteredAuthorizationAndPersistentCalendarDisconnect() {
         service_.current = v3Snapshot();
         AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });

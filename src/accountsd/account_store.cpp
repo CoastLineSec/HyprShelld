@@ -2329,7 +2329,10 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)
         || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
-        || file.write(bytes) != bytes.size() || !file.commit()) return StoreStatus::IoError;
+        || file.write(bytes) != bytes.size() || !file.flush()) return StoreStatus::IoError;
+    // QSaveFile can commit despite a sync error. Check the staged file before
+    // replacing the registry so a failed write leaves the previous grants intact.
+    if (::fsync(file.handle()) != 0 || !file.commit()) return StoreStatus::IoError;
     if (::fsync(directory.fd) != 0) return StoreStatus::DurabilityUnknown;
     return StoreStatus::Ready;
 }

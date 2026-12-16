@@ -914,6 +914,92 @@ private slots:
         QVERIFY(!findCalendarConnection(AccountStore(path_).load().snapshot, account.id));
         QCOMPARE(vault_->size(), 1);
     }
+    void microsoftFilesRequireStableDriveAcrossChecksAndReauthorization() {
+        addMicrosoft();
+        const auto identity = AccountStore(path_).load().snapshot;
+        const auto account = resolved(identity, 0);
+        const auto files = registered("microsoft", "files", account.identity);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        const auto respond = [&](const QString &drive, const QString &error) {
+            QTRY_VERIFY(microsoft_->busy());
+            microsoft_->cancel();
+            auto result = files;
+            result.details.resourceId = drive;
+            emit microsoft_->serviceAuthorized(result);
+            QTRY_COMPARE(completed.size(), 1);
+            QCOMPARE(completed.takeFirst().at(2).toString(), error);
+        };
+        const auto state = [&] {
+            return accounts().first().toObject()["services"].toObject()["files"].toObject();
+        };
+
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "files"));
+        respond({}, "drive-unavailable");
+        QCOMPARE(state()["authorization"].toString(), QString("not-authorized"));
+        QCOMPARE(state()["connectionErrorCode"].toString(), QString("discovery-unavailable"));
+        QCOMPARE(AccountStore(path_).load().snapshot, identity);
+        QCOMPARE(vault_->size(), 1);
+
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "files"));
+        respond("original", {});
+        const auto connected = AccountStore(path_).load().snapshot;
+        QCOMPARE(state()["validation"].toString(), QString("valid"));
+        for (bool check : {true, false}) {
+            QVERIFY(check ? service_->CheckFiles(requestId(), account.id)
+                          : service_->BeginServiceAuthorization(requestId(), account.id, "files"));
+            respond("different", "drive-changed");
+            QCOMPARE(state()["validation"].toString(), QString("failed"));
+            QCOMPARE(state()["connectionErrorCode"].toString(), QString("identity-mismatch"));
+            QCOMPARE(AccountStore(path_).load().snapshot, connected);
+            QCOMPARE(vault_->size(), 2);
+        }
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(microsoft_->busy());
+        microsoft_->cancel();
+        emit microsoft_->failed("drive-unavailable");
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.takeFirst().at(2).toString(), QString("drive-unavailable"));
+        QCOMPARE(state()["authorization"].toString(), QString("authorized"));
+        QCOMPARE(state()["validation"].toString(), QString("failed"));
+        QCOMPARE(AccountStore(path_).load().snapshot, connected);
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        respond("original", {});
+        QCOMPARE(state()["validation"].toString(), QString("valid"));
+        QVERIFY(state()["connectionErrorCode"].toString().isEmpty());
+    }
+    void microsoftDriveWithoutLegacyIdCanBeCheckedAgain() {
+        addMicrosoft();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        const auto files = registered("microsoft", "files", account.identity);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "files"));
+        QTRY_VERIFY(microsoft_->busy());
+        microsoft_->cancel();
+        emit microsoft_->serviceAuthorized(files);
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.first().at(2).toString(), QString());
+        service_.reset();
+        auto legacy = AccountStore(path_).load().snapshot;
+        auto *connection = findFilesConnection(legacy, account.id);
+        QVERIFY(connection && connection->registered);
+        connection->registered->resourceId.clear();
+        QCOMPARE(AccountStore(path_).save(legacy), StoreStatus::Ready);
+        createService();
+        const auto state = accounts().first().toObject()["services"].toObject()["files"].toObject();
+        QCOMPARE(state["authorization"].toString(), QString("authorized"));
+        QCOMPARE(state["connectionErrorCode"].toString(), QString("discovery-unavailable"));
+        QCOMPARE(state["validation"].toString(), QString("failed"));
+        QSignalSpy checked(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->CheckFiles(requestId(), account.id));
+        QTRY_VERIFY(microsoft_->busy());
+        microsoft_->cancel();
+        emit microsoft_->serviceAuthorized(files);
+        QTRY_COMPARE(checked.size(), 1);
+        QCOMPARE(checked.first().at(2).toString(), QString());
+        const auto recovered = resolved(AccountStore(path_).load().snapshot, 0);
+        QVERIFY(recovered.registeredFiles);
+        QCOMPARE(recovered.registeredFiles->resourceId, files.details.resourceId);
+    }
     void registeredDropboxFilesOwnsItsAccountAndCanDisconnect() {
         QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->BeginDropboxFiles(requestId(), {}));
@@ -940,6 +1026,81 @@ private slots:
         QCOMPARE(completed[1][2].toString(), QString());
         QCOMPARE(AccountStore(path_).load().snapshot.accounts.size(), 0);
         QCOMPARE(vault_->size(), 0);
+    }
+    void registeredCalendarVaultFailuresStayLocal_data() {
+        QTest::addColumn<QString>("providerId");
+        QTest::addColumn<VaultStatus>("failure");
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<QString>("status");
+        QTest::addColumn<QString>("validation");
+        for (const auto &provider : {QStringLiteral("google"), QStringLiteral("microsoft")}) {
+            QTest::addRow("%s-locked", qPrintable(provider)) << provider << VaultStatus::Locked
+                << QString("vault-locked") << QString("vault-locked") << QString("blocked");
+            QTest::addRow("%s-missing", qPrintable(provider)) << provider << VaultStatus::NotFound
+                << QString("credentials-missing") << QString("reconnect-required") << QString("blocked");
+            QTest::addRow("%s-invalid", qPrintable(provider)) << provider << VaultStatus::Invalid
+                << QString("vault-error") << QString("reconnect-required") << QString("blocked");
+            QTest::addRow("%s-unavailable", qPrintable(provider)) << provider << VaultStatus::Unavailable
+                << QString("vault-unavailable") << QString("storage-error") << QString("failed");
+            QTest::addRow("%s-failed", qPrintable(provider)) << provider << VaultStatus::Failed
+                << QString("vault-error") << QString("storage-error") << QString("failed");
+            QTest::addRow("%s-cancelled", qPrintable(provider)) << provider << VaultStatus::Cancelled
+                << QString("cancelled") << QString("connected") << QString("valid");
+        }
+    }
+    void registeredCalendarVaultFailuresStayLocal() {
+        QFETCH(QString, providerId);
+        QFETCH(VaultStatus, failure);
+        QFETCH(QString, error);
+        QFETCH(QString, status);
+        QFETCH(QString, validation);
+        const bool google = providerId == "google";
+        if (google) addGoogle();
+        else addMicrosoft();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "calendar"));
+        QTRY_VERIFY(google ? google_->busy() : microsoft_->busy());
+        const auto authorization = registered(providerId, "calendar", account.identity);
+        if (google) {
+            google_->cancel();
+            emit google_->serviceAuthorized(authorization);
+        } else {
+            microsoft_->cancel();
+            emit microsoft_->serviceAuthorized(authorization);
+        }
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.first().at(2).toString(), QString());
+        add("unrelated-nextcloud");
+        const auto saved = AccountStore(path_).load().snapshot;
+        const auto before = accounts();
+        QCOMPARE(before.size(), 2);
+        QCOMPARE(before.first().toObject()["calendarStatus"].toString(), QString("connected"));
+        const auto requests = network_->requests.size();
+        completed.clear();
+        vault_->state = failure;
+        QVERIFY(service_->CheckCalendars(requestId(), account.id));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.first().at(2).toString(), error);
+        QCOMPARE(network_->requests.size(), requests);
+        const auto after = accounts();
+        QCOMPARE(after.size(), 2);
+        QCOMPARE(after.last(), before.last());
+        const auto row = after.first().toObject();
+        QCOMPARE(row["status"], before.first().toObject()["status"]);
+        QCOMPARE(row["calendarStatus"].toString(), status);
+        const auto calendar = row["services"].toObject()["calendar"].toObject();
+        QCOMPARE(calendar["validation"].toString(), validation);
+        QCOMPARE(calendar["authorization"].toString(), status == "reconnect-required" ? status : QString("authorized"));
+        QCOMPARE(calendar["connectionErrorCode"].toString(), failure == VaultStatus::Cancelled ? QString() : status);
+        if (failure == VaultStatus::Cancelled) QCOMPARE(after, before);
+        vault_->state = VaultStatus::Ready;
+        createService();
+        const auto reopened = accounts();
+        QCOMPARE(reopened.size(), 2);
+        QCOMPARE(reopened.first().toObject()["calendarStatus"].toString(), QString("saved"));
+        QCOMPARE(reopened.last().toObject()["id"], before.last().toObject()["id"]);
+        QCOMPARE(AccountStore(path_).load().snapshot, saved);
     }
     void registeredServiceAuthorizationData_data() {
         QTest::addColumn<QString>("providerId");
@@ -1178,6 +1339,7 @@ private slots:
         const auto state = row.value("services").toObject().value("email").toObject();
         QCOMPARE(state.value("authorization").toString(), QString("authorized"));
         QCOMPARE(state.value("validation").toString(), QString("valid"));
+        QCOMPARE(state.value("readiness").toString(), QString("ready"));
         QCOMPARE(state.value("consumerState").toString(), QString("off"));
         QVERIFY(!service_->GetSnapshot().contains("sentinel-mail-password"));
         QVERIFY(!service_->GetSnapshot().contains(grant.credential.generation));
@@ -1648,6 +1810,18 @@ private slots:
         QCOMPARE(accounts().size(), 1);
         QVERIFY(!fastmail_->busy());
         QVERIFY(!service_->BeginFastmail(requestId(), accounts()[0].toObject()["id"].toString()));
+        const auto id = accounts().first().toObject()["id"].toString();
+        const auto email = [&] {
+            return accounts().first().toObject()["services"].toObject()["email"].toObject();
+        };
+        QCOMPARE(email()["readiness"].toString(), QString("ready"));
+        addFastmailMail(id);
+        createService();
+        QCOMPARE(email()["readiness"].toString(), QString("ready"));
+        QCOMPARE(email()["authorization"].toString(), QString("authorized"));
+        addFastmailMail(id);
+        QCOMPARE(email()["validation"].toString(), QString("valid"));
+        QVERIFY(!fastmail_->busy());
     }
     void calendarVaultGatePrecedesAnyNetwork_data() {
         QTest::addColumn<VaultStatus>("state");

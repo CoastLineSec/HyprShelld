@@ -278,6 +278,23 @@ private slots:
     QTRY_COMPARE(failed.size(), 1); QCOMPARE(authorized.size(), 0); QCOMPARE(network.requests.size(), 2);
   }
 
+  void emptyDriveListCannotAuthorizeFiles() {
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+    const auto scopes = serviceScopes(QStringLiteral("files"));
+    auto body = tokenBody();
+    body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)});
+    network.responses.enqueue({200, userInfo()});
+    network.responses.enqueue({200, R"({"value":[]})"});
+    provider.checkService(QStringLiteral("files"), account(), scopes, credential());
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.first().first().toString(), QStringLiteral("drive-unavailable"));
+    QCOMPARE(authorized.size(), 0);
+    QVERIFY(!provider.busy());
+  }
+
   void serviceProbeFailuresCancellationAndRegistration() {
     const auto scopes = serviceScopes(QStringLiteral("files"));
     for (const auto &response : {Response{302, {}, {}, QNetworkReply::NoError, QUrl(QStringLiteral("https://evil.invalid/"))},

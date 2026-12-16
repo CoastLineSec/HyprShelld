@@ -46,6 +46,11 @@ bool calendarProvider(const QString &provider) {
 bool calendarAccount(const ResolvedAccount &account) {
     return account.calendar && account.credentialGeneration == account.calendar->credentialGeneration;
 }
+QString calendarVaultFailure(VaultStatus status) {
+    if (status == VaultStatus::NotFound || status == VaultStatus::Invalid) return QStringLiteral("reconnect-required");
+    if (status == VaultStatus::Locked) return QStringLiteral("vault-locked");
+    return QStringLiteral("storage-error");
+}
 bool credentialInput(const QString &login, const QString &password) {
     if (login.isEmpty() || login.size() > 1024 || password.isEmpty() || password.size() > 4096
         || !login.isValidUtf16() || !password.isValidUtf16() || login.contains(u':')) return false;
@@ -531,8 +536,9 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
         ? QStringLiteral("reconnect-required") : QStringLiteral("authorized");
     else calendar.authorization = calendar.providerCapability == "not-offered"
         ? QStringLiteral("not-applicable") : QStringLiteral("not-authorized");
-    if (account.calendar) {
-        calendar.lastValidated = account.calendar->lastCheckedUtc.toUTC().toString(Qt::ISODateWithMs);
+    if (account.calendar || account.registeredCalendar) {
+        const auto checked = account.calendar ? account.calendar->lastCheckedUtc : registeredCalendarChecked;
+        calendar.lastValidated = checked.toUTC().toString(Qt::ISODateWithMs);
         calendar.validation = !storeReady ? QStringLiteral("failed")
             : calendarState == "connected" ? QStringLiteral("valid")
             : calendarState == "offline" ? QStringLiteral("offline")
@@ -542,6 +548,8 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
         else if (calendarState == "offline" || calendarState == "vault-locked"
             || calendarState == "reconnect-required" || calendarState == "storage-error")
             calendar.connectionErrorCode = calendarState;
+    }
+    if (account.calendar) {
         calendar.consumerEnabled = account.calendarSharing;
         calendar.consumerState = storeReady && sharingReady ? sharingState : QStringLiteral("unavailable");
         calendar.consumerErrorCode = storeReady && sharingReady ? sharingError
@@ -562,20 +570,12 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
     }
 
     if (registeredKind(account.providerId, QStringLiteral("calendar"))) {
+        // A registered API connection never implies an EDS source or sync.
         calendar.readiness = !registrationReady ? QStringLiteral("registration-unavailable")
             : storeReady ? QStringLiteral("ready") : QStringLiteral("dependency-unavailable");
         calendar.consumerEnabled = false;
         calendar.consumerState = QStringLiteral("off");
         calendar.syncHealth = QStringLiteral("not-running");
-        if (account.registeredCalendar) {
-            // A registered API connection never implies an EDS source or sync.
-            calendar.lastValidated = registeredCalendarChecked.toUTC().toString(Qt::ISODateWithMs);
-            calendar.validation = calendarState == QStringLiteral("connected") ? QStringLiteral("valid")
-                : calendarState == QStringLiteral("saved") ? QStringLiteral("not-checked")
-                : reconnectFailure(calendarState) ? QStringLiteral("blocked") : QStringLiteral("offline");
-            if (calendarState != QStringLiteral("saved") && calendarState != QStringLiteral("connected"))
-                calendar.connectionErrorCode = calendarState;
-        }
     }
 
     auto service = [&](const QString &kind, bool implemented, bool dependencyReady,
@@ -616,7 +616,11 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
         value.syncHealth = QStringLiteral("not-running");
         return value;
     };
-    const bool emailRegistered = registeredKind(account.providerId, QStringLiteral("email"));
+    // Fastmail's CalDAV and password-based accounts have no JMAP registration.
+    // A saved IMAP connection keeps its method even on a browser identity.
+    const bool emailRegistered = registeredKind(account.providerId, QStringLiteral("email"))
+        && (account.providerId != QStringLiteral("fastmail")
+            || (!account.email && account.server == QStringLiteral("https://api.fastmail.com")));
     const bool filesRegistered = registeredKind(account.providerId, QStringLiteral("files"));
     const bool proton = account.providerId == QStringLiteral("proton");
     auto email = service(QStringLiteral("email"), mailProvider(account.providerId) || emailRegistered || proton,
@@ -642,6 +646,18 @@ QJsonObject serviceStates(const ResolvedAccount &account, const QString &calenda
             : account.experimentalFiles ? account.experimentalFiles->lastCheckedUtc : registeredFilesChecked,
         filesState);
     if (icloud) files.implementation = QStringLiteral("experimental");
+    if (storeReady && account.providerId == QStringLiteral("microsoft")) {
+        // Older registries could retain consent without a drive. Keep the grant
+        // usable for a fresh check, but never advertise a validated drive.
+        const bool missingDrive = account.registeredFiles && account.registeredFiles->resourceId.isEmpty()
+            && filesState == QStringLiteral("saved");
+        if (missingDrive || filesState == QStringLiteral("drive-unavailable")
+            || filesState == QStringLiteral("drive-changed")) {
+            files.validation = QStringLiteral("failed");
+            files.connectionErrorCode = filesState == QStringLiteral("drive-changed")
+                ? QStringLiteral("identity-mismatch") : QStringLiteral("discovery-unavailable");
+        }
+    }
     if (emailRegistered && !registrationReady) email.readiness = QStringLiteral("registration-unavailable");
     if (filesRegistered && !registrationReady) files.readiness = QStringLiteral("registration-unavailable");
     auto emailJson = email.json();
@@ -3136,9 +3152,13 @@ bool AccountsService::checkRegisteredService(const QString &id, const QString &a
                 const auto error = vaultError(value.status);
                 if (!error.isEmpty()) {
                     const auto kind = operation_->serviceKind;
-                    auto &status = kind == QStringLiteral("calendar") ? calendarStatus_
-                        : kind == QStringLiteral("email") ? emailStatus_ : filesStatus_;
-                    status[operation_->accountId] = error;
+                    if (kind == QStringLiteral("calendar")) {
+                        if (value.status != VaultStatus::Cancelled)
+                            calendarStatus_[operation_->accountId] = calendarVaultFailure(value.status);
+                    } else {
+                        auto &status = kind == QStringLiteral("email") ? emailStatus_ : filesStatus_;
+                        status[operation_->accountId] = error;
+                    }
                     finish(error); return;
                 }
                 const auto account = resolveAccount(saved_, operation_->accountId);
@@ -3383,8 +3403,7 @@ bool AccountsService::calendarOperation(const QString &id, const QString &accoun
                 const auto error = vaultError(value.status);
                 if (!error.isEmpty()) {
                     if (value.status != VaultStatus::Cancelled) {
-                        const auto state = value.status == VaultStatus::NotFound || value.status == VaultStatus::Invalid
-                            ? "reconnect-required" : value.status == VaultStatus::Locked ? "vault-locked" : "storage-error";
+                        const auto state = calendarVaultFailure(value.status);
                         calendarStatus_[account.id] = state;
                         if (calendarAccount(account)) status_[account.id] = state;
                     }
@@ -3636,6 +3655,14 @@ void AccountsService::registeredServiceAuthorized(const RegisteredServiceAuthori
             || existing->server != issuer || existing->clientId != clientId))
         || (!existing && !dropbox)) {
         providerFailed("identity-mismatch"); return;
+    }
+    if (providerId == QStringLiteral("microsoft") && kind == QStringLiteral("files")) {
+        const auto &driveId = authorization.details.resourceId;
+        if (driveId.isEmpty()) { providerFailed("drive-unavailable"); return; }
+        if (existing->registeredFiles && !existing->registeredFiles->resourceId.isEmpty()
+            && existing->registeredFiles->resourceId != driveId) {
+            providerFailed("drive-changed"); return;
+        }
     }
     if (!existing) for (const auto &record : saved_.accounts) {
         if (record.providerId == QStringLiteral("dropbox") && record.identity == authorization.identity
@@ -3961,6 +3988,11 @@ void AccountsService::checked(const QString &identity, const QString &displayNam
 }
 void AccountsService::providerFailed(const QString &code) {
     if (!operation_) return;
+    if (operation_->providerId == QStringLiteral("microsoft") && operation_->serviceKind == QStringLiteral("files")
+        && (code == QStringLiteral("drive-unavailable") || code == QStringLiteral("drive-changed"))) {
+        filesStatus_[operation_->accountId] = code;
+        finish(code); return;
+    }
     if (operation_->kind == QStringLiteral("check-service")) {
         auto &serviceStatus = operation_->serviceKind == QStringLiteral("calendar") ? calendarStatus_
             : operation_->serviceKind == QStringLiteral("email") ? emailStatus_ : filesStatus_;

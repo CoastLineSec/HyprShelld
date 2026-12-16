@@ -44,6 +44,18 @@ Page {
     readonly property var selectedCalendarService: serviceFor(selectedAccount, "calendar")
     readonly property var selectedEmailService: serviceFor(selectedAccount, "email")
     readonly property var selectedFilesService: serviceFor(selectedAccount, "files")
+    readonly property string driveIssue: {
+        const service = selectedFilesService;
+        if (!selectedAccount || selectedAccount.provider !== "microsoft" || !service) return "";
+        if (service.validation === "failed") {
+            if (service.connectionErrorCode === "discovery-unavailable") return "drive-unavailable";
+            if (service.connectionErrorCode === "identity-mismatch") return "drive-changed";
+        }
+        // Older connections could retain consent without discovering a drive.
+        if (providerApi(selectedAccount.files) && !selectedAccount.files.resourceId)
+            return "drive-unavailable";
+        return "";
+    }
     readonly property bool controlsEnabled: serviceAvailable && storeReady && !busy
     readonly property bool selectedUsable: selectedAccount !== null && !selectedAccount.removalPending
         && !selectedAccount.busy && controlsEnabled
@@ -110,7 +122,8 @@ Page {
     function browserService(account, kind) {
         if (!registeredServicesAvailable || !account) return false;
         if (account.provider === "google" || account.provider === "microsoft") return true;
-        if (account.provider === "fastmail" && kind === "email") return true;
+        if (account.provider === "fastmail" && kind === "email")
+            return account.email ? providerApi(account.email) : account.server === "https://api.fastmail.com";
         return account.provider === "dropbox" && kind === "files";
     }
     function providerKinds(provider, existingAccount) {
@@ -216,7 +229,7 @@ Page {
         const target = account || null;
         const provider = target ? target.provider : providerPicker.currentProvider;
         if (provider === "proton") {
-            protonDialog.openFor("email", target ? target.id : "");
+            protonDialog.openFor("email", target && officialCompanion(target.email) ? target.id : "");
             return;
         }
         mailDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
@@ -236,7 +249,7 @@ Page {
         }
         if (!standardsAvailable) return;
         if (provider === "proton") {
-            protonDialog.openFor("files", target ? target.id : "");
+            protonDialog.openFor("files", target && officialCompanion(target.files) ? target.id : "");
             return;
         }
         filesDialog.openFor(target ? target.id : "", target ? target.provider : providerPicker.currentProvider,
@@ -264,9 +277,11 @@ Page {
         if (service.readiness === "policy-blocked") return qsTr("Blocked by provider policy");
         if (service.authorization === "removal-pending") return qsTr("Removal pending");
         if (service.authorization === "reconnect-required") return qsTr("Reconnect required");
-        if (service.authorization === "not-authorized") return qsTr("Not connected");
         if (service.validation === "offline") return qsTr("Server unavailable · connection retained");
         if (service.validation === "blocked") return qsTr("Connection blocked");
+        if (name === "files" && driveIssue === "drive-changed") return qsTr("Drive changed");
+        if (name === "files" && driveIssue === "drive-unavailable") return qsTr("No drive available");
+        if (service.authorization === "not-authorized") return qsTr("Not connected");
         if (service.validation === "failed") return qsTr("Connection needs attention");
         if (service.consumerState === "starting") return name === "email"
             ? qsTr("Enabled for Emaild") : qsTr("Enabling sharing…");
@@ -352,8 +367,8 @@ Page {
                 if (service.activationState === "off-retained")
                     return qsTr("Emaild access is off. Protected local drafts, queued work or other retained local state remain, so the provider Email authorization cannot be disconnected yet. Retry safe removal after reviewing the retained work, or resume the account.");
             }
-            if (account && officialCompanion(account.email)) return service.authorization === "not-authorized"
-                ? qsTr("Link an existing Proton Mail Bridge connection. Bridge keeps ownership of the Proton cloud session.")
+            if (account && account.provider === "proton") return !officialCompanion(account.email)
+                ? qsTr("Sign in to Proton Mail Bridge, then link your mailbox as a separate account. Your Drive connection stays unchanged.")
                 : qsTr("Bridge's local encrypted IMAP and SMTP endpoints were authenticated without reading messages or sending mail. Bridge remains the cloud-session owner.");
             if (account && providerApi(account.email))
                 return qsTr("Provider Email access was verified without reading messages or sending mail. No mail application or background sync was enabled.");
@@ -388,9 +403,13 @@ Page {
             return qsTr("The experimental adapter validated the Drive service/session only. It did not fetch root metadata or list, download, upload, rename, delete, mount, synchronize or index files.");
         }
         if (serviceImplemented(service)) {
-            if (account && officialCompanion(account.files)) return service.authorization === "not-authorized"
-                ? qsTr("Link the current user's existing Proton Drive CLI session.")
+            if (account && account.provider === "proton") return !officialCompanion(account.files)
+                ? qsTr("Sign in to the Proton Drive CLI, then link it as a separate account. Your Bridge connection stays unchanged.")
                 : qsTr("The official CLI session passed a bounded root check. No files were listed, transferred, mounted, synchronized or indexed.");
+            if (driveIssue === "drive-unavailable")
+                return qsTr("Microsoft returned no OneDrive for this account. Try again when a drive is available.");
+            if (driveIssue === "drive-changed")
+                return qsTr("Microsoft returned a different drive. Disconnect Files and reconnect to use it. Disconnecting leaves remote files untouched.");
             if (account && providerApi(account.files))
                 return qsTr("Provider Files access was verified with a bounded metadata check. No files were listed, downloaded, mounted, synchronized or indexed.");
             return service.authorization === "not-authorized"
@@ -464,8 +483,8 @@ Page {
         addDialog.reconnectId = reconnectId;
         addDialog.calendarAccountId = "";
         providerPicker.currentIndex = account ? Math.max(0, providerPicker.providers.indexOf(account.provider)) : 0;
-        addDialog.selectedKind = account && account.calendarOnly ? "calendar" : "account";
-        addDialog.syncKind();
+        addDialog.selectedKind = !account ? addDialog.defaultKind() : account.calendarOnly ? "calendar"
+            : account.provider === "dropbox" ? "files" : "account";
         addDialog.reviewing = reconnectId.length > 0;
         serverField.text = account ? account.server : "";
         addDialog.clearCredentials();
@@ -1211,13 +1230,13 @@ Page {
                                 && root.experimentalServicesAvailable ? qsTr("Experimental") : ""
                             iconName: "files"
                             statusText: root.serviceStatusText(root.selectedFilesService, "files")
-                            statusTone: root.serviceStatusTone(root.selectedFilesService)
+                            statusTone: root.driveIssue ? "warning" : root.serviceStatusTone(root.selectedFilesService)
                             summaryText: root.filesServiceSummary(root.selectedAccount, root.selectedFilesService)
 
                             Label {
                                 objectName: "onlineAccountsFilesRoot"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.files && !root.driveIssue)
                                 text: root.selectedAccount && root.selectedAccount.files
                                     ? root.experimentalAdapter(root.selectedAccount.files)
                                         ? (root.selectedAccount.files.displayName || qsTr("iCloud Drive session"))
@@ -1235,7 +1254,7 @@ Page {
                             Label {
                                 objectName: "onlineAccountsFilesCapabilities"
                                 Layout.fillWidth: true
-                                visible: Boolean(root.selectedAccount && root.selectedAccount.files)
+                                visible: Boolean(root.selectedAccount && root.selectedAccount.files && !root.driveIssue)
                                 text: {
                                     const files = root.selectedAccount ? root.selectedAccount.files : null;
                                     if (!files) return "";
@@ -1352,7 +1371,7 @@ Page {
                                 objectName: "onlineAccountsIdentity"
                                 Layout.fillWidth: true
                                 text: root.selectedAccount ? (root.selectedAccount.calendarOnly ? qsTr("Calendar principal: %1")
-                                    : root.selectedAccount.provider === "fastmail" ? qsTr("Fastmail personal account ID: %1")
+                                    : root.selectedAccount.provider === "fastmail" && root.selectedAccount.server ? qsTr("Fastmail personal account ID: %1")
                                     : root.selectedAccount.provider === "dropbox" ? qsTr("Dropbox account ID: %1")
                                     : root.selectedAccount.provider === "proton" && root.officialCompanion(root.selectedAccount.files)
                                         ? qsTr("Remote account identity: unavailable from the official CLI (%1)")
@@ -1429,7 +1448,8 @@ Page {
                                 }
                                 ShellButton {
                                     objectName: "onlineAccountsReconnect"
-                                    visible: Boolean(root.selectedAccount && root.selectedAccount.server)
+                                    visible: Boolean(root.selectedAccount && (root.selectedAccount.server
+                                        || Boolean(root.selectedAccount.email) !== Boolean(root.selectedAccount.files)))
                                     text: qsTr("Reconnect")
                                     implicitHeight: 44
                                     enabled: root.selectedUsable
@@ -2151,8 +2171,10 @@ Page {
                     if (!enabled || !serviceAuthorizationDialog.opened) return;
                     const id = serviceAuthorizationDialog.accountId;
                     const kind = serviceAuthorizationDialog.kind;
+                    const dropbox = serviceAuthorizationDialog.account.provider === "dropbox";
                     serviceAuthorizationDialog.close();
-                    root.serviceAuthorizationRequested(id, kind);
+                    if (dropbox) root.dropboxAddRequested(id);
+                    else root.serviceAuthorizationRequested(id, kind);
                 }
             }
         }
