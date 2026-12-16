@@ -41,33 +41,10 @@ Item {
 
         onClicked: root.requested()
 
-        background: Rectangle {
-            radius: ControlMetrics.radius(height)
-            color: button.down
-                ? ShellTheme.surfacePressed
-                : button.hovered || button.visualFocus
-                    ? ShellTheme.surfaceHover
-                    : "transparent"
-            border.width: button.visualFocus || (ControlMetrics.precise && button.hovered) ? 1 : 0
-            border.color: ShellTheme.primary
-
-            Behavior on color {
-                enabled: root.animationsEnabled
-
-                ColorAnimation {
-                    duration: ShellTheme.transitionDuration
-                    easing.type: Easing.OutCubic
-                }
-            }
-
-            Behavior on border.color {
-                enabled: root.animationsEnabled
-
-                ColorAnimation {
-                    duration: ShellTheme.transitionDuration
-                    easing.type: Easing.OutCubic
-                }
-            }
+        background: BarWidgetBackground {
+            control: button
+            height: parent.height
+            animationsEnabled: root.animationsEnabled
         }
 
         contentItem: Item {
@@ -98,11 +75,11 @@ Item {
                 }
 
                 Behavior on scale {
-                    enabled: root.animationsEnabled
+                    enabled: root.animationsEnabled && ControlMetrics.motionEnabled
 
                     NumberAnimation {
-                        duration: 90
-                        easing.type: Easing.OutCubic
+                        duration: ControlMetrics.feedbackDuration
+                        easing.type: ControlMetrics.easing
                     }
                 }
             }

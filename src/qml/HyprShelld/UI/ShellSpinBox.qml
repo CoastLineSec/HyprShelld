@@ -11,10 +11,10 @@ Basic.SpinBox {
     palette.highlightedText: ShellTheme.primaryForeground
     background: ControlSurface {
         implicitWidth: 140
-        implicitHeight: SettingsMetrics.active ? 44 : 40
+        implicitHeight: ControlMetrics.active ? 44 : 40
         field: true
-        radius: SettingsMetrics.active ? ControlMetrics.radius(height) : ControlMetrics.fieldRadius
-        focused: spin.visualFocus || (SettingsMetrics.active && spin.editable && spin.activeFocus)
+        radius: ControlMetrics.active ? ControlMetrics.radius(height) : ControlMetrics.fieldRadius
+        focused: spin.visualFocus || (ControlMetrics.active && spin.editable && spin.activeFocus)
     }
 
     // Qt Basic draws a second focus rectangle around its editor. Settings
@@ -22,7 +22,7 @@ Basic.SpinBox {
     Binding {
         target: spin
         property: "contentItem"
-        when: SettingsMetrics.active
+        when: ControlMetrics.active
         value: Basic.TextField {
             z: 2
             text: spin.displayText
@@ -52,11 +52,11 @@ Basic.SpinBox {
         x: increment !== spin.mirrored ? spin.width - width : 0
         ControlSurface {
             anchors.fill: parent
-            anchors.margins: !SettingsMetrics.active ? 0 : ControlMetrics.fluid ? 5 : 4
+            anchors.margins: !ControlMetrics.active ? 0 : ControlMetrics.fluid ? 5 : 4
             pressed: step.increment ? spin.up.pressed : spin.down.pressed
             hovered: step.increment ? spin.up.hovered : spin.down.hovered
-            flat: SettingsMetrics.active && ControlMetrics.structured && !SettingsMetrics.highContrast
-            radius: SettingsMetrics.active && ControlMetrics.fluid
+            flat: ControlMetrics.active && ControlMetrics.structured && !ControlMetrics.highContrast
+            radius: ControlMetrics.active && ControlMetrics.fluid
                 ? Math.min(width, height) / 2 : ControlMetrics.radius(height)
         }
         Text {

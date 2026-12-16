@@ -92,18 +92,11 @@ Item {
         Accessible.checked: root.opensCalendar && root.selected
         onClicked: root.requested()
 
-        background: Rectangle {
-            radius: ControlMetrics.radius(Math.min(width, height))
-            color: button.down ? ShellTheme.surfacePressed
-                : root.selected || button.hovered || button.visualFocus
-                    ? ShellTheme.surfaceHover : "transparent"
-            border.width: button.visualFocus || root.selected || (ControlMetrics.precise && button.hovered) ? 1 : 0
-            border.color: button.visualFocus || (ControlMetrics.precise && button.hovered)
-                ? ShellTheme.primary : ShellTheme.outline
-            Behavior on color {
-                enabled: root.animationsEnabled
-                ColorAnimation { duration: ShellTheme.transitionDuration }
-            }
+        background: BarWidgetBackground {
+            control: button
+            selected: root.selected
+            height: parent.height
+            animationsEnabled: root.animationsEnabled
         }
         contentItem: Item {
             clip: true

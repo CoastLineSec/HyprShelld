@@ -49,15 +49,12 @@ Item {
     Accessible.name: summary
     Accessible.ignored: !active
 
-    Rectangle {
-        anchors.centerIn: parent
-        width: parent.width
+    BarWidgetBackground {
+        objectName: "activeWindowBackground"
+        hovered: root.menuAvailable && hover.hovered
+        focused: root.activeFocus
+        selected: root.selected
         height: Math.min(parent.height, 34)
-        radius: ControlMetrics.radius(height)
-        visible: root.selected || (root.menuAvailable && hover.hovered) || root.activeFocus
-        color: ShellTheme.surfaceHover
-        border.width: root.selected || root.activeFocus || ControlMetrics.precise ? 1 : 0
-        border.color: root.activeFocus ? ShellTheme.primary : ShellTheme.outline
     }
 
     Item {

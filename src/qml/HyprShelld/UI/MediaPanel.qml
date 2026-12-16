@@ -71,27 +71,25 @@ FocusScope {
         ToolTip.visible: hovered && enabled
     }
 
-    ScrollView {
+    ShellScrollView {
         id: scroll
         anchors.fill: parent
         anchors.margins: 14
         contentWidth: availableWidth
         clip: true
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
         ColumnLayout {
             id: body
             width: scroll.availableWidth
-            spacing: 12
+            spacing: ControlMetrics.panelGap
 
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
-                Caption {
+                BarPanelHeading {
+                    compact: true
                     text: !root.track ? qsTr("Media") : root.playing ? qsTr("Now playing") : qsTr("Paused")
-                    Accessible.role: Accessible.Heading
-                    font.pixelSize: 17
-                    font.weight: Font.DemiBold
-                    color: ShellTheme.onSurface
                 }
                 ShellComboBox {
                     id: selector

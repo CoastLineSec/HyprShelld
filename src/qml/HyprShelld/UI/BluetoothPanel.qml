@@ -13,7 +13,7 @@ FocusScope {
     focus: true
     implicitHeight: Math.ceil(body.implicitHeight + 2 * scroll.anchors.margins)
 
-    ScrollView {
+    ShellScrollView {
         id: scroll
         objectName: "bluetoothPanelScroll"
         anchors.fill: parent
@@ -21,18 +21,14 @@ FocusScope {
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
         ColumnLayout {
             id: body
             width: scroll.availableWidth
-            spacing: 8
-            Label {
-                Layout.fillWidth: true
+            spacing: ControlMetrics.panelGap
+            BarPanelHeading {
+                standalone: true
                 text: qsTr("Bluetooth")
-                color: ShellTheme.onSurface
-                font.family: ShellTheme.fontFamily
-                font.pixelSize: 19
-                font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
             }
             BluetoothControls {
                 id: controls

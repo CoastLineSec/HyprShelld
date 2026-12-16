@@ -37,8 +37,8 @@ TestCase {
             property var horizontal: view.ScrollBar.horizontal
 
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: window.settings }
-            Binding { target: SettingsMetrics; property: "animationsEnabled"; value: window.animations }
+            Binding { target: ControlMetrics; property: "active"; value: window.settings }
+            Binding { target: ControlMetrics; property: "animationsEnabled"; value: window.animations }
             Settings.SettingsSearchField {
                 id: search
                 objectName: "query"
@@ -88,26 +88,26 @@ TestCase {
         const window = openWindow({settings: false});
         preferences.controlStyle = "fluid";
         compare(window.slider.handle.width, 25);
-        compare(SettingsMetrics.popupDuration, 0);
+        compare(ControlMetrics.popupDuration, 0);
         window.settings = true;
         compare(window.slider.handle.width, ControlMetrics.highContrast ? 25 : 30);
-        verify(!SettingsMetrics.prefersReducedMotion({}));
+        verify(!ControlMetrics.prefersReducedMotion({}));
         if (Qt.ReducedMotion !== undefined)
-            verify(SettingsMetrics.prefersReducedMotion({motionPreference: Qt.ReducedMotion}));
-        const reduce = SettingsMetrics.prefersReducedMotion(Application.styleHints.accessibility);
+            verify(ControlMetrics.prefersReducedMotion({motionPreference: Qt.ReducedMotion}));
+        const reduce = ControlMetrics.prefersReducedMotion(Application.styleHints.accessibility);
         let previous = -1;
         for (const style of ["precise", "structured", "simple", "fluid"]) {
             preferences.controlStyle = style;
             const immediate = reduce || style === "precise";
-            compare(SettingsMetrics.feedbackDuration === 0, immediate);
-            compare(SettingsMetrics.popupDuration === 0, immediate);
+            compare(ControlMetrics.feedbackDuration === 0, immediate);
+            compare(ControlMetrics.popupDuration === 0, immediate);
             if (!reduce)
-                verify(SettingsMetrics.popupDuration > previous);
-            previous = SettingsMetrics.popupDuration;
+                verify(ControlMetrics.popupDuration > previous);
+            previous = ControlMetrics.popupDuration;
         }
         window.animations = false;
-        compare(SettingsMetrics.popupDuration, 0);
-        compare(SettingsMetrics.feedbackDuration, 0);
+        compare(ControlMetrics.popupDuration, 0);
+        compare(ControlMetrics.feedbackDuration, 0);
     }
 
     function test_search() {

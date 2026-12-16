@@ -24,7 +24,7 @@ ColumnLayout {
         return { received: rx, sent: tx, coverageMs: ms };
     }
     visible: live || retained
-    spacing: settingsPage ? 12 : 6
+    spacing: settingsPage ? 12 : ControlMetrics.panelGap
 
     NetworkMetricsClient {
         id: source
@@ -72,7 +72,7 @@ ColumnLayout {
         required property bool receiving
         required property string valueText
         text: (receiving ? qsTr("↓ Receive %1") : qsTr("↑ Send %1")).arg(valueText)
-        color: receiving ? ShellTheme.primary : ShellTheme.onSurfaceMuted
+        color: !receiving ? ShellTheme.onSurfaceMuted : root.settingsPage ? ShellTheme.primary : ShellTheme.accentText
     }
     Heading { visible: root.live; text: qsTr("Live traffic · last 5 minutes") }
     Caption {

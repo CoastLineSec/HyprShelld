@@ -21,7 +21,7 @@ Control {
         visible: ControlMetrics.structured
         radius: SettingsMetrics.sectionRadius
         color: ShellTheme.floating
-        border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.13)
+        border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.onSurface, 0.13)
     }
     contentItem: RowLayout {
         id: layout

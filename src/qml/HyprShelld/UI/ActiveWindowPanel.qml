@@ -92,23 +92,15 @@ FocusScope {
             Accessible.name: qsTr("Back")
             onClicked: root.goBack()
         }
-        Text {
+        BarPanelHeading {
+            compact: true
             objectName: "activeWindowHeading"
             anchors.left: parent.left
             anchors.leftMargin: back.visible ? back.width + 4 : 12
             anchors.right: dismiss.left
             anchors.rightMargin: 6
             height: 36
-            verticalAlignment: Text.AlignVCenter
             text: root.choosing ? qsTr("Move to workspace") : root.appName
-            textFormat: Text.PlainText
-            maximumLineCount: 1
-            elide: Text.ElideRight
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
-            Accessible.role: Accessible.Heading
         }
         ShellButton {
             id: dismiss
@@ -139,7 +131,7 @@ FocusScope {
             focus: true
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ShellScrollBar {}
             HoverHandler {
                 id: pointer
                 // Only actual pointer movement changes the keyboard selection.

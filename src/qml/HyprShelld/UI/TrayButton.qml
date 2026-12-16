@@ -166,15 +166,12 @@ AbstractButton {
         }
     }
 
-    background: Rectangle {
-        anchors.centerIn: parent
+    background: BarWidgetBackground {
+        control: root
+        selected: root.selected
         width: Math.min(32, parent.width)
         height: Math.min(32, parent.height)
-        radius: ControlMetrics.radius(height)
-        color: root.dragging || root.down ? ShellTheme.surfacePressed
-            : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.dragging || root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
-        border.color: root.visualFocus || !root.selected ? ShellTheme.primary : ShellTheme.outline
+        dragging: root.dragging
     }
 
     contentItem: Item {

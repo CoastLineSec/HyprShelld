@@ -54,7 +54,7 @@ FocusScope {
         anchors.bottomMargin: root.settingsPage ? SettingsMetrics.pageInset : 14
         width: Math.max(0, Math.min(root.width, root.settingsPage ? 1028 : root.width)
             - (root.settingsPage ? 2 * SettingsMetrics.pageInset : 28))
-        spacing: 8
+        spacing: root.settingsPage ? 8 : ControlMetrics.panelGap
         WifiChooser {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -121,35 +121,48 @@ FocusScope {
     Component {
         id: connectionSummary
         ColumnLayout {
-            spacing: 7
+            spacing: root.settingsPage ? 7 : ControlMetrics.panelGap
 
             PanelLabel {
+                visible: root.settingsPage
                 text: qsTr("Network")
-                color: root.settingsPage ? ShellTheme.onBackground : ShellTheme.onSurface
-                font.pixelSize: root.settingsPage ? SettingsMetrics.titleSize : 18
-                font.weight: root.settingsPage ? SettingsMetrics.titleWeight : Font.DemiBold
+                color: ShellTheme.onBackground
+                font.pixelSize: SettingsMetrics.titleSize
+                font.weight: SettingsMetrics.titleWeight
                 Accessible.role: Accessible.Heading
             }
-            RowLayout {
+            BarPanelHeading {
+                visible: !root.settingsPage
+                standalone: true
+                text: qsTr("Network")
+            }
+            Pane {
                 Layout.fillWidth: true
-                spacing: 10
-                NetworkIcon {
-                    id: glyph
-                    kind: root.network?.kind ?? "unavailable"
-                    strength: root.network?.strength ?? -1
+                padding: root.settingsPage ? 0 : ControlMetrics.panelGap
+                background: BarPanelCard {
+                    objectName: "networkSummaryCard"
+                    visible: !root.settingsPage
                 }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    PanelLabel {
-                        objectName: "networkConnectionName"
-                        text: glyph.connected ? root.network?.connectionName ?? "" : ""
-                        visible: text.length > 0
-                        font.weight: Font.DemiBold
+                contentItem: RowLayout {
+                    spacing: 10
+                    NetworkIcon {
+                        id: glyph
+                        kind: root.network?.kind ?? "unavailable"
+                        strength: root.network?.strength ?? -1
                     }
-                    PanelLabel {
-                        text: glyph.statusText
-                        color: ShellTheme.onSurfaceMuted
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        PanelLabel {
+                            objectName: "networkConnectionName"
+                            text: glyph.connected ? root.network?.connectionName ?? "" : ""
+                            visible: text.length > 0
+                            font.weight: Font.DemiBold
+                        }
+                        PanelLabel {
+                            text: glyph.statusText
+                            color: ShellTheme.onSurfaceMuted
+                        }
                     }
                 }
             }

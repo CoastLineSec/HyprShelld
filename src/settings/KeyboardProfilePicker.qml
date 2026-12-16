@@ -66,7 +66,7 @@ SettingsDialog {
             clip: true
             model: root.choices
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: SettingsScrollBar {}
+            ScrollBar.vertical: ShellScrollBar {}
             delegate: ColumnLayout {
                 id: entry
 

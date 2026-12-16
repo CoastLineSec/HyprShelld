@@ -114,16 +114,16 @@ Frame {
                     text: refresh.text
                     font.pixelSize: 13
                     font.weight: Font.Medium
-                    color: refresh.enabled ? SettingsMetrics.focusColor : ShellTheme.onSurfaceDisabled
+                    color: refresh.enabled ? ControlMetrics.focusColor : ShellTheme.onSurfaceDisabled
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
                     radius: ControlMetrics.radius(height)
                     color: ShellTheme.overlay(ShellTheme.primary, refresh.down ? 0.20 : refresh.hovered ? 0.14 : 0.08, ShellTheme.card)
-                    border.color: SettingsMetrics.focusColor
-                    border.width: refresh.visualFocus ? SettingsMetrics.focusWidth
-                        : SettingsMetrics.highContrast || (ControlMetrics.precise && refresh.hovered) ? 1 : 0
+                    border.color: ControlMetrics.focusColor
+                    border.width: refresh.visualFocus ? ControlMetrics.focusWidth
+                        : ControlMetrics.highContrast || (ControlMetrics.precise && refresh.hovered) ? 1 : 0
                 }
             }
         }

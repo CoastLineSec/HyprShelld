@@ -15,6 +15,8 @@ Rectangle {
     property string instanceId: ""
     property string planDigest: ""
     property bool interactive: true
+    property bool selected: false
+    property bool animationsEnabled: true
     property bool keyboardNavigationEnabled: false
     readonly property bool hasPanel: panelKind !== BarWidgetPopout.NoPanel && instanceId.length > 0
     signal panelRequested()
@@ -27,24 +29,20 @@ Rectangle {
     objectName: "declarativeTextPill"
     implicitWidth: Math.min(root.maximumWidth, label.implicitWidth + 24)
     implicitHeight: Math.min(28, Math.max(20, label.implicitHeight + 8))
-    radius: height / 2
+    radius: surface.radius
     color: ShellTheme.floating
-    border.color: root.activeFocus ? ShellTheme.onSurface : ShellTheme.primary
-    border.width: 1
+    border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.primary
+    border.width: surface.highlighted ? 0 : 1
     clip: true
 
-    Behavior on color {
-        ColorAnimation {
-            duration: ShellTheme.transitionDuration
-            easing.type: Easing.OutCubic
-        }
-    }
-
-    Behavior on border.color {
-        ColorAnimation {
-            duration: ShellTheme.transitionDuration
-            easing.type: Easing.OutCubic
-        }
+    BarWidgetBackground {
+        id: surface
+        height: root.height
+        selected: root.hasPanel && root.selected
+        focused: root.activeFocus
+        hovered: tap.enabled && hover.hovered
+        pressed: tap.pressed
+        animationsEnabled: root.animationsEnabled
     }
 
     activeFocusOnTab: root.hasPanel && root.interactive && root.keyboardNavigationEnabled
@@ -78,14 +76,13 @@ Rectangle {
         wrapMode: Text.NoWrap
 
         Behavior on color {
-            ColorAnimation {
-                duration: ShellTheme.transitionDuration
-                easing.type: Easing.OutCubic
-            }
+            enabled: root.animationsEnabled && ControlMetrics.motionEnabled && !ControlMetrics.highContrast
+            ColorAnimation { duration: ControlMetrics.feedbackDuration; easing.type: ControlMetrics.easing }
         }
     }
 
     TapHandler {
+        id: tap
         enabled: root.hasPanel && root.interactive
         onTapped: root.activate()
     }

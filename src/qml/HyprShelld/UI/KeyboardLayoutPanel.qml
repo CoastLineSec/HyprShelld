@@ -36,18 +36,13 @@ FocusScope {
         x: 10
         y: 10
         width: parent.width - 20
-        spacing: 4
+        spacing: ControlMetrics.panelGap
 
-        Text {
+        BarPanelHeading {
+            compact: true
+            inset: 6
             width: parent.width
-            leftPadding: 6
             text: root.keyboard?.name || qsTr("Keyboard Layout")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            font.family: ShellTheme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-            color: ShellTheme.onSurface
         }
         Text {
             objectName: "keyboardLayoutDevice"

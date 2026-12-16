@@ -30,7 +30,7 @@ TestCase {
             property alias choice: choice
             property int activations: 0
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: window.settings }
+            Binding { target: ControlMetrics; property: "active"; value: window.settings }
             ShellComboBox {
                 id: choice
                 x: 30

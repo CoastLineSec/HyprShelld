@@ -36,11 +36,11 @@ FocusScope {
         highlight: Rectangle {
             radius: ControlMetrics.radius(32)
             color: "transparent"
-            border.width: list.activeFocus ? 1 : 0
-            border.color: ShellTheme.primary
+            border.width: list.activeFocus ? ControlMetrics.focusWidth : 0
+            border.color: ControlMetrics.focusColor
         }
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ShellScrollBar { policy: ScrollBar.AsNeeded }
 
         delegate: ApplicationRow {}
         component ApplicationRow: Item {
@@ -70,7 +70,7 @@ FocusScope {
                 anchors.rightMargin: 8
                 height: 23
                 text: app.muted ? qsTr("Muted · %1%").arg(app.level) : qsTr("%1%").arg(app.level)
-                color: app.muted ? ShellTheme.onSurfaceMuted : ShellTheme.primary
+                color: app.muted ? ShellTheme.onSurfaceMuted : ShellTheme.accentText
                 font.features: ({"tnum": 1})
             }
             ShellButton {

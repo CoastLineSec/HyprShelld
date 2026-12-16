@@ -241,7 +241,7 @@ Page {
             reuseItems: true
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Pinned legacy keyboard shortcuts")
-            ScrollBar.vertical: SettingsScrollBar {
+            ScrollBar.vertical: ShellScrollBar {
                 policy: ScrollBar.AsNeeded
             }
 

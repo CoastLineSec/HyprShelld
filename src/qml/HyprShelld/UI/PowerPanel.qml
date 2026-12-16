@@ -68,7 +68,7 @@ FocusScope {
         }
     }
 
-    ScrollView {
+    ShellScrollView {
         id: viewport
         objectName: "powerViewport"
         anchors.fill: parent
@@ -76,21 +76,16 @@ FocusScope {
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        reserveScrollBar: true
 
         ColumnLayout {
             id: body
             width: viewport.availableWidth
-            spacing: 6
-            Label {
-                Layout.fillWidth: true
+            spacing: ControlMetrics.panelGap
+            BarPanelHeading {
+                standalone: true
                 text: root.confirming ? root.selected.question : qsTr("Power")
-                textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                color: ShellTheme.onSurface
-                font.family: ShellTheme.fontFamily
-                font.pixelSize: 19
-                font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
             }
             RowLayout {
                 id: summary

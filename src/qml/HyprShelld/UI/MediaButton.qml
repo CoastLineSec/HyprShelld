@@ -44,15 +44,10 @@ AbstractButton {
         font: label.font
         text: label.text
     }
-    background: Rectangle {
-        anchors.centerIn: parent
-        width: parent.width
+    background: BarWidgetBackground {
+        control: root
+        selected: root.selected
         height: Math.min(parent.height, 34)
-        radius: ControlMetrics.radius(height)
-        color: root.down ? ShellTheme.surfacePressed
-            : root.selected || root.hovered ? ShellTheme.surfaceHover : "transparent"
-        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
-        border.color: root.visualFocus || (ControlMetrics.precise && root.hovered) ? ShellTheme.primary : ShellTheme.outline
     }
     contentItem: Item {
         MediaArtwork {

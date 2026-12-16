@@ -81,19 +81,13 @@ Pane {
                 enabled: !root.busy
                 onClicked: root.goBack()
             }
-            Label {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
+            BarPanelHeading {
+                compact: true
                 text: root.dayLabel
-                textFormat: Text.PlainText
-                color: ShellTheme.onSurface
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
-                Accessible.role: Accessible.Heading
             }
         }
-        ScrollView {
+        ShellScrollView {
             id: scroll
             objectName: "calendarQuickScroll"
             Layout.fillWidth: true
@@ -102,10 +96,11 @@ Pane {
             contentWidth: availableWidth
             contentHeight: body.implicitHeight
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            reserveScrollBar: true
 
             ColumnLayout {
                 id: body
-                width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth)
+                width: scroll.availableWidth
                 spacing: 5
                 Label {
                     Layout.fillWidth: true

@@ -34,9 +34,9 @@ TestCase {
                 property bool available: false
             }
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: true }
+            Binding { target: ControlMetrics; property: "active"; value: true }
             Binding {
-                target: SettingsMetrics
+                target: ControlMetrics
                 property: "contrastPreference"
                 value: window.contrast ? Qt.HighContrast : 0
             }

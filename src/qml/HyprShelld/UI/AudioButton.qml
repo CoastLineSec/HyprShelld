@@ -89,17 +89,11 @@ AbstractButton {
         }
     }
 
-    background: Rectangle {
-        anchors.centerIn: parent
-        width: parent.width
+    background: BarWidgetBackground {
+        control: root
+        selected: root.selected
         height: root.muteControl || root.showsLevel && (root.vertical || face.column) ? parent.height : Math.min(parent.height, 32)
-        radius: ControlMetrics.radius(height)
-        color: root.down ? ShellTheme.surfacePressed
-            : root.hovered || root.selected ? ShellTheme.surfaceHover
-            : root.muteControl ? ShellTheme.track : "transparent"
-        border.width: root.visualFocus || root.selected || (ControlMetrics.precise && root.hovered) ? 1 : 0
-        border.color: root.visualFocus || (ControlMetrics.precise && root.hovered)
-            ? ShellTheme.primary : ShellTheme.outline
+        filled: root.muteControl
     }
     contentItem: Item {
         BarIconReadout {

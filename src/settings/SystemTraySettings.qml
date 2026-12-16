@@ -242,7 +242,7 @@ Frame {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: root.hidden
-            ScrollBar.vertical: SettingsScrollBar {}
+            ScrollBar.vertical: ShellScrollBar {}
             delegate: RowLayout {
                 id: row
                 required property string modelData

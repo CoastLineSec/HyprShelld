@@ -288,6 +288,8 @@ PanelWindow { // qmllint disable uncreatable-type
             Binding {
                 target: root
                 property: "powerPanelHeight"
+                // Effective visibility changes the measured rows as the panel opens.
+                delayed: true
                 value: Math.min(360 + panel.batterySummaryHeight + panel.brightnessHeight + panel.profileSelectorHeight,
                                 Math.max(1, panel.implicitHeight))
             }
@@ -613,6 +615,7 @@ PanelWindow { // qmllint disable uncreatable-type
 
     Bar {
         id: bar
+        animationsEnabled: ControlMetrics.motionEnabled
         visible: !root.fullscreen
         edge: root.edge
         maximized: root.maximized

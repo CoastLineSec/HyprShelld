@@ -14,7 +14,7 @@ Basic.ItemDelegate {
         restingColor: ShellTheme.overlay(ShellTheme.primary, 0.13, ShellTheme.floating)
         hovered: control.hovered || control.highlighted
         pressed: control.down
-        focused: control.visualFocus || (control.highlighted && (ControlMetrics.precise || SettingsMetrics.highContrast))
+        focused: control.visualFocus || (control.highlighted && (ControlMetrics.precise || ControlMetrics.highContrast))
         Rectangle {
             visible: control.selectedOption && ControlMetrics.structured
             x: control.mirrored ? parent.width - width : 0

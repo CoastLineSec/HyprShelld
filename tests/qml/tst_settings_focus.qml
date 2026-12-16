@@ -40,9 +40,9 @@ TestCase {
                 property bool available: false
             }
             Binding { target: ShellTheme; property: "appearanceProvider"; value: preferences }
-            Binding { target: SettingsMetrics; property: "active"; value: window.settings }
-            Binding { target: SettingsMetrics; property: "animationsEnabled"; value: false }
-            Binding { target: SettingsMetrics; property: "contrastPreference"; value: window.contrast ? Qt.HighContrast : 0 }
+            Binding { target: ControlMetrics; property: "active"; value: window.settings }
+            Binding { target: ControlMetrics; property: "animationsEnabled"; value: false }
+            Binding { target: ControlMetrics; property: "contrastPreference"; value: window.contrast ? Qt.HighContrast : 0 }
 
             Settings.SettingsScrollView {
                 id: scroll
@@ -152,7 +152,7 @@ TestCase {
 
     function test_otherApplicationsKeepTheirPresentation() {
         const window = openWindow({settings: false, contrast: true, style: "fluid"});
-        compare(SettingsMetrics.highContrast, ControlMetrics.highContrast);
+        compare(ControlMetrics.highContrast, ControlMetrics.systemContrast === Qt.HighContrast);
         window.first.forceActiveFocus(Qt.TabFocusReason);
         compare(window.first.background.border.width, 2);
         compare(window.first.background.border.color, ShellTheme.primary);

@@ -139,7 +139,7 @@ Frame {
                             text: option.checked ? qsTr("✓ %1").arg(option.modelData.name) : option.modelData.name
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            color: option.checked && option.enabled && !SettingsMetrics.highContrast
+                            color: option.checked && option.enabled && !ControlMetrics.highContrast
                                 ? ShellTheme.accentText : option.labelColor
                             font.pixelSize: 14
                             font.weight: Font.DemiBold

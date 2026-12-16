@@ -13,6 +13,7 @@ Item {
     property var events: []
     property var occupiedDays: []
     property bool miniature: false
+    property bool panelStyle: false
     property bool singleTabStop: false
     property bool singleClickActivates: false
     property int weekdayFontSize: miniature ? 10 : 11
@@ -106,6 +107,8 @@ Item {
                     readonly property string key: root.dateKey(cellDate)
                     readonly property bool currentMonth: cellDate.getMonth() === root.month.getMonth()
                     readonly property bool selected: key === root.selectedDate
+                    readonly property bool filled: root.panelStyle && selected && ControlMetrics.fluid && !ControlMetrics.highContrast
+                    readonly property color selectedInk: filled ? ShellTheme.primaryForeground : ShellTheme.primaryContainerForeground
                     readonly property var dayEvents: root.miniature ? [] : root.eventsForDay(key)
                     readonly property bool marked: root.occupiedDays.includes(key)
                     objectName: (root.miniature ? "miniDay-" : "calendarDay-") + key
@@ -125,21 +128,23 @@ Item {
                     Accessible.selected: selected
                     background: Rectangle {
                         radius: root.miniature ? ControlMetrics.radius(height) : ControlMetrics.menuRadius
-                        color: dayCell.selected ? ShellTheme.primaryContainer
-                            : dayCell.hovered ? ShellTheme.surfaceHover : ShellTheme.card
-                        border.width: dayCell.activeFocus || dayCell.key === root.today
+                        color: dayCell.filled ? ShellTheme.primary : dayCell.selected ? ShellTheme.primaryContainer
+                            : dayCell.hovered ? ShellTheme.surfaceHover : root.panelStyle ? "transparent" : ShellTheme.card
+                        border.width: root.panelStyle && dayCell.activeFocus ? ControlMetrics.focusWidth
+                            : dayCell.activeFocus || dayCell.key === root.today
                             || (ControlMetrics.precise && dayCell.hovered) ? 1 : 0
-                        border.color: ShellTheme.primary
+                        border.color: !root.panelStyle ? ShellTheme.primary
+                            : dayCell.filled ? dayCell.selectedInk : ControlMetrics.focusColor
                         opacity: dayCell.currentMonth ? 1 : 0.55
                         Rectangle {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 2
+                            anchors.bottomMargin: root.panelStyle ? 3 : 2
                             width: 4
                             height: 4
                             radius: 2
                             visible: dayCell.marked
-                            color: dayCell.selected ? ShellTheme.primaryContainerForeground : ShellTheme.primary
+                            color: dayCell.selected ? dayCell.selectedInk : ShellTheme.primary
                         }
                     }
                     contentItem: ColumnLayout {
@@ -151,7 +156,7 @@ Item {
                             font.family: ShellTheme.fontFamily
                             font.pixelSize: root.dayFontSize
                             font.weight: dayCell.selected || dayCell.key === root.today ? Font.DemiBold : Font.Normal
-                            color: dayCell.selected ? ShellTheme.primaryContainerForeground
+                            color: dayCell.selected ? dayCell.selectedInk
                                 : dayCell.currentMonth ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                         }
                         Repeater {

@@ -27,10 +27,10 @@ Rectangle {
             return ShellTheme.neutralButtonHover;
         return restingColor;
     }
-    border.width: focused ? SettingsMetrics.focusWidth : SettingsMetrics.highContrast ? 1 : flat && !hovered ? 0
+    border.width: focused ? ControlMetrics.focusWidth : ControlMetrics.highContrast ? 1 : flat && !hovered ? 0
         : field || ControlMetrics.fluid ? 1 : ControlMetrics.borderWidth
-    border.color: focused ? (emphasized ? ShellTheme.primaryForeground : SettingsMetrics.focusColor)
-        : SettingsMetrics.highContrast ? ShellTheme.onSurface
+    border.color: focused ? (emphasized ? ShellTheme.primaryForeground : ControlMetrics.focusColor)
+        : ControlMetrics.highContrast ? ShellTheme.onSurface
         : ControlMetrics.precise && hovered ? ShellTheme.primary
         : ControlMetrics.precise ? ShellTheme.outlineStrong : ShellTheme.outline
 
@@ -38,7 +38,7 @@ Rectangle {
     Rectangle {
         anchors.fill: parent
         anchors.margins: surface.border.width
-        visible: ControlMetrics.fluid && !SettingsMetrics.highContrast && !surface.flat && surface.enabled
+        visible: ControlMetrics.fluid && !ControlMetrics.highContrast && !surface.flat && surface.enabled
         radius: Math.max(0, surface.radius - surface.border.width)
         gradient: Gradient {
             GradientStop { position: 0; color: Qt.rgba(1, 1, 1, ShellTheme.isLight ? 0.55 : 0.13) }
@@ -49,16 +49,16 @@ Rectangle {
     Rectangle {
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        visible: ControlMetrics.structured && !surface.flat && !(SettingsMetrics.active && SettingsMetrics.highContrast)
+        visible: ControlMetrics.structured && !surface.flat && !(ControlMetrics.active && ControlMetrics.highContrast)
         width: Math.max(0, parent.width - 2 * parent.radius)
         height: surface.focused ? 2 : 1
-        color: surface.focused ? (SettingsMetrics.active ? surface.border.color : ShellTheme.primary)
+        color: surface.focused ? (ControlMetrics.active ? surface.border.color : ShellTheme.primary)
             : ShellTheme.outlineStrong
     }
     // Separate the inner focus stroke from the surrounding card, even when
     // the palette's on-primary color is close to the card color.
     Rectangle {
-        visible: SettingsMetrics.active && surface.focused && surface.emphasized
+        visible: ControlMetrics.active && surface.focused && surface.emphasized
         anchors.fill: parent
         anchors.margins: -1
         radius: surface.radius + 1

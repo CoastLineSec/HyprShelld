@@ -14,7 +14,7 @@ AbstractButton {
     property int rowStep: 1
     readonly property color labelColor: enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
     readonly property color detailColor: !enabled ? ShellTheme.onSurfaceDisabled
-        : SettingsMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
+        : ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
 
     Layout.fillWidth: true
     Layout.minimumWidth: 0
@@ -69,11 +69,11 @@ AbstractButton {
         radius: ControlMetrics.fieldRadius
         color: choice.down ? ShellTheme.surfacePressed
             : choice.hovered ? ShellTheme.surfaceHover
-            : choice.checked && !SettingsMetrics.highContrast
+            : choice.checked && !ControlMetrics.highContrast
                 ? ShellTheme.overlay(ShellTheme.primary, ControlMetrics.fluid ? 0.12 : 0.06, ShellTheme.floating)
                 : ShellTheme.floating
         border.width: choice.checked ? 2 : 1
-        border.color: SettingsMetrics.highContrast ? ShellTheme.onSurface
+        border.color: ControlMetrics.highContrast ? ShellTheme.onSurface
             : choice.checked || (choice.hovered && ControlMetrics.precise) ? ShellTheme.primary : ShellTheme.outline
 
         Rectangle {
@@ -83,8 +83,8 @@ AbstractButton {
             anchors.margins: 4
             radius: Math.max(0, parent.radius - anchors.margins)
             color: "transparent"
-            border.width: SettingsMetrics.focusWidth
-            border.color: SettingsMetrics.focusColor
+            border.width: ControlMetrics.focusWidth
+            border.color: ControlMetrics.focusColor
         }
     }
 
