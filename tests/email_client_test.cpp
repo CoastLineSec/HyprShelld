@@ -3,7 +3,9 @@
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
+#include <QFile>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
 
@@ -478,6 +480,47 @@ private slots:
         client.requestDraft("list", scope, query);
         QCOMPARE(done.size(), 10);
         QCOMPARE(runtime.draftCalls, 3);
+    }
+
+    void importRetriesUseOneIdAndNeverTrustSenderOrBcc()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        auto *preview = static_cast<HyprShelld::EmailMessagePreview *>(client.messagePreview());
+        client.requestDraft("import", scope, {});
+        QCOMPARE(runtime.draftCalls, 0);
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QFile file(folder.filePath("letter.eml"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("From: alex@example.test\nBcc: hidden@example.test\nSubject: Test\n\nMessage") > 0);
+        file.close();
+        preview->openMessage(QUrl::fromLocalFile(file.fileName()));
+        QTRY_VERIFY(!preview->loading());
+        done.clear();
+        runtime.badAck = true;
+        client.requestDraft("import", scope, {});
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.last()[3].toString().contains("Local drafts"));
+        const auto id = runtime.draft.value("draftId").toString();
+        QVERIFY(!QUuid(id).isNull());
+        QVERIFY(!runtime.draft.contains("from"));
+        QVERIFY(runtime.draft.value("bcc").toString().isEmpty());
+        runtime.badAck = false;
+        client.requestDraft("import", scope, {});
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(done.last()[2].toMap().value("draftId").toString(), id);
+        QCOMPARE(runtime.draft.value("draftId").toString(), id);
+        QCOMPARE(runtime.draft.value("revision").toULongLong(), 1);
+        preview->openMessage(QUrl::fromLocalFile(file.fileName()));
+        QTRY_VERIFY(!preview->loading());
+        QVERIFY(preview->draftId() != id);
     }
 
     void duplicateKeepsOriginalFilesUntilCreationIsConfirmed()

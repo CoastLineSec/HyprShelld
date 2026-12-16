@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import HyprShelld.UI
 
@@ -17,8 +18,12 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges
-    readonly property bool canClose: !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
+    readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
+    readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing
+        && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
+        && !preferencesDialog.visible && !readingDialog.visible && !closeDialog.visible
+    readonly property EmailMessagePreview preview: previewLoader.item as EmailMessagePreview
+    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
     // Qt exposes the client's QVariantList properties as array-like sequences.
     readonly property var profiles: Array.from(mail.profiles || [])
@@ -128,6 +133,18 @@ Item {
             mail.openOnlineAccounts();
     }
 
+    function openMessage(file: url): bool {
+        if (!canOpenMessage || messagePicker.visible)
+            return false;
+        previewLoader.active = true;
+        if (!preview) {
+            previewLoader.active = false;
+            return false;
+        }
+        preview.showFile(file, selectedProfile.draftScope || "");
+        return true;
+    }
+
     function requestClose() {
         if (drafts.editing) {
             drafts.finishAndClose();
@@ -193,8 +210,19 @@ Item {
                 Accessible.role: Accessible.Heading
             }
             EmailButton {
+                id: openButton
+                objectName: "emailOpenMessage"
+                text: root.width < 620 ? qsTr("Open…") : qsTr("Open .eml…")
+                Accessible.name: qsTr("Open an .eml message")
+                Accessible.description: qsTr("Ctrl+O or drop a message here")
+                enabled: root.canOpenMessage && !messagePicker.visible
+                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+                onClicked: messagePicker.open()
+            }
+            EmailButton {
                 objectName: "emailRefresh"
-                text: root.mail.busy ? qsTr("Working…") : qsTr("Reload status")
+                text: root.mail.busy ? qsTr("Working…") : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
+                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
                 enabled: !root.lifecycleBlocked && !root.mail.busy
                 onClicked: root.refresh()
             }
@@ -261,6 +289,7 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked
+                previewOpen: previewLoader.active
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
                 onCloseRequested: root.closeRequested()
@@ -305,6 +334,77 @@ Item {
                 visible: !!root.selectedFolder.folderId && (root.compact ? root.compactPage === 2 : root.sideBySide)
                 message: root.selectedMessage
                 lifecycleBlocked: root.lifecycleBlocked
+            }
+        }
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Open]
+        enabled: openButton.enabled && openButton.visible
+        onActivated: messagePicker.open()
+    }
+
+    Dialogs.FileDialog {
+        id: messagePicker
+        objectName: "emailMessagePicker"
+        title: qsTr("Open an email message")
+        fileMode: Dialogs.FileDialog.OpenFile
+        options: Dialogs.FileDialog.DontResolveSymlinks
+        nameFilters: [qsTr("Email messages (*.eml *.EML)"), qsTr("All files (*)")]
+        onAccepted: root.openMessage(selectedFile)
+        onRejected: openButton.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    DropArea {
+        id: messageDrop
+        objectName: "emailMessageDrop"
+        anchors.fill: parent
+        enabled: openButton.enabled && openButton.visible
+        onEntered: drag => {
+            drag.accepted = drag.hasUrls && drag.urls.length === 1 && !!(drag.supportedActions & Qt.CopyAction);
+        }
+        onDropped: drop => {
+            if (drop.hasUrls && drop.urls.length === 1 && (drop.supportedActions & Qt.CopyAction)
+                    && root.openMessage(drop.urls[0]))
+                drop.accept(Qt.CopyAction);
+        }
+        Rectangle {
+            visible: messageDrop.containsDrag
+            anchors.fill: parent
+            anchors.margins: 10
+            color: Qt.alpha(ShellTheme.primaryContainer, 0.94)
+            radius: ControlMetrics.menuRadius
+            border.width: 2
+            border.color: ShellTheme.primary
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Drop an .eml file to preview")
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+                color: ShellTheme.primaryContainerForeground
+            }
+        }
+    }
+
+    Loader {
+        id: previewLoader
+        active: false
+        sourceComponent: EmailMessagePreview {
+            mail: root.mail
+            profiles: root.profiles
+            lifecycleBlocked: root.lifecycleBlocked
+            onImported: (profileId, draft) => {
+                root.changeFolder(profileId, "");
+                root.compactPage = 1;
+                drafts.clearSelection();
+                drafts.begin(draft);
+            }
+            onClosed: {
+                previewLoader.active = false;
+                if (!drafts.editing) {
+                    openButton.forceActiveFocus(Qt.TabFocusReason);
+                    drafts.reload();
+                }
             }
         }
     }

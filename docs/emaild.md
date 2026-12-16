@@ -121,6 +121,41 @@ as an unsent draft. Depending on the application, it may open in a message
 viewer or an editor. Emaild leaves the sender unset. Exporting never sends
 mail or changes the local draft.
 
+## Open an email file
+
+Choose **Open .eml…** (**Open…** in a narrow window), press **Ctrl+O** or
+drop one local `.eml` file onto the main Emaild window. In the draft editor,
+dropping a file attaches it to the draft. Finish editing first if you want
+to preview another message.
+
+You can also choose **Open With → Emaild** in a file manager or give Emaild
+one filename in a terminal.
+
+```sh
+hyprshelld-email "Field notes.eml"
+```
+
+You can preview a file without an active mail account. Emaild displays plain
+text and lets you select an attachment to preview it or save a copy. If a
+message offers both HTML and plain text, only the plain text is used. Emaild
+doesn't load remote images. **Close** or **Escape** leaves your drafts alone.
+
+### Make an editable copy
+
+1. Check the subject, visible recipients and attachments. The sender shown in
+   the file is for reference only. Emaild ignores any **Bcc** header.
+2. Under **Save to**, choose an active Emaild account. If none is available,
+   close the preview and [enable an account](#give-an-account-access).
+3. Choose **Import as draft**. Emaild saves a new local copy and opens it for
+   editing. A shortened preview still imports the full text. The original
+   file stays unchanged. Nothing is sent.
+
+The file must be a regular local file up to **40 MiB** with a plain-text
+message. The [draft attachment limits](#attach-files-to-a-draft) also apply.
+HTML-only and encrypted messages, incomplete files and attachments with
+unsafe names cannot be imported. If a save cannot be confirmed, check
+**Local drafts** before trying again.
+
 ## Add and review recipients
 
 Type an address in **To**, **Cc** or **Bcc**. Press **Enter**, type a comma
@@ -243,8 +278,8 @@ with your edits. If the configuration service disconnects, wait for it to
 reconnect and review your choices before saving. Closing the dialog with
 unsaved changes asks before discarding them.
 
-Remote images remain disabled in the stored Emaild policy. No message renderer
-or remote-image request is started, and Emaild does not add mail content to
+Remote images remain disabled in the stored Emaild policy. Local file previews
+use plain text. Emaild does not fetch remote images or add mail content to
 Searchd.
 
 ## Pause or remove one account

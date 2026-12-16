@@ -17,17 +17,19 @@ int main(int argc, char **argv)
     if (!runService) {
         QCoreApplication application(argc, argv);
         if (argc == 2 && QByteArray(argv[1]) == "--help") {
-            QTextStream(stdout) << "Emaild — HyprShelld email\nUsage: hyprshelld-email\n";
+            QTextStream(stdout) << "Emaild — HyprShelld email\nUsage: hyprshelld-email [FILE.eml]\n";
             return 0;
         }
-        if (argc != 1) {
-            QTextStream(stderr) << "Unknown Emaild argument.\n";
+        const auto file = argc == 2 ? HyprShelld::messageFileArgument(QString::fromLocal8Bit(argv[1])) : QString{};
+        if (argc != 1 && file.isEmpty()) {
+            QTextStream(stderr) << "Expected one local .eml file.\n";
             return 2;
         }
         QString error;
-        if (HyprShelld::launchFirstPartyApplication(
-                HyprShelld::FirstPartyApplication::Emaild,
-                QDBusConnection::sessionBus(), error))
+        const auto bus = QDBusConnection::sessionBus();
+        if (file.isEmpty()
+                ? HyprShelld::launchFirstPartyApplication(HyprShelld::FirstPartyApplication::Emaild, bus, error)
+                : HyprShelld::launchEmailMessage(bus, file, error))
             return 0;
         QTextStream(stderr) << error << Qt::endl;
         return 1;
@@ -52,6 +54,7 @@ int main(int argc, char **argv)
         &lifecycle, &HyprShelld::EmailApplicationLifecycle::reconcileWindow, Qt::QueuedConnection);
     if (!connection.registerObject(QString::fromLatin1(HyprShelld::emaildPath),
             &lifecycle, QDBusConnection::ExportAllSlots)
+        || !lifecycle.registerMessageOpener(connection)
         || !connection.registerService(QString::fromLatin1(HyprShelld::emaildBus))) {
         QString error;
         return HyprShelld::launchFirstPartyApplication(

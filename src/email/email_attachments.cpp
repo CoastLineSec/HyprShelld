@@ -1,12 +1,11 @@
 #include "email_attachments.h"
 #include "attachment_pdf.h"
 #include "draft_message.h"
+#include "local_file.h"
 #include "email_attachment.h"
 
 #include <QBuffer>
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
 #include <QPainter>
@@ -14,10 +13,6 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace HyprShelld {
 namespace {
@@ -52,42 +47,18 @@ Import readFiles(const QList<QUrl> &urls, qint64 used)
 {
     QVariantList files;
     for (const auto &url : urls) {
-        const QString path = url.toLocalFile();
-        const QString name = QFileInfo(path).fileName();
-        if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty()
-            || url.hasFragment() || url.hasQuery() || !path.startsWith(u'/')
-            || path.contains(QChar::Null) || !validName(name))
+        const auto name = url.fileName();
+        if (!validName(name))
             return {{}, EmailAttachments::tr("Choose local files with valid names.")};
-
-        // Inspect the opened descriptor and read that same file. A directory,
-        // link, device or pipe must never be treated as an attachment.
-        const auto encoded = QFile::encodeName(path);
-        struct stat before{}, after{};
-        if (::lstat(encoded.constData(), &before) != 0 || !S_ISREG(before.st_mode))
-            return {{}, EmailAttachments::tr("Choose regular files. Folders and links can’t be attached.")};
-        QFile file;
-        const int fd = ::open(encoded.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-        if (fd < 0 || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
-            if (fd >= 0)
-                ::close(fd);
-            return {{}, EmailAttachments::tr("A file couldn’t be opened. Check its permissions.")};
-        }
-        if (::fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0)
-            return {{}, EmailAttachments::tr("A selected file is unavailable.")};
-        if (before.st_size > maxFileBytes)
-            return {{}, EmailAttachments::tr("Each file must be 10 MiB or smaller.")};
-        used += before.st_size;
-        if (used > maxTotalBytes)
-            return {{}, EmailAttachments::tr("The combined size would exceed 25 MiB.")};
-
-        const QByteArray bytes = file.read(before.st_size + 1);
-        if (file.error() != QFileDevice::NoError || bytes.size() != before.st_size
-            || ::fstat(fd, &after) != 0 || after.st_size != before.st_size
-            || after.st_ctim.tv_sec != before.st_ctim.tv_sec
-            || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
-            return {{}, EmailAttachments::tr("A file changed or couldn’t be read. Try again.")};
+        const qint64 remaining = maxTotalBytes - used;
+        const auto file = readLocalMailFile(url, qMin<qint64>(maxFileBytes, remaining),
+            remaining < maxFileBytes ? EmailAttachments::tr("The combined size would exceed 25 MiB.")
+                                     : EmailAttachments::tr("Each file must be 10 MiB or smaller."));
+        if (!file.error.isEmpty())
+            return {{}, file.error};
+        used += file.bytes.size();
         files.append(QVariantMap{{u"id"_s, QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                                 {u"name"_s, name}, {u"data"_s, bytes}});
+                                 {u"name"_s, name}, {u"data"_s, file.bytes}});
     }
     return {files, {}};
 }

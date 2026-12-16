@@ -49,5 +49,9 @@ ApplicationWindow {
         }
     }
 
+    function openMessage(file: url): bool {
+        return view.openMessage(file);
+    }
+
     onClosing: close => { close.accepted = confirmedClose || view.requestClose(); }
 }

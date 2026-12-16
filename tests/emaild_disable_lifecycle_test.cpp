@@ -237,6 +237,8 @@ public:
         const auto answer = [&](const QVariantList &values = {}) {
             return connection.send(message.createReply(values));
         };
+        if (message.path() == emailUiPath && message.member() == QStringLiteral("Activate"))
+            return answer();
         if (message.path() == emailEnginePath && message.member() == QStringLiteral("GetSnapshot")) {
             ++snapshotCalls;
             // Leave a status read in flight while Config1 publishes the disabled state.
@@ -533,6 +535,20 @@ private slots:
         QCOMPARE(configFixture_.exitCode(), 0);
     }
 
+    void launcherWithholdsFileFromUnverifiedWindow()
+    {
+        startEndpoints();
+        QProcess launcher;
+        launcher.start(QStringLiteral(HYPRSHELLD_EMAIL_TEST_EXECUTABLE),
+                       {QStringLiteral("Private message.EML")});
+        QVERIFY(launcher.waitForFinished(8000));
+        QCOMPARE(launcher.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(launcher.exitCode(), 1);
+        const auto output = launcher.readAllStandardError();
+        QVERIFY2(output.contains("Could not verify"), output.constData());
+        QVERIFY(!output.contains("Private message"));
+    }
+
     void nativeWindowClosesAfterPendingRefresh()
     {
         QProcess app;
@@ -553,6 +569,12 @@ private slots:
         QVERIFY(app.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT(serviceRegistered(emailUiBus), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(endpointStats().value("snapshotCalls").toInt() > 0, 5000);
+        // A client which is not the installed launcher cannot inject local paths.
+        const auto denied = call(emailUiBus, emailUiPath + QStringLiteral("/Launcher"),
+            QStringLiteral("org.hyprshelld.Email.Launcher"), QStringLiteral("OpenMessage"),
+            {QStringLiteral("/tmp/fixture.eml")});
+        QCOMPARE(denied.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(denied.arguments(), QVariantList{false});
         QCOMPARE(endpointControl(QStringLiteral("SetMutation"), {11}).type(), QDBusMessage::ReplyMessage);
         const auto before = endpointStats().value("snapshotCalls").toInt();
         QTRY_COMPARE_WITH_TIMEOUT(setEmailEnabled(false).type(), QDBusMessage::ReplyMessage, 5000);

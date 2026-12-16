@@ -2,12 +2,15 @@ qt_add_library(hyprshelld-email-client STATIC
     attachment_export.cpp attachment_export.h
     attachment_pdf.cpp attachment_pdf.h
     draft_message.cpp draft_message.h
+    local_file.cpp local_file.h
+    message_import.cpp message_import.h
+    message_preview.cpp message_preview.h
     email_attachments.cpp email_attachments.h
     email_client.cpp email_client.h)
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus
-    PRIVATE hyprshelld-application-gate Qt6::Concurrent Qt6::Gui PkgConfig::PopplerCpp)
+    PRIVATE hyprshelld-application-gate Qt6::Concurrent Qt6::Gui PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
 target_compile_definitions(hyprshelld-email-client PRIVATE
     HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
@@ -16,11 +19,15 @@ qt_add_executable(hyprshelld-email
     main.cpp
     application_lifecycle.cpp application_lifecycle.h)
 
+target_compile_definitions(hyprshelld-email PRIVATE
+    HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email")
+
 qt_add_qml_module(hyprshelld-email
     URI HyprShelld.Email
     QML_FILES
         Main.qml
         EmailView.qml
+        EmailMessagePreview.qml
         EmailDrafts.qml
         EmailComposer.qml
         EmailDraftActions.qml

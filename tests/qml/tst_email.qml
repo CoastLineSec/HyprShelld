@@ -53,6 +53,18 @@ TestCase {
                 property var pages: []
                 property bool delaySave: false
                 property int identifiers: 0
+                property QtObject messagePreview: QtObject {
+                    property var fields: ({})
+                    property bool loading: false
+                    property string error: ""
+                    property string warning: ""
+                    readonly property QtObject store: fakeMail.attachmentStore
+                    function openMessage(url) {
+                        fields = {subject: "<b>Local subject</b>", to: "alex@example.test",
+                            cc: "", plainBody: "<img src='https://example.test/remote'>"};
+                    }
+                    function clear() { fields = {}; }
+                }
                 property QtObject attachmentStore: QtObject {
                     property var items: []
                     property bool importing: false
@@ -299,6 +311,84 @@ TestCase {
         const list = draftControl(window, "List");
         tryCompare(list, "count", Math.min(50, count));
         return list;
+    }
+
+    function test_openMessageWithoutAccount() {
+        const window = openWindow({width: 480, height: 480}, false);
+        const file = Qt.resolvedUrl("sample.eml");
+        verify(window.view.openMessage(file));
+        verify(!window.view.openMessage(file));
+        const dialog = findChild(window, "emailMessagePreview");
+        tryCompare(dialog, "opened", true);
+        const body = findChild(window, "emailMessageBody");
+        compare(body.textFormat, Text.PlainText);
+        compare(body.text, window.mail.messagePreview.fields.plainBody);
+        compare(findChild(window, "emailMessageSubject").textFormat, Text.PlainText);
+        const save = findChild(window, "emailImportDraft");
+        verify(!save.enabled);
+        verify(save.x + save.width <= dialog.width);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !window.view.preview);
+        verify(!window.mail.messagePreview.fields.subject);
+        compare(window.mail.writes.length, 0);
+        verify(findChild(window, "emailOpenMessage").activeFocus);
+    }
+
+    function test_importFollowsChosenAccountAndWaitsForReceipt() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const personal = mail.profiles[0];
+        const studio = {profileId: "two", accountName: "Studio", draftScope: "studio"};
+        mail.profiles = [personal, studio];
+        mail.delaySave = true;
+        const file = Qt.resolvedUrl("sample.eml");
+        verify(window.view.openMessage(file));
+        const account = findChild(window, "emailImportAccount");
+        const save = findChild(window, "emailImportDraft");
+        tryCompare(account, "currentIndex", 0);
+        account.activated(1);
+        mail.profiles = [studio, personal];
+        tryCompare(account, "currentIndex", 0);
+        compare(account.displayText, "Studio");
+        save.click();
+        compare(mail.writes.length, 1);
+        compare(mail.writes[0].operation, "import");
+        compare(mail.writes[0].scope, "studio");
+        verify(!save.enabled);
+        verify(!window.view.requestClose());
+        verify(!findChild(window, "emailDraftBody"));
+        mail.draftFinished("import", "studio", {}, "No space");
+        compare(findChild(window, "emailMessagePreview").failure, "No space");
+        verify(save.enabled);
+        save.click();
+        const draft = Object.assign({}, mail.messagePreview.fields,
+            {draftId: "new-id", revision: "1", bcc: "", interrupted: false});
+        mail.draftFinished("import", "studio", draft, "");
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(window.view.selectedProfileId, "two");
+        compare(draftControl(window, "Body").text, draft.plainBody);
+        verify(!window.view.openMessage(file));
+        compare(mail.writes.length, 2);
+    }
+
+    function test_importNeverRetargetsAPausedAccount() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.delaySave = true;
+        verify(window.view.openMessage(Qt.resolvedUrl("sample.eml")));
+        const save = findChild(window, "emailImportDraft");
+        tryCompare(save, "enabled", true);
+        save.click();
+        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "replacement"}];
+        mail.draftFinished("import", "local", {draftId: "draft", revision: "1"}, "");
+        verify(!save.enabled);
+        compare(findChild(window, "emailImportAccount").currentIndex, -1);
+        verify(!findChild(window, "emailDraftBody"));
+        compare(mail.writes.length, 1);
+        findChild(window, "emailMessageClose").click();
+        tryVerify(() => !window.view.preview);
+        window.view.lifecycleBlocked = true;
+        verify(!window.view.openMessage(Qt.resolvedUrl("sample.eml")));
     }
 
     function test_draftSearchFiltersAndSort() {
