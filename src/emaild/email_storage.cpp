@@ -945,6 +945,11 @@ BEGIN
 END;
 PRAGMA user_version=8;
 )SQL";
+  constexpr auto formattedText = R"SQL(
+ALTER TABLE message_text ADD COLUMN html_text TEXT NOT NULL DEFAULT ''
+  CHECK(length(CAST(html_text AS BLOB))<=524288);
+PRAGMA user_version=9;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -952,7 +957,8 @@ PRAGMA user_version=8;
                     (version >= 5 || execute(database, draftCreation)) &&
                     (version >= 6 || execute(database, imapMetadata)) &&
                     (version >= 7 || execute(database, mailboxPages)) &&
-                    execute(database, messageText) && commit(database);
+                    (version >= 8 || execute(database, messageText)) &&
+                    execute(database, formattedText) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1454,7 +1460,8 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("received_utc_ms"), QStringLiteral("junk_origin"),
                      QStringLiteral("notification_state")}) &&
          hasColumns(database, u"message_text",
-                    {QStringLiteral("message_id"), QStringLiteral("plain_text")}) &&
+                    {QStringLiteral("message_id"), QStringLiteral("plain_text"),
+                     QStringLiteral("html_text")}) &&
          hasColumns(database, u"message_keywords",
                     {QStringLiteral("message_id"),
                      QStringLiteral("keyword")}) &&
@@ -3303,7 +3310,7 @@ MessageReadResult EmailStorage::readMessage(
   Statement row;
   if (!row.prepare(database.get(),
           "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id,"
-          "t.plain_text FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
+          "t.plain_text,t.html_text FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
           "AND m.binding_generation=f.binding_generation "
           "LEFT JOIN message_text t ON m.message_id=t.message_id "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
@@ -3332,17 +3339,28 @@ MessageReadResult EmailStorage::readMessage(
     if (validBoundedText(text, maximumPlainBodyBytes, true) &&
         text.toUtf8().size() <= maximumPlainBodyBytes)
       result.cachedText = text;
+    if (result.cachedText && sqlite3_column_type(row.get(), 6) == SQLITE_TEXT &&
+        sqlite3_column_bytes(row.get(), 6) <= maximumHtmlBodyBytes) {
+      const auto html = readTextColumn(row.get(), 6);
+      if (validBoundedText(html, maximumHtmlBodyBytes, true) &&
+          html.toUtf8().size() <= maximumHtmlBodyBytes)
+        result.cachedHtml = html;
+    }
   }
   return result;
 }
 
 StorageResult EmailStorage::cacheMessageText(
-    const ProfileScope &scope, const MessageSource &source, QStringView text) {
+    const ProfileScope &scope, const MessageSource &source, QStringView text,
+    QStringView html) {
   QMutexLocker lock(&impl_->mutex);
   if (!validUuid(source.folderId) || !validUuid(source.messageId) ||
       !source.uid || !source.uidValidity ||
       !validBoundedText(text, maximumPlainBodyBytes, true) ||
-      text.toString().toUtf8().size() > maximumPlainBodyBytes)
+      text.toString().toUtf8().size() > maximumPlainBodyBytes ||
+      !validBoundedText(html, maximumHtmlBodyBytes, true) ||
+      html.toString().toUtf8().size() > maximumHtmlBodyBytes ||
+      (!html.isEmpty() && text.isEmpty()))
     return {StorageError::InvalidValue, QStringLiteral("invalid-message-text")};
   Database database;
   if (auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
@@ -3351,21 +3369,22 @@ StorageResult EmailStorage::cacheMessageText(
   // Recheck the exact source in the same statement that writes the cache.
   Statement save;
   if (!save.prepare(database.get(),
-          "INSERT OR REPLACE INTO message_text(message_id,plain_text) "
-          "SELECT m.message_id,? FROM messages m JOIN folders f "
+          "INSERT OR REPLACE INTO message_text(message_id,plain_text,html_text) "
+          "SELECT m.message_id,?,? FROM messages m JOIN folders f "
           "ON m.folder_id=f.folder_id AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
           "AND f.server_name=? AND f.selectable=1 AND f.uid_validity=? "
           "AND m.imap_uid=? AND m.rfc_size=? AND m.native_id=?") ||
       !bindText(save.get(), 1, text) ||
-      !bindUnsigned(save.get(), 2, scope.generation) ||
-      !bindText(save.get(), 3, source.folderId) ||
-      !bindText(save.get(), 4, source.messageId) ||
-      !bindText(save.get(), 5, source.serverIdentity) ||
-      !bindUnsigned(save.get(), 6, source.uidValidity) ||
-      !bindUnsigned(save.get(), 7, source.uid) ||
-      !bindUnsigned(save.get(), 8, source.rfcSize) ||
-      !bindText(save.get(), 9, source.nativeId) ||
+      !bindText(save.get(), 2, html) ||
+      !bindUnsigned(save.get(), 3, scope.generation) ||
+      !bindText(save.get(), 4, source.folderId) ||
+      !bindText(save.get(), 5, source.messageId) ||
+      !bindText(save.get(), 6, source.serverIdentity) ||
+      !bindUnsigned(save.get(), 7, source.uidValidity) ||
+      !bindUnsigned(save.get(), 8, source.uid) ||
+      !bindUnsigned(save.get(), 9, source.rfcSize) ||
+      !bindText(save.get(), 10, source.nativeId) ||
       sqlite3_step(save.get()) != SQLITE_DONE)
     return {StorageError::StorageFailure, sqliteDetail(database.get())};
   if (sqlite3_changes(database.get()) != 1)

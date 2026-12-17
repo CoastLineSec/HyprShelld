@@ -10,7 +10,7 @@ qt_add_library(hyprshelld-email-client STATIC
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus
-    PRIVATE hyprshelld-application-gate Qt6::Concurrent Qt6::Gui PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
+    PRIVATE hyprshelld-email-html hyprshelld-application-gate Qt6::Concurrent Qt6::Gui PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
 target_compile_definitions(hyprshelld-email-client PRIVATE
     HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
@@ -18,6 +18,16 @@ target_compile_definitions(hyprshelld-email-client PRIVATE
 qt_add_executable(hyprshelld-email
     main.cpp
     application_lifecycle.cpp application_lifecycle.h)
+
+if(TARGET Qt6::WebEngineQuick)
+    qt_add_library(hyprshelld-mail-renderer STATIC mail_profile.cpp mail_profile.h)
+    target_link_libraries(hyprshelld-mail-renderer PUBLIC Qt6::WebEngineQuick PRIVATE hyprshelld-email-html)
+    target_compile_definitions(hyprshelld-email PRIVATE HYPRSHELLD_MAIL_WEBENGINE)
+    target_link_libraries(hyprshelld-email PRIVATE hyprshelld-mail-renderer)
+    qt_add_resources(hyprshelld-email mail_document PREFIX "/mail" FILES MailDocument.qml)
+else()
+    message(STATUS "Emaild will use plain text because compatible Qt WebEngine Quick was not found")
+endif()
 
 target_compile_definitions(hyprshelld-email PRIVATE
     HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email")
@@ -43,6 +53,7 @@ qt_add_qml_module(hyprshelld-email
         EmailSidebar.qml
         EmailMessageList.qml
         EmailReader.qml
+        EmailFormattedBody.qml
         EmailPreferences.qml
         EmailButton.qml)
 

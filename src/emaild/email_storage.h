@@ -13,7 +13,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 8;
+inline constexpr quint32 emailStorageSchemaVersion = 9;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -281,6 +281,7 @@ struct MessageSource final {
 struct MessageReadResult final : StorageResult {
   MessageSource source;
   std::optional<QString> cachedText;
+  QString cachedHtml;
 };
 
 struct ImapEnvelopeBatch final {
@@ -410,7 +411,8 @@ public:
   [[nodiscard]] MessageReadResult readMessage(
       const ProfileScope &scope, QStringView folderId, QStringView messageId) const;
   [[nodiscard]] StorageResult cacheMessageText(
-      const ProfileScope &scope, const MessageSource &source, QStringView text);
+      const ProfileScope &scope, const MessageSource &source, QStringView text,
+      QStringView html = {});
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

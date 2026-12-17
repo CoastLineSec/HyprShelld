@@ -9,6 +9,7 @@ ShellSectionBackground {
     id: root
     property var message: ({})
     property var reading: ({})
+    property bool htmlAvailable: false
     property string sourceAccount: ""
     property string sourceFolder: ""
     property bool lifecycleBlocked: false
@@ -26,7 +27,7 @@ ShellSectionBackground {
             return plainText ? "" : qsTr("This message is empty.");
         switch (readState) {
         case "loading": return qsTr("Loading message…");
-        case "no-plain-text": return qsTr("This message has no plain-text version. HTML and remote content are blocked.");
+        case "no-plain-text": return qsTr("This message has no readable text. Remote content stays blocked.");
         case "too-large": return qsTr("This message is too large to display safely.");
         case "needs-sync": return qsTr("Sync this mailbox, then open the message again.");
         case "busy": return qsTr("Emaild is busy. Try again when the current request finishes.");
@@ -142,7 +143,8 @@ ShellSectionBackground {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignRight
                             text: root.headersOnly ? qsTr("Headers only")
-                                : root.readState === "cached" ? qsTr("Offline copy") : qsTr("Plain text")
+                                : root.readState === "cached" ? qsTr("Offline copy")
+                                : formatted.showing ? qsTr("Formatted") : qsTr("Plain text")
                             wrapMode: Text.Wrap
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
@@ -217,12 +219,22 @@ ShellSectionBackground {
                     text: root.readState ? qsTr("Try again") : qsTr("Read message")
                     onClicked: root.readRequested()
                 }
+                EmailFormattedBody {
+                    id: formatted
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    messageKey: root.messageKey
+                    rendererAvailable: root.htmlAvailable
+                    viewport: scroll.contentItem as Flickable
+                    fragment: !root.headersOnly && root.hasMessage && root.message.metadataOnly
+                        && !root.lifecycleBlocked ? root.reading.htmlText || "" : ""
+                }
                 TextEdit {
                     id: body
                     objectName: "emailBody"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !!root.plainText
+                    visible: !!root.plainText && !formatted.showing
                     text: root.plainText
                     textFormat: TextEdit.PlainText
                     readOnly: true

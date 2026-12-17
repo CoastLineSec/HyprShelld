@@ -25,6 +25,13 @@ The build and checks require:
 - Qt 6.8 or newer: Core, DBus, Gui, Network, Qml, Quick, QuickControls2, Test,
   and ShaderTools. Arch provides these through `qt6-base`, `qt6-declarative`,
   and `qt6-shadertools`; `qt6-wayland` supplies native Wayland runtime support.
+- Emaild uses libxml2 2.14 or newer to filter HTML. Install a matching
+  `qt6-webengine` for formatted mail. The Arch recipe sets
+  `-DHYPRSHELLD_REQUIRE_MAIL_RENDERER=ON` to require it. A source build without
+  WebEngine uses the plain-text reader. To test this with mismatched Qt
+  packages, use `-DCMAKE_DISABLE_FIND_PACKAGE_Qt6WebEngineQuick=ON` in a
+  separate build with the renderer requirement off. Keep the WebEngine
+  sandbox enabled when testing the renderer.
 - Quickshell 0.3.1, systemd 257 or newer with the libsystemd and libudev
   development files, `busctl`, `systemd-analyze`, and `dbus-run-session` from `dbus`.
 - libnl with its generic netlink development files (`libnl-genl-3.0`) for hotspot client isolation.

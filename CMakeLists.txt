@@ -33,6 +33,14 @@ find_package(
         Test
 )
 
+option(HYPRSHELLD_REQUIRE_MAIL_RENDERER "Require Qt WebEngine for formatted email" OFF)
+if(HYPRSHELLD_REQUIRE_MAIL_RENDERER)
+    find_package(Qt6WebEngineQuick REQUIRED)
+else()
+    find_package(Qt6WebEngineQuick QUIET)
+endif()
+
+find_package(LibXml2 2.14 REQUIRED)
 find_package(libzip CONFIG REQUIRED)
 find_package(double-conversion CONFIG REQUIRED)
 find_package(SQLite3 REQUIRED)

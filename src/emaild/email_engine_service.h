@@ -22,6 +22,7 @@ struct EmailSyncOutcome final {
   QString state;
   QString errorCode;
   QString plainText;
+  QString htmlText;
 };
 
 struct MailboxTarget final {

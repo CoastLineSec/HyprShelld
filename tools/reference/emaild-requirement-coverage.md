@@ -2,7 +2,7 @@
 
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
-folder and header synchronization, plain-text reading and offline copies. A row
+folder and header synchronization, formatted reading and offline copies. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -21,7 +21,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 8 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 9 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -41,15 +41,24 @@ folder and message even in combined mailboxes. The engine resolves the provider
 identifier internally. Upgraded API headers without that identifier need a
 fresh folder sync. The authorized window receives text in a directed method
 reply. Snapshots, list pages and public signals carry no message bodies.
-The [reader](../../src/email/EmailReader.qml) uses a read-only plain-text
-control. The [client tests](../../tests/email_client_test.cpp) exercise
-selection and ownership changes while a read is pending.
+The [reader](../../src/email/EmailReader.qml) uses a read-only text control
+and an optional isolated HTML view. A successful reply includes plainText and
+may include a filtered htmlText fragment. The [client tests](../../tests/email_client_test.cpp)
+exercise selection and ownership changes while a read is pending.
 
-Profile schema 8 stores a private native message ID and a separate table of
-plain-text copies. Cache reads require an active account binding. The engine
+The [HTML filter](../../src/emaild/email_html.cpp) rebuilds an allowlist of
+elements and fixed formatting keywords. The [mail profile](../../src/email/mail_profile.cpp)
+serves one in-memory document under a private URL and blocks subresources.
+The renderer uses a separate process, an off-the-record profile, a restrictive
+content policy and disabled scripting. The plain alternative remains available
+without WebEngine. Local message previews use the same filter and renderer.
+Imported drafts use only plain text and supported local files.
+
+Profile schema 9 stores a private native message ID and a separate table of
+plain text and optional filtered fragments. Cache reads require an active account binding. The engine
 rechecks the message source before committing a response. A foreign key
 removes text when its header is deleted. Unchanged header refreshes retain
-the copy. Each profile retains at most 128 texts of at most 512 KiB in UTF-8.
+the copy. Each profile retains at most 128 bodies with at most 512 KiB per representation in UTF-8.
 These copies are disposable on profile retirement.
 
 The [API fixtures](../../tests/emaild_api_mail_test.cpp) cover label and
@@ -134,27 +143,28 @@ mutation rejection, and exact request binding for denial replies.
 | Local plain-text composition, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
 | Local draft search covers subject, recipient fields and attachment names before paging. Recovery and attachment filters combine with creation or modification order. Confirmed page selections discard up to 50 exact revisions atomically. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts` and `qml-email-basic` |
 | Duplicating a draft creates independent attachment copies in its account. Export produces a local unsent MIME message with To, Cc and attachments, excludes Bcc and checks filename conflicts before writing. | **Implemented** | [Draft actions](../../src/email/EmailDraftActions.qml), [message encoding](../../src/email/draft_message.cpp), [independent reader](../../tests/email_draft_reopen.py), `email-draft-message`, `email-client`, `email-drafts`, `email-attachment-export` and `qml-email-basic` |
-| Local .eml opening and drop show an account-independent plain-text and attachment preview. A confirmed import creates a separate draft under an active account, excluding sender identity and Bcc. | **Implemented** | [Message reader](../../src/email/message_import.cpp), [preview and account choice](../../src/email/EmailMessagePreview.qml), `email-message-import`, `email-drafts`, `emaild-disable-lifecycle` and `qml-email-basic` |
+| Local .eml opening and drop show an account-independent formatted or plain-text preview with attachments. A confirmed import creates a separate draft under an active account, excluding sender identity and Bcc. | **Implemented** | [Message reader](../../src/email/message_import.cpp), [preview and account choice](../../src/email/EmailMessagePreview.qml), `email-message-import`, `email-drafts`, `emaild-disable-lifecycle` and `qml-email-basic` |
 | To, Cc and Bcc support editable recipient chips, pasted lists, format checks and cross-field duplicate warnings. The existing text fields retain partial edits and continue to exclude Cc and Bcc from draft summaries. | **Implemented** | [Recipient field](../../src/email/EmailRecipientField.qml), [address parsing](../../src/email/EmailRecipients.js), `qml-email-recipients-basic`, `qml-email-basic` and `email-drafts` |
 | Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
 | Local attachments support individual and batch saves, numbered copies and explicit overwrite decisions. The preview renders one PDF page at a time. Keyboard controls cover attachment selection, page navigation, saving, cancellation and removal. | **Implemented** | [Destination checks](../../src/email/attachment_export.cpp), [PDF rendering](../../src/email/attachment_pdf.cpp), [preview](../../src/email/EmailAttachmentViewer.qml), `email-attachment-export`, `email-attachment-pdf`, `email-drafts` and `qml-email-basic` |
 | Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent, All Trash and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
-| Explicit plain-text reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
-| HTML rendering, remote content, server attachment viewing, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | Only plain text reaches the message reader. |
+| Explicit message reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
+| Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
+| Remote content, server attachment viewing, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and a bounded plain-text part via BODY.PEEK. No SMTP or server edits. |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. No SMTP or server edits. |
 | Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
 | Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, paged metadata and selected text from the bounded MIME response |
-| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and text-projected message body |
-| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get metadata and textBody values |
+| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections |
+| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values |
 
 Gmail can include inline MIME data in a message response. Only an unnamed
-inline text part can trigger an additional part request. Graph requests
-plain text and rejects an HTML result for display. Fastmail checks mailbox
+inline body can trigger an additional part request. Graph requests HTML and
+can retry with a text projection for an invalid or oversized response. Fastmail checks mailbox
 membership and rejects truncated text. IMAP validates UIDVALIDITY, UID and
 section, caps the encoded part at 2 MiB and skips named files and attachments.
 In mixed or related mail the IMAP reader follows the first body branch.

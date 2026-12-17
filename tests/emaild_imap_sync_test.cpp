@@ -338,48 +338,63 @@ private slots:
     }
   }
 
-  void plainReaderPeeksOnlyTheSelectedTextPart_data() {
+  void readerPeeksOnlyDisplayParts_data() {
+    QTest::addColumn<QString>("mode");
     QTest::addColumn<int>("uid");
     QTest::addColumn<int>("state");
     QTest::addColumn<QString>("text");
-    QTest::addColumn<QString>("section");
-    QTest::newRow("nested-quoted-printable") << 15 << int(BodyState::PlainText)
-        << QStringLiteral("Café notes\nA quiet morning.") << QStringLiteral("1.2");
-    QTest::newRow("base64-starttls") << 14 << int(BodyState::PlainText)
-        << QStringLiteral("An update ✉") << QStringLiteral("1");
-    QTest::newRow("html-with-plain-attachment") << 11 << int(BodyState::NoPlainText)
-        << QString{} << QString{};
-    QTest::newRow("oversized-part") << 7 << int(BodyState::TooLarge)
-        << QString{} << QString{};
-    QTest::newRow("empty-part") << 3 << int(BodyState::PlainText)
-        << QString{} << QString{};
+    QTest::addColumn<QStringList>("sections");
+    const auto plain = QStringLiteral("Café notes\nA quiet morning.");
+    QTest::newRow("nested-alternatives") << QStringLiteral("body") << 15
+        << int(BodyState::Html) << plain << QStringList{"1.2", "1.1"};
+    QTest::newRow("base64-starttls") << QStringLiteral("body-starttls") << 14
+        << int(BodyState::PlainText) << QStringLiteral("An update ✉") << QStringList{"1"};
+    QTest::newRow("html-with-plain-attachment") << QStringLiteral("body-starttls") << 11
+        << int(BodyState::Html) << QString{} << QStringList{"2"};
+    QTest::newRow("oversized-part") << QStringLiteral("body") << 7
+        << int(BodyState::TooLarge) << QString{} << QStringList{};
+    QTest::newRow("empty-part") << QStringLiteral("body") << 3
+        << int(BodyState::PlainText) << QString{} << QStringList{};
+    QTest::newRow("named-files") << QStringLiteral("body-named") << 15
+        << int(BodyState::NoPlainText) << QString{} << QStringList{};
+    QTest::newRow("related-only-root") << QStringLiteral("body-related") << 15
+        << int(BodyState::Html) << QString{} << QStringList{"2"};
+    QTest::newRow("html-size-known") << QStringLiteral("body-html-oversized") << 15
+        << int(BodyState::PlainText) << plain << QStringList{"1.2"};
+    for (const auto *mode : {"body-html-invalid", "body-html-limit"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << 15
+          << int(BodyState::PlainText) << plain << QStringList{"1.2", "1.1"};
   }
 
-  void plainReaderPeeksOnlyTheSelectedTextPart() {
+  void readerPeeksOnlyDisplayParts() {
+    QFETCH(QString, mode);
     QFETCH(int, uid);
     QFETCH(int, state);
     QFETCH(QString, text);
-    QFETCH(QString, section);
-    const bool startTls = uid == 14;
-    ImapServerFixture fixture(startTls ? QStringLiteral("body-starttls") : QStringLiteral("body"));
+    QFETCH(QStringList, sections);
+    ImapServerFixture fixture(mode);
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     ImapPageRequest request;
     request.expectedUidValidity = 777;
     request.body = BodyRequest{.uid = quint64(uid)};
     const auto endpoint = pinnedEndpoint(
-        fixture, startTls ? ImapTransportSecurity::StartTlsRequired
-                          : ImapTransportSecurity::ImplicitTls);
+        fixture, mode == u"body-starttls" ? ImapTransportSecurity::StartTlsRequired
+                                          : ImapTransportSecurity::ImplicitTls);
     const auto output = CamelImapAdapter().sync(endpoint, QByteArray(password), request);
     const auto transcript = fixture.transcript();
     QVERIFY2(output.status == ImapSyncStatus::Ready,
              qPrintable(output.diagnosticCode + QLatin1Char('\n') + transcript));
     QCOMPARE(output.body.state, BodyState(state));
     QCOMPARE(output.body.plainText, text);
+    if (output.body.state == BodyState::Html)
+      QVERIFY(output.body.htmlText.startsWith(u"<p><strong>Café</strong> notes</p>"));
+    else
+      QVERIFY(output.body.htmlText.isEmpty());
     QVERIFY(output.messages.isEmpty());
     QCOMPARE(auditCount(transcript, "UID_FETCH"), 0);
     QCOMPARE(auditCount(transcript, "STRUCTURE"), 1);
-    QCOMPARE(auditCount(transcript, "PEEK"), section.isEmpty() ? 0 : 1);
-    if (!section.isEmpty())
+    QCOMPARE(auditCount(transcript, "PEEK"), sections.size());
+    for (const auto &section : sections)
       QVERIFY(transcript.contains("PEEK " + section));
     verifySafeAudit(fixture, false);
   }
@@ -399,17 +414,17 @@ private slots:
     verifySafeAudit(fixture, false);
   }
 
-  void plainReaderRejectsStaleAndMalformedResponses_data() {
+  void readerRejectsStaleAndMalformedResponses_data() {
     QTest::addColumn<QString>("mode");
     QTest::addColumn<int>("uid");
     QTest::newRow("uid-validity") << QStringLiteral("uidvalidity-change") << 15;
     QTest::newRow("missing-uid") << QStringLiteral("body") << 12;
     for (const auto *mode : {"body-wrong-uid", "body-wrong-part", "body-short",
-                             "body-oversized", "body-stall"})
+                             "body-oversized", "body-stall", "body-html-wrong-uid"})
       QTest::newRow(mode) << QString::fromLatin1(mode) << 15;
   }
 
-  void plainReaderRejectsStaleAndMalformedResponses() {
+  void readerRejectsStaleAndMalformedResponses() {
     QFETCH(QString, mode);
     QFETCH(int, uid);
     ImapServerFixture fixture(mode);
@@ -427,10 +442,13 @@ private slots:
     else
       QVERIFY(output.status != ImapSyncStatus::TimedOut);
     QVERIFY(output.body.plainText.isEmpty());
+    QVERIFY(output.body.htmlText.isEmpty());
     QCOMPARE(output.body.state, BodyState::Unavailable);
     const auto transcript = fixture.transcript();
     QCOMPARE(auditCount(transcript, "STRUCTURE"), mode == u"uidvalidity-change" ? 0 : 1);
-    QCOMPARE(auditCount(transcript, "PEEK"), uid == 12 || mode == u"uidvalidity-change" ? 0 : 1);
+    const auto expectedPeeks = uid == 12 || mode == u"uidvalidity-change" ? 0
+                             : mode == u"body-html-wrong-uid" ? 2 : 1;
+    QCOMPARE(auditCount(transcript, "PEEK"), expectedPeeks);
     verifySafeAudit(fixture, false);
   }
 
@@ -668,12 +686,17 @@ private slots:
       QVERIFY(header.value("unread").toBool());
       QVERIFY(!header.contains("body"));
       QVERIFY(!header.contains("plainText"));
+      QVERIFY(!header.contains("htmlText"));
       QCOMPARE(requests.load(), cached ? 2 : 1);
       client.selectMessage(header.value("messageId").toString());
       QTRY_COMPARE_WITH_TIMEOUT(client.reading().value("state").toString(),
                                 cached ? QStringLiteral("cached") : QStringLiteral("loaded"), 10000);
       QCOMPARE(client.reading().value("plainText").toString(),
                QStringLiteral("Café notes\nA quiet morning."));
+      const auto html = client.reading().value("htmlText").toString();
+      QVERIFY(html.contains(u"Café"));
+      QVERIFY(!html.contains(u"script", Qt::CaseInsensitive));
+      QVERIFY(!html.contains(u"example.test"));
       QCOMPARE(client.messages().first().toMap(), header);
       client.selectMessage({});
       QVERIFY(client.reading().isEmpty());
@@ -682,7 +705,7 @@ private slots:
     verifySafeAudit(fixture, true, 2);
     const auto transcript = fixture.transcript();
     QCOMPARE(auditCount(transcript, "STRUCTURE"), 1);
-    QCOMPARE(auditCount(transcript, "PEEK"), 1);
+    QCOMPARE(auditCount(transcript, "PEEK"), 2);
   }
 
   void invalidEndpointAndBoundsNeverReachTheNetwork() {

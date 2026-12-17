@@ -531,9 +531,10 @@ private slots:
         QCOMPARE(client.reading().value("state").toString(), "loaded");
         client.selectMessage({});
         QVERIFY(client.reading().isEmpty());
-        runtime.bodyOverrides = {{"state", "cached"}};
+        runtime.bodyOverrides = {{"state", "cached"}, {"htmlText", "<p>Formatted</p>"}};
         client.selectMessage(messageId);
         QTRY_COMPARE(client.reading().value("state").toString(), "cached");
+        QCOMPARE(client.reading().value("htmlText").toString(), "<p>Formatted</p>");
         header["folderId"] = inboxId;
         runtime.combinedMessages = {header};
         client.refresh();
@@ -551,6 +552,9 @@ private slots:
         QTest::newRow("version") << QVariantMap{{"version", 2u}};
         QTest::newRow("unexpected body") << QVariantMap{{"state", "too-large"}};
         QTest::newRow("extra field") << QVariantMap{{"html", "<img>"}};
+        QTest::newRow("oversize markup") << QVariantMap{{"htmlText", QString(262145, QChar(0x00e9))}};
+        QTest::newRow("invalid markup") << QVariantMap{{"htmlText", QByteArray("bytes")}};
+        QTest::newRow("missing fallback") << QVariantMap{{"plainText", ""}, {"htmlText", "<p>yes</p>"}};
         QTest::newRow("binary") << QVariantMap{{"plainText", QByteArray("bytes")}};
         QTest::newRow("controls") << QVariantMap{{"plainText", "Text\x1b[3m"}};
         QTest::newRow("utf8 byte limit") << QVariantMap{{"plainText", QString(262145, QChar(0x00e9))}};

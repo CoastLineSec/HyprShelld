@@ -50,6 +50,7 @@ namespace {
 using HyprShelld::Emaild::CamelImapAdapter;
 using HyprShelld::Emaild::BodyResult;
 using HyprShelld::Emaild::BodyState;
+using HyprShelld::Emaild::maximumHtmlBodyBytes;
 using HyprShelld::Emaild::maximumPlainBodyBytes;
 using HyprShelld::Emaild::ImapEnvelopeMetadata;
 using HyprShelld::Emaild::ImapFolderMetadata;
@@ -755,9 +756,8 @@ bool runBoundedFetch(
   return success;
 }
 
-// A read asks only for BODYSTRUCTURE and then one numbered part. The
-// general-purpose Camel message downloader also caches the attachments.
-constexpr qsizetype maxEncodedBody = 4 * maximumPlainBodyBytes;
+// Request only the numbered display parts, at most one of each format.
+// The general-purpose Camel message downloader also caches attachments.
 constexpr auto bodyCaptureKey = "hyprshelld-imap-body";
 
 struct FetchField {
@@ -868,15 +868,16 @@ gboolean receiveBody(CamelIMAPXServer *server, GInputStream *stream,
   return FALSE;
 }
 
-struct PlainPart {
+struct TextPart {
   QByteArray section;
   QByteArray charset;
   QByteArray encoding;
   quint64 bytes = 0;
 };
 
-std::optional<PlainPart> plainPart(const QList<FetchField> &fields,
-                                   const QByteArray &path = {}) {
+std::optional<TextPart> textPart(const QList<FetchField> &fields,
+                                 const QByteArray &format,
+                                 const QByteArray &path = {}) {
   if (fields.isEmpty())
     return {};
   qsizetype children = 0;
@@ -896,56 +897,76 @@ std::optional<PlainPart> plainPart(const QList<FetchField> &fields,
       return {};
     }
   }
+  // Reject named files even if the sender omitted the attachment disposition.
+  const qsizetype parameters = children ? children + 1 : 2;
+  QByteArray charset;
+  QByteArray start;
+  if (parameters < fields.size()) {
+    const auto &params = fields[parameters];
+    if (params.children.size() % 2 ||
+        (params.kind != '(' && params.text.toUpper() != "NIL"))
+      return {};
+    for (qsizetype i = 0; i < params.children.size(); i += 2) {
+      const auto name = params.children[i].text.toLower();
+      if (name.startsWith("name") || name.startsWith("filename"))
+        return {};
+      if (name == "charset")
+        charset = params.children[i + 1].text;
+      if (name == "start")
+        start = params.children[i + 1].text;
+    }
+  }
   if (children) {
     if (children >= fields.size())
       return {};
     const auto subtype = fields[children].text.toLower();
     const auto prefix = path.isEmpty() ? path : path + '.';
-    // In mixed, signed and related mail, later text parts can be files,
-    // signatures or embedded resources. Only alternatives compete for display.
+    // Mixed and signed display only their first branch. Related may name
+    // a different root by Content-ID. Never treat resources as alternatives.
     if (subtype != "alternative" && subtype != "mixed" &&
         subtype != "related" && subtype != "signed")
       return {};
-    const auto candidates = subtype == "alternative" ? children : 1;
-    for (qsizetype i = 0; i < candidates; ++i)
-      if (auto part =
-              plainPart(fields[i].children, prefix + QByteArray::number(i + 1)))
+    for (qsizetype i = 0; i < children; ++i) {
+      const auto &child = fields[i].children;
+      if (subtype == "related" && !start.isEmpty()) {
+        if (child.size() <= 3 || child[0].kind == '(' || child[3].text != start)
+          continue;
+      } else if (i && subtype != "alternative") {
+        break;
+      }
+      if (auto part = textPart(child, format, prefix + QByteArray::number(i + 1)))
         return part;
+    }
     return {};
   }
   if (fields.size() < 8 || fields[0].text.toLower() != "text" ||
-      fields[1].text.toLower() != "plain" || fields[6].kind != imapxNumber ||
+      fields[1].text.toLower() != format || fields[6].kind != imapxNumber ||
       fields[7].kind != imapxNumber)
     return {};
-  PlainPart part;
+  TextPart part;
+  part.charset = charset;
   part.section = path.isEmpty() ? QByteArray("1") : path;
   part.encoding = fields[5].text.toLower();
   bool ok = false;
   part.bytes = fields[6].text.toULongLong(&ok);
   if (!ok)
     return {};
-  const auto &params = fields[2].children;
-  if (params.size() % 2 ||
-      (fields[2].kind != '(' && fields[2].text.toUpper() != "NIL"))
-    return {};
-  for (qsizetype i = 0; i < params.size(); i += 2) {
-    const auto name = params[i].text.toLower();
-    if (name.startsWith("name") || name.startsWith("filename"))
-      return {};
-    if (name == "charset")
-      part.charset = params[i + 1].text;
-  }
   return part;
 }
 
-BodyResult decodePlainPart(const PlainPart &part, QByteArray bytes) {
+qsizetype partLimit(BodyState format) {
+  return format == BodyState::Html ? maximumHtmlBodyBytes : maximumPlainBodyBytes;
+}
+
+BodyState decodeTextPart(const TextPart &part, QByteArray bytes,
+                         BodyState format, QString &text) {
   if (part.encoding == "base64") {
     bytes.removeIf(
         [](char c) { return c == '\r' || c == '\n' || c == ' ' || c == '\t'; });
     auto decoded = QByteArray::fromBase64Encoding(
         bytes, QByteArray::AbortOnBase64DecodingErrors);
     if (!decoded)
-      return {};
+      return BodyState::Unavailable;
     bytes = std::move(decoded.decoded);
   } else if (part.encoding == "quoted-printable") {
     int state = 0, saved = 0;
@@ -953,11 +974,11 @@ BodyResult decodePlainPart(const PlainPart &part, QByteArray bytes) {
     const auto size =
         camel_quoted_decode_step(data, bytes.size(), data, &state, &saved);
     if (state)
-      return {};
+      return BodyState::Unavailable;
     bytes.resize(size);
   } else if (part.encoding != "7bit" && part.encoding != "8bit" &&
              part.encoding != "binary") {
-    return {};
+    return BodyState::Unavailable;
   }
 
   const auto charset =
@@ -965,25 +986,24 @@ BodyResult decodePlainPart(const PlainPart &part, QByteArray bytes) {
   if (charset.size() > 64 || !std::ranges::all_of(charset, [](char c) {
         return g_ascii_isalnum(c) || c == '-' || c == '_' || c == '.';
       }))
-    return {};
+    return BodyState::Unavailable;
   gsize length = 0;
   std::unique_ptr<char, decltype(&g_free)> utf8(
       g_convert(bytes.constData(), bytes.size(), "UTF-8", charset.constData(),
                 nullptr, &length, nullptr),
       g_free);
   if (!utf8 || std::memchr(utf8.get(), '\0', length))
-    return {};
-  if (length > maximumPlainBodyBytes)
-    return {BodyState::TooLarge, {}};
-  auto text = QString::fromUtf8(utf8.get(), length);
+    return BodyState::Unavailable;
+  if (length > gsize(partLimit(format)))
+    return BodyState::TooLarge;
+  text = QString::fromUtf8(utf8.get(), length);
   text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"))
       .replace(u'\r', u'\n');
-  return {BodyState::PlainText, std::move(text)};
+  return format;
 }
 
-ImapSyncStatus readPlainBody(ImapxApi &api, CamelIMAPXServer *server,
-                             quint64 uid, GCancellable *cancel,
-                             BodyResult &body) {
+ImapSyncStatus readBody(ImapxApi &api, CamelIMAPXServer *server,
+                        quint64 uid, GCancellable *cancel, BodyResult &body) {
   static const HsdImapxHandler handler{"FETCH", receiveBody, nullptr, TRUE};
   BodyCapture capture;
   capture.uid = QByteArray::number(uid);
@@ -1012,27 +1032,47 @@ ImapSyncStatus readPlainBody(ImapxApi &api, CamelIMAPXServer *server,
                            "UID FETCH %llu (UID BODYSTRUCTURE)", guint64(uid)));
   if (status != ImapSyncStatus::Ready)
     return status;
-  const auto part = plainPart(capture.response->children);
-  if (!part) {
-    body.state = BodyState::NoPlainText;
-  } else if (part->bytes > maxEncodedBody) {
-    body.state = BodyState::TooLarge;
-  } else if (!part->bytes) {
-    body.state = BodyState::PlainText;
-  } else {
-    capture.section = part->section;
-    capture.remainingBytes += part->bytes;
-    status = fetch(api.commandNew(
-        server, imapxJobGetMessage, "UID FETCH %llu (UID BODY.PEEK[%t]<0.%u>)",
-        guint64(uid), capture.section.data(), guint(part->bytes)));
-    if (status != ImapSyncStatus::Ready)
-      return status;
-    if (quint64(capture.response->text.size()) != part->bytes)
-      return ImapSyncStatus::MalformedResponse;
-    body = decodePlainPart(*part, capture.response->text);
-    if (body.state == BodyState::Unavailable)
-      return ImapSyncStatus::MalformedResponse;
-  }
+  // Resolve both sections before fetching either. A new FETCH replaces
+  // the captured structure. A malformed protocol reply invalidates the
+  // whole read, while an unusable MIME encoding affects just that format.
+  const auto plain = textPart(capture.response->children, "plain");
+  const auto html = textPart(capture.response->children, "html");
+  body.state = BodyState::NoPlainText;
+  const auto readPart = [&](const std::optional<TextPart> &part,
+                            BodyState format, QString &text) {
+    if (!part)
+      return ImapSyncStatus::Ready;
+    if (!part->bytes) {
+      if (body.state == BodyState::NoPlainText)
+        body.state = BodyState::PlainText;
+      return ImapSyncStatus::Ready;
+    }
+    auto state = BodyState::TooLarge;
+    if (part->bytes <= quint64(4 * partLimit(format))) {
+      capture.section = part->section;
+      capture.remainingBytes += part->bytes;
+      const auto fetched = fetch(api.commandNew(
+          server, imapxJobGetMessage, "UID FETCH %llu (UID BODY.PEEK[%t]<0.%u>)",
+          guint64(uid), capture.section.data(), guint(part->bytes)));
+      if (fetched != ImapSyncStatus::Ready)
+        return fetched;
+      if (quint64(capture.response->text.size()) != part->bytes)
+        return ImapSyncStatus::MalformedResponse;
+      state = decodeTextPart(*part, capture.response->text, format, text);
+    }
+    // Never replace a usable alternative with an HTML decoding error.
+    if (state == BodyState::Html || body.state != BodyState::PlainText)
+      body.state = state;
+    return ImapSyncStatus::Ready;
+  };
+  status = readPart(plain, BodyState::PlainText, body.plainText);
+  if (status != ImapSyncStatus::Ready)
+    return status;
+  status = readPart(html, BodyState::Html, body.htmlText);
+  if (status != ImapSyncStatus::Ready)
+    return status;
+  if (body.state == BodyState::Unavailable)
+    return ImapSyncStatus::MalformedResponse;
   return ImapSyncStatus::Ready;
 }
 
@@ -1454,8 +1494,8 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
       return missing();
     auto output = result(ImapSyncStatus::Ready);
     output.authenticationMechanism = QString::fromLatin1(mechanism);
-    const auto status = readPlainBody(api, capture.server, request.body->uid,
-                                      cancellable, output.body);
+    const auto status = readBody(api, capture.server, request.body->uid,
+                                 cancellable, output.body);
     if (status == ImapSyncStatus::FolderUnavailable ||
         api.mailboxGetUidValidity(selectedMailbox.get()) !=
             request.expectedUidValidity)

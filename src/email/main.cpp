@@ -1,5 +1,8 @@
 #include "application_lifecycle.h"
 #include "email_client.h"
+#ifdef HYPRSHELLD_MAIL_WEBENGINE
+#include "mail_profile.h"
+#endif
 
 #include "application/first_party_application_gate.h"
 
@@ -35,6 +38,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
+#ifdef HYPRSHELLD_MAIL_WEBENGINE
+    const bool htmlAvailable = HyprShelld::MailProfile::initialize();
+#else
+    constexpr bool htmlAvailable = false;
+#endif
     QGuiApplication application(argc, argv);
     application.setApplicationName(QStringLiteral("io.github.CoastLineSec.HyprShelld.Email"));
     application.setApplicationDisplayName(QStringLiteral("Emaild"));
@@ -76,6 +84,7 @@ int main(int argc, char **argv)
             }
             loaded = true;
             engine.setInitialProperties({
+                {QStringLiteral("htmlAvailable"), htmlAvailable},
                 {QStringLiteral("mail"), QVariant::fromValue(&email)},
                 {QStringLiteral("preferences"), QVariant::fromValue(&email)}});
             engine.loadFromModule("HyprShelld.Email", "Main");

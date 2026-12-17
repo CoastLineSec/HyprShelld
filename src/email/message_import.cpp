@@ -1,4 +1,5 @@
 #include "message_import.h"
+#include "email_html.h"
 #include "draft_message.h"
 #include "email_attachment.h"
 
@@ -221,6 +222,7 @@ std::optional<QByteArray> payload(QByteArrayView bytes, QByteArrayView encoding)
 
 struct Decoder {
     Result result;
+    Emaild::CleanEmailHtml formatted;
     int parts = 0;
     qsizetype remaining = EmailAttachment::maxTotalBytes;
 
@@ -301,10 +303,6 @@ QString Decoder::readPart(QByteArrayView part, int depth, bool alternative)
             return tr("This multipart message format isn’t supported.");
         return multipart(part, camel_content_type_param(type.get(), "boundary"), depth, choose);
     }
-    if (alternative && !file && camel_content_type_is(type.get(), "text", "html")) {
-        result.warning = tr("Only the plain-text version is included. HTML is omitted.");
-        return {};
-    }
     if (file) {
         if (protectName && (!filename || !g_str_has_prefix(filename, "_=?")))
             return tr("An attachment has an invalid filename.");
@@ -323,7 +321,24 @@ QString Decoder::readPart(QByteArrayView part, int depth, bool alternative)
         return {};
     }
 
-    if (!camel_content_type_is(type.get(), "text", "plain") || result.fields.contains(u"plainBody"_s))
+    if (camel_content_type_is(type.get(), "text", "html")) {
+        if (!formatted.fragment.isEmpty() || (!alternative && result.fields.contains(u"plainBody"_s)))
+            return tr("Choose a message with a single body.");
+        const auto charset = camel_content_type_param(type.get(), "charset");
+        QStringDecoder decoder(charset ? charset : "UTF-8", textFlags);
+        const auto data = payload(part, encoding);
+        if (decoder.isValid() && data && data->size() <= Emaild::maximumHtmlBodyBytes) {
+            const QString body = decoder.decode(*data);
+            if (!decoder.hasError())
+                formatted = Emaild::cleanEmailHtml(body);
+        }
+        result.warning = formatted.fragment.isEmpty()
+            ? tr("Formatting is unavailable. Only plain text is shown.")
+            : tr("Importing a draft keeps the plain text and attachments.");
+        return {};
+    }
+    if (!camel_content_type_is(type.get(), "text", "plain") || result.fields.contains(u"plainBody"_s)
+        || (!alternative && !formatted.fragment.isEmpty()))
         return tr("Choose a message with a single plain-text body.");
     const auto data = payload(part, encoding);
     if (!data || data->size() > 4 * maxBody)
@@ -350,8 +365,13 @@ Result decode(const QByteArray &message)
     const auto error = decoder.readPart(message, 0);
     if (!error.isEmpty())
         return {{}, {}, error, {}};
-    if (!decoder.result.fields.contains(u"plainBody"_s))
-        return {{}, {}, tr("This message has no plain-text version."), {}};
+    auto &fields = decoder.result.fields;
+    if (!decoder.formatted.plainText.isEmpty() && fields.value(u"plainBody"_s).toString().trimmed().isEmpty())
+        fields.insert(u"plainBody"_s, decoder.formatted.plainText);
+    if (!fields.contains(u"plainBody"_s))
+        return {{}, {}, tr("This message has no readable text."), {}};
+    if (!decoder.formatted.fragment.isEmpty())
+        fields.insert(u"htmlText"_s, decoder.formatted.fragment);
     return std::move(decoder.result);
 }
 

@@ -320,8 +320,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (result.status != ImapSyncStatus::Ready)
       return {QStringLiteral("unavailable"), {}};
     switch (result.body.state) {
+    case BodyState::Html:
     case BodyState::PlainText: {
       auto &text = result.body.plainText;
+      CleanEmailHtml html;
+      if (result.body.state == BodyState::Html) {
+        html = cleanEmailHtml(result.body.htmlText);
+        if (text.trimmed().isEmpty())
+          text = std::move(html.plainText);
+        if (text.isEmpty())
+          return {QStringLiteral("no-plain-text"), {}};
+      }
       if (text.size() > maximumPlainBodyBytes || text.toUtf8().size() > maximumPlainBodyBytes)
         return {QStringLiteral("too-large"), {}};
       if (!text.isValidUtf16() || text.contains(QChar::Null))
@@ -332,7 +341,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
             character != u'\n' && character != u'\t')
           character = u' ';
       }
-      return {QStringLiteral("loaded"), {}, std::move(text)};
+      return {QStringLiteral("loaded"), {}, std::move(text), std::move(html.fragment)};
     }
     case BodyState::NoPlainText:
       return {QStringLiteral("no-plain-text"), {}};

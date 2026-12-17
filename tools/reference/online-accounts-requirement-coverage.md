@@ -67,7 +67,7 @@ screen reader or physical-pointer session was used for this record.
 | Emaild access is a distinct versioned, receipt-qualified binding and is off by default for every pre-existing Email connection. Account authorization, Emaild lifecycle and background permission remain separate. | **Implemented** | [account store](../../src/accountsd/account_store.cpp), [Accounts service](../../src/accountsd/accounts_service.cpp), [Email bridge](../../src/accountsd/email_consumer_bridge.cpp), [store tests](../../tests/account_store_test.cpp), [service tests](../../tests/accounts_service_test.cpp), and [client tests](../../tests/accounts_client_test.cpp) |
 | Emaild pause/removal first stops leases, then requires exact quiescence and retirement acknowledgements. Unknown outcomes remain non-leasing and retryable; profiles with protected work are hidden as `off-retained`, never silently deleted. | **Implemented** | Two-phase, owner-loss, replay, retained-work and empty-removal cases in [service tests](../../tests/accounts_service_test.cpp), [bridge activation tests](../../tests/email_consumer_bridge_activation_test.cpp), and [Emaild storage tests](../../tests/emaild_storage_test.cpp) |
 | Emaild's credential lease is private, bounded, mutually peer-authenticated, generation-bound and zeroized. Public D-Bus, QML and durable account configuration remain secret-free. | **Implemented** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and wrong-UID/PID/unit/executable/receipt/generation/challenge/size/replay/race cases in [lease tests](../../tests/email_credential_lease_test.cpp) |
-| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. Opening a message requests plain text separately. Remote content stays blocked and no mail is sent. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp). Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
+| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. Opening a message requests its plain or HTML body separately. Remote content stays blocked and no mail is sent. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp). Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
 | Saving an account never enables Searchd cloud indexing or bulk download. | **Implemented negative contract** | No account-to-Search1 data path exists; user-facing boundary is documented in [Online Accounts](../../docs/online-accounts.md) |
 
 ## Connector records
@@ -188,7 +188,7 @@ and Custom/WebDAV roots.
 | Pause / removal | Enabled Emaild profiles use private JMAP access-token leases for manual refresh and on-demand reading. Email removal requires safe Emaild pause/retirement. |
 | Automated evidence | `fastmail-provider`, Fastmail uncertainty/rotation cases in `accounts-service`, and shared CalDAV/mail/WebDAV suites |
 | Live evidence | **Pending authorized live check** — no project registration or account was used. |
-| Limits | Only selected plain-text bodies are read. Submission is disabled. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
+| Limits | Only selected message bodies are read. Submission is disabled. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
 
 ### Dropbox Files
 
@@ -218,7 +218,7 @@ and Custom/WebDAV roots.
 | Pause / removal | Emaild may use the qualified local password-role lease only after explicit enablement. Pause/removal is receipt- and generation-bound; it never starts, stops, logs out, updates or deletes Bridge state. |
 | Automated evidence | `proton-bridge-companion`, production Camel loopback fixture, and Proton Mail lifecycle cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no real Bridge installation/account was used. |
-| Limits | Emaild reads folder and header metadata and selected plain-text parts. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
+| Limits | Emaild reads folder and header metadata and selected HTML and plain-text parts. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
 
 ### Proton Drive CLI
 

@@ -8,6 +8,7 @@ import HyprShelld.UI
 ShellAppDialog {
     id: root
 
+    property bool htmlAvailable: false
     required property var mail
     required property var profiles
     required property bool lifecycleBlocked
@@ -151,8 +152,17 @@ ShellAppDialog {
                     text: root.preview.warning
                     color: ShellTheme.accentText
                 }
+                EmailFormattedBody {
+                    id: formatted
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    rendererAvailable: root.htmlAvailable
+                    viewport: scroll.contentItem as Flickable
+                    fragment: root.visible && root.ready && !root.lifecycleBlocked ? root.fields.htmlText || "" : ""
+                }
                 Detail {
                     objectName: "emailMessageBody"
+                    visible: !formatted.showing
                     text: root.fields.plainBody || qsTr("(Empty message)")
                     color: root.fields.plainBody ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                     font.pixelSize: 15
@@ -161,7 +171,7 @@ ShellAppDialog {
                     bottomPadding: 8
                 }
                 Detail {
-                    text: root.fields.truncated ? qsTr("Preview shortened. The draft will include the full text.") : ""
+                    text: root.fields.truncated && !formatted.showing ? qsTr("Preview shortened. The draft will include the full text.") : ""
                 }
                 Detail {
                     text: root.files.length ? qsTr("Attachments (%1)").arg(root.files.length) : ""

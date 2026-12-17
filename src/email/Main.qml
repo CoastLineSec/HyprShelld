@@ -10,6 +10,7 @@ ApplicationWindow {
 
     required property var mail
     required property var preferences
+    property bool htmlAvailable: false
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.unsavedChanges
@@ -40,6 +41,7 @@ ApplicationWindow {
         id: view
         anchors.fill: parent
         mail: root.mail
+        htmlAvailable: root.htmlAvailable
         preferences: root.preferences
         lifecycleBlocked: root.lifecycleBlocked
         onCloseRequested: {

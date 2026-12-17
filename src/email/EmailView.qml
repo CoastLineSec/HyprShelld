@@ -9,6 +9,7 @@ import HyprShelld.UI
 Item {
     id: root
 
+    property bool htmlAvailable: false
     required property var mail
     required property var preferences
     property bool lifecycleBlocked: false
@@ -386,6 +387,7 @@ Item {
             }
             EmailReader {
                 id: reader
+                htmlAvailable: root.htmlAvailable
                 objectName: root.compact ? "emailCompactReader" : "emailWideReader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -452,6 +454,7 @@ Item {
         id: previewLoader
         active: false
         sourceComponent: EmailMessagePreview {
+            htmlAvailable: root.htmlAvailable
             mail: root.mail
             profiles: root.profiles
             lifecycleBlocked: root.lifecycleBlocked
@@ -494,6 +497,7 @@ Item {
                 root.mail.selectMessage("");
         }
         contentItem: EmailReader {
+            htmlAvailable: root.htmlAvailable
             objectName: "emailDialogReader"
             message: readingDialog.visible ? root.selectedMessage : ({})
             reading: readingDialog.visible ? root.mail.reading || {} : ({})

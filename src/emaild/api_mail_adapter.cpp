@@ -133,21 +133,41 @@ bool pathId(QStringView id) {
          !id.contains(u'\\') && !id.contains(u'%');
 }
 
-// Parts are already decoded by Graph and JMAP. Apply the same byte budget
-// after charset conversion for Gmail, including separators between parts.
-bool appendPlain(BodyResult &body, QString text) {
-  if (!text.isValidUtf16() || text.contains(QChar::Null))
-    return false;
-  text.replace(u"\r\n"_s, u"\n"_s).replace(u'\r', u'\n');
-  if (!body.plainText.isEmpty() && !text.isEmpty())
-    body.plainText += u'\n';
-  body.plainText += text;
-  if (body.plainText.toUtf8().size() > maximumPlainBodyBytes)
-    body = {BodyState::TooLarge, {}};
-  else
-    body.state = BodyState::PlainText;
-  return true;
-}
+// Bound each representation separately. A damaged or truncated alternative
+// must never be shown as a complete body or discard its usable counterpart.
+struct BodyParts {
+  enum State { Absent, Ready, TooLarge, Invalid };
+  explicit BodyParts(qsizetype byteLimit) : limit(byteLimit) {}
+  const qsizetype limit;
+  State state = Absent;
+  QString text;
+  qsizetype bytes = 0;
+
+  void reject(State reason) {
+    text.clear();
+    state = reason;
+  }
+
+  void append(QString value) {
+    if (state == Invalid || state == TooLarge)
+      return;
+    if (!value.isValidUtf16() || value.contains(QChar::Null)) {
+      reject(Invalid);
+      return;
+    }
+    value.replace(u"\r\n"_s, u"\n"_s).replace(u'\r', u'\n');
+    const bool separator = !text.isEmpty() && !value.isEmpty();
+    bytes += value.toUtf8().size() + separator;
+    if (bytes > limit) {
+      reject(TooLarge);
+      return;
+    }
+    if (separator)
+      text += u'\n';
+    text += value;
+    state = Ready;
+  }
+};
 
 class Operation final {
 public:
@@ -171,13 +191,15 @@ private:
   ApiMailAdapter::Response download(const QNetworkRequest &request,
                                     const QByteArray &body);
   QJsonObject fetch(const QUrl &url, const QByteArray &body = {},
-                    bool *missing = nullptr);
+                    bool *missing = nullptr, bool graphText = false);
   bool appendFolder(ImapFolderMetadata folder);
   bool appendMessage(const QString &id, ImapEnvelopeMetadata message);
   bool select();
   bool gmail();
   bool gmailPart(const QJsonObject &part, const QString &messageUrl, int depth);
   bool graph();
+  bool graphBody(bool plain);
+  bool finishBody();
   bool fastmail(const QString &account);
   bool fastmailBody(const QUrl &url, const QString &account);
   QJsonObject jmap(const QUrl &url, const QString &account,
@@ -196,6 +218,8 @@ private:
   qsizetype remainingBytes_ = 16 * 1024 * 1024;
   Status failure_ = Status::MalformedResponse;
   ImapSyncResult result_;
+  BodyParts plain_{maximumPlainBodyBytes};
+  BodyParts html_{maximumHtmlBodyBytes};
   QSet<QString> folderIds_;
   QSet<quint64> uids_;
 };
@@ -246,7 +270,7 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
 }
 
 QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
-                             bool *missing) {
+                             bool *missing, bool graphText) {
   if (cancelled() || deadline_.hasExpired())
     return {};
   if (!url.isValid() || url.scheme() != u"https" || url.hasFragment() ||
@@ -272,12 +296,13 @@ QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
   if (!body.isEmpty())
     request.setHeader(QNetworkRequest::ContentTypeHeader,
                       u"application/json"_s);
-  if (url.host() == u"graph.microsoft.com")
-    request.setRawHeader(
-        "Prefer",
-        request_.body
-            ? "IdType=\"ImmutableId\", outlook.body-content-type=\"text\""
-            : "IdType=\"ImmutableId\"");
+  if (url.host() == u"graph.microsoft.com") {
+    QByteArray prefer = "IdType=\"ImmutableId\"";
+    if (request_.body)
+      prefer += graphText ? ", outlook.body-content-type=\"text\""
+                          : ", outlook.body-content-type=\"html\"";
+    request.setRawHeader("Prefer", prefer);
+  }
   const auto response =
       transport_ ? transport_(request, body) : download(request, body);
   if (response.status != 200) {
@@ -364,7 +389,6 @@ bool Operation::gmail() {
       return false;
     if (!message[u"labelIds"].toArray().contains(request_.folderServerIdentity))
       return staleMessage();
-    result_.body.state = BodyState::NoPlainText;
     return gmailPart(message[u"payload"].toObject(), url, 0);
   }
   const QJsonValue labels =
@@ -484,7 +508,8 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
       (part.contains(u"filename"_s) && !part[u"filename"].isString()))
     return false;
   if (!part[u"filename"].toString().isEmpty() ||
-      (type != u"text/plain" && !type.startsWith(u"multipart/")))
+      (type != u"text/plain" && type != u"text/html" &&
+       !type.startsWith(u"multipart/")))
     return true;
 
   const auto headers = part[u"headers"].toArray();
@@ -536,24 +561,29 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
     if (children.isEmpty() || children.size() > remainingParts_)
       return false;
     for (const auto &child : children) {
-      const auto previous = result_.body.plainText.size();
       if (!gmailPart(child.toObject(), messageUrl, depth + 1))
         return false;
-      if (result_.body.state == BodyState::TooLarge ||
-          type == u"multipart/related" ||
-          (type == u"multipart/alternative" &&
-           result_.body.plainText.size() > previous))
+      // Related resources and subsequent mixed siblings are not alternatives.
+      const bool hasPlain = plain_.state != BodyParts::Absent;
+      const bool hasHtml = html_.state != BodyParts::Absent;
+      if (type == u"multipart/related" || (hasPlain && hasHtml) ||
+          (type == u"multipart/mixed" && (hasPlain || hasHtml)))
         break;
     }
     return true;
   }
 
+  auto &target = type == u"text/html" ? html_ : plain_;
+  if (target.state != BodyParts::Absent)
+    return true;
   auto body = part[u"body"].toObject();
   const auto size = body[u"size"].toInteger(-1);
-  if (size < 0)
-    return false;
-  if (size > maximumPlainBodyBytes) {
-    result_.body = {BodyState::TooLarge, {}};
+  if (size < 0) {
+    target.reject(BodyParts::Invalid);
+    return true;
+  }
+  if (size > target.limit) {
+    target.reject(BodyParts::TooLarge);
     return true;
   }
   if (body.contains(u"attachmentId"_s)) {
@@ -566,21 +596,27 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
     if (body[u"size"].toInteger(-1) != size)
       return false;
   }
-  if (!body[u"data"].isString() && !(size == 0 && body[u"data"].isUndefined()))
-    return false;
-  const auto encoded = body[u"data"].toString().toLatin1();
-  if (encoded.size() > ((size + 2) / 3) * 4)
-    return false;
+  const auto data = body[u"data"];
+  if ((!data.isString() && !(size == 0 && data.isUndefined())) ||
+      data.toString().size() > ((size + 2) / 3) * 4) {
+    target.reject(BodyParts::Invalid);
+    return true;
+  }
+  const auto encoded = data.toString().toLatin1();
   const auto bytes = QByteArray::fromBase64Encoding(
       encoded,
       QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
-  if (!bytes || bytes.decoded.size() != size)
-    return false;
   QStringDecoder decode(charset.constData(), QStringConverter::Flag::Stateless);
-  if (!decode.isValid())
-    return false;
+  if (!bytes || bytes.decoded.size() != size || !decode.isValid()) {
+    target.reject(BodyParts::Invalid);
+    return true;
+  }
   QString value = decode.decode(bytes.decoded);
-  return !decode.hasError() && appendPlain(result_.body, std::move(value));
+  if (decode.hasError())
+    target.reject(BodyParts::Invalid);
+  else
+    target.append(std::move(value));
+  return true;
 }
 
 // Follow Graph's opaque paging URL only for the exact same collection and
@@ -613,28 +649,41 @@ bool graphPage(const QUrl &initial, const QString &token, QUrl &url) {
          (seen.contains(u"$skip"_s) || seen.contains(u"$skiptoken"_s));
 }
 
-bool Operation::graph() {
-  if (request_.body) {
-    const auto &id = request_.body->nativeId;
-    const auto url = u"https://graph.microsoft.com/v1.0/me/messages/"_s +
-                     QString::fromLatin1(QUrl::toPercentEncoding(id)) +
-                     u"?$select=id,parentFolderId,body";
-    bool missing = false;
-    const auto message = fetch(QUrl(url), {}, &missing);
-    if (missing)
-      return staleMessage();
-    if (message[u"id"] != id || !message[u"parentFolderId"].isString())
-      return false;
-    if (message[u"parentFolderId"] != request_.folderServerIdentity)
-      return staleMessage();
-    const auto body = message[u"body"].toObject();
-    if (body[u"contentType"] == "html") {
-      result_.body.state = BodyState::NoPlainText;
-      return true;
-    }
-    return body[u"contentType"] == "text" && body[u"content"].isString() &&
-           appendPlain(result_.body, body[u"content"].toString());
+bool Operation::graphBody(bool plain) {
+  const auto &id = request_.body->nativeId;
+  const auto url = u"https://graph.microsoft.com/v1.0/me/messages/"_s +
+                   QString::fromLatin1(QUrl::toPercentEncoding(id)) +
+                   u"?$select=id,parentFolderId,body";
+  bool missing = false;
+  const auto message = fetch(QUrl(url), {}, &missing, plain);
+  if (missing)
+    return staleMessage();
+  if (message[u"id"] != id || !message[u"parentFolderId"].isString())
+    return false;
+  if (message[u"parentFolderId"] != request_.folderServerIdentity)
+    return staleMessage();
+  const auto body = message[u"body"].toObject();
+  if (!body[u"content"].isString())
+    return false;
+  if (body[u"contentType"] == "text") {
+    plain_.append(body[u"content"].toString());
+    return true;
   }
+  if (body[u"contentType"] != "html")
+    return false;
+  // Graph returns one representation. Request its text conversion only if
+  // the HTML cannot be used, checking the same message and folder again.
+  if (!plain) {
+    html_.append(body[u"content"].toString());
+    if (html_.state != BodyParts::Ready)
+      return graphBody(true);
+  }
+  return true;
+}
+
+bool Operation::graph() {
+  if (request_.body)
+    return graphBody(false);
   const auto base = QString::fromLatin1(graphBase);
   // Display names are localized. Resolve the well-known folders to IDs
   // instead of comparing the user's folder names with English strings.
@@ -910,10 +959,13 @@ bool Operation::fastmailBody(const QUrl &url, const QString &account) {
   const auto response = jmap(
       url, account, u"Email/get"_s,
       {{"ids", QJsonArray{id}},
-       {"properties", QJsonArray{"id", "mailboxIds", "textBody", "bodyValues"}},
+       {"properties",
+        QJsonArray{"id", "mailboxIds", "textBody", "htmlBody", "bodyValues"}},
        {"bodyProperties", QJsonArray{"partId", "type", "disposition", "name"}},
        {"fetchTextBodyValues", true},
-       {"maxBodyValueBytes", maximumPlainBodyBytes}});
+       {"fetchHTMLBodyValues", true},
+       {"maxBodyValueBytes",
+        std::max(maximumPlainBodyBytes, maximumHtmlBodyBytes)}});
   const auto messages = response[u"list"].toArray();
   if (response[u"list"].isArray() && messages.isEmpty() &&
       response[u"notFound"].toArray() == QJsonArray{id})
@@ -922,41 +974,62 @@ bool Operation::fastmailBody(const QUrl &url, const QString &account) {
       !response[u"notFound"].toArray().isEmpty())
     return false;
   const auto message = messages.first().toObject();
-  const auto parts = message[u"textBody"].toArray();
   const auto values = message[u"bodyValues"].toObject();
   if (message[u"id"] != id || !message[u"mailboxIds"].isObject() ||
-      !message[u"textBody"].isArray() || !message[u"bodyValues"].isObject() ||
-      parts.size() > maxBodyParts)
+      !message[u"bodyValues"].isObject())
     return false;
   if (!message[u"mailboxIds"][request_.folderServerIdentity].toBool())
     return staleMessage();
-  result_.body.state = BodyState::NoPlainText;
+
+  // JMAP can list the same part in both projections. Only consume each
+  // representation in its own MIME type, never a referenced file.
   QSet<QString> seen;
-  for (const auto &part : parts) {
-    if (!part[u"type"].isString())
+  const auto collect = [&](QJsonValue parts, QStringView type,
+                           BodyParts &target) {
+    if (!parts.isArray() || parts.toArray().size() > maxBodyParts)
       return false;
-    if (part[u"type"].toString().compare(u"text/plain", Qt::CaseInsensitive) ||
-        (!part[u"name"].isUndefined() && !part[u"name"].isNull()) ||
-        (!part[u"disposition"].isUndefined() &&
-         !part[u"disposition"].isNull() && part[u"disposition"] != "inline"))
-      continue;
-    const auto partId = part[u"partId"].toString();
-    const auto value = values[partId].toObject();
-    if (!identifier(partId) || seen.contains(partId) ||
-        !value[u"isEncodingProblem"].isBool() ||
-        value[u"isEncodingProblem"].toBool() ||
-        !value[u"isTruncated"].isBool() || !value[u"value"].isString())
-      return false;
-    seen.insert(partId);
-    if (value[u"isTruncated"].toBool()) {
-      result_.body = {BodyState::TooLarge, {}};
-      break;
+    for (const auto &part : parts.toArray()) {
+      if (!part[u"type"].isString())
+        return false;
+      if (part[u"type"].toString().compare(type, Qt::CaseInsensitive) ||
+          (!part[u"name"].isUndefined() && !part[u"name"].isNull()) ||
+          (!part[u"disposition"].isUndefined() &&
+           !part[u"disposition"].isNull() && part[u"disposition"] != "inline"))
+        continue;
+      const auto partId = part[u"partId"].toString();
+      if (!identifier(partId) || seen.contains(partId))
+        return false;
+      seen.insert(partId);
+      const auto value = values[partId].toObject();
+      if (!value[u"isEncodingProblem"].isBool() ||
+          value[u"isEncodingProblem"].toBool() ||
+          !value[u"isTruncated"].isBool() || !value[u"value"].isString())
+        target.reject(BodyParts::Invalid);
+      else if (value[u"isTruncated"].toBool())
+        target.reject(BodyParts::TooLarge);
+      else
+        target.append(value[u"value"].toString());
     }
-    if (!appendPlain(result_.body, value[u"value"].toString()))
-      return false;
-    if (result_.body.state == BodyState::TooLarge)
-      break;
-  }
+    return true;
+  };
+  return collect(message[u"textBody"], u"text/plain", plain_) &&
+         collect(message[u"htmlBody"], u"text/html", html_);
+}
+
+bool Operation::finishBody() {
+  auto &body = result_.body;
+  if (html_.state == BodyParts::Ready && !html_.text.isEmpty())
+    body = {BodyState::Html, std::move(plain_.text), std::move(html_.text)};
+  else if (plain_.state == BodyParts::Ready || html_.state == BodyParts::Ready)
+    body = {BodyState::PlainText, std::move(plain_.text), {}};
+  else if (plain_.state == BodyParts::Invalid ||
+           html_.state == BodyParts::Invalid)
+    return false;
+  else if (plain_.state == BodyParts::TooLarge ||
+           html_.state == BodyParts::TooLarge)
+    body.state = BodyState::TooLarge;
+  else
+    body.state = BodyState::NoPlainText;
   return true;
 }
 
@@ -986,6 +1059,8 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   else
     failure_ = Status::Invalid;
 
+  if (success && request_.body)
+    success = finishBody();
   if (cancelled() || deadline_.hasExpired()) {
     success = false;
     failure_ = cancelled() ? Status::Cancelled : Status::TimedOut;

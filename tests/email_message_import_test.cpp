@@ -42,6 +42,21 @@ class EmailMessageImportTest final : public QObject {
 private slots:
     void exportAndReopen();
     void multipart();
+    void formatted()
+    {
+        const auto html = MessageImport::decode("Content-Type: text/html; charset=UTF-8\n\n"
+            "<h1>Hello</h1><p>World</p><img src='https://example.test/track'><script>hidden</script>");
+        QVERIFY2(html.error.isEmpty(), qPrintable(html.error));
+        const auto fragment = html.fields.value("htmlText").toString();
+        QVERIFY(fragment.contains("<h1>Hello</h1>"));
+        QVERIFY(!fragment.contains("example.test") && !fragment.contains("hidden"));
+        QVERIFY(html.fields.value("plainBody").toString().contains("World"));
+        const auto mixed = MessageImport::decode("Content-Type: multipart/alternative; boundary=x\n\n"
+            "--x\nContent-Type: text/plain\n\nOriginal\n--x\nContent-Type: text/html\n\n<b>Other</b>\n--x--\n");
+        QVERIFY(mixed.error.isEmpty());
+        QCOMPARE(mixed.fields.value("plainBody").toString(), "Original");
+        QVERIFY(mixed.fields.value("htmlText").toString().contains("Other"));
+    }
     void malformed();
     void limits();
 };

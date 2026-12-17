@@ -1,4 +1,5 @@
 #include "email_client.h"
+#include "email_html.h"
 
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
@@ -30,7 +31,7 @@ constexpr auto path = "/org/hyprshelld/Email1";
 constexpr auto interface = "org.hyprshelld.Email1";
 constexpr auto timeout = 5000;
 constexpr auto readTimeout = 145000;
-constexpr auto maximumBodyBytes = 512 * 1024;
+constexpr auto maximumBodyBytes = Emaild::maximumPlainBodyBytes;
 constexpr uint mailboxPageSize = 100;
 
 QString unifiedRole(const QString &id)
@@ -343,7 +344,8 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
 {
     if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1)
         return {};
-    const auto result = normalizedMap(variantMap(reply.arguments().first()));
+    auto result = normalizedMap(variantMap(reply.arguments().first()));
+    const auto html = result.take(u"htmlText"_s);
     static const QSet<QString> keys{u"version"_s, u"profileId"_s, u"folderId"_s,
         u"messageId"_s, u"state"_s, u"plainText"_s};
     const auto version = result.value(u"version"_s);
@@ -356,11 +358,18 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
         || !boundedText(state, 24, false) || !draftText(body, maximumBodyBytes, true)
         || body.toString().toUtf8().size() > maximumBodyBytes)
         return {};
+    if (html.isValid() && (!draftText(html, Emaild::maximumHtmlBodyBytes, true)
+        || html.toString().toUtf8().size() > Emaild::maximumHtmlBodyBytes
+        || body.toString().isEmpty()))
+        return {};
     if (state.toString() != u"loaded" && state.toString() != u"cached"
         && (!body.toString().isEmpty() || !QStringList{u"no-plain-text"_s, u"too-large"_s,
             u"unavailable"_s, u"busy"_s, u"needs-sync"_s, u"cancelled"_s}.contains(state.toString())))
         return {};
-    return {{u"messageId"_s, messageId}, {u"state"_s, state}, {u"plainText"_s, body}};
+    QVariantMap reading{{u"messageId"_s, messageId}, {u"state"_s, state}, {u"plainText"_s, body}};
+    if (html.isValid())
+        reading.insert(u"htmlText"_s, html);
+    return reading;
 }
 
 bool validSyncAcknowledgement(const QDBusMessage &reply,
