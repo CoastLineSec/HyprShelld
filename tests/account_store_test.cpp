@@ -1413,6 +1413,25 @@ private slots:
         if (kind == QStringLiteral("files")) QVERIFY(bytes.contains("18446744073709551615"));
     }
 
+    void microsoftMailProfilePermissionIsLimitedToTheEmailGrant() {
+        auto snapshot = registered(QStringLiteral("microsoft"));
+        attachRegistered(snapshot, QStringLiteral("email"));
+        QVERIFY(validAccountSnapshot(snapshot));
+        auto &mail = snapshot.grants[1].grantedScopes;
+        QVERIFY(!mail.contains(QStringLiteral("User.Read")));
+        mail.append(QStringLiteral("User.Read"));
+        QVERIFY(validAccountSnapshot(snapshot));
+        QTemporaryDir directory;
+        const AccountStore store(directory.filePath(QStringLiteral("accounts.json")));
+        QCOMPARE(store.save(snapshot), StoreStatus::Ready);
+        QCOMPARE(store.load().snapshot, snapshot);
+        mail.last() = QStringLiteral("User.Read.All");
+        QVERIFY(!validAccountSnapshot(snapshot));
+        mail.last() = QStringLiteral("User.Read");
+        snapshot.grants[0].grantedScopes.append(QStringLiteral("User.Read"));
+        QVERIFY(!validAccountSnapshot(snapshot));
+    }
+
     void registeredServiceGraphRejectsBroadenedOrMismatchedAuthority() {
         auto google = registered(QStringLiteral("google"));
         attachRegistered(google, QStringLiteral("calendar"));

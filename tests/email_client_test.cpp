@@ -656,14 +656,22 @@ private slots:
         QCOMPARE(runtime.bodyRequests.size(), 2);
     }
 
+    void replyIdentitiesAreAccountBoundAndExcludeAllActiveAliases_data()
+    {
+        QTest::addColumn<QString>("studioAdapter");
+        QTest::newRow("fastmail") << QStringLiteral("fastmail-jmap-mail");
+        QTest::newRow("graph") << QStringLiteral("microsoft-graph-mail");
+    }
+
     void replyIdentitiesAreAccountBoundAndExcludeAllActiveAliases()
     {
+        QFETCH(QString, studioAdapter);
         auto initial = imapSnapshot(2);
         auto profiles = initial.value("profiles").toList();
         auto personal = profiles.first().toMap();
         personal["adapterKind"] = "gmail-api";
         auto studio = profiles.last().toMap();
-        studio["adapterKind"] = "fastmail-jmap-mail";
+        studio["adapterKind"] = studioAdapter;
         initial["profiles"] = QVariantList{personal, studio};
         const auto studioId = studio.value("profileId").toString();
         FakeEmailRuntime runtime(initial);
@@ -1243,7 +1251,7 @@ private slots:
         QTRY_COMPARE(client.messages().size(), 1);
         const auto projected = client.profiles();
         QCOMPARE(projected.size(), 8);
-        const QStringList providers{"", "", "", "", "", "Fastmail", "Gmail", ""};
+        const QStringList providers{"", "", "", "", "", "Fastmail", "Gmail", "Microsoft"};
         for (int index = 0; index < providers.size(); ++index)
             QCOMPARE(projected.at(index).toMap().value("sendingProvider").toString(), providers.at(index));
         QCOMPARE(runtime.roles.last(), QStringLiteral("inbox"));
@@ -1719,6 +1727,7 @@ private slots:
         QTest::addColumn<QString>("provider");
         QTest::newRow("fastmail") << QStringLiteral("fastmail-jmap-mail") << QStringLiteral("Fastmail");
         QTest::newRow("gmail") << QStringLiteral("gmail-api") << QStringLiteral("Gmail");
+        QTest::newRow("graph") << QStringLiteral("microsoft-graph-mail") << QStringLiteral("Microsoft");
     }
 
     void submissionNeedsExplicitConfirmationAndBoundResults()

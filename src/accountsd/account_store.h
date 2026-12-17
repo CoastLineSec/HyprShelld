@@ -266,6 +266,7 @@ bool validFastmailClientId(const QString &value);
 bool validFastmailIdentity(const QString &value);
 bool validFastmailScopes(const QStringList &scopes);
 bool validGoogleServiceScopes(const QStringList &scopes, const QString &kind);
+QStringList microsoftServiceScopes(const QString &kind);
 bool validMicrosoftServiceScopes(const QStringList &scopes, const QString &kind);
 bool validFastmailServiceScopes(const QStringList &scopes, const QString &kind);
 bool validDropboxServiceScopes(const QStringList &scopes, const QString &kind);

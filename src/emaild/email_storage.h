@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 16;
+inline constexpr quint32 emailStorageSchemaVersion = 17;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -457,7 +457,8 @@ public:
                                                 QStringView outboxId,
                                                 bool providerSubmission = false);
   // Persist the checkpoint before the only request that can send mail.
-  // Fastmail supplies an imported ID here. Gmail supplies it on acceptance.
+  // Graph and Fastmail provide a stable draft ID here. Gmail only supplies
+  // its message ID on acceptance.
   [[nodiscard]] StorageResult checkpointSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
       QStringView emailId = {});

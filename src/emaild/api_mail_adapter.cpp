@@ -4,6 +4,7 @@
 #include "email_mime.h"
 #include "email_recipients.h"
 #include "email_thread.h"
+#include "graph_submission.h"
 #include "reply_headers.h"
 
 #include <QCryptographicHash>
@@ -215,6 +216,9 @@ public:
         cancel_(cancel), limit_(std::min<int>(request.maximumMessages, 50)) {}
 
   ImapSyncResult run(const QString &kind, const QString &account);
+  SubmissionOutcome submitGraph(
+      const OutboundMessage &message, const QString &identityId,
+      const std::function<bool(const QString &)> &checkpoint);
   GmailResult submitGmail(const OutboundMessage &message,
                           const QString &identityId,
                           const std::function<bool()> &checkpoint);
@@ -272,6 +276,7 @@ private:
   bool gmailPart(const QJsonObject &part, const QString &messageUrl, int depth,
                  bool readText, bool resource = false);
   bool graph();
+  ApiMailAdapter::Response graphExchange(const GraphSubmission::Request &operation);
   bool graphBody(bool plain);
   bool graphAttachments(const QString &messageUrl);
   bool finishBody();
@@ -409,9 +414,11 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
     network_ = std::make_unique<QNetworkAccessManager>();
   std::optional<MutationBody> mutation;
   std::unique_ptr<QNetworkReply> reply;
-  if (request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool())
-    reply.reset(network_->post(request, &mutation.emplace(body)));
-  else
+  if (request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool()) {
+    auto *device = &mutation.emplace(body);
+    reply.reset(request.hasRawHeader("Content-Range") ? network_->put(request, device)
+                                                     : network_->post(request, device));
+  } else
     reply.reset(body.isEmpty() ? network_->get(request)
                                : network_->post(request, body));
   QEventLoop loop;
@@ -1010,6 +1017,65 @@ bool Operation::graphBody(bool plain) {
   return true;
 }
 
+ApiMailAdapter::Response Operation::graphExchange(const GraphSubmission::Request &op) {
+  const bool put = !op.range.isEmpty();
+  if (cancelled() || deadline_.hasExpired() || remainingRequests_-- <= 0 ||
+      !op.url.isValid() || op.url.scheme() != u"https" || op.url.hasFragment() ||
+      op.url.authority() != (put ? u"outlook.office.com"_s : host_))
+    return {};
+  QNetworkRequest request(op.url);
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                       QNetworkRequest::ManualRedirectPolicy);
+  request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+  request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+  request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+  request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+  request.setTransferTimeout(30000);
+  request.setRawHeader("Accept", "application/json");
+  if (put) {
+    request.setRawHeader("Content-Range", op.range);
+  } else {
+    request.setRawHeader("Authorization", "Bearer " + token_);
+    request.setRawHeader("Prefer", "IdType=\"ImmutableId\"");
+    if (!op.etag.isEmpty())
+      request.setRawHeader("If-Match", op.etag);
+  }
+  if (!op.contentType.isEmpty()) {
+    request.setRawHeader("Content-Type", op.contentType);
+    request.setHeader(QNetworkRequest::ContentLengthHeader, qint64(op.body.size()));
+    request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
+  }
+  const auto maximum = std::min(maxReply, remainingBytes_);
+  auto response = transport_ ? transport_(request, op.body)
+                             : download(request, op.body, maximum, 0);
+  if (response.body.size() > maximum)
+    return {};
+  remainingBytes_ -= response.body.size();
+  return response;
+}
+
+SubmissionOutcome Operation::submitGraph(
+    const OutboundMessage &message, const QString &identityId,
+    const std::function<bool(const QString &)> &checkpoint) {
+  if (!checkpoint || !EmailCredentialLease::validApiAccessToken(token_))
+    return SubmissionOutcome::Rejected;
+  const auto kind = u"microsoft-graph-mail"_s;
+  host_ = EmailCredentialLease::mailApiEndpoint(kind).host;
+  deadline_ = QDeadlineTimer(180000);
+  discoverIdentities(kind, {});
+  if (!result_.identities)
+    return SubmissionOutcome::TemporaryFailure;
+  const auto &identities = *result_.identities;
+  if (identities.size() != 1 || identities.first().id != identityId ||
+      identities.first().address.compare(message.sender, Qt::CaseInsensitive) != 0)
+    return SubmissionOutcome::Rejected;
+  return GraphSubmission::submit(message,
+      [this](const auto &operation) { return graphExchange(operation); },
+      [&](const QString &id) {
+        return !cancelled() && !deadline_.hasExpired() && checkpoint(id);
+      });
+}
+
 bool Operation::graph() {
   if (request_.body)
     return graphBody(false);
@@ -1083,17 +1149,26 @@ bool Operation::graph() {
     return true;
   const auto folderId = QString::fromLatin1(
       QUrl::toPercentEncoding(result_.selectedFolder->serverIdentity));
-  const auto initial = QUrl(
-      base + u'/' + folderId + u"/messages?$top=" + QString::number(limit_) +
-      u"&$orderby=receivedDateTime%20desc"
-      "&$select=id,subject,receivedDateTime,internetMessageId,from,sender,"
-      "toRecipients,ccRecipients,replyTo,isRead,isDraft,flag");
+  const auto projection = u"id,subject,receivedDateTime,internetMessageId,from,sender,"
+                          "toRecipients,ccRecipients,replyTo,isRead,isDraft,flag"_s;
+  const auto &target = request_.sentEmailId;
+  const auto listUrl = [&](int size) {
+    return QUrl(base + u'/' + folderId + u"/messages?$top=" + QString::number(size) +
+                u"&$orderby=receivedDateTime%20desc&$select=" + projection);
+  };
+  const auto pageSize = limit_ - (target.isEmpty() ? 0 : 1);
+  auto initial = listUrl(pageSize);
   QUrl url = initial;
-  if (!request_.pageToken.isEmpty() &&
-      !graphPage(initial, request_.pageToken, url))
-    return false;
+  if (!request_.pageToken.isEmpty() && !graphPage(initial, request_.pageToken, url)) {
+    // A refresh after sending reserves one slot for the immutable ID.
+    if (result_.selectedFolder->specialUse != Role::Sent || limit_ < 2)
+      return false;
+    initial = listUrl(limit_ - 1);
+    if (!graphPage(initial, request_.pageToken, url))
+      return false;
+  }
   const auto page = fetch(url);
-  if (!page[u"value"].isArray() || page[u"value"].toArray().size() > limit_)
+  if (!page[u"value"].isArray() || page[u"value"].toArray().size() > pageSize)
     return false;
   if (!page[u"@odata.nextLink"].isUndefined()) {
     const auto next = page[u"@odata.nextLink"].toString();
@@ -1101,7 +1176,27 @@ bool Operation::graph() {
       return false;
     result_.nextPageToken = next;
   }
-  for (const auto &item : page[u"value"].toArray()) {
+  auto rows = page[u"value"].toArray();
+  if (!target.isEmpty()) {
+    // Exchange can rewrite the RFC Message-ID. Require the immutable item
+    // actually to be in this account's Sent folder, even after a lost reply.
+    const auto exact = fetch(QUrl(u"https://graph.microsoft.com/v1.0/me/messages/"_s +
+        QString::fromLatin1(QUrl::toPercentEncoding(target)) + u"?$select=" + projection +
+        u",parentFolderId,sentDateTime"));
+    ImapEnvelopeMetadata timestamp;
+    if (exact.contains(u"error"_s) || exact[u"id"] != target ||
+        exact[u"parentFolderId"] != result_.selectedFolder->serverIdentity ||
+        exact[u"isDraft"] != QJsonValue(false) ||
+        !parseTime(exact[u"sentDateTime"], timestamp) || timestamp.internalDateUtcMs <= 0 ||
+        !EmailThread::validId(exact[u"internetMessageId"].toString()) ||
+        address(exact[u"from"], true).isEmpty())
+      return false;
+    for (qsizetype i = rows.size(); i-- > 0;)
+      if (rows.at(i)[u"id"] == target)
+        rows.removeAt(i);
+    rows.append(exact);
+  }
+  for (const auto &item : rows) {
     ImapEnvelopeMetadata message;
     if (!parseTime(item[u"receivedDateTime"], message) ||
         !item[u"isRead"].isBool() ||
@@ -1642,7 +1737,7 @@ GmailResult Operation::submitGmail(const OutboundMessage &message,
   const auto sender = EmailIdentity::make(u"gmail", message.sender);
   if (!sender || sender->id != identityId)
     return rejected;
-  const auto mime = gmailSubmissionMime(message);
+  const auto mime = privateSubmissionMime(message);
   if (!mime)
     return rejected;
 
@@ -2002,6 +2097,21 @@ FastmailResult Operation::check(const QString &account, const QString &emailId,
 
 void Operation::discoverIdentities(const QString &kind, const QString &account,
                                    QStringView submittingAs) {
+  if (kind == u"microsoft-graph-mail") {
+    // Microsoft account subjects and sign-in names are not sending
+    // addresses. Only the mailbox returned by the signed-in user is eligible.
+    const auto user = fetch(QUrl(u"https://graph.microsoft.com/v1.0/me?$select=id,mail,displayName"_s));
+    if (user.isEmpty() || user.contains(u"error"_s))
+      return;
+    const auto id = user[u"id"].toString();
+    const auto identity = EmailIdentity::make(id, user[u"mail"].toString(),
+                                               user[u"displayName"].toString(), true);
+    if (identity && GraphSubmission::validId(id))
+      result_.identities = QList<SendingIdentity>{*identity};
+    else
+      result_.identities = QList<SendingIdentity>{};
+    return;
+  }
   const bool gmail = kind == u"gmail-api";
   QJsonValue rows;
   if (gmail) {
@@ -2100,7 +2210,8 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
        (supportsSubmission(kind) && request_.role == u"sent" &&
         !request_.inventoryOnly && !request_.body &&
         request_.pageToken.isEmpty() && limit_ > 1 &&
-        apiId(request_.sentEmailId))) &&
+        (kind == u"microsoft-graph-mail" ? GraphSubmission::validId(request_.sentEmailId)
+                                          : apiId(request_.sentEmailId)))) &&
       (!request_.body ||
        (!request_.inventoryOnly && request_.role.isEmpty() &&
         request_.pageToken.isEmpty() && pathId(request_.body->nativeId) &&
@@ -2174,6 +2285,14 @@ ImapSyncResult ApiMailAdapter::sync(const QString &kind,
                                     const QString &accountId) const {
   return Operation(transport_, accessToken, request, cancel)
       .run(kind, accountId);
+}
+
+SubmissionOutcome ApiMailAdapter::submitGraph(
+    const QByteArray &accessToken, const OutboundMessage &message,
+    const QString &identityId, const std::function<bool(const QString &)> &checkpoint,
+    GCancellable *cancel) const {
+  return Operation(transport_, accessToken, {}, cancel)
+      .submitGraph(message, identityId, checkpoint);
 }
 
 GmailResult ApiMailAdapter::submitGmail(

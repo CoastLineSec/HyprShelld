@@ -14,6 +14,7 @@ qt_add_library(hyprshelld-emaild-core STATIC
     email_credential_lease_client.cpp email_credential_lease_client.h
     mail_endpoint.h
     api_mail_adapter.cpp api_mail_adapter.h
+    graph_submission.cpp graph_submission.h
     camel_imap_adapter.cpp camel_imap_adapter.h
     imap_sync_coordinator.cpp imap_sync_coordinator.h
     email_engine_service.cpp email_engine_service.h)

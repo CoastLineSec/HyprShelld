@@ -1,5 +1,7 @@
 #pragma once
 
+#include "email_mime.h"
+
 #include <QByteArray>
 #include <QStringList>
 #include <QStringView>
@@ -11,7 +13,8 @@ namespace HyprShelld::Emaild {
 struct LocalDraft;
 
 [[nodiscard]] inline bool supportsSubmission(QStringView adapter) {
-  return adapter == u"fastmail-jmap-mail" || adapter == u"gmail-api";
+  return adapter == u"fastmail-jmap-mail" || adapter == u"gmail-api" ||
+         adapter == u"microsoft-graph-mail";
 }
 
 // Keep the envelope private to the engine. The canonical MIME omits Bcc.
@@ -26,14 +29,20 @@ struct OutboundMessage final {
   QString inReplyTo;
   QString references;
   QString subject;
+  qsizetype toCount = 0;
+  bool hasAttachments = false;
+  // Graph creates a small draft first when the message exceeds its
+  // single-request limit. Keep the already reviewed bytes for that path.
+  QByteArray detachedMime;
+  QList<EmailMime::Attachment> files;
 };
 
 [[nodiscard]] std::optional<OutboundMessage>
 prepareMessage(const LocalDraft &draft, QStringView outboxId, qint64 createdUtcMs);
 
-// For the authenticated Gmail request only. Never cache or export this copy.
+// Only for a provider that takes recipients from the uploaded headers.
 [[nodiscard]] std::optional<QByteArray>
-gmailSubmissionMime(const OutboundMessage &message);
+privateSubmissionMime(const OutboundMessage &message, bool detached = false);
 
 enum class SubmissionOutcome { Accepted, TemporaryFailure, Rejected, Unknown };
 enum class SubmissionPhase { BeforeData, AwaitingAcceptance };

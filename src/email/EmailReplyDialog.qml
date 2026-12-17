@@ -170,7 +170,8 @@ ShellAppDialog {
                 width: scroll.availableWidth
                 spacing: 8
                 Detail {
-                    text: !sender.identities.length && ["ready", "unavailable"].includes(root.account?.identityState)
+                    text: sender.verificationHelp ? sender.verificationHelp
+                        : !sender.identities.length && ["ready", "unavailable"].includes(root.account?.identityState)
                         ? qsTr("No verified address is available. The draft will be saved locally under this account.")
                         : qsTr("Your draft will be saved locally under this account.")
                 }

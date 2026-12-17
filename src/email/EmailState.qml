@@ -109,7 +109,7 @@ ShellScrollView {
                     visible: root.setup || root.hasProfile || (!root.ready && !root.waiting && !!root.errorMessage)
                     text: !root.ready ? qsTr("Choose Reload status to try again.")
                         : root.hasProfile ? qsTr("Manage access and background permissions in Online Accounts.")
-                        : qsTr("Write local drafts, sync mail and send from a connected Gmail or Fastmail JMAP account.")
+                        : qsTr("Write local drafts, sync mail and send with Gmail, Outlook.com, Microsoft 365 or Fastmail JMAP.")
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap

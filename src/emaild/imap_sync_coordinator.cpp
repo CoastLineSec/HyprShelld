@@ -499,6 +499,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
   const auto &adapter = *runtime_.submissionAdapter;
   const bool gmail = binding.adapterKind == u"gmail-api";
+  const bool graph = binding.adapterKind == u"microsoft-graph-mail";
   const auto checkpoint = [&](const QString &emailId) {
     if (!usable() ||
         !storage_.checkpointSubmission(scope, id, attempt.attemptId, emailId).ok())
@@ -510,7 +511,14 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   SubmissionOutcome outcome = SubmissionOutcome::Unknown;
   bool syncSent = false;
   bool failed = attempt.deliveryFailed;
-  if (gmail) {
+  if (graph) {
+    // Graph saves the same immutable item in Sent. A check only reads
+    // that item, including when the previous /send reply was lost.
+    if (sending)
+      outcome = adapter.submitGraph(lease.secret.bytes(), attempt.message,
+                                    attempt.identityId, checkpoint, cancel);
+    syncSent = !sending || outcome == SubmissionOutcome::Accepted;
+  } else if (gmail) {
     // Google assigns the provider ID on acceptance. The local checkpoint
     // must already be durable before the first byte of messages.send.
     const auto response = sending
@@ -564,7 +572,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   else
     result.submissionState = QStringLiteral("unknown");
 
-  if (!accepted || !syncSent || !usable())
+  if ((!accepted && !(graph && !sending)) || !syncSent || !usable())
     return result;
 
   // Confirm the precise submitted copy in the account's real Sent mailbox
@@ -578,14 +586,21 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   const auto &messageId = attempt.message.messageId;
   if (sent.status != ImapSyncStatus::Ready || !usable() ||
       !std::ranges::any_of(sent.messages, [&](const ImapEnvelopeMetadata &item) {
-        if (gmail && EmailRecipients::mailbox(item.sender).address.compare(
+        if ((gmail || graph) && EmailRecipients::mailbox(item.sender).address.compare(
                          attempt.message.sender, Qt::CaseInsensitive) != 0)
           return false;
         return item.nativeId == attempt.emailId && !(item.systemFlags & ImapMessageDraft) &&
-               (item.rfcMessageId == messageId ||
+               (graph || item.rfcMessageId == messageId ||
                 item.rfcMessageId == QStringView(messageId).sliced(1, messageId.size() - 2));
       }))
     return result;
+  if (graph && !sending && !attempt.accepted) {
+    const auto saved = storage_.finishSubmission(
+        scope, id, attempt.attemptId, SubmissionOutcome::Accepted);
+    if (!saved.ok())
+      return storageFailure(saved, cancel);
+    result.submissionState = QStringLiteral("accepted");
+  }
   const auto synced = savePage(binding, page, sent, {}, true, cancel);
   if (!failed && synced.state == u"metadata-ready" && !cancelled(cancel) &&
       storage_.completeSubmission(scope, id, attempt.attemptId).ok())

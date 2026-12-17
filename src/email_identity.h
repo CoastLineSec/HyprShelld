@@ -22,7 +22,8 @@ namespace EmailIdentity {
 
 inline bool supported(QStringView adapter)
 {
-    return adapter == u"gmail-api" || adapter == u"fastmail-jmap-mail";
+    return adapter == u"gmail-api" || adapter == u"fastmail-jmap-mail"
+        || adapter == u"microsoft-graph-mail";
 }
 
 // Only concrete mailboxes supported by the composer can be selected. A

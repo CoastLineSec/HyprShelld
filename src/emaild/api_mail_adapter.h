@@ -42,6 +42,12 @@ public:
                                     GCancellable *cancel = nullptr,
                                     const QString &accountId = {}) const;
 
+  // Graph keeps the immutable draft ID as the message moves to Sent.
+  [[nodiscard]] SubmissionOutcome submitGraph(
+      const QByteArray &accessToken, const OutboundMessage &message,
+      const QString &identityId, const std::function<bool(const QString &)> &checkpoint,
+      GCancellable *cancel = nullptr) const;
+
   // Gmail assigns its id after submission. Record the send boundary first
   // so an interrupted request can be reconciled by its RFC Message-ID.
   [[nodiscard]] GmailResult submitGmail(

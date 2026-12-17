@@ -983,6 +983,7 @@ TestCase {
         for (const provider of ["google", "microsoft"])
             for (const kind of ["calendar", "email", "files"])
                 rows.push({tag: provider + "-" + kind, provider, kind});
+        rows.push({tag: "microsoft-reauthorize", provider: "microsoft", kind: "email", connected: true});
         rows.push({tag: "fastmail-email", provider: "fastmail", kind: "email"});
         rows.push({tag: "fastmail-reauthorize", provider: "fastmail", kind: "email", connected: true});
         rows.push({tag: "dropbox-reauthorize", provider: "dropbox", kind: "files", connected: true});
@@ -1001,6 +1002,7 @@ TestCase {
         compare(dialog.accountId, "registered");
         const access = control(window, "onlineAccountsServiceAuthorizationAccess").text;
         verify(access.indexOf(data.kind === "calendar" ? "calendars" : data.kind === "email" ? "mail" : "files") >= 0);
+        compare(access.includes("Microsoft profile"), data.provider === "microsoft" && data.kind === "email");
         tryVerify(() => control(window, "onlineAccountsServiceAuthorizationCancel").activeFocus);
         keyClick(Qt.Key_Escape); tryCompare(dialog, "opened", false);
         compare(serviceAuthorizationSpy.count + dropboxAddSpy.count, 0);

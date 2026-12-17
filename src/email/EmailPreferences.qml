@@ -240,11 +240,12 @@ ShellAppDialog {
                             color: ShellTheme.onSurface
                         }
                         EmailIdentityBox {
+                            id: sender
                             objectName: "emailDefaultIdentity-" + entry.index
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             implicitHeight: 42
-                            visible: entry.ready
+                            visible: entry.ready && entry.modelData.sendingProvider !== "Microsoft"
                             enabled: root.editable
                             offerAutomatic: true
                             profile: entry.modelData
@@ -253,11 +254,15 @@ ShellAppDialog {
                             onChosen: id => root.chooseDefault(entry.modelData, id)
                         }
                         Label {
+                            objectName: "emailDefaultIdentityInfo-" + entry.index
                             Layout.fillWidth: true
-                            visible: !entry.ready
-                            text: entry.modelData.identityState === "ready"
+                            visible: !entry.ready || entry.modelData.sendingProvider === "Microsoft"
+                            textFormat: Text.PlainText
+                            text: sender.verificationHelp || (entry.ready
+                                ? qsTr("Primary address · %1").arg(entry.modelData.identities[0].address)
+                                : entry.modelData.identityState === "ready"
                                 ? qsTr("No verified From addresses are available.")
-                                : qsTr("Sync this account to check its verified addresses.")
+                                : qsTr("Sync this account to check its verified addresses."))
                             wrapMode: Text.Wrap
                             font.pixelSize: 13
                             color: ShellTheme.onSurfaceMuted
