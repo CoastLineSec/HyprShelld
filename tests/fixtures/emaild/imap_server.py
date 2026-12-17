@@ -7,6 +7,7 @@ argument. Metadata access requires a narrow allowlist of header fields.
 Only the reader modes permit bounded PEEK of known MIME parts.
 Only Sent modes permit one APPEND, after an empty Message-ID SEARCH.
 Flag modes allow one explicit, bounded UID STORE followed by verification.
+Move modes allow only UID MOVE between existing fixture folders.
 All other mutations, full message requests and command floods are rejected.
 """
 
@@ -177,6 +178,7 @@ class Audit:
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
         self.inbox = MESSAGES
+        self.folders = mailboxes(777)
         self.lock = threading.Lock()
 
     def record(self, event: str, detail: str = "") -> bool:
@@ -238,10 +240,15 @@ def plain_credential(value: str) -> tuple[str, str] | None:
         return None
 
 
-def capabilities(tls_active: bool, starttls: bool, fallback: bool) -> str:
+def capabilities(tls_active: bool, starttls: bool, fallback: bool, mode: str) -> str:
     if not tls_active:
         return "IMAP4rev1 STARTTLS LOGINDISABLED" if starttls else "IMAP4rev1 LOGINDISABLED"
     base = "IMAP4rev1 AUTH=PLAIN AUTH=LOGIN NAMESPACE"
+    if mode.startswith("move"):
+        if mode != "move-disabled":
+            base += " MOVE"
+        if mode != "move-no-uidplus":
+            base += " UIDPLUS"
     if fallback:
         return base
     return base + " LIST-EXTENDED LIST-STATUS SPECIAL-USE CONDSTORE"
@@ -373,6 +380,13 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     connection_number > 1 else 777)
     active_mailboxes = mailboxes(uid_validity)
     stored = ()
+    if mode.startswith("move"):
+        active_mailboxes = audit.folders
+        if mode == "move-localized" and connection_number == 1:
+            active_mailboxes = tuple(
+                replace(item, name="Archiv") if item.name == "Archive" else item
+                for item in active_mailboxes)
+            audit.folders = active_mailboxes
     if mode.startswith("flags"):
         active_mailboxes = (replace(active_mailboxes[0], messages=audit.inbox),
                             *active_mailboxes[1:])
@@ -402,7 +416,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
             if not audit.record("TLS"):
                 return
         stream = channel.makefile("rwb", buffering=0)
-        send_line(stream, f"* OK [CAPABILITY {capabilities(tls_active, not implicit, fallback)}] Emaild fixture")
+        send_line(stream, f"* OK [CAPABILITY {capabilities(tls_active, not implicit, fallback, mode)}] Emaild fixture")
 
         while (line := read_line(stream)) is not None:
             parts = line.split(" ", 2)
@@ -455,6 +469,53 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, f"* {len(selected.messages)} EXISTS")
                     send_line(stream, f"{tag} OK APPEND completed")
                     continue
+            if (mode.startswith("move") and tls_active and authenticated and
+                    selected and command == "UID" and argument.startswith("MOVE ")):
+                match = re.fullmatch(r'MOVE ([1-9]\d*(?:,[1-9]\d*){0,49}) ("[^"]+"|[^ "]+)', argument)
+                target = parse_mailbox(match.group(2)) if match else None
+                destination = mailbox_by_name.get((target or "").casefold())
+                if (not destination or not destination.uid_validity or destination == selected or
+                        not audit.record("UID_MOVE", match.group(1))):
+                    audit.unsupported("MOVE")
+                    return
+                if mode == "move-denied":
+                    send_line(stream, f"{tag} NO [NOPERM] Cannot add to folder")
+                    continue
+                requested = set(map(int, match.group(1).split(",")))
+                found = [(index, item) for index, item in enumerate(selected.messages, 1)
+                         if item.uid in requested]
+                first = destination.uid_next
+                copies = tuple(replace(item, uid=first + i)
+                               for i, (_, item) in enumerate(found))
+                destination = replace(destination, messages=destination.messages + copies,
+                                      uid_next=first + len(copies))
+                selected = replace(selected, messages=tuple(
+                    item for item in selected.messages if item.uid not in requested))
+                mailbox_by_name[selected.name.casefold()] = selected
+                mailbox_by_name[destination.name.casefold()] = destination
+                audit.folders = tuple(mailbox_by_name.values())
+                if mode == "move-lost":
+                    return
+                sources = ",".join(str(item.uid) for _, item in found)
+                targets = str(first) if len(copies) == 1 else f"{first}:{first + len(copies) - 1}"
+                validity = destination.uid_validity
+                if mode == "move-wrong-validity":
+                    validity += 1
+                elif mode == "move-foreign":
+                    sources = "7,9"
+                elif mode == "move-duplicate":
+                    targets = f"{first},{first}"
+                elif mode == "move-overflow":
+                    targets = "1:4294967295"
+                receipt = f"[COPYUID {validity} {sources} {targets}] "
+                if found and mode not in ("move-absent", "move-tagged"):
+                    send_line(stream, f"* OK {receipt}Moved")
+                for index, _ in reversed(found):
+                    send_line(stream, f"* {index} EXPUNGE")
+                if mode not in ("move-tagged", "move-conflict") or not found:
+                    receipt = ""
+                send_line(stream, f"{tag} OK {receipt}MOVE completed")
+                continue
             if (mode.startswith("flags") and tls_active and authenticated and
                     selected and selected.name == "INBOX" and command == "UID"):
                 write = re.fullmatch(
@@ -567,7 +628,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
             if command == "CAPABILITY" and not argument:
                 if not audit.record("CAPABILITY"):
                     return
-                send_line(stream, f"* CAPABILITY {capabilities(tls_active, not implicit, fallback)}")
+                send_line(stream, f"* CAPABILITY {capabilities(tls_active, not implicit, fallback, mode)}")
                 send_line(stream, f"{tag} OK CAPABILITY completed")
             elif command == "STARTTLS" and not argument:
                 if implicit or tls_active or not audit.record("STARTTLS"):
@@ -655,7 +716,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 send_line(stream, f"* OK [UIDNEXT {mailbox.uid_next}] next UID")
                 if not fallback:
                     send_line(stream, f"* OK [HIGHESTMODSEQ {mailbox.highest_mod_sequence}] modseq")
-                readonly = command == "EXAMINE" or mode == "flags-readonly"
+                readonly = command == "EXAMINE" or mode in ("flags-readonly", "move-readonly")
                 send_line(stream, f"{tag} OK [READ-{'ONLY' if readonly else 'WRITE'}] {command} completed")
             elif command == "UID" and authenticated and selected:
                 match = metadata
@@ -752,7 +813,11 @@ def main() -> None:
                  "sent-wrong-id", "sent-empty-headers", "sent-draft",
                  "flags", "flags-starttls", "flags-limited", "flags-readonly",
                  "flags-denied", "flags-stale", "flags-changed", "flags-partial",
-                 "flags-duplicate", "flags-lost"),
+                 "flags-duplicate", "flags-lost",
+                 "move", "move-tagged", "move-starttls", "move-disabled", "move-localized",
+                 "move-no-uidplus", "move-readonly", "move-denied", "move-lost",
+                 "move-absent", "move-wrong-validity", "move-foreign",
+                 "move-duplicate", "move-overflow", "move-conflict"),
     )
     parser.add_argument("openssl")
     parser.add_argument("auto_file", type=Path, nargs="?")
@@ -766,6 +831,9 @@ def main() -> None:
                               LIST=24, STATUS=128, SELECT=16, UID_FETCH=8, SEARCH=12,
                               APPEND=1, NAMESPACE=8, LSUB=16, NOOP=16, LOGOUT=16)
 
+    if arguments.mode.startswith("move"):
+        COMMAND_LIMITS.update(CONNECT=8, TLS=8, STARTTLS=8, AUTH=4, CAPABILITY=16,
+                              LIST=12, STATUS=64, SELECT=12, UID_MOVE=2)
     if arguments.mode.startswith("flags"):
         COMMAND_LIMITS.update(AUTH=2, FLAG_STORE=1, FLAG_VERIFY=1)
     if arguments.mode.startswith("refresh"):

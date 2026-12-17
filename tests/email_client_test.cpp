@@ -73,6 +73,19 @@ const auto inboxId = QStringLiteral("77777777-7777-4777-8777-777777777777");
 const auto archiveId = QStringLiteral("88888888-8888-4888-8888-888888888888");
 const auto messageId = QStringLiteral("99999999-9999-4999-8999-999999999999");
 
+const auto trashId = QStringLiteral("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+const auto projectsId = QStringLiteral("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+
+QVariantList filingChoices()
+{
+    return {
+        QVariantMap{{"folderId", inboxId}, {"name", "Inbox"}, {"role", "inbox"}},
+        QVariantMap{{"folderId", archiveId}, {"name", "Archive"}, {"role", "archive"}},
+        QVariantMap{{"folderId", trashId}, {"name", "Trash"}, {"role", "trash"}},
+        QVariantMap{{"folderId", projectsId}, {"name", "Projects"}, {"role", "folder"}}
+    };
+}
+
 QVariantMap imapSnapshot(int count = 1)
 {
     auto value = snapshot();
@@ -218,7 +231,32 @@ public:
     bool delayDownload = false;
     QVariantMap olderProfiles;
     QVariantMap inboxUnread;
+    QStringList populateCombinedPage(const QVariantMap &second)
+    {
+        QStringList ids;
+        for (int index = 0; index < 100; ++index) {
+            ids.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            auto row = cachedHeader();
+            row["messageId"] = ids.last();
+            row["receivedAtUtcMs"] = 1000LL - index;
+            row["accountName"] = "Personal mail";
+            row["folderName"] = "Inbox";
+            if (index == 51)
+                row["folderId"] = archiveId;
+            if (index >= 52) {
+                row["profileId"] = second.value("profileId");
+                row["accountName"] = second.value("displayName");
+            }
+            combinedMessages.append(row);
+        }
+        return ids;
+    }
+
     QVariantList combinedMessages;
+    QVariantMap filingFolders;
+    QList<QVariantList> moves;
+    QList<QVariantMap> moveReplies;
+    bool delayMove = false;
     QList<QVariantList> flagRequests;
     QList<QVariantMap> flagReplies;
     bool delayFlags = false;
@@ -432,6 +470,22 @@ public slots:
         return mailbox.isEmpty() ? cachedMailbox(folder.isEmpty() ? inboxId : folder) : mailbox;
     }
 
+    QVariantMap OrganizeMessages(const QString &id, const QString &receipt, qulonglong generation,
+                                  const QString &folder, const QStringList &ids, const QString &action,
+                                  const QString &destination, const QString &token)
+    {
+        moves.append(QVariantList{id, receipt, generation, folder, ids, action, destination, token});
+        if (delayMove) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (!moveReplies.isEmpty())
+            return moveReplies.takeFirst();
+        return {{"state", "complete"}, {"confirmed", ids},
+                {"undoToken", action == "undo" ? QString{} : QUuid::createUuid().toString(QUuid::WithoutBraces)}};
+    }
+
     QVariantMap SetMessageFlags(const QString &id, const QString &receipt, qulonglong generation,
                                 const QString &folder, const QStringList &ids, const QString &action)
     {
@@ -474,10 +528,13 @@ public slots:
         auto header = cachedHeader();
         header["accountName"] = "Personal mail";
         header["folderName"] = role;
-        return {{"version", 1u}, {"state", "ready"}, {"errorCode", QString()},
+        QVariantMap result{{"version", 1u}, {"state", "ready"}, {"errorCode", QString()},
                 {"hasMore", false}, {"canFetchOlder", !olderProfiles.isEmpty()},
                 {"olderProfiles", olderProfiles}, {"inboxUnread", inboxUnread},
                 {"messages", combinedMessages.isEmpty() ? QVariantList{header} : combinedMessages}};
+        if (!filingFolders.isEmpty())
+            result["filingFolders"] = filingFolders;
+        return result;
     }
 
     QVariantMap RequestFolderSync(const QString &request, const QString &id, const QString &receipt,
@@ -1331,22 +1388,7 @@ private slots:
         const auto value = imapSnapshot(2);
         const auto second = value.value("profiles").toList().last().toMap();
         FakeEmailRuntime runtime(value);
-        QStringList ids;
-        for (int index = 0; index < 100; ++index) {
-            ids.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
-            auto row = cachedHeader();
-            row["messageId"] = ids.last();
-            row["receivedAtUtcMs"] = 1000LL - index;
-            row["accountName"] = "Personal mail";
-            row["folderName"] = "Inbox";
-            if (index == 51)
-                row["folderId"] = archiveId;
-            if (index >= 52) {
-                row["profileId"] = second.value("profileId");
-                row["accountName"] = second.value("displayName");
-            }
-            runtime.combinedMessages.append(row);
-        }
+        const auto ids = runtime.populateCombinedPage(second);
         runtime.inboxUnread = {{profileId, 204ULL}, {second.value("profileId").toString(), 19ULL}};
         runtime.flagReplies.append(QVariantMap{{"state", "permission"}, {"confirmed", ids.mid(0, 49)}});
         QVERIFY(runtime.start());
@@ -1379,6 +1421,215 @@ private slots:
         QCOMPARE(runtime.flagRequests.last(), (QVariantList{profileId, bindingReceipt, 4ULL, inboxId, retry, "read"}));
         QVERIFY(finished.last().at(1).toStringList().isEmpty());
         QVERIFY(finished.last().at(2).toString().isEmpty());
+    }
+
+    void combinedMoveUndoUsesOnlyConfirmedRowsAndTheirOwnTokens()
+    {
+        const auto snapshot = imapSnapshot(2);
+        const auto second = snapshot.value("profiles").toList().last().toMap();
+        const auto other = second.value("profileId").toString();
+        FakeEmailRuntime runtime(snapshot);
+        const auto ids = runtime.populateCombinedPage(second);
+        runtime.filingFolders = {{profileId, filingChoices()}, {other, filingChoices()}};
+        const QList<QStringList> groups{ids.mid(0, 50), ids.mid(50, 1), ids.mid(51, 1), ids.mid(52)};
+        QStringList tokens;
+        for (const auto &group : groups) {
+            tokens.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            const bool partial = group.size() == 50;
+            runtime.moveReplies.append(QVariantMap{{"state", partial ? "permission" : "complete"},
+                {"confirmed", partial ? group.mid(0, 49) : group}, {"undoToken", tokens.last()}});
+        }
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
+        QVERIFY(client.moveDestinations(ids).isEmpty());
+        QCOMPARE(client.organizationActions(ids), QStringList{"trash"});
+        client.organizeMessages(ids, "move", projectsId);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(runtime.moves.isEmpty());
+        done.clear();
+
+        const auto page = runtime.combinedMessages;
+        runtime.combinedMessages = QVariantList{page.at(49)};
+        const auto reads = runtime.unifiedReads;
+        client.organizeMessages(ids, "trash", {});
+        QVERIFY(client.organizing());
+        client.organizeMessages(ids, "trash", {});
+        client.undoOrganization();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(runtime.unifiedReads, reads + 1);
+        QCOMPARE(client.messages().size(), 1);
+        QCOMPARE(done.first().at(1).toStringList(), ids.mid(49, 1));
+        QVERIFY(done.first().at(2).toString().contains("permission"));
+        QVERIFY(!done.first().at(3).toBool());
+        QCOMPARE(done.first().at(4).toInt(), 99);
+        QVERIFY(client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 4);
+        runtime.combinedMessages = page;
+        client.undoOrganization();
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last().at(0).toString(), "undo");
+        QVERIFY(done.last().at(1).toStringList().isEmpty());
+        QCOMPARE(done.last().at(4).toInt(), 99);
+        QCOMPARE(client.messages().size(), 100);
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 8);
+        for (int i = 0; i < groups.size(); ++i) {
+            const QVariantList binding{i == 3 ? other : profileId,
+                i == 3 ? second.value("bindingReceipt").toString() : bindingReceipt,
+                4ULL, i == 2 ? archiveId : inboxId};
+            QCOMPARE(runtime.moves.at(i), binding + QVariantList({groups.at(i), "trash", QString{}, QString{}}));
+            const auto confirmed = i == 0 ? ids.mid(0, 49) : groups.at(i);
+            QCOMPARE(runtime.moves.at(i + 4), binding + QVariantList({confirmed, "undo", QString{}, tokens.at(i)}));
+        }
+    }
+
+    void moveRequiresAnExplicitListedFolderAndRetryableFailure()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        runtime.moveReplies.append(QVariantMap{{"state", "unconfirmed"}, {"confirmed", QStringList{}},
+                                                {"undoToken", QString{}}});
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        const QStringList ids{messageId};
+        QCOMPARE(client.moveDestinations(ids), QVariantList{filingChoices().last()});
+        QVERIFY(!client.organizationActions(ids).contains("restore"));
+        client.organizeMessages(ids, "move", inboxId);
+        client.organizeMessages(ids, "move", accountId);
+        client.organizeMessages(ids, "archive", projectsId);
+        client.organizeMessages(ids, "delete", {});
+        client.organizeMessages({messageId, messageId}, "move", projectsId);
+        QCOMPARE(done.size(), 5);
+        QVERIFY(runtime.moves.isEmpty());
+        done.clear();
+
+        client.organizeMessages(ids, "move", projectsId);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first().at(3).toBool());
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(client.messages().size(), 1);
+        runtime.mailbox["messages"] = QVariantList{};
+        client.organizeMessages(done.first().at(1).toStringList(), "move", projectsId);
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(runtime.moves.size(), 2);
+        QCOMPARE(runtime.moves.first(), (QVariantList{profileId, bindingReceipt, 4ULL, inboxId,
+                                                      ids, "move", projectsId, QString{}}));
+        QCOMPARE(runtime.moves.last(), runtime.moves.first());
+        QVERIFY(client.canUndoOrganization());
+        QVERIFY(client.messages().isEmpty());
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(!client.canUndoOrganization());
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.busy());
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 2);
+    }
+
+    void refusedUndoKeepsOnlyUnchangedRowsForExplicitRetry()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        auto older = cachedHeader();
+        older["messageId"] = archiveId;
+        older["receivedAtUtcMs"] = 1LL;
+        runtime.mailbox["messages"] = QVariantList{cachedHeader(), older};
+        const QStringList ids{messageId, archiveId};
+        const auto token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        runtime.moveReplies.append(QVariantMap{{"state", "complete"}, {"confirmed", ids},
+                                                {"undoToken", identityId}});
+        runtime.moveReplies.append(QVariantMap{{"state", "permission"}, {"confirmed", ids.mid(0, 1)},
+                                                {"undoToken", token}});
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 2 && !client.busy());
+        client.organizeMessages(ids, "archive", {});
+        QTRY_COMPARE(done.size(), 1);
+        client.undoOrganization();
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last().at(1).toStringList(), ids.mid(1));
+        QCOMPARE(done.last().at(4).toInt(), 1);
+        QVERIFY(client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 2);
+        client.undoOrganization();
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(runtime.moves.last().at(4).toStringList(), ids.mid(1));
+        QCOMPARE(runtime.moves.last().last().toString(), token);
+        QVERIFY(!client.canUndoOrganization());
+    }
+
+    void uncertainMovesDoNotAuthorizeRetryOrUndo_data()
+    {
+        QTest::addColumn<QVariantMap>("reply");
+        QTest::newRow("lost confirmation") << QVariantMap{{"state", "uncertain"},
+            {"confirmed", QStringList{}}, {"undoToken", QString{}}};
+        QTest::newRow("unrelated confirmation") << QVariantMap{{"state", "complete"},
+            {"confirmed", QStringList{accountId}}, {"undoToken", identityId}};
+        QTest::newRow("invalid receipt") << QVariantMap{{"state", "complete"},
+            {"confirmed", QStringList{messageId}}, {"undoToken", "invalid"}};
+    }
+
+    void uncertainMovesDoNotAuthorizeRetryOrUndo()
+    {
+        QFETCH(QVariantMap, reply);
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        runtime.moveReplies.append(reply);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        const auto before = client.messages();
+        client.organizeMessages({messageId}, "archive", {});
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().at(1).toStringList(), QStringList{messageId});
+        QVERIFY(done.first().at(2).toString().contains("Sync"));
+        QVERIFY(!done.first().at(3).toBool());
+        QCOMPARE(done.first().at(4).toInt(), 0);
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(client.messages(), before);
+        QCOMPARE(runtime.moves.size(), 1);
+    }
+
+    void lostAuthorityDropsDelayedMoveAndRemainingGroups()
+    {
+        const auto snapshot = imapSnapshot(2);
+        const auto second = snapshot.value("profiles").toList().last().toMap();
+        FakeEmailRuntime runtime(snapshot);
+        const auto ids = runtime.populateCombinedPage(second);
+        runtime.filingFolders = {{profileId, filingChoices()}, {second.value("profileId").toString(), filingChoices()}};
+        runtime.delayMove = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
+        client.organizeMessages(ids, "trash", {});
+        QTRY_COMPARE(runtime.moves.size(), 1);
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!client.organizing());
+        QCOMPARE(done.first().at(1).toStringList(), ids);
+        QVERIFY(!done.first().at(3).toBool());
+        const QVariantMap late{{"state", "complete"}, {"confirmed", ids.mid(0, 50)}, {"undoToken", identityId}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(late))));
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(runtime.moves.size(), 1);
     }
 
     void invalidFlagRequestsAndUnrelatedAcknowledgementsKeepCachedState()
@@ -1552,6 +1803,11 @@ private slots:
         folders[0] = inbox;
         box["folders"] = folders;
         QTest::newRow("unselectable folder") << box;
+        box = cachedMailbox();
+        box["filingFolders"] = QVariantMap{{accountId, filingChoices()}};
+        QTest::newRow("another account's destinations") << box;
+        box["filingFolders"] = QVariantMap{{profileId, filingChoices() + filingChoices()}};
+        QTest::newRow("duplicate destinations") << box;
     }
 
     void malformedMailboxRepliesAreAtomic()

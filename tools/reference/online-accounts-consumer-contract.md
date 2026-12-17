@@ -190,6 +190,15 @@ the existing API or incoming role and checks write access with the provider.
 The private reply lists only confirmed local IDs and a result state. Opening
 a message never requests a read-status change. Recheck the folder after an
 interruption. Retrying a change requires another explicit request.
+OrganizeMessages uses the same peer, binding and group bounds. Both page
+methods project `filingFolders` with account-local opaque folder IDs, names
+and filing roles. The engine resolves unambiguous Archive, Trash and Inbox
+destinations. A caller-selected folder must belong to the same profile.
+The response contains a state, confirmed local IDs and an opaque undoToken.
+Undo requires the exact original account, folder and confirmed selection,
+including after partial success. A fresh receipt may cover refused rows.
+A missing or ambiguous provider result never authorizes a reversal.
+Account removal, pause, authority loss and window exit revoke the receipts.
 ReadMessage returns the selected message's plain text and optional sanitized
 HTML fragment in a private reply after verifying the caller and exact account
 binding. Opening a cached copy requires no network or credential lease.

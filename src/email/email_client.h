@@ -26,6 +26,8 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool changingFlags READ changingFlags NOTIFY changed)
+    Q_PROPERTY(bool organizing READ organizing NOTIFY changed)
+    Q_PROPERTY(bool canUndoOrganization READ canUndoOrganization NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
@@ -50,8 +52,10 @@ public:
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
-    [[nodiscard]] bool changingFlags() const { return flagBatch_.has_value(); }
-    [[nodiscard]] bool busy() const { return changingFlags() || refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
+    [[nodiscard]] bool changingFlags() const { return batch_ && !batch_->organization; }
+    [[nodiscard]] bool organizing() const { return batch_ && batch_->organization; }
+    [[nodiscard]] bool canUndoOrganization() const { return available() && !undoGroups_.isEmpty(); }
+    [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const;
@@ -78,6 +82,10 @@ public:
     Q_INVOKABLE void save(const QString &density, const QString &readingPane);
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
+    Q_INVOKABLE QVariantList moveDestinations(const QStringList &ids) const;
+    Q_INVOKABLE QStringList organizationActions(const QStringList &ids) const;
+    Q_INVOKABLE void organizeMessages(const QStringList &ids, const QString &action, const QString &destinationId);
+    Q_INVOKABLE void undoOrganization();
     Q_INVOKABLE void setMessageFlag(const QStringList &messageIds, const QString &action);
     Q_INVOKABLE void selectMessage(const QString &messageId);
     Q_INVOKABLE void checkAttachments();
@@ -93,6 +101,8 @@ public:
 signals:
     void changed();
     void readingChanged();
+    void organizationFinished(const QString &action, const QStringList &failedIds,
+                              const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
     void transferChanged();
     void saved();
@@ -119,8 +129,9 @@ private:
     void clearMail();
     void clearSelection();
     void clearReading();
-    void dispatchFlags();
-    void finishFlags(bool interrupted);
+    void startChange(const QStringList &ids, const QString &action, const QString &destination, bool organization);
+    void dispatchChange();
+    void finishChange(bool interrupted);
     void requestMessage(const QString &messageId, bool check);
     void startTransfer(const QStringList &ids, bool all);
     ReplyMessage::Result responseDraft(const QString &operation, const QString &scope, const QVariantMap &values);
@@ -169,21 +180,27 @@ private:
         bool operator==(const MessageSource &) const = default;
     };
     QHash<QString, MessageSource> messageSources_;
-    struct FlagGroup {
+    QHash<QString, QVariantList> filingFolders_;
+    struct ChangeGroup {
         MessageSource source;
         QString scope;
         QStringList ids;
+        QString undoToken;
     };
-    struct FlagBatch {
+    QList<ChangeGroup> undoGroups_;
+    struct ChangeBatch {
         QString action;
         QStringList remaining;
-        QList<FlagGroup> groups;
+        QList<ChangeGroup> groups;
+        bool organization = false;
+        QString destination;
+        int completed = 0;
+        bool reloading = false;
         QSet<QString> issues;
         QDeadlineTimer deadline{120000};
         QDBusPendingCallWatcher *watcher = nullptr;
-        bool changed = false;
     };
-    std::optional<FlagBatch> flagBatch_;
+    std::optional<ChangeBatch> batch_;
     QVariantMap reading_;
     std::optional<ReplyMessage::Source> replySource_;
     struct PendingResponse {

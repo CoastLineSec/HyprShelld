@@ -17,6 +17,8 @@ ShellSectionBackground {
     property bool included: false
     property bool busy: false
     property bool canManage: false
+    property bool canOrganize: false
+    signal organizeRequested(var ids)
     property bool changingFlags: false
     property bool selecting: false
     property var selection: []
@@ -77,6 +79,7 @@ ShellSectionBackground {
     }
 
     function retainFailures(ids) {
+        selecting = true;
         selection = ids;
         Qt.callLater(() => {
             if (selection !== ids)
@@ -158,7 +161,7 @@ ShellSectionBackground {
                     : root.folderName || qsTr("Messages")
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface
-                font.pixelSize: ControlMetrics.precise ? 17 : 20
+                font.pixelSize: root.selecting && root.width < 350 ? 15 : ControlMetrics.precise ? 17 : 20
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
                 Accessible.role: Accessible.Heading
@@ -169,6 +172,18 @@ ShellSectionBackground {
                 text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
+            }
+            EmailButton {
+                objectName: "emailOrganizeSelection"
+                visible: root.selecting && root.canOrganize
+                enabled: root.canSelect && root.selection.length > 0
+                text: qsTr("Organize…")
+                Accessible.name: qsTr("Organize selected messages")
+                Accessible.description: qsTr("Ctrl+Shift+M")
+                implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
+                implicitHeight: 34
+                horizontalPadding: 9
+                onClicked: root.organizeRequested(root.selection)
             }
             EmailButton {
                 objectName: "emailSelectMessages"

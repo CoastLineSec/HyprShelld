@@ -137,6 +137,8 @@ private slots:
   void nativeAliasFoldersRefreshTogetherAndSurviveRestart();
   void messageFlagChanges_data();
   void messageFlagChanges();
+  void organizeMessages_data();
+  void organizeMessages();
   void staleBindingCannotCommitWorkerResults();
 };
 
@@ -605,6 +607,221 @@ void EmaildSyncCoordinatorTest::messageFlagChanges() {
     QCOMPARE(request.flags->targets.first().uid, quint64(15));
     QCOMPARE(request.flags->targets.last().uid, quint64(13));
   }
+}
+
+void EmaildSyncCoordinatorTest::organizeMessages_data() {
+  QTest::addColumn<QString>("scenario");
+  QTest::addColumn<QString>("state");
+  QTest::addColumn<int>("leases");
+  QTest::addColumn<int>("writes");
+  const auto row = [](const char *scenario, const char *state, int leases = 1, int writes = 1) {
+    QTest::newRow(scenario) << QString::fromLatin1(scenario)
+                            << QString::fromLatin1(state) << leases << writes;
+  };
+  row("undo", "complete");
+  row("stale-undo", "complete");
+  row("partial", "permission");
+  row("partial-uncertain", "uncertain");
+  row("lost", "uncertain");
+  row("unknown-source", "uncertain");
+  row("duplicate-target", "uncertain");
+  row("bad-membership", "uncertain");
+  row("wrong-validity", "uncertain");
+  row("cancelled", "uncertain");
+  row("rollback", "uncertain");
+  row("readonly", "permission");
+  row("unsupported", "unsupported");
+  row("denied", "access", 1, 0);
+  row("stale-lease", "access", 1, 0);
+  row("stale-binding", "needs-sync", 0, 0);
+  row("wrong-folder", "needs-sync", 0, 0);
+  row("wrong-message", "needs-sync", 0, 0);
+  row("ambiguous", "needs-sync", 0, 0);
+  row("missing", "unsupported", 0, 0);
+}
+
+void EmaildSyncCoordinatorTest::organizeMessages() {
+  QFETCH(QString, scenario);
+  QFETCH(QString, state);
+  QFETCH(int, leases);
+  QFETCH(int, writes);
+  QTemporaryDir temporary;
+  bool injected = false;
+  EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
+    if (scenario != u"rollback" || point != u"moves-before-commit")
+      return false;
+    injected = true;
+    return true;
+  });
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+
+  int acquired = 0;
+  QList<ImapPageRequest> requests;
+  ImapSyncCoordinator worker(storage, {
+      .acquireLease = [&](auto request, int) {
+        auto lease = leaseFor(request);
+        if (++acquired > 1) {
+          if (scenario == u"denied")
+            return EmailCredentialLeaseResult{};
+          if (scenario == u"stale-lease")
+            ++lease.bindingGeneration;
+        }
+        return lease;
+      },
+      .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+        if (!request.move) {
+          auto initial = page(15, 16);
+          initial.firstFetchedUid = 14;
+          initial.messages.prepend(message(14));
+          auto archive = inbox(1);
+          archive.serverIdentity = archive.displayName = QStringLiteral("Archive");
+          archive.specialUse = ImapSpecialUse::Archive;
+          archive.uidValidity = 999;
+          archive.unreadMessages = 0;
+          if (scenario != u"missing")
+            initial.folders.append(archive);
+          if (scenario == u"ambiguous") {
+            archive.serverIdentity = archive.displayName = QStringLiteral("Older");
+            initial.folders.append(archive);
+          }
+          return initial;
+        }
+        requests.append(request);
+        ImapSyncResult result;
+        result.status = ImapSyncStatus::Ready;
+        auto &move = result.move;
+        if (request.move->action == u"undo") {
+          move.destinationValidity = 777;
+          move.confirmed = {{51, 16}, {52, 17}};
+          return result;
+        }
+        move.destinationValidity = 999;
+        move.confirmed = {{15, 51}, {14, 52}};
+        if (scenario.startsWith(u"partial")) {
+          move.confirmed.removeLast();
+          move.uncertain = scenario == u"partial-uncertain";
+          move.permissionDenied = !move.uncertain;
+        } else if (scenario == u"lost" || scenario == u"readonly" || scenario == u"unsupported") {
+          move.confirmed.clear();
+          move.uncertain = scenario == u"lost";
+          move.permissionDenied = scenario == u"readonly";
+          move.unsupported = scenario == u"unsupported";
+        } else if (scenario == u"unknown-source")
+          move.confirmed.last().uid = 99;
+        else if (scenario == u"duplicate-target")
+          move.confirmed.last().newUid = 51;
+        else if (scenario == u"bad-membership")
+          move.confirmed.last().after.append(QStringLiteral("other"));
+        else if (scenario == u"wrong-validity")
+          ++move.destinationValidity;
+        else if (scenario == u"cancelled")
+          result.status = ImapSyncStatus::Cancelled;
+        return result;
+      }}, {});
+  std::optional<EmailSyncOutcome> result;
+  const auto done = [&](EmailSyncOutcome outcome) { result = std::move(outcome); };
+  QVERIFY(worker.request(profile, done));
+  QTRY_VERIFY(result.has_value());
+  QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  const auto folders = [&] {
+    return storage.queryImapFolders(profile.profileId, profile.bindingReceipt,
+                                    profile.bindingGeneration).folders;
+  };
+  QString from, to;
+  for (const auto &row : folders()) {
+    if (row.folder.serverIdentity == u"INBOX")
+      from = row.folder.folderId;
+    if (row.folder.serverIdentity == u"Archive")
+      to = row.folder.folderId;
+  }
+  const auto messages = [&](const QString &folder) {
+    return storage.queryImapMessages(profile.profileId, profile.bindingReceipt,
+                                     profile.bindingGeneration, folder, 10).messages;
+  };
+  const auto initial = messages(from);
+  QCOMPARE(initial.size(), 2);
+  const QStringList ids{initial.first().messageId, initial.last().messageId};
+  MailboxTarget action{scenario == u"wrong-folder" ? id() : from};
+  action.organization = OrganizationOperation{QStringLiteral("archive"), ids};
+  if (scenario == u"wrong-message")
+    action.organization->ids.last() = id();
+  auto caller = profile;
+  if (scenario == u"stale-binding")
+    ++caller.bindingGeneration;
+  result.reset();
+  QVERIFY(worker.request(caller, done, action));
+  QTRY_VERIFY(result.has_value());
+  QCOMPARE(result->state, state);
+  QCOMPARE(injected, scenario == u"rollback");
+  QCOMPARE(acquired, leases + 1);
+  QCOMPARE(requests.size(), writes);
+  if (writes) {
+    const auto &sent = requests.first();
+    QCOMPARE(sent.folderServerIdentity, QStringLiteral("INBOX"));
+    QCOMPARE(sent.expectedUidValidity, 777ULL);
+    QCOMPARE(sent.move->destination, QStringLiteral("Archive"));
+    QCOMPARE(sent.move->destinationValidity, 999ULL);
+    QCOMPARE(sent.move->targets.size(), 2);
+    QCOMPARE(sent.move->targets.first().uid, 15ULL);
+    QCOMPARE(sent.move->targets.last().uid, 14ULL);
+  }
+
+  const int count = state == u"complete" ? 2 : scenario.startsWith(u"partial") ? 1 : 0;
+  QCOMPARE(result->confirmedMessages, ids.mid(0, count));
+  QCOMPARE(result->moves.size(), count);
+  QVERIFY(messages(from) == initial.mid(count));
+  if (to.isEmpty())
+    return;
+  const auto filed = messages(to);
+  QCOMPARE(filed.size(), count);
+  for (int i = 0; i < count; ++i) {
+    QCOMPARE(filed.at(i).uid, quint64(51 + i));
+    QCOMPARE(filed.at(i).messageId, result->moves.at(i).to.messageId);
+    QCOMPARE(filed.at(i).systemFlags, initial.at(i).systemFlags);
+    QCOMPARE(filed.at(i).keywords, initial.at(i).keywords);
+  }
+  if (count != 2)
+    return;
+  // Replaying the forward operation with old local IDs cannot move a
+  // different message. Undo resolves the server's new UIDs from the receipt.
+  auto undo = *action.organization;
+  undo.action = QStringLiteral("undo");
+  undo.inverse = result->moves;
+  result.reset();
+  QVERIFY(worker.request(profile, done, action));
+  QTRY_VERIFY(result.has_value());
+  QCOMPARE(result->state, QStringLiteral("needs-sync"));
+  QCOMPARE(acquired, 2);
+  QCOMPARE(requests.size(), 1);
+  if (scenario == u"stale-undo")
+    ++undo.inverse.last().to.uidValidity;
+  action.organization = undo;
+  result.reset();
+  QVERIFY(worker.request(profile, done, action));
+  QTRY_VERIFY(result.has_value());
+  QVERIFY(result->moves.isEmpty());
+  if (scenario == u"stale-undo") {
+    QCOMPARE(result->state, QStringLiteral("needs-sync"));
+    QCOMPARE(requests.size(), 1);
+    QVERIFY(messages(to) == filed);
+    return;
+  }
+  QCOMPARE(result->state, QStringLiteral("complete"));
+  QCOMPARE(result->confirmedMessages, ids);
+  QCOMPARE(requests.size(), 2);
+  const auto &reverse = requests.last();
+  QCOMPARE(reverse.folderServerIdentity, QStringLiteral("Archive"));
+  QCOMPARE(reverse.expectedUidValidity, 999ULL);
+  QCOMPARE(reverse.move->destination, QStringLiteral("INBOX"));
+  QCOMPARE(reverse.move->targets.first().uid, 51ULL);
+  QCOMPARE(reverse.move->targets.last().uid, 52ULL);
+  QVERIFY(messages(to).isEmpty());
+  const auto restored = messages(from);
+  QCOMPARE(restored.size(), 2);
+  QCOMPARE(restored.first().uid, 16ULL);
+  QCOMPARE(restored.last().uid, 17ULL);
 }
 
 void EmaildSyncCoordinatorTest::staleBindingCannotCommitWorkerResults() {

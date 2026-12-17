@@ -151,6 +151,37 @@ struct FlagResult final {
   bool permissionDenied = false;
 };
 
+struct MoveTarget final {
+  quint64 uid = 0;
+  QString nativeId;
+  // For an inverse operation on a provider with multiple memberships.
+  QStringList expectedMembership;
+  QStringList restoreMembership;
+};
+
+struct MoveRequest final {
+  QString destination; // Server identity
+  quint64 destinationValidity = 0;
+  QString action; // archive, move, trash, restore or undo
+  QVector<MoveTarget> targets;
+};
+
+struct MoveReceipt final {
+  quint64 uid = 0; // Source
+  quint64 newUid = 0; // Destination
+  QString nativeId; // Destination, empty for IMAP
+  QStringList before; // Gmail/JMAP membership only
+  QStringList after;
+};
+
+struct MoveResult final {
+  QVector<MoveReceipt> confirmed;
+  bool permissionDenied = false;
+  bool unsupported = false;
+  bool uncertain = false; // A write may have reached the provider.
+  quint64 destinationValidity = 0;
+};
+
 struct ImapPageRequest final {
   QString folderServerIdentity = QStringLiteral("INBOX");
   ImapPageMode mode = ImapPageMode::Newest;
@@ -166,6 +197,7 @@ struct ImapPageRequest final {
   QString sentEmailId;
   std::optional<SentRequest> sent;
   std::optional<FlagRequest> flags;
+  std::optional<MoveRequest> move;
 };
 
 struct ImapSyncResult final {
@@ -184,6 +216,7 @@ struct ImapSyncResult final {
   BodyResult body;
   std::optional<QList<SendingIdentity>> identities;
   FlagResult flags;
+  MoveResult move;
 };
 
 class CamelImapAdapter final {

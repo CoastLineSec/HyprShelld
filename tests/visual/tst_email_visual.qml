@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -153,7 +153,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
-        const managing = ["flags", "flag-retry"].includes(data.state);
+        const managing = ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
         const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
@@ -297,13 +297,29 @@ TestCase {
                 tryVerify(() => panel.canSelect);
                 findChild(panel, "emailSelectMessages").click();
                 panel.toggle(0);
-                panel.toggle(3);
+                panel.toggle(["move", "organize"].includes(data.state) ? 1 : 3);
                 if (data.state === "flag-retry") {
                     findChild(panel, "emailBulk-star").click();
                     tryVerify(() => findChild(window, "emailRetryFlags").visible);
                     compare(panel.selection.length, 1);
                 }
                 tryVerify(() => findChild(panel, "emailBulk-star").visible);
+                if (["organize", "move", "undo"].includes(data.state)) {
+                    findChild(panel, "emailOrganizeSelection").click();
+                    const dialog = findChild(window, "emailOrganization");
+                    tryCompare(dialog, "opened", true);
+                    const options = findChild(dialog, "emailOrganizationOptions");
+                    if (data.state !== "organize") {
+                        const index = data.state === "move" ? 1 : 0;
+                        tryVerify(() => !!options.itemAtIndex(index));
+                        options.itemAtIndex(index).click();
+                    }
+                    if (data.state === "move")
+                        tryCompare(options, "count", 5);
+                    if (data.state === "undo")
+                        tryVerify(() => findChild(window, "emailUndoOrganization").visible);
+                    wait(ControlMetrics.popupDuration);
+                }
             } else if (["reading", "cached"].includes(data.state)) {
                 const plainText = "Hi Alex,\n\nThe updated design is ready for review. I’ve added the final color proofs to the shared folder, along with a few notes on spacing.\n\nCan we meet at the studio on Friday at 10? I’ll bring the paper samples so we can compare them by the window.\n\nThanks,\nAvery";
                 window.mail.reading = {messageId: "design", state: alias ? "cached" : "loaded",

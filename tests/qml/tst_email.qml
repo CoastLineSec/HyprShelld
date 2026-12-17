@@ -36,6 +36,46 @@ TestCase {
                 property bool ready: true
                 property bool available: true
                 property bool busy: false
+                property bool organizing: false
+                property bool canUndoOrganization: false
+                property var moveRequests: []
+                property var destinations: [
+                    {folderId: "design", name: "Design", role: "folder"},
+                    {folderId: "home", name: "Home", role: "folder"},
+                    {folderId: "work", name: "Work", role: "folder"}
+                ]
+                property var undoRows: []
+                signal organizationFinished(string action, var failedIds, string error, bool retryable, int completed)
+                function organizationActions(ids) {
+                    if (ids.includes("trashed"))
+                        return ["restore"];
+                    return ids.includes("message-1") && ids.includes("message-2")
+                        ? ["archive", "trash"] : ["archive", "move", "trash"];
+                }
+                function moveDestinations(ids) { return destinations; }
+                function organizeMessages(ids, action, destination) {
+                    moveRequests = moveRequests.concat([{ids, action, destination}]);
+                    busy = true;
+                    organizing = true;
+                }
+                function undoOrganization() {
+                    organizeMessages(undoRows.map(row => row.messageId), "undo", "");
+                }
+                function finishMove(failedIds = [], error = "", retryable = false) {
+                    const {ids, action} = moveRequests[moveRequests.length - 1];
+                    const accepted = ids.filter(id => !failedIds.includes(id));
+                    if (action === "undo") {
+                        messages = messages.concat(undoRows.filter(row => accepted.includes(row.messageId)));
+                        undoRows = undoRows.filter(row => !accepted.includes(row.messageId));
+                    } else if (accepted.length) {
+                        undoRows = messages.filter(row => accepted.includes(row.messageId));
+                        messages = messages.filter(row => !accepted.includes(row.messageId));
+                    }
+                    canUndoOrganization = !!undoRows.length;
+                    busy = false;
+                    organizing = false;
+                    organizationFinished(action, failedIds, error, retryable, accepted.length);
+                }
                 property bool changingFlags: false
                 property var flagRequests: []
                 signal messageFlagsFinished(string action, var failedIds, string error)
@@ -1665,6 +1705,163 @@ TestCase {
         tryCompare(window.view, "selectedFolderId", "all");
         waitForRendering(window.view);
         return window;
+    }
+
+    function openOrganization(window, button) {
+        verify(button.visible && button.enabled);
+        button.click();
+        const dialog = findChild(window, "emailOrganization");
+        tryCompare(dialog, "opened", true);
+        const options = findChild(dialog, "emailOrganizationOptions");
+        tryVerify(() => !!options.itemAtIndex(0));
+        return options;
+    }
+
+    function test_readerOrganization_data() {
+        return [{tag: "wide", width: 900}, {tag: "compact", width: 480}, {tag: "dialog", width: 1160}];
+    }
+
+    function test_readerOrganization(data) {
+        const window = managementWindow({width: data.width, height: 480});
+        const mail = window.mail;
+        if (data.tag === "dialog")
+            window.preferences.readingPane = "hidden";
+        window.view.selectMessage("message-1");
+        const panel = findChild(window, data.tag === "dialog" ? "emailDialogReader"
+            : window.view.compact ? "emailCompactReader" : "emailWideReader");
+        const button = findChild(panel, "emailOrganizeMessage");
+        tryVerify(() => button.visible && !button.enabled);
+        mail.reading = {messageId: "message-1", state: "loaded", replyReady: true, sourceScope: "profile-1"};
+        tryVerify(() => button.enabled);
+        const options = openOrganization(window, button);
+        compare(options.count, 3);
+        const dialog = findChild(window, "emailOrganization");
+        tryVerify(() => !!options.itemAtIndex(1));
+        options.itemAtIndex(1).click();
+        const search = findChild(dialog, "emailDestinationSearch");
+        tryVerify(() => search.visible && search.activeFocus);
+        search.text = "missing";
+        tryCompare(options, "count", 0);
+        search.text = "woRK";
+        tryCompare(options, "count", 1);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "opened", false);
+        compare(mail.moveRequests.length, 1);
+        compare(mail.moveRequests[0].ids, ["message-1"]);
+        compare(mail.moveRequests[0].action, "move");
+        compare(mail.moveRequests[0].destination, "work");
+        verify(!window.view.requestClose());
+        window.view.selectFolder("profile-2", "inbox-2");
+        compare(window.view.selectedFolderId, "all");
+        mail.finishMove();
+        tryCompare(window.view, "selectedMessageId", "");
+        if (window.view.compact)
+            compare(window.view.compactPage, 1);
+        window.view.selectFolder("profile-2", "inbox-2");
+        const undo = findChild(window, "emailUndoOrganization");
+        tryVerify(() => undo.visible && undo.enabled);
+        undo.click();
+        compare(mail.moveRequests[1].action, "undo");
+        verify(!undo.enabled || !undo.visible);
+        mail.finishMove();
+        tryVerify(() => !undo.visible);
+        compare(mail.messages.length, 2);
+    }
+
+    function test_bulkOrganizationKeepsOnlyFailedRows() {
+        const window = managementWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const panel = findChild(window, "emailCompactMessages");
+        panel.selectPage();
+        const options = openOrganization(window, findChild(panel, "emailOrganizeSelection"));
+        compare(options.count, 2);
+        compare(options.itemAtIndex(0).text, "Archive");
+        tryVerify(() => !!options.itemAtIndex(1));
+        compare(options.itemAtIndex(1).text, "Move to Trash");
+        options.itemAtIndex(1).click();
+        compare(mail.moveRequests[0].ids, ["message-1", "message-2"]);
+        compare(mail.moveRequests[0].action, "trash");
+        verify(!findChild(panel, "emailSelectMessages").enabled);
+        mail.finishMove(["message-2"], "Check mailbox permissions.", true);
+        tryCompare(panel, "selecting", true);
+        compare(panel.selection, ["message-2"]);
+        const retry = findChild(window, "emailRetryOrganization");
+        tryVerify(() => retry.visible && retry.enabled);
+        verify(findChild(window, "emailMailboxNotice").text.includes("permissions"));
+        retry.click();
+        compare(mail.moveRequests[1].action, "trash");
+        compare(mail.moveRequests[1].ids, ["message-2"]);
+        mail.finishMove();
+        verify(!panel.selecting && !retry.visible);
+        compare(mail.messages.length, 0);
+        const undo = findChild(window, "emailUndoOrganization");
+        tryVerify(() => undo.visible && undo.enabled);
+        undo.click();
+        mail.finishMove(["message-2"], "Check access.", true);
+        verify(undo.visible && undo.enabled);
+        undo.click();
+        mail.finishMove();
+        compare(mail.messages[0].messageId, "message-2");
+        verify(!undo.visible);
+    }
+
+    function test_organizationUnknownOutcomeAndRestore() {
+        const window = managementWindow();
+        const mail = window.mail;
+        const panel = findChild(window, "emailWideMessages");
+        mail.folders = [{profileId: "all", folderId: "all", role: "trash", name: "All Trash"}];
+        mail.messages = [Object.assign({}, mail.messages[0], {messageId: "trashed"})];
+        panel.selectPage();
+        const options = openOrganization(window, findChild(panel, "emailOrganizeSelection"));
+        compare(options.count, 1);
+        compare(options.itemAtIndex(0).text, "Restore to Inbox");
+        options.itemAtIndex(0).click();
+        compare(mail.moveRequests[0].action, "restore");
+        mail.finishMove(["trashed"], "Sync before trying again.");
+        verify(!findChild(window, "emailRetryOrganization").visible);
+        verify(!findChild(window, "emailUndoOrganization").visible);
+        verify(findChild(window, "emailMailboxNotice").text.includes("Sync"));
+        compare(mail.moveRequests.length, 1);
+    }
+
+    function test_organizationKeyboardAndStaleSelection() {
+        const window = managementWindow();
+        const mail = window.mail;
+        const panel = findChild(window, "emailWideMessages");
+        panel.toggle(0);
+        const dialog = findChild(window, "emailOrganization");
+        keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier);
+        tryCompare(dialog, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        compare(mail.moveRequests.length, 0);
+
+        const button = findChild(panel, "emailOrganizeSelection");
+        const options = openOrganization(window, button);
+        tryVerify(() => !!options.itemAtIndex(1));
+        options.itemAtIndex(1).click();
+        tryVerify(() => dialog.choosingFolder);
+        mail.destinations = mail.destinations.slice(1);
+        dialog.choose(dialog.matches[0]);
+        compare(mail.moveRequests.length, 0);
+        verify(findChild(window, "emailMailboxNotice").text.includes("changed"));
+        openOrganization(window, button);
+        mail.profiles = mail.profiles.map(row => row.profileId === "profile-1"
+            ? Object.assign({}, row, {draftScope: "other"}) : row);
+        tryCompare(dialog, "opened", false);
+        verify(!panel.selecting);
+        compare(mail.moveRequests.length, 0);
+
+        panel.selectPage();
+        openOrganization(window, button);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "opened", false);
+        compare(mail.moveRequests[0].action, "archive");
+        mail.available = false;
+        mail.finishMove(["message-1", "message-2"], "Access lost.", true);
+        mail.available = true;
+        verify(!findChild(window, "emailRetryOrganization").visible);
+        verify(!panel.selecting);
     }
 
     function test_explicitReaderFlags_data() {

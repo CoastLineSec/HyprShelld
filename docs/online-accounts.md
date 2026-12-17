@@ -71,7 +71,7 @@ contacts are not accessed. You do not need a separate HyprShelld cloud account.
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
+| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -596,7 +596,11 @@ grant write access to a read-only folder.
 Gmail modify, Microsoft `Mail.ReadWrite` or Fastmail Mail permission. Fastmail
 checks read status and star permissions separately. For IMAP and Proton Mail
 Bridge, the incoming mail server must allow the requested flag in that folder.
-These actions do not use SMTP.
+[Organizing mail](emaild.md#organize-messages) uses the same account connection.
+A move requires permission to remove the message from its current folder and
+place it in the destination. A shared folder may allow reading and starring
+while refusing moves. IMAP and Bridge servers must support both `MOVE` and
+`UIDPLUS`. These actions do not use SMTP.
 
 Finish the browser flow with the same provider account shown in Settings. A
 different Google subject, Microsoft subject/tenant, or Fastmail personal account

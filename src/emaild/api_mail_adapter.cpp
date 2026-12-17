@@ -3,6 +3,7 @@
 #include "email_flags.h"
 #include "email_identity.h"
 #include "email_mime.h"
+#include "email_organization.h"
 #include "email_recipients.h"
 #include "email_thread.h"
 #include "graph_submission.h"
@@ -43,6 +44,7 @@ constexpr qsizetype maxFolders = 512;
 constexpr qsizetype maxReply = 4 * 1024 * 1024;
 constexpr int maxBodyParts = 128;
 constexpr auto gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const auto gmailArchive = u"hyprshelld_archive"_s;
 constexpr auto graphBase = "https://graph.microsoft.com/v1.0/me/mailFolders";
 constexpr auto coreScope = "urn:ietf:params:jmap:core";
 constexpr auto mailScope = "urn:ietf:params:jmap:mail";
@@ -271,10 +273,11 @@ private:
   bool appendFolder(ImapFolderMetadata folder);
   bool appendMessage(const QString &id, ImapEnvelopeMetadata message);
   bool select();
-  bool changeFlags(const QString &kind, const QString &account);
+  bool updateMessages(const QString &kind, const QString &account);
   bool gmailFlags();
-  bool graphFlags();
-  bool fastmailFlags(const QString &account);
+  bool gmailMoves();
+  bool updateGraph(const QVector<MoveTarget> &targets);
+  bool updateFastmail(const QString &account, const QVector<MoveTarget> &targets);
   bool gmail();
   struct GmailMatch {
     QString id;
@@ -538,13 +541,20 @@ std::optional<QByteArray> Operation::transfer(const QUrl &url,
     }
   }
   maximum = std::min(maximum, remainingBytes_);
+  // Once a move leaves this process, only a definitive provider reply can
+  // establish whether retrying is safe. A dropped response is ambiguous.
+  const bool moving = request_.move && payload == Payload::Mutation;
+  if (moving)
+    result_.move.uncertain = true;
   auto response = transport_ ? transport_(request, body)
                              : download(request, body, maximum, expected);
+  if (moving && response.status >= 400 && response.status < 500 && response.status != 408)
+    result_.move.uncertain = false;
   if (response.status != 200 &&
       !(payload == Payload::Upload && response.status == 201)) {
     if (missing && response.status == 404)
       *missing = true;
-    else if (request_.flags && response.status == 403 && host_ == u"gmail.googleapis.com" &&
+    else if ((request_.flags || request_.move) && response.status == 403 && host_ == u"gmail.googleapis.com" &&
              response.body.size() <= maximum && gmailRateLimited(response.body))
       failure_ = Status::Offline;
     else if (response.status == 401 || response.status == 403)
@@ -622,6 +632,22 @@ bool Operation::select() {
   return false;
 }
 
+// Gmail omits an empty repeated field. A message with no labels still
+// belongs in the virtual Archive, which never goes on the wire as a label.
+bool gmailArchived(const QJsonArray &labels) {
+  return !labels.contains("INBOX") && !labels.contains("SENT") &&
+         !labels.contains("DRAFT") && !labels.contains("SPAM") &&
+         !labels.contains("TRASH");
+}
+
+bool gmailMember(const QJsonArray &labels, const QString &folder) {
+  return folder == gmailArchive ? gmailArchived(labels) : labels.contains(folder);
+}
+
+bool gmailLabelList(const QJsonValue &labels, const QString &folder) {
+  return labels.isArray() || (folder == gmailArchive && labels.isUndefined());
+}
+
 bool Operation::gmail() {
   if (request_.body) {
     const auto &id = request_.body->nativeId;
@@ -634,9 +660,10 @@ bool Operation::gmail() {
         {}, &missing);
     if (missing)
       return staleMessage();
-    if (message[u"id"] != id || !message[u"labelIds"].isArray())
+    if (message[u"id"] != id ||
+        !gmailLabelList(message[u"labelIds"], request_.folderServerIdentity))
       return false;
-    if (!message[u"labelIds"].toArray().contains(request_.folderServerIdentity))
+    if (!gmailMember(message[u"labelIds"].toArray(), request_.folderServerIdentity))
       return staleMessage();
     if (!gmailPart(message[u"payload"].toObject(), url, 0, !selectingFile()))
       return false;
@@ -669,6 +696,8 @@ bool Operation::gmail() {
     folder.subscribed =
         label[u"labelListVisibility"].toString() != u"labelHide";
     const auto id = folder.serverIdentity;
+    if (id == gmailArchive)
+      return false;
     if (id == u"DRAFT")
       folder.specialUse = Role::Drafts;
     else if (id == u"SPAM")
@@ -680,15 +709,28 @@ bool Operation::gmail() {
     if (!appendFolder(std::move(folder)))
       return false;
   }
+  // Prefer real user labels at the inventory limit.
+  if (result_.folders.size() < maxFolders) {
+    ImapFolderMetadata archive;
+    archive.serverIdentity = gmailArchive;
+    archive.displayName = u"Archive"_s;
+    archive.specialUse = Role::Archive;
+    archive.subscribed = true;
+    if (!appendFolder(std::move(archive)))
+      return false;
+  }
   if (!select())
     return true;
 
   const auto &folder = *result_.selectedFolder;
   const int pageSize = limit_ - (request_.sentEmailId.isEmpty() ? 0 : 1);
-  auto listUrl =
-      QString::fromLatin1(gmailBase) + u"messages?maxResults=" +
-      QString::number(pageSize) + u"&labelIds=" +
-      QString::fromLatin1(QUrl::toPercentEncoding(folder.serverIdentity));
+  auto listUrl = QString::fromLatin1(gmailBase) + u"messages?maxResults=" +
+                 QString::number(pageSize);
+  if (folder.serverIdentity == gmailArchive)
+    listUrl += u"&q=" + QString::fromLatin1(QUrl::toPercentEncoding(
+        u"-in:inbox -in:sent -in:drafts -in:spam -in:trash"_s));
+  else
+    listUrl += u"&labelIds=" + QString::fromLatin1(QUrl::toPercentEncoding(folder.serverIdentity));
   if (folder.specialUse == Role::Junk || folder.specialUse == Role::Trash)
     listUrl += u"&includeSpamTrash=true";
   if (!request_.pageToken.isEmpty())
@@ -726,10 +768,10 @@ bool Operation::gmail() {
     const auto item = fetch(QUrl(url));
     const auto headers = item[u"payload"][u"headers"];
     if (item[u"id"].toString() != id || !headers.isArray() ||
-        !item[u"labelIds"].isArray() || headers.toArray().size() > 256)
+        !gmailLabelList(item[u"labelIds"], folder.serverIdentity) || headers.toArray().size() > 256)
       return false;
     const auto tags = item[u"labelIds"].toArray();
-    if (!tags.contains(folder.serverIdentity))
+    if (!gmailMember(tags, folder.serverIdentity))
       continue; // Moved between list and get.
     ImapEnvelopeMetadata message;
     message.internalDateUtcMs = item[u"internalDate"].toString().toLongLong();
@@ -1271,16 +1313,19 @@ QJsonObject Operation::jmap(const QUrl &url, const QString &account,
     return {};
   }
   const auto entry = results.at(0).toArray();
-  if ((submission || request_.flags) && results.size() == 1 && entry.size() == 3 &&
+  if ((submission || request_.flags || request_.move) && results.size() == 1 && entry.size() == 3 &&
       entry.at(0) == u"error"_s && entry.at(2) == u"mail"_s &&
       (entry.at(1)[u"accountId"].isUndefined() ||
        entry.at(1)[u"accountId"] == account)) {
     const auto type = entry.at(1)[u"type"].toString();
     if (submission)
       submission->methodError = type;
-    if (request_.flags && (type == u"forbidden" || type == u"accountReadOnly"))
+    if (request_.move && mutate &&
+        (type == u"forbidden" || type == u"accountReadOnly" || type == u"stateMismatch"))
+      result_.move.uncertain = false;
+    if ((request_.flags || request_.move) && (type == u"forbidden" || type == u"accountReadOnly"))
       failure_ = Status::AuthenticationRejected;
-    else if (request_.flags && type == u"stateMismatch")
+    else if ((request_.flags || request_.move) && type == u"stateMismatch")
       failure_ = Status::FolderUnavailable;
     return {};
   }
@@ -2218,39 +2263,66 @@ void Operation::discoverIdentities(const QString &kind, const QString &account,
     result_.identities = std::move(entries);
 }
 
-bool Operation::changeFlags(const QString &kind, const QString &account) {
-  const auto &targets = request_.flags->targets;
+bool Operation::updateMessages(const QString &kind, const QString &account) {
   const bool graph = kind == u"microsoft-graph-mail";
   const bool fastmail = kind == u"fastmail-jmap-mail";
   const auto validId = graph ? GraphSubmission::validId : apiId;
+  const auto &move = request_.move;
+  const auto &source = request_.folderServerIdentity;
+  const auto invalid = [&] {
+    failure_ = Status::Invalid;
+    return false;
+  };
   if (request_.expectedUidValidity != 1 || request_.body || request_.sent ||
       request_.mode != ImapPageMode::Newest || request_.firstUid != 1 ||
       request_.inventoryOnly || request_.discoverIdentities ||
       !request_.role.isEmpty() || !request_.pageToken.isEmpty() ||
-      !request_.sentEmailId.isEmpty() || !validId(request_.folderServerIdentity) ||
-      targets.isEmpty() || targets.size() > maximumFlagTargets ||
-      (fastmail && !identifier(account))) {
-    failure_ = Status::Invalid;
-    return false;
+      !request_.sentEmailId.isEmpty() || !validId(source) ||
+      (fastmail && !identifier(account)) || (move && request_.flags))
+    return invalid();
+
+  QVector<MoveTarget> targets;
+  if (move) {
+    if (move->destinationValidity != 1 || !validId(move->destination) ||
+        source == move->destination || !Organization::validAction(move->action))
+      return invalid();
+    targets = move->targets;
+  } else {
+    if (request_.flags->targets.size() > maximumFlagTargets)
+      return invalid();
+    for (const auto &item : request_.flags->targets)
+      targets.append(MoveTarget{item.uid, item.nativeId});
   }
+  if (targets.isEmpty() || targets.size() > (move ? Organization::groupLimit : maximumFlagTargets))
+    return invalid();
+
   // Validate the entire group before the first write. The native id and
   // its local UID must be the same pair the header adapter published.
-  for (const auto &target : targets) {
+  for (const auto &target : std::as_const(targets)) {
     if (!validId(target.nativeId) || target.uid != messageUid(target.nativeId) ||
-        uids_.contains(target.uid)) {
-      failure_ = Status::Invalid;
-      return false;
-    }
+        uids_.contains(target.uid))
+      return invalid();
     uids_.insert(target.uid);
+    if (move && move->action == u"undo" && !graph) {
+      const auto validMembership = [](const QStringList &list, const QString &folder) {
+        return list.size() <= maxFolders && list.contains(folder) &&
+               std::ranges::all_of(list, apiId) && std::ranges::is_sorted(list) &&
+               std::adjacent_find(list.begin(), list.end()) == list.end();
+      };
+      if (!validMembership(target.expectedMembership, source) ||
+          !validMembership(target.restoreMembership, move->destination) ||
+          target.expectedMembership == target.restoreMembership)
+        return invalid();
+    } else if (!target.expectedMembership.isEmpty() || !target.restoreMembership.isEmpty())
+      return invalid();
   }
   if (graph)
-    return graphFlags();
+    return updateGraph(targets);
   if (fastmail)
-    return fastmailFlags(account);
+    return updateFastmail(account, targets);
   if (kind == u"gmail-api")
-    return gmailFlags();
-  failure_ = Status::Invalid;
-  return false;
+    return move ? gmailMoves() : gmailFlags();
+  return invalid();
 }
 
 bool Operation::gmailFlags() {
@@ -2260,10 +2332,11 @@ bool Operation::gmailFlags() {
   const auto key = add ? u"addLabelIds"_s : u"removeLabelIds"_s;
   const auto patch = QJsonDocument(QJsonObject{{key, QJsonArray{label}}})
                          .toJson(QJsonDocument::Compact);
-  const auto validLabels = [](const QJsonValue &labels) {
-    return labels.isArray() && std::ranges::all_of(labels.toArray(), [](const QJsonValue &id) {
-      return apiId(id.toString());
-    });
+  const auto validLabels = [&](const QJsonValue &labels) {
+    return gmailLabelList(labels, request_.folderServerIdentity) &&
+           std::ranges::all_of(labels.toArray(), [](const QJsonValue &id) {
+             return apiId(id.toString());
+           });
   };
   // Each selected message can require two sequential round trips. Allow
   // two full groups to finish within the client's two-minute page limit.
@@ -2284,7 +2357,7 @@ bool Operation::gmailFlags() {
       return false;
     const auto labels = before[u"labelIds"].toArray();
     if (labels.contains(label) != add) {
-      if (!labels.contains(request_.folderServerIdentity)) {
+      if (!gmailMember(labels, request_.folderServerIdentity)) {
         failure_ = Status::FolderUnavailable;
         continue;
       }
@@ -2303,33 +2376,170 @@ bool Operation::gmailFlags() {
   return result_.flags.confirmed.size() == flags.targets.size();
 }
 
-bool Operation::graphFlags() {
-  const auto &flags = *request_.flags;
-  const auto status = flags.value ? u"flagged"_s : u"notFlagged"_s;
-  const auto patch = flags.seen
-      ? QJsonObject{{"isRead", flags.value}}
-      : QJsonObject{{"flag", QJsonObject{{"flagStatus", status}}}};
+// A label operation is a single messages.modify request, including moves to
+// and from Trash. Never delete a message or replace all its labels. Preserve
+// independent flag edits even when undoing the last folder operation.
+std::optional<QStringList> gmailMembership(const QJsonObject &item, const QString &id,
+                                          const QString &folder) {
+  const auto labels = item[u"labelIds"];
+  if (item[u"id"] != id || !gmailLabelList(labels, folder) ||
+      labels.toArray().size() > maxFolders)
+    return {};
+  QStringList result;
+  for (const auto &label : labels.toArray()) {
+    const auto name = label.toString();
+    if (!apiId(name) || name == gmailArchive || result.contains(name))
+      return {};
+    result.append(name);
+  }
+  if (gmailArchived(labels.toArray()))
+    result.append(gmailArchive);
+  if (result.size() > maxFolders)
+    return {};
+  result.sort();
+  return result;
+}
+
+bool Operation::gmailMoves() {
+  const auto &move = *request_.move;
+  const auto &from = request_.folderServerIdentity;
+  const auto &to = move.destination;
+  const auto inbox = u"INBOX"_s;
+  const auto trash = u"TRASH"_s;
+  const auto role = [](const QString &id) {
+    return Organization::role(u"gmail-api", id, {});
+  };
+  const auto retainFlags = [](QStringList labels, const QStringList &current) {
+    for (const auto &name : {u"UNREAD"_s, u"STARRED"_s}) {
+      labels.removeOne(name);
+      if (current.contains(name))
+        labels.append(name);
+    }
+    labels.sort();
+    return labels;
+  };
+  const bool undo = move.action == u"undo";
+  if (!Organization::allows(move.action, role(from), role(to))) {
+    result_.move.unsupported = true;
+    return false;
+  }
+  deadline_ = QDeadlineTimer(50000);
+  remainingRequests_ = 2 * move.targets.size();
+  for (const auto &target : move.targets) {
+    const auto url = QString::fromLatin1(gmailBase) + u"messages/" + target.nativeId;
+    bool missing = false;
+    const auto item = fetch(QUrl(url + u"?format=minimal&fields=id,labelIds"), {}, &missing);
+    if (missing) {
+      failure_ = Status::FolderUnavailable;
+      continue;
+    }
+    const auto before = gmailMembership(item, target.nativeId, from);
+    if (!before)
+      return false;
+    if (!before->contains(from) || (undo && *before != retainFlags(target.expectedMembership, *before)) ||
+        (before->contains(trash) && from != trash)) {
+      failure_ = Status::FolderUnavailable;
+      continue;
+    }
+    if (before->contains(u"DRAFT"_s) || before->contains(u"SPAM"_s) ||
+        (to == gmailArchive && before->contains(u"SENT"_s))) {
+      result_.move.unsupported = true;
+      continue;
+    }
+
+    QStringList desired = *before;
+    if (undo)
+      desired = retainFlags(target.restoreMembership, *before);
+    else if (to == trash) {
+      desired.removeOne(inbox);
+      desired << trash;
+    } else {
+      desired.removeOne(from);
+      if (!desired.contains(to))
+        desired << to;
+    }
+    desired.removeOne(gmailArchive);
+    if (gmailArchived(QJsonArray::fromStringList(desired)))
+      desired << gmailArchive;
+    desired.sort();
+    if (!desired.contains(to) || desired == *before || desired.size() > maxFolders ||
+        (undo && desired != retainFlags(target.restoreMembership, *before))) {
+      result_.move.unsupported = true;
+      continue;
+    }
+
+    const auto difference = [](const QStringList &a, const QStringList &b) {
+      QStringList result;
+      for (const auto &id : a)
+        if (id != gmailArchive && !b.contains(id))
+          result.append(id);
+      return result;
+    };
+    const auto add = difference(desired, *before);
+    const auto remove = difference(*before, desired);
+    const auto mutableLabel = [&](const QString &label) {
+      return label == inbox || label == trash ||
+             (role(label) == u"label" && (label == from || label == to));
+    };
+    if (!std::ranges::all_of(add, mutableLabel) || !std::ranges::all_of(remove, mutableLabel)) {
+      result_.move.unsupported = true;
+      continue;
+    }
+    QJsonObject changes;
+    if (!add.isEmpty())
+      changes["addLabelIds"] = QJsonArray::fromStringList(add);
+    if (!remove.isEmpty())
+      changes["removeLabelIds"] = QJsonArray::fromStringList(remove);
+    const auto modified = fetch(QUrl(url + u"/modify?fields=id,labelIds"),
+        QJsonDocument(changes).toJson(QJsonDocument::Compact), &missing, false, Payload::Mutation);
+    if (missing) {
+      failure_ = Status::FolderUnavailable;
+      continue;
+    }
+    const auto after = gmailMembership(modified, target.nativeId, to);
+    if (!after || *after != desired)
+      return false;
+    result_.move.uncertain = false;
+    result_.move.confirmed.append(MoveReceipt{target.uid, target.uid, target.nativeId,
+                                               *before, *after});
+  }
+  return result_.move.confirmed.size() == move.targets.size();
+}
+
+bool Operation::updateGraph(const QVector<MoveTarget> &targets) {
+  const auto &move = request_.move;
+  const auto &flags = request_.flags;
   const auto path = u"/me/mailFolders/"_s +
       QString::fromLatin1(QUrl::toPercentEncoding(request_.folderServerIdentity)) +
       u"/messages/";
-  const auto fields = flags.seen ? u"?$select=id,parentFolderId,isRead"_s
-                                 : u"?$select=id,parentFolderId,flag"_s;
   const QJsonObject headers{{"Content-Type", "application/json"},
                             {"Prefer", "IdType=\"ImmutableId\""}};
-
+  QJsonObject body;
+  QString fields;
+  if (move) {
+    body = QJsonObject{{"destinationId", move->destination}};
+    fields = u"/move?$select=id,parentFolderId"_s;
+  } else if (flags->seen) {
+    body = QJsonObject{{"isRead", flags->value}};
+    fields = u"?$select=id,parentFolderId,isRead"_s;
+  } else {
+    const auto status = flags->value ? u"flagged"_s : u"notFlagged"_s;
+    body = QJsonObject{{"flag", QJsonObject{{"flagStatus", status}}}};
+    fields = u"?$select=id,parentFolderId,flag"_s;
+  }
   // Graph limits a JSON batch to 20 requests. Responses can be returned in
   // any order and a 200 for the batch says nothing about individual writes.
-  for (qsizetype start = 0; start < flags.targets.size(); start += 20) {
+  for (qsizetype start = 0; start < targets.size(); start += 20) {
     QJsonArray requests;
     QHash<QString, FlagTarget> pending;
-    const auto end = std::min<qsizetype>(start + 20, flags.targets.size());
+    const auto end = std::min<qsizetype>(start + 20, targets.size());
     for (auto i = start; i < end; ++i) {
-      const auto &target = flags.targets.at(i);
+      const auto &target = targets.at(i);
       const auto id = QString::number(i + 1);
       const auto url = path + QString::fromLatin1(QUrl::toPercentEncoding(target.nativeId)) + fields;
-      requests.append(QJsonObject{{"id", id}, {"method", "PATCH"}, {"url", url},
-                                  {"headers", headers}, {"body", patch}});
-      pending.insert(id, target);
+      requests.append(QJsonObject{{"id", id}, {"method", move ? "POST" : "PATCH"},
+                                  {"url", url}, {"headers", headers}, {"body", body}});
+      pending.insert(id, {target.uid, target.nativeId});
     }
     const auto payload = QJsonDocument(QJsonObject{{"requests", requests}})
                              .toJson(QJsonDocument::Compact);
@@ -2339,34 +2549,56 @@ bool Operation::graphFlags() {
     if (replies.size() != pending.size())
       return false;
     QSet<quint64> confirmed;
+    bool uncertain = false;
     for (const auto &reply : replies) {
       const auto target = pending.take(reply[u"id"].toString());
       if (!target.uid)
         return false;
       const auto code = reply[u"status"].toInt();
       if (code == 401 || code == 403) {
-        result_.flags.permissionDenied = true;
+        if (move)
+          result_.move.permissionDenied = true;
+        else
+          result_.flags.permissionDenied = true;
         failure_ = Status::AuthenticationRejected;
         continue;
       }
       if (code == 404)
         failure_ = Status::FolderUnavailable;
       const auto item = reply[u"body"].toObject();
-      if (code == 200 && item[u"id"] == target.nativeId &&
-          item[u"parentFolderId"] == request_.folderServerIdentity &&
-          (flags.seen ? item[u"isRead"] == QJsonValue(flags.value)
-                      : item[u"flag"][u"flagStatus"] == status))
+      if (move) {
+        if (code == 201 && item[u"id"] == target.nativeId &&
+            item[u"parentFolderId"] == move->destination)
+          confirmed.insert(target.uid);
+        else if (code < 400 || code >= 500 || code == 408)
+          uncertain = true;
+      } else if (code == 200 && item[u"id"] == target.nativeId &&
+                 item[u"parentFolderId"] == request_.folderServerIdentity &&
+                 (flags->seen ? item[u"isRead"] == body[u"isRead"]
+                              : item[u"flag"][u"flagStatus"] == body[u"flag"][u"flagStatus"]))
         confirmed.insert(target.uid);
     }
-    result_.flags.confirmed.unite(confirmed);
+    if (move) {
+      result_.move.uncertain = uncertain;
+      for (auto i = start; i < end; ++i) {
+        const auto &target = targets.at(i);
+        if (confirmed.contains(target.uid))
+          result_.move.confirmed.append(MoveReceipt{target.uid, target.uid, target.nativeId});
+      }
+    } else {
+      result_.flags.confirmed.unite(confirmed);
+    }
     if (confirmed.size() != requests.size())
       return false;
   }
   return true;
 }
 
-bool Operation::fastmailFlags(const QString &account) {
-  const auto &flags = *request_.flags;
+bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget> &targets) {
+  const auto &flags = request_.flags;
+  const auto &move = request_.move;
+  const auto &source = request_.folderServerIdentity;
+  auto &denied = move ? result_.move.permissionDenied : result_.flags.permissionDenied;
   QJsonObject session;
   QUrl url;
   if (!openFastmail(account, session, url))
@@ -2375,46 +2607,53 @@ bool Operation::fastmailFlags(const QString &account) {
     failure_ = Status::AuthenticationRejected;
     return false;
   }
-
-  // RFC 8621 §2. The applicable right must be held for every mailbox
-  // containing this email, including those outside the current view.
   const auto boxes = jmap(url, account, u"Mailbox/get"_s,
-      {{"ids", QJsonValue::Null}, {"properties", QJsonArray{"id", "myRights"}}});
+      {{"ids", QJsonValue::Null}, {"properties", QJsonArray{"id", "myRights", "role"}}});
   const auto mailboxes = boxes[u"list"].toArray();
   if (mailboxes.isEmpty() || mailboxes.size() > maxFolders ||
       !boxes[u"notFound"].toArray().isEmpty())
     return false;
-  QSet<QString> known, writable;
-  const auto right = flags.seen ? u"maySetSeen"_s : u"maySetKeywords"_s;
+  QHash<QString, QJsonObject> rights;
+  QHash<QString, QString> roles;
   for (const auto &box : mailboxes) {
     const auto id = box[u"id"].toString();
-    if (!identifier(id) || known.contains(id))
+    if (!apiId(id) || rights.contains(id))
       return false;
-    known.insert(id);
-    if (box[u"myRights"][right].toBool() && box[u"myRights"][u"mayReadItems"].toBool())
-      writable.insert(id);
+    rights.insert(id, box[u"myRights"].toObject());
+    roles.insert(id, box[u"role"].toString());
   }
-  if (!known.contains(request_.folderServerIdentity))
+  if (!rights.contains(source) || (move && !rights.contains(move->destination)))
     return staleMessage();
-  if (!writable.contains(request_.folderServerIdentity)) {
+  const auto allowed = [&](const QString &id, QStringView operation) {
+    const auto box = rights.value(id);
+    return box[u"mayReadItems"].toBool() && box[operation].toBool();
+  };
+  const auto flagRight = flags && flags->seen ? u"maySetSeen"_s : u"maySetKeywords"_s;
+  if (!allowed(source, move ? u"mayReadItems"_s : flagRight)) {
     failure_ = Status::AuthenticationRejected;
     return false;
   }
-  const auto keyword = flags.seen ? u"keywords/$seen"_s : u"keywords/$flagged"_s;
-  const QJsonObject patch{{keyword, flags.value ? QJsonValue(true) : QJsonValue::Null}};
+  const auto role = [&](const QString &id) {
+    return Organization::role(u"fastmail-jmap-mail", id, imapSpecialUseCode(standardRole(roles.value(id))));
+  };
+  if (move && !Organization::allows(move->action, role(source), role(move->destination)))
+    return staleMessage();
+
   const auto core = session[u"capabilities"][QString::fromLatin1(coreScope)];
   const auto size = std::min<qsizetype>({
-      maximumFlagTargets, core[u"maxObjectsInGet"].toInt(maximumFlagTargets),
+      move ? Organization::groupLimit : maximumFlagTargets,
+      core[u"maxObjectsInGet"].toInt(maximumFlagTargets),
       core[u"maxObjectsInSet"].toInt(maximumFlagTargets)});
   if (size < 1)
     return false;
-  for (qsizetype start = 0; start < flags.targets.size(); start += size) {
+  for (qsizetype start = 0; start < targets.size(); start += size) {
     QJsonArray ids;
-    QSet<QString> pending;
-    const auto end = std::min<qsizetype>(start + size, flags.targets.size());
+    QHash<QString, const MoveTarget *> pending;
+    const auto end = std::min<qsizetype>(start + size, targets.size());
     for (auto i = start; i < end; ++i) {
-      ids.append(flags.targets.at(i).nativeId);
-      pending.insert(flags.targets.at(i).nativeId);
+      const auto &target = targets.at(i);
+      ids.append(target.nativeId);
+      pending.insert(target.nativeId, &target);
     }
     const auto emails = jmap(url, account, u"Email/get"_s,
         {{"ids", ids}, {"properties", QJsonArray{"id", "mailboxIds"}}});
@@ -2427,22 +2666,68 @@ bool Operation::fastmailFlags(const QString &account) {
       failure_ = Status::FolderUnavailable;
     }
     QJsonObject changes;
+    QHash<QString, MoveReceipt> receipts;
     for (const auto &email : emails[u"list"].toArray()) {
       const auto id = email[u"id"].toString();
+      const auto *target = pending.take(id);
       const auto owners = email[u"mailboxIds"].toObject();
-      if (!pending.remove(id) || owners.isEmpty())
+      if (!target || owners.isEmpty() || owners.size() > maxFolders ||
+          !std::ranges::all_of(owners, [](const QJsonValue &value) { return value == true; }))
         return false;
-      if (!owners.value(request_.folderServerIdentity).toBool()) {
+      if (!owners.contains(source)) {
         failure_ = Status::FolderUnavailable;
         continue;
       }
-      bool allowed = true;
-      for (auto it = owners.begin(); it != owners.end(); ++it)
-        allowed &= it.value().toBool() && writable.contains(it.key());
-      if (allowed)
-        changes.insert(id, patch);
-      else
-        result_.flags.permissionDenied = true;
+      const auto before = owners.keys();
+      if (flags) {
+        // RFC 8621 §2. A keyword change requires rights in every mailbox.
+        if (!std::ranges::all_of(before, [&](const auto &box) { return allowed(box, flagRight); })) {
+          denied = true;
+          continue;
+        }
+        const auto keyword = flags->seen ? u"keywords/$seen"_s : u"keywords/$flagged"_s;
+        changes.insert(id, QJsonObject{{keyword, flags->value ? QJsonValue(true) : QJsonValue::Null}});
+        continue;
+      }
+
+      // Move only the selected membership. Trash removes all existing
+      // memberships, so its inverse must restore the full original set.
+      QStringList after = before;
+      if (move->action == u"undo") {
+        if (before != target->expectedMembership) {
+          failure_ = Status::FolderUnavailable;
+          continue;
+        }
+        after = target->restoreMembership;
+      } else {
+        if (move->action == u"trash")
+          after.clear();
+        else
+          after.removeOne(source);
+        if (!after.contains(move->destination))
+          after.append(move->destination);
+        after.sort();
+      }
+      QJsonObject patch;
+      bool writable = true;
+      for (const auto &box : before) {
+        if (after.contains(box))
+          continue;
+        writable &= allowed(box, u"mayRemoveItems");
+        patch.insert(u"mailboxIds/"_s + box, QJsonValue::Null);
+      }
+      for (const auto &box : std::as_const(after)) {
+        if (before.contains(box))
+          continue;
+        writable &= allowed(box, u"mayAddItems");
+        patch.insert(u"mailboxIds/"_s + box, true);
+      }
+      if (!writable || !allowed(move->destination, u"mayReadItems")) {
+        denied = true;
+        continue;
+      }
+      receipts.insert(id, {target->uid, target->uid, id, before, after});
+      changes.insert(id, patch);
     }
     if (!pending.isEmpty())
       return false;
@@ -2454,16 +2739,30 @@ bool Operation::fastmailFlags(const QString &account) {
     if (response.isEmpty() ||
         !(errors.isUndefined() || errors.isNull() || errors.isObject()))
       return false;
+    bool uncertain = false;
     for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-      if (updatedEmail(response, it.key()))
-        result_.flags.confirmed.insert(messageUid(it.key()));
-      else if (errors[it.key()][u"type"] == u"forbidden"_s)
-        result_.flags.permissionDenied = true;
-      else if (errors[it.key()][u"type"] == u"notFound"_s)
+      const auto id = it.key();
+      if (updatedEmail(response, id)) {
+        if (move)
+          result_.move.confirmed.append(receipts.value(id));
+        else
+          result_.flags.confirmed.insert(messageUid(id));
+      } else if (errors[id][u"type"] == u"forbidden"_s)
+        denied = true;
+      else if (errors[id][u"type"] == u"notFound"_s)
         failure_ = Status::FolderUnavailable;
+      else if (errors[id][u"type"].toString().isEmpty())
+        uncertain = true;
+      if (errors.toObject().contains(id) && response[u"updated"].toObject().contains(id))
+        uncertain = true;
+    }
+    if (move) {
+      result_.move.uncertain = uncertain;
+      if (uncertain)
+        return false;
     }
   }
-  return result_.flags.confirmed.size() == flags.targets.size();
+  return (move ? result_.move.confirmed.size() : result_.flags.confirmed.size()) == targets.size();
 }
 
 ImapSyncResult Operation::run(const QString &kind, const QString &account) {
@@ -2493,8 +2792,8 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   bool success = false;
   if (!valid)
     failure_ = Status::Invalid;
-  else if (request_.flags)
-    success = changeFlags(kind, account);
+  else if (request_.flags || request_.move)
+    success = updateMessages(kind, account);
   else if (kind == u"gmail-api")
     success = gmail();
   else if (kind == u"fastmail-jmap-mail" && identifier(account))
@@ -2532,10 +2831,14 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   if (!success) {
     // Each acknowledged write survives a later failure in the same batch.
     // No partial mailbox inventory or content may be published.
-    if (!request_.flags)
+    if (!request_.flags && !request_.move)
       result_ = {};
-    else if (failure_ == Status::AuthenticationRejected)
-      result_.flags.permissionDenied = true;
+    else if (failure_ == Status::AuthenticationRejected) {
+      if (request_.move)
+        result_.move.permissionDenied = true;
+      else
+        result_.flags.permissionDenied = true;
+    }
     result_.status = failure_;
   } else if (result_.status != Status::FolderUnavailable) {
     result_.status = Status::Ready;

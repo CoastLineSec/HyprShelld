@@ -94,6 +94,21 @@ ApplicationWindow {
         property var folders: []
         property var messages: []
         property var reading: ({})
+        property bool canUndoOrganization: false
+        property bool organizing: false
+        signal organizationFinished(string action, var failedIds, string error, bool retryable, int completed)
+        function organizationActions(ids) {
+            return ids.includes("studio-one") ? ["archive", "trash"] : ["archive", "move", "trash"];
+        }
+        function moveDestinations(ids) {
+            return ["Contracts", "Creative", "Print workshops", "Receipts", "Travel"].map((name, index) =>
+                ({folderId: String(index), name, role: "folder"}));
+        }
+        function organizeMessages(ids, action, destination) {
+            messages = messages.filter(message => !ids.includes(message.messageId));
+            canUndoOrganization = true;
+            organizationFinished(action, [], "", false, ids.length);
+        }
         property bool changingFlags: false
         signal messageFlagsFinished(string action, var failedIds, string error)
         function setMessageFlag(ids, action) {

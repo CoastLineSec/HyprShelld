@@ -420,6 +420,177 @@ private slots:
       QCOMPARE(auditCount(transcript, "UID_FETCH 2:2"), 1);
   }
 
+  void moveMessages_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<QString>("destination");
+    QTest::addColumn<quint64>("validity");
+    QTest::addColumn<quint64>("firstUid");
+    QTest::newRow("archive") << QStringLiteral("move") << QStringLiteral("archive")
+                             << QStringLiteral("Archive") << 780ULL << 1ULL;
+    QTest::newRow("localized") << QStringLiteral("move-localized") << QStringLiteral("archive")
+                               << QStringLiteral("Archiv") << 780ULL << 1ULL;
+    QTest::newRow("trash") << QStringLiteral("move-tagged") << QStringLiteral("trash")
+                           << QStringLiteral("Trash") << 782ULL << 1ULL;
+    QTest::newRow("nested") << QStringLiteral("move-starttls") << QStringLiteral("move")
+                            << QStringLiteral("Projects/Alpha") << 783ULL << 5ULL;
+  }
+
+  void moveMessages() {
+    QFETCH(QString, mode);
+    QFETCH(QString, action);
+    QFETCH(QString, destination);
+    QFETCH(quint64, validity);
+    QFETCH(quint64, firstUid);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(
+        fixture, mode == u"move-starttls" ? ImapTransportSecurity::StartTlsRequired
+                                        : ImapTransportSecurity::ImplicitTls);
+    const CamelImapAdapter adapter;
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.move = MoveRequest{destination, action == u"move" ? 0 : validity,
+                               action, {{14}, {15}}};
+    const auto output = adapter.sync(endpoint, QByteArray(password), request);
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QVERIFY(!output.move.permissionDenied && !output.move.uncertain && !output.move.unsupported);
+    QCOMPARE(output.move.destinationValidity, validity);
+    QCOMPARE(output.move.confirmed.size(), 2);
+    QCOMPARE(output.move.confirmed.first().uid, 14ULL);
+    QCOMPARE(output.move.confirmed.first().newUid, firstUid);
+    QCOMPARE(output.move.confirmed.last().uid, 15ULL);
+    QCOMPARE(output.move.confirmed.last().newUid, firstUid + 1);
+    QVERIFY(output.folders.isEmpty() && output.messages.isEmpty());
+
+    // Reopen the destination over a separate TLS connection. The reverse
+    // operation must target its new UIDs and preserve other flags.
+    ImapPageRequest read;
+    read.folderServerIdentity = destination;
+    const auto moved = adapter.sync(endpoint, QByteArray(password), read);
+    QVERIFY2(moved.status == ImapSyncStatus::Ready,
+             qPrintable(moved.diagnosticCode + fixture.transcript()));
+    if (action == u"archive") {
+      QVERIFY(moved.selectedFolder);
+      QCOMPARE(moved.selectedFolder->specialUse, ImapSpecialUse::Archive);
+    }
+    QCOMPARE(moved.messages.size(), 2);
+    QCOMPARE(moved.messages.first().uid, firstUid);
+    QCOMPARE(moved.messages.first().rfcMessageId, QStringLiteral("<review-14@example.test>"));
+    QVERIFY(moved.messages.first().systemFlags & ImapMessageFlagged);
+    QCOMPARE(moved.messages.last().uid, firstUid + 1);
+    ImapPageRequest reverse;
+    reverse.folderServerIdentity = destination;
+    reverse.expectedUidValidity = validity;
+    reverse.move = MoveRequest{"INBOX", 777, action == u"trash" ? "restore" : "undo",
+                               {{firstUid}, {firstUid + 1}}};
+    const auto restored = adapter.sync(endpoint, QByteArray(password), reverse);
+    QVERIFY2(restored.status == ImapSyncStatus::Ready,
+             qPrintable(restored.diagnosticCode + fixture.transcript()));
+    QCOMPARE(restored.move.destinationValidity, 777ULL);
+    QCOMPARE(restored.move.confirmed.size(), 2);
+    QCOMPARE(restored.move.confirmed.first().newUid, 16ULL);
+    QCOMPARE(restored.move.confirmed.last().newUid, 17ULL);
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "UID_MOVE"), 2);
+    QCOMPARE(auditCount(transcript, "UID_MOVE 14,15"), 1);
+    QCOMPARE(auditCount(transcript, QStringLiteral("UID_MOVE %1,%2")
+                                       .arg(firstUid).arg(firstUid + 1)), 1);
+    QCOMPARE(auditCount(transcript, "UID_FETCH"), 1);
+  }
+
+  void moveFailures_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<QString>("reason");
+    QTest::addColumn<int>("writes");
+    for (const auto *mode : {"move-disabled", "move-no-uidplus"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << QStringLiteral("unsupported") << 0;
+    QTest::newRow("readonly") << QStringLiteral("move-readonly") << QStringLiteral("denied") << 0;
+    QTest::newRow("acl") << QStringLiteral("move-denied") << QStringLiteral("denied") << 1;
+    QTest::newRow("stale-source") << QStringLiteral("move") << QStringLiteral("source") << 0;
+    QTest::newRow("stale-target") << QStringLiteral("move") << QStringLiteral("target") << 0;
+    QTest::newRow("wrong-role") << QStringLiteral("move") << QStringLiteral("role") << 0;
+    QTest::newRow("partial") << QStringLiteral("move") << QStringLiteral("partial") << 1;
+    for (const auto *mode : {"move-lost", "move-absent", "move-wrong-validity",
+                             "move-foreign", "move-duplicate", "move-overflow", "move-conflict"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << QStringLiteral("uncertain") << 1;
+  }
+
+  void moveFailures() {
+    QFETCH(QString, mode);
+    QFETCH(QString, reason);
+    QFETCH(int, writes);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest page;
+    page.expectedUidValidity = reason == u"source" ? 123 : 777;
+    page.move = MoveRequest{"Archive", reason == u"target" ? 555ULL : 780ULL,
+                            reason == u"role" ? "trash" : "archive", {{14}, {15}}};
+    if (reason == u"partial")
+      page.move->targets.first().uid = 13; // Absent from the source folder.
+    const auto endpoint = pinnedEndpoint(fixture);
+    const auto output = CamelImapAdapter().sync(endpoint, QByteArray(password), page);
+    QVERIFY2(output.status != ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QCOMPARE(output.move.permissionDenied, reason == u"denied");
+    QCOMPARE(output.move.unsupported, reason == u"unsupported");
+    QCOMPARE(output.move.uncertain, reason == u"uncertain");
+    if (reason == u"source" || reason == u"target" || reason == u"role" ||
+        reason == u"partial")
+      QCOMPARE(output.status, ImapSyncStatus::FolderUnavailable);
+    if (reason == u"partial") {
+      QCOMPARE(output.move.confirmed.size(), 1);
+      QCOMPARE(output.move.confirmed.first().uid, 15ULL);
+      QCOMPARE(output.move.confirmed.first().newUid, 1ULL);
+    } else {
+      QVERIFY(output.move.confirmed.isEmpty());
+    }
+    if (mode == u"move-lost") {
+      ImapPageRequest read;
+      read.folderServerIdentity = QStringLiteral("Archive");
+      const auto check = CamelImapAdapter().sync(endpoint, QByteArray(password), read);
+      QCOMPARE(check.status, ImapSyncStatus::Ready);
+      QCOMPARE(check.messages.size(), 2);
+    }
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "UID_MOVE"), writes);
+  }
+
+  void invalidMovesNeverConnect() {
+    ImapServerFixture fixture(QStringLiteral("move"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest valid;
+    valid.expectedUidValidity = 777;
+    valid.move = MoveRequest{"Archive", 780, "archive", {{15}}};
+    const auto rejects = [&](auto change) {
+      auto page = valid;
+      change(page);
+      QCOMPARE(CamelImapAdapter().sync(pinnedEndpoint(fixture), QByteArray(password), page).status,
+               ImapSyncStatus::Invalid);
+    };
+    rejects([](auto &p) { p.move->targets.clear(); });
+    rejects([](auto &p) { p.move->targets.append(MoveTarget{15}); });
+    rejects([](auto &p) { p.move->targets.first().uid = 0; });
+    rejects([](auto &p) { p.move->targets.first().nativeId = "foreign"; });
+    rejects([](auto &p) { p.move->targets.first().expectedMembership = {"foreign"}; });
+    rejects([](auto &p) { p.move->action = "delete"; });
+    rejects([](auto &p) { p.move->destination = "INBOX"; });
+    rejects([](auto &p) { p.move->destination = "Archive\n"; });
+    rejects([](auto &p) { p.move->destinationValidity = 1ULL << 32; });
+    rejects([](auto &p) { p.flags = FlagRequest{true, true, {{15, {}}}}; });
+    rejects([](auto &p) { p.sent.emplace(); });
+    rejects([](auto &p) { p.body.emplace(); });
+    rejects([](auto &p) { p.inventoryOnly = true; });
+    rejects([](auto &p) {
+      for (quint64 i = 16; i <= 65; ++i)
+        p.move->targets.append(MoveTarget{i});
+    });
+    QCOMPARE(auditCount(fixture.transcript(), "CONNECT"), 0);
+  }
+
   void flagUpdates_data() {
     QTest::addColumn<bool>("seen");
     QTest::addColumn<bool>("value");
@@ -1072,6 +1243,8 @@ private slots:
     QTest::newRow("reader") << QStringLiteral("body");
     QTest::newRow("mark-read") << QStringLiteral("flags");
     QTest::newRow("read-only") << QStringLiteral("flags-readonly");
+    QTest::newRow("archive-and-undo") << QStringLiteral("move");
+    QTest::newRow("move-denied") << QStringLiteral("move-denied");
   }
 
   void explicitRefreshReachesTheWindowThroughEmail1() {
@@ -1141,6 +1314,7 @@ private slots:
     QString attachmentId;
     QString replyId;
     QString changedId;
+    const int completedRequests = mode == u"move" ? 3 : 2;
     for (bool cached : {false, true}) {
       if (cached) {
         storage.close();
@@ -1153,7 +1327,7 @@ private slots:
       QTRY_VERIFY(client.available());
       client.selectProfile(binding.profileId);
       QTRY_VERIFY(!client.busy());
-      QCOMPARE(requests.load(), cached ? 2 : 0);
+      QCOMPARE(requests.load(), cached ? completedRequests : 0);
       if (!cached) {
         QVERIFY(client.messages().isEmpty());
         client.synchronize(binding.profileId);
@@ -1166,6 +1340,62 @@ private slots:
       QCOMPARE(client.messages().first().toMap().value("subject").toString(),
                QStringLiteral("Newest bounded message"));
       const auto header = client.messages().first().toMap();
+      if (mode.startsWith(u"move")) {
+        QTRY_VERIFY(!client.busy());
+        const auto counts = [&](int unread, int archive) {
+          int found = 0;
+          for (const auto &entry : client.folders()) {
+            const auto folder = entry.toMap();
+            const auto role = folder.value("role").toString();
+            if (role == u"inbox" || role == u"archive") {
+              ++found;
+              QVERIFY(folder.value("unreadKnown").toBool());
+              QCOMPARE(folder.value("unread").toInt(), role == u"inbox" ? unread : archive);
+              QCOMPARE(folder.value("total").toInt(), role == u"inbox" ? 5 - archive : archive);
+            }
+          }
+          QCOMPARE(found, 2);
+        };
+        counts(2, 0);
+        if (!cached) {
+          const QStringList ids{header.value("messageId").toString(),
+                                client.messages().at(1).toMap().value("messageId").toString()};
+          QVERIFY(client.organizationActions(ids).contains(QStringLiteral("archive")));
+          QSignalSpy finished(&client, &HyprShelld::EmailClient::organizationFinished);
+          client.organizeMessages(ids, QStringLiteral("archive"), {});
+          QVERIFY(client.organizing());
+          QCOMPARE(client.messages().size(), 5);
+          QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
+          QTRY_VERIFY(!client.busy());
+          QCOMPARE(finished.first().at(0).toString(), QStringLiteral("archive"));
+          if (mode == u"move-denied") {
+            QCOMPARE(finished.first().at(1).toStringList(), ids);
+            QVERIFY(!finished.first().at(2).toString().isEmpty());
+            QCOMPARE(finished.first().at(4).toInt(), 0);
+            QVERIFY(!client.canUndoOrganization());
+          } else {
+            QVERIFY2(finished.first().at(1).toStringList().isEmpty(),
+                     qPrintable(finished.first().at(2).toString() + fixture.transcript()));
+            QCOMPARE(finished.first().at(4).toInt(), 2);
+            QCOMPARE(client.messages().size(), 3);
+            counts(0, 2);
+            QVERIFY(client.canUndoOrganization());
+            client.undoOrganization();
+            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 15000);
+            QTRY_VERIFY(!client.busy());
+            QCOMPARE(finished.last().at(0).toString(), QStringLiteral("undo"));
+            QVERIFY2(finished.last().at(1).toStringList().isEmpty(),
+                     qPrintable(finished.last().at(2).toString() + fixture.transcript()));
+            QCOMPARE(finished.last().at(4).toInt(), 2);
+            QVERIFY(!client.canUndoOrganization());
+          }
+        }
+        counts(2, 0);
+        QCOMPARE(client.messages().size(), 5);
+        QVERIFY(client.messages().at(1).toMap().value("flagged").toBool());
+        QCOMPARE(requests.load(), completedRequests);
+        continue;
+      }
       if (mode != u"body") {
         const bool denied = mode == u"flags-readonly";
         QTRY_VERIFY(!client.busy());
@@ -1284,6 +1514,14 @@ private slots:
       client.selectMessage({});
       QVERIFY(client.reading().isEmpty());
       QVERIFY(client.receivedStore()->property("items").toList().isEmpty());
+    }
+    if (mode.startsWith(u"move")) {
+      const auto transcript = fixture.transcript();
+      QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+      QCOMPARE(auditCount(transcript, "UID_MOVE"), completedRequests - 1);
+      QCOMPARE(auditCount(transcript, "UID_FETCH"), 1);
+      QCOMPARE(auditCount(transcript, "AUTH"), completedRequests);
+      return;
     }
     if (mode != u"body") {
       verifySafeAudit(fixture, true, 2);

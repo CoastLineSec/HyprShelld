@@ -72,6 +72,7 @@ struct Fixture {
   bool missing = false;
   bool nested = false;
   bool bodyProjection = false;
+  bool unlabeled = false;
   QString gmailReply =
       "=?UTF-8?Q?Smith=2C_Jo?= <jo@example.test>, help@example.test";
   QString gmailReferences = "<parent@example.test>";
@@ -215,8 +216,8 @@ struct Fixture {
           QJsonObject{{"name", "Bcc"}, {"value", "private@example.test"}},
           QJsonObject{{"name", "Message-ID"}, {"value", "<id@example.test>"}}};
       return json({{"id", wrongAccount ? "def" : "abc"},
-                   {"labelIds", QJsonArray{"INBOX", "Label_7", "STARRED",
-                                           "UNREAD", "TRASH"}},
+                   {"labelIds", unlabeled ? QJsonValue::Undefined :
+                       QJsonValue(QJsonArray{"INBOX", "Label_7", "STARRED", "UNREAD", "TRASH"})},
                    {"sizeEstimate", 456},
                    {"internalDate", "1700000000000"},
                    {"payload", QJsonObject{{"headers", headers}}}});
@@ -1089,11 +1090,429 @@ struct FlagFixture {
   }
 };
 
+const auto archiveLabel = u"hyprshelld_archive"_s;
+
+// Keep the simulated server state across a move and its inverse, including
+// changes whose acknowledgement is lost on the way back.
+struct MoveFixture {
+  QString kind;
+  QString fault;
+  ImapPageRequest page;
+  QHash<QString, QStringList> memberships;
+  QStringList writes;
+  int calls = 0;
+  bool valid = true;
+
+  MoveFixture(const QString &provider, const QString &action, int count = 1)
+      : kind(provider) {
+    const bool google = kind == gmail;
+    const auto inbox = google ? u"INBOX"_s : u"inbox"_s;
+    const auto trash = google ? u"TRASH"_s : u"trash"_s;
+    page.expectedUidValidity = 1;
+    page.folderServerIdentity = action == u"restore" ? trash : inbox;
+    const auto destination = action == u"archive" ? (google ? archiveLabel : u"archive"_s)
+                           : action == u"trash" ? trash
+                           : action == u"restore" ? inbox : u"Label_2"_s;
+    page.move = MoveRequest{destination, 1, action, {}};
+    for (int i = 1; i <= count; ++i) {
+      const auto target = flagTarget(u"m"_s + QString::number(i));
+      page.move->targets.append(MoveTarget{target.uid, target.nativeId});
+      auto &labels = memberships[target.nativeId];
+      labels << page.folderServerIdentity;
+      if (kind != graph && action != u"restore")
+        labels << u"Label_9"_s;
+      if (google)
+        labels << u"STARRED"_s << u"UNREAD"_s;
+      labels.sort();
+    }
+  }
+
+  ImapSyncResult run(GCancellable *cancel = nullptr) {
+    const ApiMailAdapter adapter([&](const QNetworkRequest &request, const QByteArray &body) {
+      ++calls;
+      const auto url = request.url();
+      const auto host = kind == graph ? u"graph.microsoft.com"_s :
+                        kind == gmail ? u"gmail.googleapis.com"_s : u"api.fastmail.com"_s;
+      valid &= url.scheme() == u"https" && url.authority() == host &&
+               request.rawHeader("Authorization") == "Bearer " + token &&
+               request.attribute(QNetworkRequest::RedirectPolicyAttribute) ==
+                   QNetworkRequest::ManualRedirectPolicy &&
+               !body.contains(token) && !body.contains("destroy") &&
+               !body.contains("DELETE") && !body.contains("hyprshelld_archive") &&
+               !url.toEncoded().contains("hyprshelld_archive");
+      const auto input = QJsonDocument::fromJson(body).object();
+      const bool mutation = kind == fastmail
+          ? input[u"methodCalls"][0][0] == u"Email/set"_s : !body.isEmpty();
+      if (mutation)
+        valid &= request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool();
+      const auto reply = kind == gmail ? google(url, input) :
+                         kind == graph ? microsoft(url, input) : jmap(url, input);
+      if (mutation && fault == u"lost")
+        return Reply{};
+      if (mutation && fault == u"cancel")
+        g_cancellable_cancel(cancel);
+      return reply;
+    });
+    return adapter.sync(kind, token, page, cancel, account);
+  }
+
+  void reverse(const MoveResult &result) {
+    auto &move = *page.move;
+    std::swap(move.destination, page.folderServerIdentity);
+    move.action = "undo";
+    move.targets.clear();
+    for (const auto &receipt : result.confirmed)
+      move.targets.append(MoveTarget{receipt.newUid, receipt.nativeId,
+                                     receipt.after, receipt.before});
+  }
+
+  Reply google(const QUrl &url, const QJsonObject &input) {
+    const auto path = url.path().split('/');
+    const auto id = path.value(6);
+    const QUrlQuery query(url);
+    valid &= url.path().startsWith(u"/gmail/v1/users/me/messages/") &&
+             query.queryItemValue("fields") == u"id,labelIds" && memberships.contains(id);
+    auto &labels = memberships[id];
+    if (input.isEmpty()) {
+      valid &= query.queryItemValue("format") == u"minimal" && path.size() == 7;
+    } else {
+      valid &= path.last() == u"modify";
+      writes.append(id);
+      if (fault == u"partial" && id == u"m2")
+        return {403, "private provider details"};
+      for (const auto &tag : input[u"removeLabelIds"].toArray())
+        valid &= labels.removeOne(tag.toString());
+      for (const auto &tag : input[u"addLabelIds"].toArray())
+        labels.append(tag.toString());
+      labels.sort();
+      if (fault == u"invalid")
+        return json({{"id", "different"}, {"labelIds", QJsonArray::fromStringList(labels)}});
+    }
+    QJsonObject item{{"id", id}};
+    if (!labels.isEmpty())
+      item["labelIds"] = QJsonArray::fromStringList(labels);
+    return json(item);
+  }
+
+  Reply microsoft(const QUrl &url, const QJsonObject &input) {
+    const auto requests = input[u"requests"].toArray();
+    valid &= url.path() == u"/v1.0/$batch" && !requests.isEmpty() && requests.size() <= 20;
+    QJsonArray responses;
+    for (const auto &item : requests) {
+      const QUrl path(item[u"url"].toString());
+      const auto id = path.path().section('/', -2, -2);
+      const auto &to = page.move->destination;
+      valid &= item[u"method"] == u"POST"_s &&
+               item[u"body"] == QJsonObject{{"destinationId", to}} &&
+               item[u"headers"][u"Prefer"] == u"IdType=\"ImmutableId\""_s &&
+               path.path() == u"/me/mailFolders/"_s + page.folderServerIdentity +
+                              u"/messages/" + id + u"/move" &&
+               QUrlQuery(path).queryItemValue("$select") == u"id,parentFolderId";
+      writes.append(id);
+      int code = 201;
+      if (fault == u"partial" && id == u"m2")
+        code = 403;
+      else if (!memberships.value(id).contains(page.folderServerIdentity))
+        code = 404;
+      else
+        memberships[id] = QStringList{to};
+      const auto key = fault == u"duplicate" ? QJsonValue("1") : item[u"id"];
+      const QJsonObject message{{"id", id}, {"parentFolderId", fault == u"invalid" ? u"other"_s : to}};
+      responses.prepend(QJsonObject{{"id", key}, {"status", code}, {"body", message}});
+    }
+    return json({{"responses", responses}});
+  }
+
+  Reply jmap(const QUrl &url, const QJsonObject &input) {
+    if (url.path() == u"/jmap/session") {
+      Fixture session;
+      session.readOnly = fault == u"readonly";
+      session.wrongAccount = fault == u"account";
+      return session.jmap(url, {});
+    }
+    const auto call = input[u"methodCalls"][0].toArray();
+    const auto method = call.at(0).toString();
+    const auto args = call.at(1).toObject();
+    valid &= url.path() == u"/jmap/api/" && args[u"accountId"] == account && call.at(2) == u"mail"_s;
+    QJsonObject output{{"accountId", account}};
+    if (method == u"Mailbox/get") {
+      QJsonArray boxes;
+      for (const auto &id : QStringList{"inbox", "archive", "trash", "Label_2", "Label_9"}) {
+        const QJsonObject rights{{"mayReadItems", true},
+                                 {"mayRemoveItems", !(fault == u"remove" && id == u"Label_9")},
+                                 {"mayAddItems", !(fault == u"add" && id == u"trash")}};
+        boxes.append(QJsonObject{{"id", id}, {"role", id}, {"myRights", rights}});
+      }
+      output["list"] = boxes;
+      output["notFound"] = QJsonArray{};
+    } else if (method == u"Email/get") {
+      valid &= args[u"properties"].toArray() == QJsonArray{"id", "mailboxIds"};
+      QJsonArray list;
+      for (const auto &id : args[u"ids"].toArray()) {
+        QJsonObject boxes;
+        for (const auto &box : memberships.value(id.toString()))
+          boxes[box] = true;
+        list.append(QJsonObject{{"id", id}, {"mailboxIds", boxes}});
+      }
+      output["list"] = list;
+      output["notFound"] = QJsonArray{};
+      output["state"] = "known-state";
+    } else if (method == u"Email/set") {
+      valid &= args[u"ifInState"] == u"known-state"_s && args.size() == 3;
+      if (fault == u"stale")
+        return json({{"methodResponses", QJsonArray{QJsonArray{
+            "error", QJsonObject{{"type", "stateMismatch"}}, "mail"}}}});
+      const auto changes = args[u"update"].toObject();
+      QJsonObject updated, rejected;
+      for (const auto &id : changes.keys()) {
+        writes.append(id);
+        if (fault == u"partial" && id == u"m2") {
+          rejected[id] = QJsonObject{{"type", "forbidden"}};
+          continue;
+        }
+        auto &ids = memberships[id];
+        const auto patch = changes.value(id).toObject();
+        for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
+          valid &= it.key().startsWith(u"mailboxIds/");
+          const auto box = it.key().section('/', -1);
+          if (it.value().isNull())
+            valid &= ids.removeOne(box);
+          else {
+            valid &= it.value() == true;
+            ids.append(box);
+          }
+        }
+        ids.sort();
+        updated[id] = QJsonValue::Null;
+      }
+      if (fault != u"invalid")
+        output["updated"] = updated;
+      output["notUpdated"] = rejected;
+    } else
+      valid = false;
+    return json({{"methodResponses", QJsonArray{QJsonArray{method, output, "mail"}}}});
+  }
+};
+
 } // namespace
 
 class ApiMailTest final : public QObject {
   Q_OBJECT
 private slots:
+  void moveMessages_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::addColumn<QString>("action");
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      for (const auto &action : QStringList{"archive", "move", "trash", "restore"})
+        QTest::newRow(qPrintable(kind + u'-' + action)) << kind << action;
+    }
+  }
+
+  void moveMessages() {
+    QFETCH(QString, kind);
+    QFETCH(QString, action);
+    MoveFixture fixture(kind, action, 50);
+    const auto initial = fixture.memberships;
+    const auto result = fixture.run();
+    QVERIFY(fixture.valid);
+    QCOMPARE(result.status, Status::Ready);
+    QVERIFY(!result.move.uncertain && !result.move.permissionDenied);
+    QCOMPARE(result.move.confirmed.size(), 50);
+    QCOMPARE(fixture.writes.size(), 50);
+    for (const auto &receipt : result.move.confirmed) {
+      QCOMPARE(receipt.uid, flagTarget(receipt.nativeId).uid);
+      QCOMPARE(receipt.uid, receipt.newUid);
+      const auto current = fixture.memberships.value(receipt.nativeId);
+      if (kind == gmail && action == u"archive")
+        QVERIFY(!current.contains("INBOX") && receipt.after.contains(archiveLabel));
+      else
+        QVERIFY(current.contains(fixture.page.move->destination));
+      QVERIFY(!current.contains(fixture.page.folderServerIdentity));
+      QCOMPARE(current.contains("Label_9"),
+               kind != graph && action != u"restore" && !(kind == fastmail && action == u"trash"));
+      if (kind == gmail)
+        QVERIFY(current.contains("UNREAD") && current.contains("STARRED"));
+    }
+    fixture.reverse(result.move);
+    const auto undo = fixture.run();
+    QVERIFY(fixture.valid);
+    QCOMPARE(undo.status, Status::Ready);
+    QCOMPARE(undo.move.confirmed.size(), 50);
+    QCOMPARE(fixture.memberships, initial);
+    QCOMPARE(fixture.writes.size(), 100);
+  }
+
+  void moveFailuresAndRecovery() {
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      MoveFixture partial(kind, "move", 3);
+      partial.fault = "partial";
+      const auto result = partial.run();
+      QVERIFY(partial.valid);
+      QVERIFY(result.status != Status::Ready && result.move.permissionDenied);
+      QVERIFY(!result.move.uncertain);
+      QCOMPARE(result.move.confirmed.size(), kind == gmail ? 1 : 2);
+      for (const auto &receipt : result.move.confirmed)
+        QVERIFY(receipt.nativeId != u"m2");
+      QVERIFY(!result.diagnosticCode.contains("private"));
+
+      for (const auto &fault : QStringList{"invalid", "lost", "cancel", "before"}) {
+        MoveFixture interrupted(kind, "move");
+        interrupted.fault = fault;
+        auto *cancel = g_cancellable_new();
+        if (fault == u"before")
+          g_cancellable_cancel(cancel);
+        const auto lost = interrupted.run(cancel);
+        g_object_unref(cancel);
+        QVERIFY(interrupted.valid);
+        QVERIFY(lost.status != Status::Ready);
+        QVERIFY(lost.move.confirmed.isEmpty());
+        QCOMPARE(lost.move.uncertain, fault != u"before");
+        QCOMPARE(interrupted.writes.size(), fault == u"before" ? 0 : 1);
+        if (fault == u"before")
+          QCOMPARE(interrupted.calls, 0);
+      }
+    }
+    MoveFixture duplicate(graph, "trash", 2);
+    duplicate.fault = "duplicate";
+    const auto result = duplicate.run();
+    QVERIFY(result.move.uncertain && result.move.confirmed.isEmpty());
+  }
+
+  void movePreflightAndStaleUndo() {
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      MoveFixture fixture(kind, "archive", 2);
+      const auto page = fixture.page;
+      const auto rejected = [&] {
+        QCOMPARE(fixture.run().status, Status::Invalid);
+        QCOMPARE(fixture.calls, 0);
+        fixture.page = page;
+      };
+      fixture.page.move->targets.first().nativeId = "../other";
+      rejected();
+      ++fixture.page.move->targets.last().uid;
+      rejected();
+      fixture.page.move->targets.last() = fixture.page.move->targets.first();
+      rejected();
+      fixture.page.move->targets.clear();
+      rejected();
+      fixture.page.move->action = "delete";
+      rejected();
+      fixture.page.move->destination = fixture.page.folderServerIdentity;
+      rejected();
+      fixture.page.move->destinationValidity = 2;
+      rejected();
+      fixture.page.flags.emplace();
+      rejected();
+      fixture.page.body.emplace();
+      rejected();
+      fixture.page.move->targets[0].expectedMembership = QStringList{"private"};
+      rejected();
+      MoveFixture oversized(kind, "trash", 51);
+      QCOMPARE(oversized.run().status, Status::Invalid);
+      QCOMPARE(oversized.calls, 0);
+
+      const auto result = fixture.run();
+      QCOMPARE(result.move.confirmed.size(), 2);
+      fixture.reverse(result.move);
+      // Refuse to overwrite a change made by a second client since the move.
+      fixture.memberships["m1"] = QStringList{"Label_2"};
+      const auto stale = fixture.run();
+      QCOMPARE(stale.status, Status::FolderUnavailable);
+      QCOMPARE(stale.move.confirmed.size(), 1);
+      QCOMPARE(stale.move.confirmed.first().nativeId, "m2");
+      QCOMPARE(fixture.memberships.value("m1"), QStringList{"Label_2"});
+    }
+  }
+
+  void fastmailMovesRequireRightsAndExactState() {
+    for (const auto &fault : QStringList{"readonly", "account", "remove", "add", "stale"}) {
+      MoveFixture fixture(fastmail, "trash");
+      fixture.fault = fault;
+      const auto result = fixture.run();
+      QVERIFY(fixture.valid);
+      QVERIFY(result.status != Status::Ready);
+      QVERIFY(result.move.confirmed.isEmpty() && !result.move.uncertain);
+      QCOMPARE(result.move.permissionDenied, fault != u"account" && fault != u"stale");
+      QVERIFY(fixture.writes.isEmpty());
+    }
+  }
+
+  void gmailFolderMovesKeepUnrelatedLabels() {
+    MoveFixture fixture(gmail, "move");
+    fixture.page.folderServerIdentity = "Label_9";
+    const auto result = fixture.run();
+    QCOMPARE(result.status, Status::Ready);
+    QVERIFY(fixture.valid);
+    auto &tags = fixture.memberships["m1"];
+    QVERIFY(tags.contains("INBOX") && tags.contains("Label_2") && !tags.contains("Label_9"));
+    fixture.reverse(result.move);
+    tags.removeOne("STARRED");
+    QCOMPARE(fixture.run().status, Status::Ready);
+    QVERIFY(tags.contains("Label_9") && !tags.contains("Label_2") && !tags.contains("STARRED"));
+    for (const auto &system : QStringList{"DRAFT", "SENT", "SPAM", "TRASH", "STARRED", "UNREAD"}) {
+      MoveFixture invalid(gmail, "move");
+      invalid.page.move->destination = system;
+      QVERIFY(invalid.run().move.unsupported);
+      QVERIFY(invalid.writes.isEmpty());
+    }
+  }
+
+  void gmailUnlabeledArchiveSupportsBodiesFilesAndFlags() {
+    MoveFixture fixture(gmail, "archive");
+    fixture.memberships["m1"] = QStringList{"INBOX"};
+    const auto archived = fixture.run();
+    QCOMPARE(archived.status, Status::Ready);
+    QVERIFY(fixture.memberships["m1"].isEmpty());
+    fixture.reverse(archived.move);
+    QCOMPARE(fixture.run().status, Status::Ready);
+    QCOMPARE(fixture.memberships["m1"], QStringList{"INBOX"});
+
+    Fixture server;
+    server.unlabeled = true;
+    const auto adapter = server.adapter("gmail.googleapis.com");
+    ImapPageRequest page;
+    page.role = "archive";
+    const auto headers = adapter.sync(gmail, token, page);
+    QVERIFY(headers.selectedFolder);
+    QCOMPARE(headers.selectedFolder->serverIdentity, archiveLabel);
+    QCOMPARE(headers.messages.size(), 1);
+    const QUrlQuery filter(server.urls.at(1));
+    QCOMPARE(filter.queryItemValue("q", QUrl::FullyDecoded),
+             QStringLiteral("-in:inbox -in:sent -in:drafts -in:spam -in:trash"));
+    QVERIFY(!filter.hasQueryItem("labelIds"));
+    auto read = bodyRequest(headers);
+    const QJsonObject part{{"mimeType", "text/plain"}, {"body", dataPart("Archived")}};
+    const QJsonObject file{{"partId", "1"}, {"mimeType", "text/plain"},
+                           {"filename", "report.txt"}, {"body", dataPart("File")}};
+    server.readMessage = QJsonObject{
+        {"id", "abc"}, {"payload", QJsonObject{{"mimeType", "multipart/mixed"},
+                                               {"parts", QJsonArray{part, file}}}}};
+    const auto body = adapter.sync(gmail, token, read);
+    QCOMPARE(body.body.plainText, "Archived");
+    QCOMPARE(body.body.attachments.size(), 1);
+    read.body->attachmentId = body.body.attachments.first().id;
+    const auto download = adapter.sync(gmail, token, read);
+    QVERIFY(download.body.file && *download.body.file == "File");
+    QVERIFY(server.validRequests);
+
+    page = {};
+    page.folderServerIdentity = archiveLabel;
+    page.expectedUidValidity = 1;
+    page.flags = FlagRequest{false, true, {flagTarget("abc")}};
+    int calls = 0;
+    const ApiMailAdapter flagger([&](const QNetworkRequest &request, const QByteArray &bytes) {
+      ++calls;
+      if (bytes.isEmpty())
+        return json({{"id", "abc"}});
+      if (!request.url().path().endsWith("/modify") ||
+          QJsonDocument::fromJson(bytes).object() != QJsonObject{{"addLabelIds", QJsonArray{"STARRED"}}})
+        return Reply{};
+      return json({{"id", "abc"}, {"labelIds", QJsonArray{"STARRED"}}});
+    });
+    QCOMPARE(flagger.sync(gmail, token, page).status, Status::Ready);
+    QCOMPARE(calls, 2);
+  }
+
   void changeFlags_data() {
     QTest::addColumn<QString>("kind");
     QTest::addColumn<bool>("seen");
@@ -2075,7 +2494,8 @@ private slots:
     request.role = "inbox";
     const auto result = adapter.sync(gmail, token, request);
     QCOMPARE(result.status, Status::Ready);
-    QCOMPARE(result.folders.size(), 4);
+    QCOMPARE(result.folders.size(), 5);
+    QCOMPARE(result.folders.last().specialUse, Role::Archive);
     QCOMPARE(result.messages.size(), 1);
     QVERIFY(result.selectedFolder);
     QCOMPARE(result.selectedFolder->serverIdentity, "INBOX");

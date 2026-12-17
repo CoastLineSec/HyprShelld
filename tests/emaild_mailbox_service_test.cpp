@@ -159,6 +159,8 @@ private slots:
   void projectsBoundedMetadataWithoutAuthorityIdentifiers();
   void mergesUnifiedInboxDeterministically();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
+  void organizationRequiresBoundOneUseUndo();
+  void organizationPreservesOfflineCopiesAndLabels();
   void flagChangesRequireAnActivePrivatePeer();
   void flagChangesPreserveFolderScopeAndCounts_data();
   void flagChangesPreserveFolderScopeAndCounts();
@@ -378,6 +380,160 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
               .contains("error"));
 }
 
+void EmaildMailboxServiceTest::organizationRequiresBoundOneUseUndo() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Personal"));
+  const auto folder = id(), destination = id(), original = id(), newId = id();
+  seed(storage, profile, folder, {envelope(original, 1, 1000)});
+  bool trusted = false;
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return trusted && owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  int requests = 0;
+  bool refuseUndo = true;
+  MailboxTarget observed;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    observed = target;
+    ++requests;
+    EmailSyncOutcome result{QStringLiteral("complete"), {}};
+    result.confirmedMessages = {original};
+    if (target.organization && target.organization->action == u"undo" && refuseUndo) {
+      refuseUndo = false;
+      result.state = QStringLiteral("access");
+      result.confirmedMessages.clear();
+    }
+    if (target.organization && target.organization->action != u"undo")
+      result.moves.append(MovedMessage{
+          {original, folder, QStringLiteral("Private source"), 41, 1, 2049, {}},
+          {newId, destination, QStringLiteral("Private destination"), 72, 7, 2049, {}}});
+    done(result);
+    return true;
+  }, {});
+  const auto send = [&](QString action, QString dest = {}, QString token = {},
+                        QStringList selection = {}, quint64 generation = 7) {
+    if (selection.isEmpty())
+      selection << original;
+    return call("OrganizeMessages", {profile.profileId, profile.bindingReceipt,
+        generation, folder, selection, action, dest, token});
+  };
+  QVERIFY(send("archive").contains("error"));
+  trusted = true;
+  QVERIFY(send("delete").contains("error"));
+  QVERIFY(send("move").contains("error"));
+  QVERIFY(send("move", folder).contains("error"));
+  QVERIFY(send("trash", destination).contains("error"));
+  QVERIFY(send("archive", {}, id()).contains("error"));
+  QVERIFY(send("trash", {}, {}, {original, original}).contains("error"));
+  QVERIFY(send("trash", {}, {}, {original}, 8).contains("error"));
+  QVERIFY(send("undo", {}, id()).contains("error"));
+  QCOMPARE(requests, 0);
+  const auto filed = send("move", destination);
+  QCOMPARE(filed.size(), 3);
+  QVERIFY(observed.organization);
+  QCOMPARE(observed.organization->destination, destination);
+  QCOMPARE(filed.value("confirmed").toStringList(), QStringList{original});
+  const auto wire = QJsonDocument::fromVariant(filed).toJson();
+  QVERIFY(!wire.contains("Private") && !wire.contains(newId.toUtf8()));
+  const auto token = filed.value("undoToken").toString();
+  QVERIFY(EmailStorage::validOpaqueId(token));
+  QVERIFY(send("undo", destination, token).contains("error"));
+  QVERIFY(send("undo", {}, token, {id()}).contains("error"));
+  QVERIFY(send("undo", {}, token, {original}, 8).contains("error"));
+  QCOMPARE(requests, 1);
+  const auto refused = send("undo", {}, token);
+  QCOMPARE(refused.value("state").toString(), QStringLiteral("access"));
+  const auto retry = refused.value("undoToken").toString();
+  QVERIFY(EmailStorage::validOpaqueId(retry) && token != retry);
+  QVERIFY(send("undo", {}, token).contains("error"));
+  const auto undone = send("undo", {}, retry);
+  QCOMPARE(undone.value("state").toString(), QStringLiteral("complete"));
+  QVERIFY(undone.value("undoToken").toString().isEmpty());
+  QCOMPARE(observed.organization->inverse.size(), 1);
+  QCOMPARE(observed.organization->inverse.first().to.messageId, newId);
+  QVERIFY(send("undo", {}, retry).contains("error"));
+  QCOMPARE(requests, 3);
+  const auto another = send("trash").value("undoToken").toString();
+  service.setAuthorityAvailable(false);
+  service.setAuthorityAvailable(true);
+  QVERIFY(send("undo", {}, another).contains("error"));
+  QCOMPARE(requests, 4);
+}
+
+void EmaildMailboxServiceTest::organizationPreservesOfflineCopiesAndLabels() {
+  QTemporaryDir temporary;
+  const auto path = temporary.filePath("emaild");
+  EmailStorage storage(path);
+  QVERIFY(storage.open().ok());
+  auto profile = binding(QStringLiteral("Gmail"));
+  profile.adapterKind = QStringLiteral("gmail-api");
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
+  QVector<ImapFolderInventoryEntry> inventory;
+  for (const auto &name : {QStringLiteral("INBOX"), QStringLiteral("Label_1"), QStringLiteral("TRASH")}) {
+    auto box = inbox(id(), name == u"TRASH" ? 0 : 1, name == u"TRASH" ? 0 : 1);
+    box.serverIdentity = name;
+    box.specialUse = name == u"INBOX" ? "inbox" : name == u"TRASH" ? "trash" : "none";
+    box.uidValidity = 1;
+    inventory.append(box);
+  }
+  for (const auto &box : inventory) {
+    auto header = envelope(EmailStorage::messageIdFor(scope.profileId, box.folderId, 1, 1), 1, 1000);
+    header.nativeId = QStringLiteral("fixture123");
+    ImapEnvelopeBatch batch{.folderId = box.folderId, .uidValidity = 1, .uidNext = 2,
+                            .cursor = QStringLiteral("api:next"),
+                            .apiPage = ImapEnvelopeBatch::ApiPage::First};
+    if (box.specialUse != u"trash")
+      batch.messages.append(header);
+    const auto written = storage.applyImapSync(scope.profileId, scope.bindingReceipt, 7, inventory, batch);
+    QVERIFY2(written.ok(), qPrintable(written.detail));
+  }
+  auto member = [&](int index) {
+    const auto &folder = inventory[index];
+    return MessageSource{EmailStorage::messageIdFor(scope.profileId, folder.folderId, 1, 1),
+                          folder.folderId, folder.serverIdentity, 1, 1, 2049, QStringLiteral("fixture123")};
+  };
+  const auto source = member(0), label = member(1), trash = member(2);
+  const auto text = QStringLiteral("Offline message");
+  QVERIFY(storage.cacheMessageText(scope, source, text).ok());
+  auto verify = [&](bool trashed) {
+    const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 7);
+    QVERIFY(folders.ok());
+    QCOMPARE(folders.folders.size(), 3);
+    for (const auto &entry : folders.folders) {
+      const auto &box = entry.folder;
+      const bool present = (box.specialUse == u"trash") == trashed;
+      const auto rows = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 7,
+                                                  box.folderId, 2);
+      QVERIFY(rows.ok());
+      QCOMPARE(rows.messages.size(), present ? 1 : 0);
+      QCOMPARE(box.totalMessages.value_or(99), present ? 1ULL : 0ULL);
+      QCOMPARE(box.unreadMessages.value_or(99), present ? 1ULL : 0ULL);
+      if (present) {
+        const auto &row = rows.messages.first();
+        QCOMPARE(row.keywords, QStringList{"fixture"});
+        QCOMPARE(row.systemFlags, imapMessageFlagFlagged);
+        const auto saved = storage.readMessage(scope, box.folderId, row.messageId);
+        QVERIFY(saved.ok());
+        QCOMPARE(saved.cachedText.value_or(QString{}), text);
+      }
+    }
+  };
+  const QStringList before{source.serverIdentity, label.serverIdentity};
+  const QStringList after{label.serverIdentity, trash.serverIdentity};
+  QVector<MovedMessage> forward{{source, trash, before, after}};
+  QVERIFY(storage.applyMoves(scope, forward).ok());
+  verify(true);
+  QVERIFY(!storage.applyMoves(scope, forward).ok());
+  QVector<MovedMessage> reverse{{trash, source, after, before}};
+  QVERIFY(storage.applyMoves(scope, reverse).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  verify(false);
+}
+
 void EmaildMailboxServiceTest::flagChangesRequireAnActivePrivatePeer() {
   QTemporaryDir temporary;
   EmailStorage storage(temporary.filePath("emaild"));
@@ -505,8 +661,8 @@ void EmaildMailboxServiceTest::flagChangesPreserveFolderScopeAndCounts() {
       QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, scope.generation,
                                     {primary, second}, batch).ok());
     }
-    QVERIFY(!storage.flagSources(scope, primary.folderId, {first.messageId, other.messageId}).ok());
-    const auto source = storage.flagSources(scope, primary.folderId, {first.messageId});
+    QVERIFY(!storage.messageSources(scope, primary.folderId, {first.messageId, other.messageId}).ok());
+    const auto source = storage.messageSources(scope, primary.folderId, {first.messageId});
     QVERIFY(source.ok());
     QCOMPARE(source.messages.size(), 1);
     QVERIFY(!storage.applyMessageFlags(scope, source.messages, {true, true}).ok());
