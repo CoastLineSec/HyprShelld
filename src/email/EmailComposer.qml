@@ -27,6 +27,8 @@ Item {
     property string pending: ""
     property bool finishing: false
     property bool copying: false
+    property bool reviewing: false
+    property bool queueUnconfirmed: false
     property bool editingCopy: false
     property string actionError: ""
     property bool closeWindow: false
@@ -34,10 +36,10 @@ Item {
     property bool uncertainCreation: false
     property string error: ""
     readonly property bool dirty: edits !== savedEdits
-    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || confirm.visible || attachments.busy || actions.busy
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
-    readonly property bool locked: lifecycleBlocked || finishing || copying || pending === "discard" || !available
+    readonly property bool locked: lifecycleBlocked || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
     readonly property bool small: height < 630 || width < 600
     readonly property var fields: [toField, ccField, bccField]
     readonly property var editingField: fields.find(field => field.editing) || null
@@ -45,9 +47,10 @@ Item {
     property int nextIssue: 0
     readonly property bool empty: !toField.length && !ccField.length && !bccField.length
         && !subjectField.length && !message.length && !attachments.count
-    readonly property bool leaveOnly: conflict || !available
+    readonly property bool leaveOnly: conflict || queueUnconfirmed || !available
     readonly property var inputMethod: Qt.inputMethod
     signal finished(bool closeWindow)
+    signal outboxRequested()
 
     function reviewAddresses() {
         const seen = new Set();
@@ -155,6 +158,30 @@ Item {
         save();
     }
 
+    function reviewSend() {
+        if (!reviewSendButton.enabled)
+            return;
+        inputMethod.commit();
+        for (const field of fields)
+            field.acceptEntry(true);
+        if (review.issues.length) {
+            reviewNext();
+            return;
+        }
+        if (sender.missing) {
+            actionError = qsTr("Choose an available From address before reviewing.");
+            return;
+        }
+        if (!toField.length && !ccField.length && !bccField.length) {
+            actionError = qsTr("Enter at least one recipient.");
+            toField.forceActiveFocus(Qt.TabFocusReason);
+            return;
+        }
+        actionError = "";
+        reviewing = true;
+        save();
+    }
+
     function save() {
         if (pending || !available || conflict || confirm.visible)
             return;
@@ -170,7 +197,11 @@ Item {
         // draft just to duplicate it should leave its recovery marker intact.
         const finalize = finishing || (copying && !recovered);
         if (!dirty && !(finalize && checkpoint)) {
-            if (copying) {
+            if (reviewing) {
+                // Review the saved revision only after every edit has been acknowledged.
+                pending = "review";
+                mail.requestDraft("review", session.scope, {draftId, revision});
+            } else if (copying) {
                 pending = "duplicate";
                 mail.requestDraft("duplicate", session.scope, draftValues(false));
             } else if (finishing) {
@@ -185,7 +216,7 @@ Item {
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || confirm.visible || finishing || copying || pending === "discard" || attachments.busy || actions.busy)
+        if (lifecycleBlocked || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -236,6 +267,8 @@ Item {
             autosave.stop();
             actions.cancel();
             attachments.cancel();
+            sendReview.close();
+            reviewing = false;
             finishing = false;
             copying = false;
         }
@@ -257,6 +290,33 @@ Item {
                     || operation !== (action === "final" ? "save" : action))
                 return;
             root.pending = "";
+            if (action === "review" || action === "queue") {
+                // The saved revision may already be locked in the Outbox.
+                // Never save another edit or create a copy on a lost reply.
+                if (action === "queue" && result.unconfirmed) {
+                    root.queueUnconfirmed = true;
+                    root.reviewing = false;
+                    root.actionError = error;
+                    sendReview.close();
+                    return;
+                }
+                if (!root.reviewing || !root.available)
+                    return;
+                if (error || root.dirty || (action === "review"
+                        && (result.draftId !== root.draftId || result.revision !== root.revision))) {
+                    root.reviewing = false;
+                    sendReview.close();
+                    root.actionError = error || qsTr("This draft changed. Review it again.");
+                    return;
+                }
+                if (action === "review") {
+                    sendReview.show(result);
+                } else {
+                    sendReview.close();
+                    root.outboxRequested();
+                }
+                return;
+            }
             if (action === "duplicate") {
                 root.copying = false;
                 if (error) {
@@ -278,6 +338,7 @@ Item {
                     root.uncertainCreation = true;
                 root.finishing = false;
                 root.copying = false;
+                root.reviewing = false;
                 root.conflict = !!result.conflict;
                 root.error = root.conflict ? qsTr("This draft changed or was removed. Save your edits as a new copy.") : error;
                 return;
@@ -292,13 +353,18 @@ Item {
             root.checkpoint = action !== "final";
             root.recovered = false;
             root.savedEdits = root.submitted;
-            if (root.finishing || root.copying)
+            if (root.finishing || root.copying || root.reviewing)
                 root.save();
             else
                 root.schedule();
         }
     }
 
+    Shortcut {
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        enabled: reviewSendButton.enabled && reviewSendButton.visible
+        onActivated: root.reviewSend()
+    }
     Shortcut {
         sequences: [StandardKey.Save]
         enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy
@@ -381,8 +447,11 @@ Item {
                 }
                 Label {
                     objectName: "emailSaveStatus"
-                    text: root.pending === "discard" ? qsTr("Discarding…")
+                    text: root.queueUnconfirmed ? qsTr("Check Outbox")
+                        : root.pending === "discard" ? qsTr("Discarding…")
                         : !root.available ? qsTr("Read-only")
+                        : root.pending === "review" ? qsTr("Checking…")
+                        : root.pending === "queue" ? qsTr("Queuing…")
                         : root.copying ? qsTr("Duplicating…")
                         : attachments.importing ? qsTr("Attaching…")
                         : root.error ? qsTr("Needs attention")
@@ -595,9 +664,13 @@ Item {
                 EmailButton {
                     objectName: "emailDraftDiscard"
                     text: root.leaveOnly || root.uncertainCreation ? qsTr("Leave editor") : qsTr("Discard")
-                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !root.copying && !attachments.busy && !actions.busy
+                    enabled: !root.lifecycleBlocked && !root.pending && !root.finishing && !root.copying && !root.reviewing && !attachments.busy && !actions.busy
                     onClicked: {
                         autosave.stop();
+                        if (root.queueUnconfirmed) {
+                            root.finished(false);
+                            return;
+                        }
                         confirm.localOnly = root.leaveOnly || root.uncertainCreation;
                         confirm.open();
                     }
@@ -615,10 +688,30 @@ Item {
                 }
                 EmailButton {
                     objectName: "emailDraftDone"
-                    highlighted: true
+                    visible: !root.queueUnconfirmed
+                    highlighted: root.conflict
                     text: root.conflict ? qsTr("Save a copy") : qsTr("Save and close")
                     enabled: !root.locked && !attachments.busy && !actions.busy
                     onClicked: root.conflict ? root.saveCopy() : root.finish(false)
+                }
+                EmailButton {
+                    objectName: "emailCheckOutbox"
+                    visible: root.queueUnconfirmed && root.available
+                    text: qsTr("View Outbox")
+                    highlighted: true
+                    onClicked: root.outboxRequested()
+                }
+                EmailButton {
+                    id: reviewSendButton
+                    objectName: "emailReviewSend"
+                    visible: !root.leaveOnly
+                    highlighted: true
+                    text: root.small ? qsTr("Review") : qsTr("Review message")
+                    Accessible.name: qsTr("Review message for the local Outbox")
+                    Accessible.description: qsTr("Ctrl+Enter")
+                    enabled: !root.locked && !root.empty && !root.conflict && !attachments.busy
+                        && !actions.busy && !confirm.visible && !sender.popup.visible
+                    onClicked: root.reviewSend()
                 }
             }
         }
@@ -650,6 +743,22 @@ Item {
                 font.weight: Font.DemiBold
                 color: ShellTheme.primaryContainerForeground
             }
+        }
+    }
+
+    EmailSendReview {
+        id: sendReview
+        account: root.session.account
+        queuing: root.pending === "queue"
+        onRejected: {
+            root.reviewing = false;
+            reviewSendButton.forceActiveFocus(Qt.TabFocusReason);
+        }
+        onQueueRequested: {
+            if (!root.reviewing || !root.available || root.pending || root.dirty)
+                return;
+            root.pending = "queue";
+            root.mail.requestDraft("queue", root.session.scope, {draftId: root.draftId, revision: root.revision});
         }
     }
 

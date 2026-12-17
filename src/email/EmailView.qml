@@ -16,7 +16,7 @@ Item {
     property string selectedProfileId: ""
     property string selectedFolderId: ""
     property string selectedMessageId: ""
-    property bool localDraftsSelected: false
+    property string localSelection: ""
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
@@ -27,7 +27,8 @@ Item {
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
         || replyDialog.saving || !!mail.receivedStore?.exporting
-    readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing
+    readonly property bool localBusy: drafts.discarding || !!outbox.pending
+    readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
         && !preferencesDialog.visible && !readingDialog.visible && !closeDialog.visible
@@ -40,10 +41,12 @@ Item {
     readonly property var folders: Array.from(mail.folders || [])
     readonly property var messages: Array.from(mail.messages || [])
     readonly property var selectedProfile: profileById(selectedProfileId)
-    readonly property bool localDrafts: !!selectedProfile.draftScope && !selectedFolderId
-        && (localDraftsSelected || !selectedProfile.syncEligible)
+    readonly property bool localOutbox: !!selectedProfile.draftScope && !selectedFolderId && localSelection === "outbox"
+    readonly property bool showOutbox: localOutbox && !drafts.editing && (!compact || compactPage === 1)
+    readonly property bool localDrafts: !!selectedProfile.draftScope && !selectedFolderId && !localOutbox
+        && (localSelection === "drafts" || !selectedProfile.syncEligible)
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
-    readonly property bool syncTarget: !localDrafts && selectedProfile.syncEligible === true
+    readonly property bool syncTarget: !localDrafts && !localOutbox && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
     readonly property bool readingPending: mail.reading?.state === "loading" || downloading || readerModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
@@ -80,19 +83,19 @@ Item {
             compactPage = 1;
     }
 
-    function changeFolder(profileId, folderId, draftsSelected = false) {
+    function changeFolder(profileId, folderId, local = "") {
         // Both folder and message identifiers can recur in another account.
         clearReader();
         if (profileId !== selectedProfileId || folderId !== selectedFolderId)
             messageList.query = "";
         selectedProfileId = profileId;
         selectedFolderId = folderId;
-        localDraftsSelected = draftsSelected;
+        localSelection = local;
     }
 
     function editCreatedDraft(profileId, draft) {
         const profileChanged = selectedProfileId !== profileId;
-        changeFolder(profileId, "", true);
+        changeFolder(profileId, "", "drafts");
         compactPage = 1;
         drafts.clearSelection();
         drafts.begin(draft);
@@ -111,8 +114,8 @@ Item {
             const id = profiles[0].profileId;
             changeFolder(id, firstFolder(id).folderId || "");
             compactPage = compact && localDrafts ? 1 : 0;
-        } else if (localDraftsSelected && selectedProfile.draftScope) {
-            // A mailbox refresh can finish while the user is working in local drafts.
+        } else if (localSelection && selectedProfile.draftScope) {
+            // A mailbox refresh must not change the selected local folder.
             return;
         } else if (!selectedFolder.folderId || selectedFolder.selectable === false) {
             changeFolder(selectedProfileId, firstFolder(selectedProfileId).folderId || "");
@@ -122,7 +125,7 @@ Item {
     }
 
     function selectProfile(profileId) {
-        if (lifecycleBlocked || drafts.editing || drafts.discarding || !profileById(profileId).profileId)
+        if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId)
             return;
         changeFolder(profileId, firstFolder(profileId).folderId || "");
         if (compact)
@@ -132,7 +135,7 @@ Item {
 
     function selectFolder(profileId, folderId) {
         const folder = folderById(profileId, folderId);
-        if (lifecycleBlocked || drafts.editing || drafts.discarding || !profileById(profileId).profileId
+        if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId
                 || !folder.folderId || folder.selectable === false)
             return;
         changeFolder(profileId, folderId);
@@ -142,9 +145,17 @@ Item {
     }
 
     function selectLocalDrafts() {
-        if (lifecycleBlocked || drafts.editing || drafts.discarding || !selectedProfile.draftScope)
+        if (lifecycleBlocked || drafts.editing || localBusy || !selectedProfile.draftScope)
             return;
-        changeFolder(selectedProfileId, "", true);
+        changeFolder(selectedProfileId, "", "drafts");
+        if (compact)
+            compactPage = 1;
+    }
+
+    function selectLocalOutbox() {
+        if (lifecycleBlocked || drafts.editing || localBusy || !selectedProfile.draftScope)
+            return;
+        changeFolder(selectedProfileId, "", "outbox");
         if (compact)
             compactPage = 1;
     }
@@ -162,7 +173,7 @@ Item {
     }
 
     function refresh() {
-        if (lifecycleBlocked || drafts.editing || drafts.discarding || mail.busy || syncing || readingPending)
+        if (lifecycleBlocked || drafts.editing || localBusy || mail.busy || syncing || readingPending)
             return;
         if (syncTarget) {
             if (mail.available)
@@ -171,6 +182,8 @@ Item {
             mail.refresh();
             if (showDrafts)
                 drafts.reload();
+            else if (showOutbox)
+                outbox.reload();
         }
     }
 
@@ -201,7 +214,7 @@ Item {
             drafts.finishAndClose();
             return false;
         }
-        if (!canClose || drafts.confirmingDiscard || drafts.discarding || preferencesDialog.confirmingDiscard)
+        if (!canClose || drafts.confirmingDiscard || localBusy || preferencesDialog.confirmingDiscard)
             return false;
         if (unsavedChanges) {
             closeDialog.open();
@@ -218,7 +231,7 @@ Item {
     onCompactChanged: {
         if (compact) {
             compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
-                : selectedFolderId || localDrafts || drafts.editing ? 1 : 0;
+                : selectedFolderId || localDrafts || localOutbox || drafts.editing ? 1 : 0;
             readingDialog.close();
         } else {
             restoreSeparateReader();
@@ -239,7 +252,7 @@ Item {
 
         RowLayout {
             visible: !drafts.editing
-            enabled: !drafts.discarding && !root.readerModal
+            enabled: !root.localBusy && !root.readerModal
             Layout.fillWidth: true
             spacing: ControlMetrics.panelGap
 
@@ -346,10 +359,12 @@ Item {
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
                 localDrafts: root.localDrafts
-                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding || root.readerModal
+                localOutbox: root.localOutbox
+                lifecycleBlocked: root.lifecycleBlocked || root.localBusy || root.readerModal
                 onProfileSelected: profileId => root.selectProfile(profileId)
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onLocalDraftsRequested: root.selectLocalDrafts()
+                onLocalOutboxRequested: root.selectLocalOutbox()
                 onAccountsRequested: root.openAccounts()
             }
             EmailDrafts {
@@ -364,12 +379,26 @@ Item {
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
                 onCloseRequested: root.closeRequested()
+                onOutboxRequested: root.selectLocalOutbox()
+            }
+            EmailOutbox {
+                id: outbox
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.showOutbox
+                mail: root.mail
+                profile: root.selectedProfile
+                lifecycleBlocked: root.lifecycleBlocked || !!drafts.pending
+                onReturned: {
+                    drafts.resetQuery();
+                    root.selectLocalDrafts();
+                }
             }
             EmailState {
                 objectName: "emailAccountState"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: !root.showDrafts && root.showStatus
+                visible: !root.showDrafts && !root.showOutbox && root.showStatus
                 profile: root.selectedProfile
                 showAccountsButton: !root.profiles.length || root.compact
                 ready: root.mail.ready

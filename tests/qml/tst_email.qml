@@ -146,7 +146,8 @@ TestCase {
 
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
-                    if (["reply", "replyAll", "forward", "defaultIdentity"].includes(operation)) {
+                    if (["reply", "replyAll", "forward", "defaultIdentity", "review", "queue",
+                            "outbox", "retryOutbox", "cancelOutbox"].includes(operation)) {
                         writes.push({scope, operation, values});
                         return;
                     }
@@ -601,6 +602,193 @@ TestCase {
         compare(search.text, "");
         mail.available = true;
         tryCompare(list, "count", 5);
+    }
+
+    function test_reviewWaitsForLatestAutosaveAndRequiresConfirmation() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        compose(window);
+        mail.delaySave = true;
+        draftControl(window, "To").text = "avery@example.test";
+        draftControl(window, "Bcc").text = "private@example.test";
+        const body = draftControl(window, "Body");
+        body.text = "First";
+        tryVerify(() => mail.writes.length === 1);
+        body.text = "<b>Final</b>";
+        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        tryCompare(body, "readOnly", true);
+        verify(!window.view.requestClose());
+        compare(mail.writes.length, 1);
+        mail.acknowledge();
+        compare(mail.writes[1].values.plainBody, "<b>Final</b>");
+        mail.acknowledge();
+        const requested = mail.writes[2];
+        compare(requested.operation, "review");
+        compare(requested.values, {draftId: mail.drafts[0].draftId, revision: "2"});
+        const snapshot = Object.assign({}, mail.drafts[0], {attachments: [{name: "proof.pdf", size: 1024}]});
+        mail.draftFinished("review", "local", snapshot, "");
+        const dialog = findChild(window, "emailSendReview");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailReviewBcc").value, "private@example.test");
+        compare(findChild(dialog, "emailReviewBody").textFormat, Text.PlainText);
+        compare(findChild(dialog, "emailReviewSubject").text, "No subject");
+        const queue = findChild(dialog, "emailQueueDraft");
+        waitForRendering(queue);
+        verify(queue.mapToItem(window.contentItem, 0, queue.height).y <= window.height);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        verify(!body.readOnly);
+        compare(mail.writes.length, 3);
+        findChild(window, "emailReviewSend").click();
+        compare(mail.writes[3].operation, "review");
+        mail.draftFinished("review", "local", snapshot, "");
+        tryCompare(dialog, "opened", true);
+        queue.click();
+        verify(!queue.enabled);
+        verify(!window.view.requestClose());
+        keyClick(Qt.Key_Escape);
+        verify(dialog.visible);
+        compare(mail.writes.length, 5);
+        compare(mail.writes[4].operation, "queue");
+        compare(mail.writes[4].values, requested.values);
+        mail.draftFinished("queue", "local", {outboxId: "row", state: "queued", issue: ""}, "");
+        tryCompare(window.view, "showOutbox", true);
+        tryVerify(() => mail.writes.length === 6);
+        compare(mail.writes[5].operation, "outbox");
+        verify(!window.view.showDrafts);
+    }
+
+    function test_lostQueueReplyKeepsSavedRevisionReadOnly() {
+        const window = draftWindow();
+        const mail = window.mail;
+        compose(window);
+        draftControl(window, "To").text = "avery@example.test";
+        draftControl(window, "Body").text = "Last acknowledged text";
+        findChild(window, "emailReviewSend").click();
+        mail.draftFinished("review", "local", mail.drafts[0], "");
+        const dialog = findChild(window, "emailSendReview");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailQueueDraft").click();
+        mail.draftFinished("queue", "local", {unconfirmed: true}, "Check both folders.");
+        tryCompare(dialog, "visible", false);
+        verify(draftControl(window, "Body").readOnly);
+        verify(!findChild(window, "emailReviewSend").visible);
+        verify(!draftControl(window, "Done").visible);
+        compare(draftControl(window, "Notice").text, "Check both folders.");
+        findChild(window, "emailCheckOutbox").click();
+        tryCompare(window.view, "showOutbox", true);
+        tryVerify(() => mail.writes[mail.writes.length - 1].operation === "outbox");
+        compare(mail.writes.map(item => item.operation), ["save", "review", "queue", "outbox"]);
+    }
+
+    function test_reviewValidationAndAccountPause() {
+        const window = draftWindow();
+        const mail = window.mail;
+        compose(window);
+        const button = findChild(window, "emailReviewSend");
+        const notice = draftControl(window, "Notice");
+        draftControl(window, "Subject").text = "Original subject";
+        button.click();
+        verify(notice.text.includes("recipient"));
+        draftControl(window, "To").text = "avery@example.test";
+        draftControl(window, "Bcc").text = "AVERY@example.test";
+        button.click();
+        verify(findChild(window, "emailRecipientReview").text.includes("duplicate"));
+        verify(!mail.writes.some(item => item.operation === "review"));
+        draftControl(window, "Bcc").text = "";
+        button.click();
+        compare(mail.writes[mail.writes.length - 1].operation, "review");
+        mail.draftFinished("review", "local", {}, "Check the sender");
+        verify(!draftControl(window, "Subject").readOnly);
+        compare(notice.text, "Check the sender");
+        const dialog = findChild(window, "emailSendReview");
+        button.click();
+        mail.draftFinished("review", "local", mail.drafts[0], "");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailQueueDraft").click();
+        mail.draftFinished("queue", "local", {}, "Check the Outbox");
+        tryCompare(dialog, "visible", false);
+        compare(notice.text, "Check the Outbox");
+        compare(draftControl(window, "Subject").text, "Original subject");
+        button.click();
+        mail.draftFinished("review", "local", mail.drafts[0], "");
+        tryCompare(dialog, "opened", true);
+        mail.available = false;
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        verify(!button.enabled);
+    }
+
+    function test_outboxRetryAndCancellationAreAccountScoped() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const list = draftRows(window, 1);
+        const search = draftControl(window, "Search");
+        search.text = "Absent";
+        tryCompare(list, "count", 0);
+        const sidebar = findChild(window, "emailWideSidebar");
+        tryVerify(() => !!findChild(sidebar, "emailLocalOutbox"));
+        findChild(sidebar, "emailLocalOutbox").click();
+        const outbox = findChild(window, "emailOutboxList");
+        tryVerify(() => mail.writes.length === 1);
+        const row = {draftId: "d", revision: "2", outboxId: "first", to: "", subject: "Print",
+                    state: "retryable", issue: "Refresh account", attachmentCount: 1};
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        tryCompare(outbox, "count", 1);
+        tryVerify(() => !!findChild(outbox, "emailOutboxRetry-0"));
+        findChild(outbox, "emailOutboxRetry-0").click();
+        compare(mail.writes[1], {operation: "retryOutbox", scope: "local", values: {outboxId: "first"}});
+        verify(!outbox.enabled);
+        verify(!window.view.requestClose());
+        window.view.selectLocalDrafts();
+        verify(window.view.showOutbox);
+        mail.draftFinished("retryOutbox", "local", {outboxId: "first", state: "queued", issue: ""}, "");
+        compare(mail.writes[2].operation, "outbox");
+        row.state = "queued";
+        row.issue = "";
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        tryVerify(() => findChild(outbox, "emailOutboxCancel-0")?.enabled);
+        findChild(outbox, "emailOutboxCancel-0").click();
+        compare(mail.writes[3], {operation: "cancelOutbox", scope: "local", values: {outboxId: "first"}});
+        mail.draftFinished("cancelOutbox", "local", {revision: "3"}, "");
+        tryCompare(window.view, "showDrafts", true);
+        tryCompare(list, "count", 1);
+        compare(search.text, "");
+        compare(outbox.count, 0);
+    }
+
+    function test_outboxPagingUnknownAndStaleAccount() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        window.view.selectLocalOutbox();
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => mail.writes.length === 1);
+        const rows = Array.from({length: 50}, (_, index) => ({draftId: "d" + index, outboxId: "o" + index,
+            revision: "1", subject: "Page " + index, to: "", attachmentCount: 0,
+            state: index ? "queued" : "unknown", issue: ""}));
+        mail.draftFinished("outbox", "local", {items: rows, hasMore: true}, "");
+        tryCompare(list, "count", 50);
+        tryVerify(() => !!findChild(list, "emailOutboxCancel-0"));
+        verify(!findChild(list, "emailOutboxCancel-0").visible);
+        verify(!findChild(list, "emailOutboxRetry-0").visible);
+        findChild(window, "emailOutboxNext").click();
+        compare(mail.writes[1].values.offset, 50);
+        mail.profiles = [{profileId: "one", draftScope: "other", accountName: "Other"}];
+        tryCompare(list, "count", 0);
+        mail.draftFinished("outbox", "local", {items: [rows[0]], hasMore: false}, "");
+        tryVerify(() => mail.writes.length === 3);
+        compare(mail.writes[2].scope, "other");
+        compare(mail.writes[2].values.offset, 0);
+        compare(list.count, 0);
+        mail.draftFinished("outbox", "other", {}, "Cannot list");
+        compare(findChild(window, "emailOutboxError").text, "Cannot list");
+        window.view.refresh();
+        compare(mail.writes[3].scope, "other");
+        mail.draftFinished("outbox", "other", {items: [rows[3]], hasMore: false}, "");
+        tryCompare(list, "count", 1);
+        mail.available = false;
+        tryCompare(list, "count", 0);
     }
 
     function test_duplicateWaitsForAutosaveAndKeepsTheOriginal() {

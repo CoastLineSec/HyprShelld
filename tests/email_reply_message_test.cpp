@@ -1,6 +1,7 @@
 #include "email/reply_message.h"
 #include "email_thread.h"
 #include "email_identity.h"
+#include "email_recipients.h"
 
 #include <QTest>
 
@@ -32,6 +33,23 @@ class EmailReplyMessageTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void reviewAccountsForEveryRecipient()
+    {
+        using EmailRecipients::validate;
+        QCOMPARE(validate({}, {}, {}), u"missing-recipients"_s);
+        QVERIFY(validate({}, {}, u"private@example.test").isEmpty());
+        QVERIFY(validate(u"\"Taylor, Jo\" <jo@example.test>, Pat <pat@example.test>",
+                         u"\"team,work\"@example.test", u"josé@exemple.test").isEmpty());
+        QCOMPARE(validate(u"Jo <JO@example.test>", {}, u"jo@example.test"), u"duplicate-recipient"_s);
+        QCOMPARE(validate({}, u"josé@example.test", u"jose\u0301@example.test"), u"duplicate-recipient"_s);
+        for (QStringView text : {u"pat@", u"bad address", u"bad, ok@example.test",
+                                 u"ok@example.test, ", u"a@example.test,,b@example.test",
+                                 u"\"missing end <ok@example.test>", u"unfinished <ok@example.test",
+                                 u"test@example.test\nBcc: x@example.test", u"a\u202eb@example.test",
+                                 u"\"A, B\" <a@example.test>, \"partial\\"})
+            QCOMPARE(validate(u"first@example.test", {}, text), u"invalid-recipient"_s);
+    }
+
     void concreteSenderIdsAndBounds()
     {
         using namespace EmailIdentity;

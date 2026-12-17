@@ -16,7 +16,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 12;
+inline constexpr quint32 emailStorageSchemaVersion = 13;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -195,6 +195,22 @@ struct DraftListResult final : StorageResult {
 
 struct DraftReadResult final : StorageResult {
   LocalDraft draft;
+};
+
+struct OutboxEntry final {
+  QString outboxId;
+  LocalDraft draft;
+  QString state;
+  QString issue;
+};
+
+struct OutboxResult final : StorageResult {
+  OutboxEntry entry;
+};
+
+struct OutboxListResult final : StorageResult {
+  QVector<OutboxEntry> entries;
+  bool hasMore = false;
 };
 
 struct QuiescenceSnapshot final : StorageResult {
@@ -406,6 +422,19 @@ public:
                                       quint64 expectedRevision,
                                       QStringView subject,
                                       QStringView plainBody);
+  // A review is tied to one saved version. The queue owns that draft until
+  // cancellation returns it to the editor with a fresh revision.
+  [[nodiscard]] OutboxResult reviewDraft(const ProfileScope &scope,
+                                         const DraftSelection &selection);
+  [[nodiscard]] OutboxResult queueDraft(const ProfileScope &scope,
+                                        const DraftSelection &selection);
+  [[nodiscard]] OutboxListResult listOutbox(const ProfileScope &scope,
+                                            quint32 offset);
+  [[nodiscard]] OutboxResult retryOutbox(const ProfileScope &scope,
+                                         QStringView outboxId);
+  [[nodiscard]] DraftResult cancelOutbox(const ProfileScope &scope,
+                                         QStringView outboxId);
+
   [[nodiscard]] StorageResult queueOutbox(QStringView profileId,
                                           QStringView outboxId,
                                           QStringView draftId,

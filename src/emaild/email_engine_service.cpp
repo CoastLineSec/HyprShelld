@@ -69,6 +69,12 @@ namespace {
           {QStringLiteral("interrupted"), draft.interrupted}};
 }
 
+[[nodiscard]] QVariantMap outboxStatus(const OutboxEntry &entry) {
+  return {{QStringLiteral("outboxId"), entry.outboxId},
+          {QStringLiteral("state"), entry.state},
+          {QStringLiteral("issue"), entry.issue}};
+}
+
 [[nodiscard]] bool parseDraftAttachments(const QVariant &value,
                                          QVector<DraftAttachment> &files) {
   // Only an explicit empty list removes every file. Never coerce malformed
@@ -1146,6 +1152,118 @@ qulonglong EmailEngineService::SaveDraft(const QString &profileId,
     return 0;
   }
   // Draft revisions are private to the editor and independent of the catalog.
+  return result.revision;
+}
+
+QVariantMap EmailEngineService::ReviewDraft(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const QString &draftId,
+    const qulonglong expectedRevision) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.reviewDraft(
+      {profileId, bindingReceipt, generation}, {draftId, expectedRevision});
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot review the draft."));
+    return {};
+  }
+  if (!result.entry.issue.isEmpty())
+    return {{QStringLiteral("issue"), result.entry.issue}};
+
+  const auto &draft = result.entry.draft;
+  // The editor already has the files. Only send their verified names and
+  // byte counts for the reviewed revision, never another copy of the data.
+  QVariantList files;
+  if (draft.attachments) {
+    for (const auto &file : *draft.attachments) {
+      if (!file.data) {
+        fail(emailError(u"StorageUnavailable"),
+             QStringLiteral("Cannot verify draft attachments."));
+        return {};
+      }
+      files.append(QVariantMap{{QStringLiteral("name"), file.name},
+                               {QStringLiteral("size"), uint(file.data->size())}});
+    }
+  }
+  if (files.size() != draft.attachmentCount) {
+    fail(emailError(u"StorageUnavailable"),
+         QStringLiteral("Cannot verify draft attachments."));
+    return {};
+  }
+  return {{QStringLiteral("draftId"), draft.draftId},
+          {QStringLiteral("revision"), draft.revision},
+          {QStringLiteral("identityAddress"), draft.identityAddress},
+          {QStringLiteral("to"), draft.to},
+          {QStringLiteral("cc"), draft.cc},
+          {QStringLiteral("bcc"), draft.bcc},
+          {QStringLiteral("subject"), draft.subject},
+          {QStringLiteral("plainBody"), draft.plainBody},
+          {QStringLiteral("attachments"), files}};
+}
+
+QVariantMap EmailEngineService::QueueDraft(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const QString &draftId,
+    const qulonglong expectedRevision) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.queueDraft(
+      {profileId, bindingReceipt, generation}, {draftId, expectedRevision});
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot queue the draft."));
+    return {};
+  }
+  if (result.entry.outboxId.isEmpty())
+    return {{QStringLiteral("issue"), result.entry.issue}};
+  return outboxStatus(result.entry);
+}
+
+QVariantMap EmailEngineService::ListOutbox(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const uint offset) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result =
+      storage_.listOutbox({profileId, bindingReceipt, generation}, offset);
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot read the Outbox."));
+    return {};
+  }
+  QVariantList items;
+  for (const auto &entry : result.entries) {
+    auto row = draftSummary(entry.draft);
+    row.insert(outboxStatus(entry));
+    items.append(std::move(row));
+  }
+  return {{QStringLiteral("items"), items},
+          {QStringLiteral("hasMore"), result.hasMore}};
+}
+
+QVariantMap EmailEngineService::RetryOutbox(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const QString &outboxId) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result =
+      storage_.retryOutbox({profileId, bindingReceipt, generation}, outboxId);
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot retry this Outbox item."));
+    return {};
+  }
+  return outboxStatus(result.entry);
+}
+
+qulonglong EmailEngineService::CancelOutbox(
+    const QString &profileId, const QString &bindingReceipt,
+    const qulonglong generation, const QString &outboxId) {
+  if (!admitApplicationAccess())
+    return 0;
+  const auto result =
+      storage_.cancelOutbox({profileId, bindingReceipt, generation}, outboxId);
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot return this item to drafts."));
+    return 0;
+  }
   return result.revision;
 }
 

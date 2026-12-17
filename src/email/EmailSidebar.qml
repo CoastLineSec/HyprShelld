@@ -13,11 +13,13 @@ ShellSectionBackground {
     property string selectedProfileId: ""
     property string selectedFolderId: ""
     property bool localDrafts: false
+    property bool localOutbox: false
     property string manageAccountsObjectName: "emailManageAccounts"
     property bool lifecycleBlocked: false
     signal profileSelected(string profileId)
     signal folderSelected(string profileId, string folderId)
     signal localDraftsRequested()
+    signal localOutboxRequested()
     signal accountsRequested()
 
     color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
@@ -136,6 +138,8 @@ ShellSectionBackground {
                             if (modelData.draftScope)
                                 folders.splice(inbox >= 0 ? 1 : 0, 0, {
                                     local: true, role: "drafts", name: qsTr("Local drafts")
+                                }, {
+                                    local: true, role: "outbox", name: qsTr("Outbox")
                                 });
                             return folders;
                         }
@@ -217,10 +221,11 @@ ShellSectionBackground {
                                 ShellItemDelegate {
                                     id: folderButton
                                     required property var modelData
-                                    readonly property bool selected: modelData.local ? root.localDrafts
+                                    readonly property bool outbox: !!modelData.local && modelData.role === "outbox"
+                                    readonly property bool selected: outbox ? root.localOutbox : modelData.local ? root.localDrafts
                                         : root.selectedFolderId === modelData.folderId
                                     readonly property bool showUnread: modelData.unreadKnown !== false && Number(modelData.unread || 0) > 0
-                                    objectName: modelData.local ? "emailLocalDrafts" : "emailFolder-" + modelData.folderId
+                                    objectName: outbox ? "emailLocalOutbox" : modelData.local ? "emailLocalDrafts" : "emailFolder-" + modelData.folderId
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     implicitHeight: ControlMetrics.precise ? 36 : 40
@@ -231,7 +236,9 @@ ShellSectionBackground {
                                         : ""].filter(Boolean).join(" · ")
                                     Accessible.selected: selected
                                     onClicked: {
-                                        if (modelData.local)
+                                        if (outbox)
+                                            root.localOutboxRequested();
+                                        else if (modelData.local)
                                             root.localDraftsRequested();
                                         else
                                             root.folderSelected(modelData.profileId, modelData.folderId);

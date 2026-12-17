@@ -80,6 +80,8 @@ TestCase {
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
+                rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
+                rows.push({tag: "outbox-" + style + "-" + layout, mode, state: "outbox", style, layout});
             }
         }
         return rows;
@@ -141,7 +143,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
-        const withFiles = ["received", "reply", "sender"].includes(data.state);
+        const withFiles = ["received", "reply", "sender", "review", "outbox"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -150,7 +152,37 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (data.state === "sender" && data.style === "structured") {
+        if (data.state === "review" || data.state === "outbox") {
+            const mail = window.mail;
+            mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
+                identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
+            })));
+            mail.folders = folders();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            if (data.state === "review") {
+                mail.attachmentStore.items = mail.workshopFiles;
+                window.view.editCreatedDraft("coastline", mail.workshopDraft);
+                const review = findChild(window, "emailReviewSend");
+                tryVerify(() => review.visible && review.enabled);
+                review.click();
+                const dialog = findChild(window, "emailSendReview");
+                tryCompare(dialog, "opened", true);
+                wait(ControlMetrics.popupDuration);
+                for (const name of ["emailReviewBack", "emailQueueDraft"]) {
+                    const button = findChild(dialog, name);
+                    verify(button.visible && button.enabled);
+                    const point = button.mapToItem(window.captureRoot, 0, 0);
+                    verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
+                    verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
+                }
+            } else {
+                window.view.selectLocalOutbox();
+                const list = findChild(window, "emailOutboxList");
+                tryCompare(list, "count", 3);
+                tryVerify(() => !!findChild(list, "emailOutboxCancel-0")?.visible);
+                tryVerify(() => !!findChild(list, "emailOutboxRetry-1")?.enabled);
+            }
+        } else if (data.state === "sender" && data.style === "structured") {
             window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
                 identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
             })));

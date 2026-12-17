@@ -299,6 +299,29 @@ public slots:
         return page;
     }
 
+    QVariantMap ListOutbox(const QString &id, const QString &receipt, qulonglong generation, uint offset)
+    {
+        return ListDrafts(id, receipt, generation, offset);
+    }
+
+    QVariantMap ReviewDraft(const QString &id, const QString &receipt, qulonglong generation,
+                            const QString &draftId, qulonglong expected)
+    {
+        return expected == 9007199254740993ULL ? GetDraft(id, receipt, generation, draftId) : QVariantMap{};
+    }
+
+    QVariantMap QueueDraft(const QString &id, const QString &receipt, qulonglong generation,
+                           const QString &draftId, qulonglong expected)
+    {
+        return ReviewDraft(id, receipt, generation, draftId, expected);
+    }
+
+    QVariantMap RetryOutbox(const QString &id, const QString &receipt, qulonglong generation,
+                            const QString &outboxId)
+    {
+        return GetDraft(id, receipt, generation, outboxId);
+    }
+
     QVariantMap QueryDrafts(const QString &id, const QString &receipt, qulonglong generation,
                             uint offset, const QVariantMap &query)
     {
@@ -1570,6 +1593,74 @@ private slots:
         QVERIFY(done.last()[2].toMap().isEmpty());
         QCOMPARE(done.last()[3].toString(), "");
         QCOMPARE(runtime.draftCalls, 4);
+    }
+
+    void outboxAcknowledgementsAreBoundAndPrivate()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto id = client.newDraftId();
+        const auto key = client.newDraftId();
+        const QVariantMap selection{{"draftId", id}, {"revision", "9007199254740993"}};
+        const QVariantMap action{{"outboxId", key}};
+        const QVariantMap page{{"offset", 50}};
+        const auto request = [&](const QString &op, const QVariantMap &values, bool success) {
+            done.clear();
+            client.requestDraft(op, scope, values);
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first().at(3).toString().isEmpty(), success);
+        };
+        request("queue", {{"draftId", id}, {"revision", "0"}}, false);
+        request("review", {{"draftId", id}, {"revision", 1}}, false);
+        request("outbox", {{"offset", -1}}, false);
+        request("cancelOutbox", {{"outboxId", "bad"}}, false);
+        request("retryOutbox", {{"outboxId", key}, {"state", "queued"}}, false);
+        QCOMPARE(runtime.draftCalls, 0);
+
+        const QVariantMap file{{"name", "proof.pdf"}, {"size", 13U}};
+        runtime.draft = {{"draftId", id}, {"revision", 9007199254740993ULL},
+                         {"identityAddress", "me@example.test"}, {"to", "to@example.test"},
+                         {"cc", ""}, {"bcc", "blind@example.test"}, {"subject", "Subject"},
+                         {"plainBody", "Body"}, {"attachments", QVariantList{file}}};
+        request("review", selection, true);
+        QCOMPARE(done.first()[2].toMap().value("revision").toString(), "9007199254740993");
+        runtime.draft["draftId"] = client.newDraftId();
+        request("review", selection, false);
+        runtime.draft["draftId"] = id;
+        runtime.draft["attachments"] = QVariantList{QVariantMap{{"name", "file"}, {"size", 1U}, {"data", "private"}}};
+        request("review", selection, false);
+        QVERIFY(done.first()[2].toMap().isEmpty());
+        runtime.draft = {{"issue", "duplicate-recipient"}};
+        request("queue", selection, false);
+        QVERIFY(done.first()[3].toString().contains("duplicate"));
+        runtime.draft = {{"outboxId", key}, {"state", "sent"}, {"issue", ""}};
+        request("queue", selection, false);
+        QVERIFY(done.first()[2].toMap().value("unconfirmed").toBool());
+        runtime.draft["state"] = "user-action";
+        runtime.draft["issue"] = "changed-binding";
+        request("retryOutbox", {{"outboxId", client.newDraftId()}}, false);
+        request("retryOutbox", action, true);
+        QVERIFY(!done.first()[2].toMap().value("canRetry").toBool());
+        QVERIFY(done.first()[2].toMap().value("canCancel").toBool());
+
+        auto summary = storedDraft(id, {});
+        for (const auto field : {"plainBody", "cc", "bcc", "attachments"})
+            summary.remove(field);
+        summary.insert(runtime.draft);
+        runtime.page = {{"items", QVariantList{summary}}, {"hasMore", false}};
+        request("outbox", page, true);
+        runtime.page["items"] = QVariantList{summary, summary};
+        request("outbox", page, false);
+        summary["bcc"] = "private@example.test";
+        runtime.page["items"] = QVariantList{summary};
+        request("outbox", page, false);
+        QVERIFY(done.first()[2].toMap().isEmpty());
+        QVERIFY(!done.first()[3].toString().contains("private"));
     }
 
     void draftQueriesKeepExactRevisionsForBulkDiscard()

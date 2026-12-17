@@ -38,6 +38,7 @@ Item {
     property string returnId: ""
     property int returnIndex: -1
     signal closeRequested()
+    signal outboxRequested()
 
     function finishAndClose() {
         if (composer)
@@ -646,6 +647,15 @@ Item {
             profile: root.scope === session.scope ? root.profile : null
             available: root.available && root.scope === session.scope
             lifecycleBlocked: root.lifecycleBlocked
+            onOutboxRequested: {
+                editor.active = false;
+                if (root.mail.attachmentStore)
+                    root.mail.attachmentStore.clear();
+                root.session = null;
+                root.clearSelection();
+                root.rows = [];
+                root.outboxRequested();
+            }
             onFinished: closeWindow => {
                 if (root.scope === session.scope && session.draft.revision !== "0") {
                     root.returnId = draftId;

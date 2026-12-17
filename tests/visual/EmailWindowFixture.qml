@@ -38,6 +38,16 @@ ApplicationWindow {
         property bool ready: true
         property bool available: true
         property QtObject messagePreview: QtObject {}
+        readonly property var workshopDraft: ({
+            draftId: "workshop", revision: "3", identityId: "coastline-1", identityAddress: "workshop@coastline.test",
+            to: "Avery Stone <avery@example.test>", cc: "morgan@example.test", bcc: "records@coastline.test",
+            subject: "Saturday print workshop",
+            plainBody: "Hi Avery,\n\nThe lakefront print is my favorite. I’ve attached the final proof and Saturday’s schedule.\n\nSee you at the studio,\nAlex"
+        })
+        readonly property var workshopFiles: [
+            {id: "proof", name: "Lakefront print.pdf", size: 851968},
+            {id: "schedule", name: "Workshop schedule.pdf", size: 98304}
+        ]
         signal draftFinished(string operation, string scope, var result, string error)
         function requestDraft(operation, scope, values) {
             const draft = {draftId: "local-one", revision: "1", interrupted: true,
@@ -48,6 +58,22 @@ ApplicationWindow {
                 draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
             else if (operation === "get")
                 draftFinished(operation, scope, draft, "");
+            else if (operation === "review")
+                draftFinished(operation, scope, Object.assign({}, workshopDraft, {
+                    attachments: workshopFiles.map(file => ({name: file.name, size: file.size}))
+                }), "");
+            else if (operation === "outbox")
+                draftFinished(operation, scope, {items: [
+                    {outboxId: "first", draftId: workshopDraft.draftId, revision: workshopDraft.revision,
+                     to: workshopDraft.to, subject: workshopDraft.subject, attachmentCount: workshopFiles.length,
+                     updatedUtcMs: 1780416120000, state: "queued", issue: ""},
+                    {outboxId: "second", draftId: "paper", revision: "1", to: "supply@example.test",
+                     subject: "Paper samples for the studio", attachmentCount: 0, updatedUtcMs: 1780414320000,
+                     state: "retryable", issue: "Sync this account to check the From address, then retry."},
+                    {outboxId: "third", draftId: "exhibition", revision: "2", to: "gallery@example.test",
+                     subject: "Winter exhibition proofs", attachmentCount: 1, updatedUtcMs: 1780408920000,
+                     state: "user-action", issue: "This From address is no longer available. Return to drafts to choose another."}
+                ], hasMore: false}, "");
             else if (operation === "replyAll")
                 draftFinished(operation, scope, {draftId: "reply", revision: "1", interrupted: true,
                     identityId: values.identityId || "",

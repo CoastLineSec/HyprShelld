@@ -30,6 +30,18 @@ QString id()
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+// ListView delegates live in the visual tree below its content item.
+QQuickItem *visualChild(QQuickItem *root, QStringView name)
+{
+    if (root->objectName() == name)
+        return root;
+    for (auto *item : root->childItems()) {
+        if (auto *found = visualChild(item, name))
+            return found;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 class EmailDraftsTest final : public QObject {
@@ -40,6 +52,7 @@ private slots:
     void attachmentIntake();
     void attachmentSaving();
     void replyThroughReader();
+    void outboxAcrossWindows();
     void recoverAcrossWindows();
 };
 
@@ -365,6 +378,178 @@ void EmailDraftsTest::replyThroughReader()
     mail.requestDraft("defaultIdentity", draftScope, {{"identityId", QString{}}});
     QTRY_COMPARE(account().value("suggestedIdentityId").toString(), primary->id);
     QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
+}
+
+void EmailDraftsTest::outboxAcrossWindows()
+{
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(temporary.isValid() && storage.open().ok());
+    const EmailProfileBinding binding{
+        .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
+        .providerId = u"google"_s, .displayName = u"alex@example.test"_s,
+        .adapterKind = u"gmail-api"_s, .bindingReceipt = id(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    QVERIFY(storage.reconcileProfile(binding).ok());
+    const DraftScope scope{binding.profileId, binding.bindingReceipt, 1};
+    const auto sender = EmailIdentity::make(u"gmail", u"studio@example.test", u"Studio", true);
+    QVERIFY(sender);
+    QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
+
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"outbox-engine"_s);
+    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"outbox-window"_s);
+    EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
+    QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+    QVERIFY(backend.registerService(QString::fromLatin1(emailBusName)));
+    QVERIFY(frontend.registerService(u"org.hyprshelld.EmailApp1"_s));
+    const auto release = qScopeGuard([&] {
+        frontend.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+        backend.unregisterService(QString::fromLatin1(emailBusName));
+    });
+
+    const auto body = u"Meet at the studio at noon."_s;
+    const auto bcc = u"records@example.test"_s;
+    const auto payload = QByteArray::fromHex("010002ff");
+    QVariantMap selection;
+    QString outboxId;
+    for (const bool reopening : {false, true}) {
+        if (reopening) {
+            storage.close();
+            QVERIFY(storage.open().ok());
+            QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 1);
+            // The sender directory is temporarily unavailable after restart.
+            QVERIFY(storage.replaceIdentities(scope, {}, false).ok());
+        }
+        EmailClient mail(frontend, nullptr, [&](const auto &, const QString &owner) { return owner == backend.baseService(); });
+        QQmlEngine engine;
+        engine.addImportPath(QStringLiteral(HYPRSHELLD_DRAFT_IMPORTS));
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(HYPRSHELLD_DRAFT_VIEW)));
+        const auto client = QVariant::fromValue(&mail);
+        QQuickWindow window;
+        window.resize(1180, 760);
+        std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"mail"_s, client}, {u"preferences"_s, client}}));
+        QVERIFY2(view, qPrintable(component.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(view.get());
+        QVERIFY(item);
+        item->setParentItem(window.contentItem());
+        item->setSize(window.size());
+        window.show();
+        mail.start();
+        QTRY_COMPARE(view->property("selectedProfileId").toString(), binding.profileId);
+        QTRY_VERIFY(mail.available() && !mail.busy());
+        const auto draftScope = mail.profiles().first().toMap().value("draftScope").toString();
+        QVERIFY(!draftScope.isEmpty());
+        QSignalSpy replies(&mail, &EmailClient::draftFinished);
+        const auto result = [&](QStringView operation) {
+            for (auto it = replies.crbegin(); it != replies.crend(); ++it) {
+                if (it->at(0).toString() == operation && it->at(3).toString().isEmpty())
+                    return it->at(2).toMap();
+            }
+            return QVariantMap{};
+        };
+        const auto control = [&](QStringView name) { return visualChild(window.contentItem(), name); };
+        const auto click = [&](QStringView name) {
+            auto *button = control(name);
+            return button && button->isVisible() && button->isEnabled() && QMetaObject::invokeMethod(button, "click");
+        };
+        if (!reopening) {
+            QVERIFY(QMetaObject::invokeMethod(view.get(), "selectLocalDrafts"));
+            QTRY_VERIFY(control(u"emailCompose") && control(u"emailCompose")->isEnabled());
+            QVERIFY(click(u"emailCompose"));
+            QVERIFY(control(u"emailDraftBody"));
+            QVERIFY(control(u"emailDraftSubject")->setProperty("text", u"Print workshop"_s));
+            QVERIFY(control(u"emailDraftTo")->setProperty("text", u"avery@example.test"_s));
+            QVERIFY(click(u"emailDraftCopies"));
+            QVERIFY(control(u"emailDraftCc")->setProperty("text", u"morgan@example.test"_s));
+            QVERIFY(control(u"emailDraftBcc")->setProperty("text", bcc));
+            QFile file(temporary.filePath(u"proof.bin"_s));
+            QVERIFY(file.open(QFile::WriteOnly));
+            QCOMPARE(file.write(payload), payload.size());
+            file.close();
+            auto *files = qobject_cast<EmailAttachments *>(mail.attachmentStore());
+            QVERIFY(files);
+            files->addFiles({QUrl::fromLocalFile(file.fileName())});
+            QTRY_COMPARE(files->items().size(), 1);
+            QVERIFY(file.remove());
+            // Request review in the same event turn as the edit, before autosave.
+            QVERIFY(control(u"emailDraftBody")->setProperty("text", body));
+            QVERIFY(view->property("unsavedChanges").toBool());
+            QVERIFY(click(u"emailReviewSend"));
+            QTRY_VERIFY(!result(u"review").isEmpty());
+            const auto reviewed = result(u"review");
+            QCOMPARE(reviewed.value("identityAddress").toString(), sender->address);
+            QCOMPARE(reviewed.value("bcc").toString(), bcc);
+            QCOMPARE(reviewed.value("plainBody").toString(), body);
+            const auto attachments = reviewed.value("attachments").toList();
+            QCOMPARE(attachments.size(), 1);
+            QCOMPARE(attachments.first().toMap().value("name").toString(), "proof.bin");
+            QCOMPARE(attachments.first().toMap().value("size").toInt(), payload.size());
+            QVERIFY(!attachments.first().toMap().contains("data"));
+            selection = {{"draftId", reviewed.value("draftId")}, {"revision", reviewed.value("revision")}};
+            QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 0);
+            auto *dialog = view->findChild<QObject *>(u"emailSendReview"_s);
+            QVERIFY(dialog);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            QVERIFY(control(u"emailReviewBcc") && control(u"emailReviewBcc")->isVisible());
+            QCOMPARE(control(u"emailReviewBcc")->property("value").toString(), bcc);
+            QVERIFY(click(u"emailQueueDraft"));
+            QTRY_COMPARE(result(u"queue").value("state").toString(), "queued");
+            outboxId = result(u"queue").value("outboxId").toString();
+            QVERIFY(!outboxId.isEmpty());
+        } else {
+            QVERIFY(click(u"emailLocalOutbox"));
+        }
+        QTRY_COMPARE(result(u"outbox").value("items").toList().size(), 1);
+        const auto row = result(u"outbox").value("items").toList().first().toMap();
+        QCOMPARE(row.value("outboxId").toString(), outboxId);
+        QCOMPARE(row.value("draftId"), selection.value("draftId"));
+        QCOMPARE(row.value("state").toString(), reopening ? u"retryable"_s : u"queued"_s);
+        for (const auto key : {"bcc", "cc", "plainBody", "identityAddress", "attachments"})
+            QVERIFY(!row.contains(key));
+        const auto drafts = storage.listDrafts(scope, 0, 50);
+        QVERIFY(drafts.ok() && drafts.drafts.isEmpty());
+        QTRY_VERIFY(!mail.busy());
+        if (!reopening) {
+            // Replaying a request after losing the acknowledgement is idempotent.
+            replies.clear();
+            mail.requestDraft("queue", draftScope, selection);
+            QTRY_COMPARE(result(u"queue").value("outboxId").toString(), outboxId);
+            QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 1);
+            continue;
+        }
+
+        QVERIFY(!row.value("issue").toString().isEmpty());
+        QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
+        QTRY_VERIFY(control(u"emailOutboxRetry-0"));
+        QVERIFY(click(u"emailOutboxRetry-0"));
+        QTRY_COMPARE(result(u"retryOutbox").value("state").toString(), "queued");
+        QCOMPARE(result(u"retryOutbox").value("outboxId").toString(), outboxId);
+        QTRY_VERIFY(!mail.busy() && control(u"emailOutboxCancel-0") && control(u"emailOutboxCancel-0")->isEnabled());
+        QVERIFY(click(u"emailOutboxCancel-0"));
+        QTRY_VERIFY(view->property("localDrafts").toBool());
+        QTRY_COMPARE(result(u"list").value("drafts").toList().size(), 1);
+        const auto saved = storage.readDraft(scope, selection.value("draftId").toString());
+        QVERIFY(saved.ok());
+        QVERIFY(saved.draft.revision > selection.value("revision").toULongLong());
+        QCOMPARE(saved.draft.identityId, sender->id);
+        QCOMPARE(saved.draft.plainBody, body);
+        QCOMPARE(saved.draft.bcc, bcc);
+        QCOMPARE(saved.draft.cc, "morgan@example.test");
+        QCOMPARE(saved.draft.attachmentCount, 1);
+        QVERIFY(saved.draft.attachments && saved.draft.attachments->size() == 1);
+        QCOMPARE(saved.draft.attachments->first().data.value(), payload);
+
+        // An old confirmation arriving after cancellation cannot requeue it.
+        QTRY_VERIFY(!mail.busy());
+        replies.clear();
+        mail.requestDraft("queue", draftScope, selection);
+        QTRY_VERIFY(!replies.isEmpty());
+        QCOMPARE(replies.first()[0].toString(), "queue");
+        QVERIFY(!replies.first()[3].toString().isEmpty());
+        QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 0);
+        QCOMPARE(storage.listDrafts(scope, 0, 50).drafts.size(), 1);
+    }
 }
 
 void EmailDraftsTest::recoverAcrossWindows()

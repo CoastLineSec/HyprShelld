@@ -128,8 +128,9 @@ copy. You can download selected attachments, preview images and PDFs, and
 save one file or a batch. Reply, Reply All and Forward create recoverable
 local drafts under the account you choose. Gmail and Fastmail JMAP let you
 choose a default From address for each account. Replies can match a verified
-alias in To or Cc. Forwarded attachments are opt-in.
-Scripts and remote content stay blocked. Sending remains unavailable.
+alias in To or Cc. Forwarded attachments are opt-in. Review a saved message
+and its attachments, move it to the account’s [local Outbox](docs/emaild.md#review-and-queue-a-message)
+or return it to drafts. Delivery is disabled. Scripts and remote content stay blocked.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays

@@ -4,6 +4,7 @@
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
 #include "email_identity.h"
+#include "email_recipients.h"
 
 #include <QCryptographicHash>
 #include <QDBusArgument>
@@ -552,32 +553,120 @@ bool validDraft(const QVariantMap &values, bool full)
         && validDraftTime(timestamp);
 }
 
-std::optional<QVariantMap> draftPage(const QVariantMap &page, bool queried)
+QString outboxIssue(const QString &code)
+{
+    if (code == u"missing-recipients")
+        return EmailClient::tr("Add at least one recipient in To, Cc or Bcc.");
+    if (code == u"invalid-recipient")
+        return EmailClient::tr("Complete or correct all addresses in To, Cc and Bcc.");
+    if (code == u"duplicate-recipient")
+        return EmailClient::tr("Remove duplicate addresses from To, Cc and Bcc.");
+    if (code == u"missing-identity")
+        return EmailClient::tr("Choose a From address for this account.");
+    if (code == u"unavailable-identity")
+        return EmailClient::tr("Sync this account to check the From address, then retry.");
+    if (code == u"invalid-identity")
+        return EmailClient::tr("This From address is no longer available. Return to drafts to choose another.");
+    if (code == u"changed-binding")
+        return EmailClient::tr("Account access changed. Return to drafts and review the sender again.");
+    if (code == u"invalid-attachments")
+        return EmailClient::tr("Check the saved attachments before trying again.");
+    return EmailClient::tr("Check this message in Local drafts or the Outbox before trying again.");
+}
+
+std::optional<QVariantMap> outboxStatus(QVariantMap status)
+{
+    const auto state = status.value(u"state"_s);
+    const auto issue = status.value(u"issue"_s);
+    if (status.size() != 3 || !validUuid(status.value(u"outboxId"_s))
+        || !boundedText(state, 16, false) || !validErrorCode(issue)
+        || !QStringList{u"queued"_s, u"retryable"_s, u"user-action"_s, u"unknown"_s}.contains(state.toString())
+        || (state == u"queued"_s && !issue.toString().isEmpty()))
+        return std::nullopt;
+    const bool canCancel = state != u"unknown"_s;
+    status.insert(u"canCancel"_s, canCancel);
+    status.insert(u"canRetry"_s, canCancel && issue != u"changed-binding"_s);
+    if (!issue.toString().isEmpty())
+        status[u"issue"_s] = outboxIssue(issue.toString());
+    return status;
+}
+
+std::optional<QVariantMap> reviewedDraft(QVariantMap review, const QVariant &id, quint64 expected)
+{
+    const auto revision = review.value(u"revision"_s);
+    const auto address = review.value(u"identityAddress"_s);
+    const auto files = variantList(review.value(u"attachments"_s));
+    if (review.size() != 9 || !validUuid(review.value(u"draftId"_s)) || review.value(u"draftId"_s) != id
+        || !unsignedInteger(revision) || revision.toULongLong() != expected
+        || !boundedText(address, 254) || (!address.toString().isEmpty() && !EmailIdentity::validAddress(address.toString()))
+        || !draftText(review.value(u"subject"_s), 998) || !draftText(review.value(u"plainBody"_s), 1024 * 1024, true)
+        || !draftText(review.value(u"to"_s), 4096) || !draftText(review.value(u"cc"_s), 4096)
+        || !draftText(review.value(u"bcc"_s), 4096) || !files || files->size() > EmailAttachment::maxFiles
+        || !EmailRecipients::validate(review.value(u"to"_s).toString(), review.value(u"cc"_s).toString(),
+                                      review.value(u"bcc"_s).toString()).isEmpty())
+        return std::nullopt;
+    QVariantList attachments;
+    uint total = 0;
+    for (const auto &item : *files) {
+        const auto file = normalizedMap(variantMap(item));
+        const auto size = file.value(u"size"_s);
+        const auto name = file.value(u"name"_s);
+        if (file.size() != 2 || !boundedText(name, 255, false) || !EmailAttachment::validName(name.toString())
+            || size.metaType().id() != QMetaType::UInt || size.toUInt() > EmailAttachment::maxFileBytes)
+            return std::nullopt;
+        total += size.toUInt();
+        if (total > EmailAttachment::maxTotalBytes)
+            return std::nullopt;
+        attachments.append(file);
+    }
+    review[u"attachments"_s] = attachments;
+    review[u"revision"_s] = QString::number(expected);
+    return review;
+}
+
+enum class DraftPage { Legacy, Query, Outbox };
+
+std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind)
 {
     const auto items = variantList(page.value(u"items"_s));
     const auto more = page.value(u"hasMore"_s);
     if (page.size() != 2 || !items || items->size() > 50 || !boolean(more)
         || (more.toBool() && items->size() != 50))
         return std::nullopt;
+    const bool queried = kind == DraftPage::Query;
     QVariantList drafts;
-    QSet<QString> ids;
+    QSet<QString> ids, outboxIds;
     for (const auto &item : *items) {
         auto summary = normalizedMap(variantMap(item));
         const auto id = summary.value(u"draftId"_s).toString();
         const auto created = queried ? summary.take(u"createdUtcMs"_s) : QVariant{};
         if (queried && (!validDraftTime(created) || !summary.contains(u"attachmentCount"_s)))
             return std::nullopt;
+        std::optional<QVariantMap> status;
+        if (kind == DraftPage::Outbox) {
+            status = outboxStatus({{u"outboxId"_s, summary.take(u"outboxId"_s)},
+                                   {u"state"_s, summary.take(u"state"_s)},
+                                   {u"issue"_s, summary.take(u"issue"_s)}});
+            if (!status || !summary.contains(u"attachmentCount"_s))
+                return std::nullopt;
+            const auto entry = status->value(u"outboxId"_s).toString();
+            if (outboxIds.contains(entry))
+                return std::nullopt;
+            outboxIds.insert(entry);
+        }
         if (!validDraft(summary, false) || ids.contains(id))
             return std::nullopt;
         ids.insert(id);
         const auto revision = summary.take(u"revision"_s);
-        if (queried) {
+        if (queried)
             summary.insert(u"createdUtcMs"_s, created);
+        if (kind != DraftPage::Legacy)
             summary.insert(u"revision"_s, revision.toString());
-        }
+        if (status)
+            summary.insert(*status);
         drafts.append(summary);
     }
-    return QVariantMap{{u"drafts"_s, drafts}, {u"hasMore"_s, more}};
+    return QVariantMap{{kind == DraftPage::Outbox ? u"items"_s : u"drafts"_s, drafts}, {u"hasMore"_s, more}};
 }
 
 std::optional<QVariantMap> selectedRevisions(const QVariant &selection)
@@ -1086,6 +1175,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     }
 
     const auto draftId = values.value(u"draftId"_s);
+    const auto outboxId = values.value(u"outboxId"_s);
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
     const bool duplicating = operation == u"duplicate";
@@ -1120,7 +1210,11 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     if (choosingDefault) {
         method = u"SetDefaultIdentity"_s;
         arguments.append(sender);
-    } else if (operation == u"list") {
+    } else if ((operation == u"retryOutbox" || operation == u"cancelOutbox")
+               && values.size() == 1 && validUuid(outboxId)) {
+        method = operation == u"retryOutbox" ? u"RetryOutbox"_s : u"CancelOutbox"_s;
+        arguments.append(outboxId);
+    } else if (operation == u"list" || (operation == u"outbox" && values.size() == 1)) {
         const auto offset = values.value(u"offset"_s);
         const auto type = offset.metaType().id();
         if ((type == QMetaType::Int || type == QMetaType::UInt || type == QMetaType::Double)
@@ -1128,7 +1222,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             && offset.toDouble() == offset.toUInt()) {
             arguments.append(offset.toUInt());
             if (values.size() == 1) {
-                method = u"ListDrafts"_s;
+                method = operation == u"outbox" ? u"ListOutbox"_s : u"ListDrafts"_s;
             } else if (values.size() == 5 && draftText(values.value(u"search"_s), 256)
                        && boolean(values.value(u"recovered"_s)) && boolean(values.value(u"attachments"_s))
                        && boolean(values.value(u"created"_s))) {
@@ -1188,7 +1282,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                    && expected <= std::numeric_limits<qint64>::max()) {
             // Preserve 64-bit revisions as decimal strings across the JavaScript boundary.
             arguments.append(QVariant::fromValue(duplicating ? 0ULL : expected));
-            if (operation == u"discard" && values.size() == 2 && expected > 0) {
+            if ((operation == u"review" || operation == u"queue") && values.size() == 2 && expected > 0) {
+                method = operation == u"review" ? u"ReviewDraft"_s : u"QueueDraft"_s;
+            } else if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
             } else if (values.size() == (withFiles ? 9 : 8) + (explicitSender ? 1 : 0) && draftFields(values, true)
                        && ((operation == u"save" && expected < std::numeric_limits<qint64>::max())
@@ -1246,7 +1342,8 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, copyId, submittedFiles, imported, thread, sender, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender,
+         queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -1291,8 +1388,24 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1) {
                 const auto value = reply.arguments().first();
                 std::optional<QVariantMap> result;
-                if (draftOperation_ == u"list") {
-                    result = draftPage(normalizedMap(variantMap(value)), queried);
+                if (draftOperation_ == u"list" || draftOperation_ == u"outbox") {
+                    const auto kind = draftOperation_ == u"outbox" ? DraftPage::Outbox
+                        : queried ? DraftPage::Query : DraftPage::Legacy;
+                    result = draftPage(normalizedMap(variantMap(value)), kind);
+                } else if (draftOperation_ == u"review" || draftOperation_ == u"queue"
+                           || draftOperation_ == u"retryOutbox") {
+                    const auto fields = normalizedMap(variantMap(value));
+                    if (fields.size() == 1 && validErrorCode(fields.value(u"issue"_s), false)) {
+                        finishDraft({}, outboxIssue(fields.value(u"issue"_s).toString()));
+                        return;
+                    }
+                    if (draftOperation_ == u"review")
+                        result = reviewedDraft(fields, draftId, expected);
+                    else if (draftOperation_ == u"queue" || fields.value(u"outboxId"_s) == outboxId)
+                        result = outboxStatus(fields);
+                } else if (draftOperation_ == u"cancelOutbox" && unsignedInteger(value)
+                           && value.toULongLong() && value.toULongLong() <= std::numeric_limits<qint64>::max()) {
+                    result = QVariantMap{{u"revision"_s, value.toString()}};
                 } else if (draftOperation_ == u"get") {
                     result = openDraft(attachments_, draftScope_, draftId.toString(), value);
                 } else if ((draftOperation_ == u"duplicate" || draftOperation_ == u"import" || isResponse(draftOperation_))
@@ -1318,6 +1431,11 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     return;
                 }
             }
+            if (draftOperation_ == u"queue" || draftOperation_ == u"retryOutbox" || draftOperation_ == u"cancelOutbox") {
+                finishDraft({{u"unconfirmed"_s, true}},
+                            tr("Emaild couldn’t confirm the change. Check the Outbox and Local drafts before trying again."));
+                return;
+            }
             finishDraft({}, draftOperation_ == u"import"
                 ? tr("Emaild couldn’t confirm the import. Check Local drafts before trying again.")
                 : tr("Emaild couldn’t confirm the draft operation. Check local storage and try again."));
@@ -1340,8 +1458,12 @@ void EmailClient::cancelUnavailableDraft()
     if (pendingResponse_ && (!available() || !mailboxScopes_.values().contains(pendingResponse_->scope)
         || !mailboxScopes_.values().contains(reading_.value(u"sourceScope"_s).toString())))
         cancelAttachment();
-    if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_)))
-        finishDraft({}, tr("Emaild or account access changed. Check your local drafts before retrying."));
+    if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_))) {
+        if (draftOperation_ == u"queue")
+            finishDraft({{u"unconfirmed"_s, true}}, tr("Access changed before Emaild confirmed the move. Check the Outbox and Local drafts."));
+        else
+            finishDraft({}, tr("Emaild or account access changed. Check your local drafts before retrying."));
+    }
 }
 
 void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane)
