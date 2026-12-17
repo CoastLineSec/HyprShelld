@@ -65,6 +65,9 @@ private:
       GCancellable *cancellable) const;
   [[nodiscard]] EmailCredentialLeaseResult acquire(
       const EmailProfileBinding &binding, const QString &role, MailEndpoint &endpoint) const;
+  [[nodiscard]] EmailSyncOutcome runFlags(
+      const EmailProfileBinding &binding, const QString &folderId,
+      const FlagOperation &operation, GCancellable *cancel) const;
   [[nodiscard]] EmailSyncOutcome runSmtpSubmission(
       const EmailProfileBinding &binding, const OutboxOperation &operation,
       SubmissionResult attempt, GCancellable *cancel) const;

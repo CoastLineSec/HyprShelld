@@ -217,7 +217,11 @@ public:
     QVariantMap delayedFile;
     bool delayDownload = false;
     QVariantMap olderProfiles;
+    QVariantMap inboxUnread;
     QVariantList combinedMessages;
+    QList<QVariantList> flagRequests;
+    QList<QVariantMap> flagReplies;
+    bool delayFlags = false;
     QVariantMap mailbox;
     QStringList folderRequests;
     QStringList syncRequests;
@@ -428,6 +432,20 @@ public slots:
         return mailbox.isEmpty() ? cachedMailbox(folder.isEmpty() ? inboxId : folder) : mailbox;
     }
 
+    QVariantMap SetMessageFlags(const QString &id, const QString &receipt, qulonglong generation,
+                                const QString &folder, const QStringList &ids, const QString &action)
+    {
+        flagRequests.append(QVariantList{id, receipt, generation, folder, ids, action});
+        if (delayFlags) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (!flagReplies.isEmpty())
+            return flagReplies.takeFirst();
+        return {{"state", "complete"}, {"confirmed", ids}};
+    }
+
     bool SetInboxFolder(const QString &id, const QString &receipt, qulonglong generation, const QString &folder, bool included)
     {
         if (id != profileId || receipt != bindingReceipt || generation != 4)
@@ -458,7 +476,7 @@ public slots:
         header["folderName"] = role;
         return {{"version", 1u}, {"state", "ready"}, {"errorCode", QString()},
                 {"hasMore", false}, {"canFetchOlder", !olderProfiles.isEmpty()},
-                {"olderProfiles", olderProfiles},
+                {"olderProfiles", olderProfiles}, {"inboxUnread", inboxUnread},
                 {"messages", combinedMessages.isEmpty() ? QVariantList{header} : combinedMessages}};
     }
 
@@ -1306,6 +1324,112 @@ private slots:
         client.setInboxFolder(profileId, archiveId, false);
         QTRY_VERIFY(!client.busy());
         QVERIFY(!client.folders().last().toMap().value("includedInInbox").toBool());
+    }
+
+    void combinedFlagChangesRespectBindingsAndRetryOnlyFailures()
+    {
+        const auto value = imapSnapshot(2);
+        const auto second = value.value("profiles").toList().last().toMap();
+        FakeEmailRuntime runtime(value);
+        QStringList ids;
+        for (int index = 0; index < 100; ++index) {
+            ids.append(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            auto row = cachedHeader();
+            row["messageId"] = ids.last();
+            row["receivedAtUtcMs"] = 1000LL - index;
+            row["accountName"] = "Personal mail";
+            row["folderName"] = "Inbox";
+            if (index == 51)
+                row["folderId"] = archiveId;
+            if (index >= 52) {
+                row["profileId"] = second.value("profileId");
+                row["accountName"] = second.value("displayName");
+            }
+            runtime.combinedMessages.append(row);
+        }
+        runtime.inboxUnread = {{profileId, 204ULL}, {second.value("profileId").toString(), 19ULL}};
+        runtime.flagReplies.append(QVariantMap{{"state", "permission"}, {"confirmed", ids.mid(0, 49)}});
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy finished(&client, &EmailClient::messageFlagsFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
+        const auto reads = runtime.unifiedReads;
+        QCOMPARE(client.profiles().at(3).toMap().value("unread").toULongLong(), 204ULL);
+        runtime.inboxUnread[profileId] = 155ULL;
+        client.setMessageFlag(ids, "read");
+        client.setMessageFlag(ids, "unread");
+        QTRY_VERIFY(finished.size() == 1 && !client.busy());
+        QCOMPARE(runtime.unifiedReads, reads + 1);
+        QCOMPARE(client.profiles().at(3).toMap().value("unread").toULongLong(), 155ULL);
+        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 19ULL);
+        QCOMPARE(runtime.flagRequests, (QList<QVariantList>{
+            {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(0, 50), "read"},
+            {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(50, 1), "read"},
+            {profileId, bindingReceipt, 4ULL, archiveId, ids.mid(51, 1), "read"},
+            {second.value("profileId"), second.value("bindingReceipt"), 4ULL, inboxId, ids.mid(52), "read"}}));
+        QCOMPARE(finished.first().at(0).toString(), QStringLiteral("read"));
+        const auto retry = finished.first().at(1).toStringList();
+        QCOMPARE(retry, ids.mid(49, 1));
+        QVERIFY(finished.first().at(2).toString().contains("permission"));
+
+        client.setMessageFlag(retry, "read");
+        QTRY_VERIFY(finished.size() == 2 && !client.busy());
+        QCOMPARE(runtime.flagRequests.size(), 5);
+        QCOMPARE(runtime.flagRequests.last(), (QVariantList{profileId, bindingReceipt, 4ULL, inboxId, retry, "read"}));
+        QVERIFY(finished.last().at(1).toStringList().isEmpty());
+        QVERIFY(finished.last().at(2).toString().isEmpty());
+    }
+
+    void invalidFlagRequestsAndUnrelatedAcknowledgementsKeepCachedState()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.flagReplies.append(QVariantMap{{"state", "complete"}, {"confirmed", QStringList{archiveId}}});
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy finished(&client, &EmailClient::messageFlagsFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        client.setMessageFlag({}, "star");
+        client.setMessageFlag({messageId}, "toggle");
+        client.setMessageFlag({messageId, messageId}, "read");
+        client.setMessageFlag({messageId, archiveId}, "unread");
+        QCOMPARE(finished.size(), 4);
+        QVERIFY(runtime.flagRequests.isEmpty());
+
+        const auto before = client.messages();
+        client.setMessageFlag({messageId}, "read");
+        QTRY_COMPARE(finished.size(), 5);
+        QCOMPARE(runtime.flagRequests.size(), 1);
+        QCOMPARE(finished.last().at(1).toStringList(), QStringList{messageId});
+        QVERIFY(!finished.last().at(2).toString().isEmpty());
+        QVERIFY(!client.busy());
+        QCOMPARE(client.messages(), before);
+    }
+
+    void authorityLossCancelsPendingFlagChanges()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.delayFlags = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy finished(&client, &EmailClient::messageFlagsFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        client.setMessageFlag({messageId}, "read");
+        QTRY_COMPARE(runtime.flagRequests.size(), 1);
+        QVERIFY(client.changingFlags());
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!client.changingFlags());
+        QCOMPARE(finished.first().at(1).toStringList(), QStringList{messageId});
+        QVERIFY(!finished.first().at(2).toString().isEmpty());
+        const QVariantMap late{{"state", "complete"}, {"confirmed", QStringList{messageId}}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(late))));
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(runtime.flagRequests.size(), 1);
     }
 
     void olderCombinedMailKeepsFailuresAndMergesInterleavedDates()

@@ -6,6 +6,7 @@ commands are recorded by safe command class, never by credential or mailbox
 argument. Metadata access requires a narrow allowlist of header fields.
 Only the reader modes permit bounded PEEK of known MIME parts.
 Only Sent modes permit one APPEND, after an empty Message-ID SEARCH.
+Flag modes allow one explicit, bounded UID STORE followed by verification.
 All other mutations, full message requests and command floods are rejected.
 """
 
@@ -175,6 +176,7 @@ class SentMailbox:
 class Audit:
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
+        self.inbox = MESSAGES
         self.lock = threading.Lock()
 
     def record(self, event: str, detail: str = "") -> bool:
@@ -370,6 +372,10 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
     uid_validity = (900 if mode == "uidvalidity-change" and
                     connection_number > 1 else 777)
     active_mailboxes = mailboxes(uid_validity)
+    stored = ()
+    if mode.startswith("flags"):
+        active_mailboxes = (replace(active_mailboxes[0], messages=audit.inbox),
+                            *active_mailboxes[1:])
     missing_id = None
     if sent:
         if sent.auto_file and sent.auto_file.is_file():
@@ -448,6 +454,57 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     mailbox_by_name["sent"] = selected
                     send_line(stream, f"* {len(selected.messages)} EXISTS")
                     send_line(stream, f"{tag} OK APPEND completed")
+                    continue
+            if (mode.startswith("flags") and tls_active and authenticated and
+                    selected and selected.name == "INBOX" and command == "UID"):
+                write = re.fullmatch(
+                    r"STORE ([1-9]\d*(?:,[1-9]\d*){0,49}) ([-+])FLAGS\.SILENT "
+                    r"\((\\Seen|\\Flagged)\)", argument)
+                if write:
+                    uids, sign, flag = write.groups()
+                    stored = tuple(int(x) for x in uids.split(","))
+                    if (len(set(stored)) != len(stored) or
+                            not audit.record("FLAG_STORE", f"{uids} {sign}{flag}")):
+                        audit.unsupported("STORE")
+                        return
+                    if mode == "flags-denied":
+                        send_line(stream, f"{tag} NO [NOPERM] Cannot modify these flags")
+                        continue
+
+                    def update(message):
+                        if message.uid not in stored or (
+                                mode == "flags-partial" and message.uid == stored[-1]):
+                            return message
+                        flags = set(message.flags)
+                        if sign == "+":
+                            flags.add(flag)
+                        else:
+                            flags.discard(flag)
+                        return replace(message, flags=tuple(sorted(flags)))
+
+                    audit.inbox = tuple(map(update, selected.messages))
+                    selected = replace(selected, messages=audit.inbox)
+                    if mode == "flags-lost":
+                        return
+                    if mode == "flags-changed":
+                        send_line(stream, "* OK [UIDVALIDITY 900] Recreated")
+                    send_line(stream, f"{tag} OK STORE completed")
+                    continue
+                verify = re.fullmatch(r"FETCH ([0-9,]+) \(UID FLAGS\)", argument)
+                if verify:
+                    requested = tuple(int(x) for x in verify.group(1).split(","))
+                    if requested != stored or not audit.record("FLAG_VERIFY"):
+                        audit.unsupported("FLAG-VERIFY")
+                        return
+                    send_line(stream, r"* 1 FETCH (UID 3 FLAGS (\Seen) MODSEQ (4))")
+                    for n, message in enumerate(selected.messages, 1):
+                        if message.uid in stored:
+                            fields = " ".join(message.flags)
+                            response = f"* {n} FETCH (FLAGS ({fields}) UID {message.uid})"
+                            send_line(stream, response)
+                            if mode == "flags-duplicate":
+                                send_line(stream, response)
+                    send_line(stream, f"{tag} OK FETCH completed")
                     continue
             if command in {"STORE", "COPY", "MOVE", "EXPUNGE", "APPEND",
                            "CREATE", "DELETE", "RENAME", "SUBSCRIBE",
@@ -590,11 +647,16 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 send_line(stream, f"* {len(mailbox.messages)} EXISTS")
                 send_line(stream, "* 0 RECENT")
                 send_line(stream, f"* OK [UNSEEN {mailbox.unseen}] unseen")
-                send_line(stream, f"* OK [UIDVALIDITY {mailbox.uid_validity}] UIDs valid")
+                if mode.startswith("flags"):
+                    flags = r"\Seen" if mode == "flags-limited" else r"\Seen \Flagged"
+                    send_line(stream, f"* OK [PERMANENTFLAGS ({flags})] Allowed")
+                validity = 900 if mode == "flags-stale" else mailbox.uid_validity
+                send_line(stream, f"* OK [UIDVALIDITY {validity}] UIDs valid")
                 send_line(stream, f"* OK [UIDNEXT {mailbox.uid_next}] next UID")
                 if not fallback:
                     send_line(stream, f"* OK [HIGHESTMODSEQ {mailbox.highest_mod_sequence}] modseq")
-                send_line(stream, f"{tag} OK [READ-{'ONLY' if command == 'EXAMINE' else 'WRITE'}] {command} completed")
+                readonly = command == "EXAMINE" or mode == "flags-readonly"
+                send_line(stream, f"{tag} OK [READ-{'ONLY' if readonly else 'WRITE'}] {command} completed")
             elif command == "UID" and authenticated and selected:
                 match = metadata
                 if not match:
@@ -687,7 +749,10 @@ def main() -> None:
                  "body-files-bad-escape", "sent-append", "sent-append-starttls",
                  "sent-ambiguous", "sent-no-role", "sent-wrong-sender",
                  "sent-multiple", "sent-missing-response", "sent-lost",
-                 "sent-wrong-id", "sent-empty-headers", "sent-draft"),
+                 "sent-wrong-id", "sent-empty-headers", "sent-draft",
+                 "flags", "flags-starttls", "flags-limited", "flags-readonly",
+                 "flags-denied", "flags-stale", "flags-changed", "flags-partial",
+                 "flags-duplicate", "flags-lost"),
     )
     parser.add_argument("openssl")
     parser.add_argument("auto_file", type=Path, nargs="?")
@@ -701,6 +766,8 @@ def main() -> None:
                               LIST=24, STATUS=128, SELECT=16, UID_FETCH=8, SEARCH=12,
                               APPEND=1, NAMESPACE=8, LSUB=16, NOOP=16, LOGOUT=16)
 
+    if arguments.mode.startswith("flags"):
+        COMMAND_LIMITS.update(AUTH=2, FLAG_STORE=1, FLAG_VERIFY=1)
     if arguments.mode.startswith("refresh"):
         COMMAND_LIMITS["AUTH"] = 2
     if arguments.mode == "body" or arguments.mode.startswith("body-files"):

@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QTest>
@@ -417,6 +418,158 @@ private slots:
       QCOMPARE(auditCount(transcript, "SEARCH"), 1);
     if (failure == u"headers" || mode == u"sent-wrong-id")
       QCOMPARE(auditCount(transcript, "UID_FETCH 2:2"), 1);
+  }
+
+  void flagUpdates_data() {
+    QTest::addColumn<bool>("seen");
+    QTest::addColumn<bool>("value");
+    QTest::addColumn<bool>("startTls");
+    QTest::addColumn<QList<quint64>>("ids");
+    QTest::newRow("mark-read")
+        << true << true << false << QList<quint64>{14, 15};
+    QTest::newRow("mark-unread")
+        << true << false << true << QList<quint64>{7, 11};
+    QTest::newRow("star") << false << true << false << QList<quint64>{7, 11};
+    QTest::newRow("unstar") << false << false << true << QList<quint64>{14};
+  }
+
+  void flagUpdates() {
+    QFETCH(bool, seen);
+    QFETCH(bool, value);
+    QFETCH(bool, startTls);
+    ImapServerFixture fixture(startTls ? QStringLiteral("flags-starttls")
+                                       : QStringLiteral("flags"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(
+        fixture, startTls ? ImapTransportSecurity::StartTlsRequired
+                          : ImapTransportSecurity::ImplicitTls);
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.flags = FlagRequest{seen, value, {}};
+    QFETCH(QList<quint64>, ids);
+    QStringList tokens;
+    for (auto id : ids) {
+      request.flags->targets.append(FlagTarget{id, {}});
+      tokens.append(QString::number(id));
+    }
+    const auto output =
+        CamelImapAdapter().sync(endpoint, QByteArray(password), request);
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QCOMPARE(output.flags.confirmed, QSet<quint64>(ids.begin(), ids.end()));
+    QVERIFY(!output.flags.permissionDenied);
+    QVERIFY(output.messages.isEmpty() && output.folders.isEmpty());
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "FLAG_STORE"), 1);
+    QCOMPARE(auditCount(transcript, "FLAG_VERIFY"), 1);
+    QCOMPARE(auditCount(transcript, "UID_FETCH"), 0);
+    QVERIFY(transcript.contains(QStringLiteral("FLAG_STORE %1 %2%3")
+                                    .arg(tokens.join(u','), value ? "+" : "-",
+                                         seen ? "\\Seen" : "\\Flagged")));
+    // A new connection must see only the requested bit changed.
+    const auto again =
+        CamelImapAdapter().sync(endpoint, QByteArray(password), {});
+    QVERIFY2(again.status == ImapSyncStatus::Ready,
+             qPrintable(again.diagnosticCode + fixture.transcript()));
+    QCOMPARE(again.messages.size(), 5);
+    const auto bit = seen ? ImapMessageSeen : ImapMessageFlagged;
+    for (const auto &message : again.messages) {
+      quint32 flags = message.uid <= 11 ? ImapMessageSeen : 0;
+      if (message.uid == 7)
+        flags |= ImapMessageAnswered;
+      if (message.uid == 14)
+        flags |= ImapMessageFlagged;
+      if (ids.contains(message.uid))
+        flags = value ? flags | bit : flags & ~bit;
+      QCOMPARE(message.systemFlags, flags);
+      if (message.uid == 11)
+        QVERIFY(message.keywords.contains(QStringLiteral("$project")));
+    }
+    verifySafeAudit(fixture, true, 2);
+  }
+
+  void flagFailures_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<bool>("denied");
+    QTest::addColumn<int>("writes");
+    QTest::addColumn<int>("reads");
+    for (const auto *mode : {"flags-readonly", "flags-limited"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << true << 0 << 0;
+    QTest::newRow("acl") << QStringLiteral("flags-denied") << true << 1 << 0;
+    QTest::newRow("stale") << QStringLiteral("flags-stale") << false << 0 << 0;
+    QTest::newRow("changed")
+        << QStringLiteral("flags-changed") << false << 1 << 0;
+    QTest::newRow("missing") << QStringLiteral("flags") << false << 1 << 1;
+    QTest::newRow("partial")
+        << QStringLiteral("flags-partial") << false << 1 << 1;
+    QTest::newRow("duplicate")
+        << QStringLiteral("flags-duplicate") << false << 1 << 1;
+    QTest::newRow("lost") << QStringLiteral("flags-lost") << false << 1 << 0;
+  }
+
+  void flagFailures() {
+    QFETCH(QString, mode);
+    QFETCH(bool, denied);
+    QFETCH(int, writes);
+    QFETCH(int, reads);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.flags = FlagRequest{false, true, {{7, {}}, {11, {}}}};
+    if (mode == u"flags")
+      request.flags->targets.last().uid = 12;
+    const auto endpoint = pinnedEndpoint(fixture);
+    const auto output =
+        CamelImapAdapter().sync(endpoint, QByteArray(password), request);
+    QVERIFY2(output.status != ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QCOMPARE(output.flags.permissionDenied, denied);
+    if (mode == u"flags-partial" || mode == u"flags")
+      QCOMPARE(output.flags.confirmed, QSet<quint64>{7});
+    else
+      QVERIFY(output.flags.confirmed.isEmpty());
+    if (mode == u"flags-lost") {
+      const auto sync =
+          CamelImapAdapter().sync(endpoint, QByteArray(password), {});
+      QCOMPARE(sync.status, ImapSyncStatus::Ready);
+      QCOMPARE(sync.messages.size(), 5);
+      QVERIFY(sync.messages[1].systemFlags & ImapMessageFlagged);
+    }
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "FLAG_STORE"), writes);
+    QCOMPARE(auditCount(transcript, "FLAG_VERIFY"), reads);
+  }
+
+  void invalidFlagRequestsNeverConnect() {
+    ImapServerFixture fixture(QStringLiteral("flags"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest valid;
+    valid.expectedUidValidity = 777;
+    valid.flags = FlagRequest{true, false, {{7, {}}}};
+    const auto rejects = [&](auto change) {
+      auto page = valid;
+      change(page);
+      QCOMPARE(CamelImapAdapter()
+                   .sync(pinnedEndpoint(fixture), QByteArray(password), page)
+                   .status,
+               ImapSyncStatus::Invalid);
+    };
+    rejects([](auto &p) { p.flags->targets.clear(); });
+    rejects([](auto &p) { p.flags->targets.append(FlagTarget{7, {}}); });
+    rejects([](auto &p) { p.flags->targets.first().nativeId = "foreign"; });
+    rejects([](auto &p) { p.flags->targets.first().uid = 0; });
+    rejects([](auto &p) { p.flags->targets.first().uid = 1ULL << 32; });
+    rejects([](auto &p) { p.expectedUidValidity = 0; });
+    rejects([](auto &p) { p.discoverIdentities = true; });
+    rejects([](auto &p) { p.role = "inbox"; });
+    rejects([](auto &p) { p.body.emplace(); });
+    rejects([](auto &p) {
+      for (quint64 i = 8; i <= 57; ++i)
+        p.flags->targets.append(FlagTarget{i, {}});
+    });
+    QCOMPARE(auditCount(fixture.transcript(), "CONNECT"), 0);
   }
 
   void exactBridgePinRejectsCertificateRotation() {
@@ -914,8 +1067,16 @@ private slots:
     QVERIFY(!transcript.contains(QStringLiteral("person@example.test")));
   }
 
+  void explicitRefreshReachesTheWindowThroughEmail1_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::newRow("reader") << QStringLiteral("body");
+    QTest::newRow("mark-read") << QStringLiteral("flags");
+    QTest::newRow("read-only") << QStringLiteral("flags-readonly");
+  }
+
   void explicitRefreshReachesTheWindowThroughEmail1() {
-    ImapServerFixture fixture(QStringLiteral("body"));
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -928,8 +1089,14 @@ private slots:
         .adapterKind = "proton-mail-bridge", .bindingReceipt = id(),
         .bindingGeneration = 2, .activationState = "active"};
     QVERIFY(storage.reconcileProfile(binding).ok());
-    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "imap-service");
-    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "imap-app");
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, id());
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, id());
+    const auto disconnectBuses = qScopeGuard([&] {
+      app.unregisterService("org.hyprshelld.EmailApp1");
+      backend.unregisterService(emailBusName);
+      QDBusConnection::disconnectFromBus(backend.name());
+      QDBusConnection::disconnectFromBus(app.name());
+    });
     std::atomic_int requests = 0;
     // Substitute only the installed process identities and the account lease.
     // The wire adaptor, sync worker, encrypted IMAP connection and store are real.
@@ -973,6 +1140,7 @@ private slots:
     QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
     QString attachmentId;
     QString replyId;
+    QString changedId;
     for (bool cached : {false, true}) {
       if (cached) {
         storage.close();
@@ -998,6 +1166,43 @@ private slots:
       QCOMPARE(client.messages().first().toMap().value("subject").toString(),
                QStringLiteral("Newest bounded message"));
       const auto header = client.messages().first().toMap();
+      if (mode != u"body") {
+        const bool denied = mode == u"flags-readonly";
+        QTRY_VERIFY(!client.busy());
+        if (!cached) {
+          QCOMPARE(requests.load(), 1);
+          QVERIFY(header.value("unread").toBool());
+          changedId = header.value("messageId").toString();
+          QSignalSpy finished(&client, &HyprShelld::EmailClient::messageFlagsFinished);
+          client.setMessageFlag({changedId}, QStringLiteral("read"));
+          QVERIFY(client.changingFlags());
+          QCOMPARE(client.messages().first().toMap(), header);
+          QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
+          QCOMPARE(finished.first().at(0).toString(), QStringLiteral("read"));
+          const auto failed = finished.first().at(1).toStringList();
+          const auto error = finished.first().at(2).toString();
+          QCOMPARE(failed, denied ? QStringList{changedId} : QStringList{});
+          QCOMPARE(!error.isEmpty(), denied);
+          QTRY_VERIFY(!client.busy());
+        }
+        // Read the same row via a new client and reopened store on the
+        // second pass. No implicit retry or extra sync can mask a lost write.
+        QCOMPARE(requests.load(), 2);
+        QCOMPARE(client.messages().size(), 5);
+        const auto newest = client.messages().first().toMap();
+        QCOMPARE(newest.value("messageId").toString(), changedId);
+        QCOMPARE(newest.value("unread").toBool(), denied);
+        const auto other = client.messages().at(1).toMap();
+        QVERIFY(other.value("unread").toBool() && other.value("flagged").toBool());
+        const auto folders = client.folders();
+        const auto inbox = std::ranges::find_if(folders, [&](const auto &folder) {
+          return folder.toMap().value("folderId").toString() == client.activeFolder();
+        });
+        QVERIFY(inbox != folders.end());
+        QVERIFY(inbox->toMap().value("unreadKnown").toBool());
+        QCOMPARE(inbox->toMap().value("unread").toInt(), denied ? 2 : 1);
+        continue;
+      }
       QVERIFY(header.value("unread").toBool());
       QVERIFY(!header.contains("body"));
       QVERIFY(!header.contains("plainText"));
@@ -1079,6 +1284,15 @@ private slots:
       client.selectMessage({});
       QVERIFY(client.reading().isEmpty());
       QVERIFY(client.receivedStore()->property("items").toList().isEmpty());
+    }
+    if (mode != u"body") {
+      verifySafeAudit(fixture, true, 2);
+      const auto transcript = fixture.transcript();
+      const int writes = mode == u"flags-readonly" ? 0 : 1;
+      QCOMPARE(auditCount(transcript, "FLAG_STORE"), writes);
+      QCOMPARE(auditCount(transcript, "FLAG_STORE 15 +\\Seen"), writes);
+      QCOMPARE(auditCount(transcript, "FLAG_VERIFY"), writes);
+      return;
     }
     QCOMPARE(requests.load(), 3);
     verifySafeAudit(fixture, true, 3);

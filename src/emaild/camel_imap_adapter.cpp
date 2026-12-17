@@ -1,5 +1,6 @@
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_flags.h"
 #include "email_recipients.h"
 #include "outbound_message.h"
 #include "reply_headers.h"
@@ -7,6 +8,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QLibrary>
 #include <QRegularExpression>
 #include <QSet>
@@ -32,6 +34,20 @@ typedef struct _CamelIMAPXConnManager CamelIMAPXConnManager;
 typedef struct _CamelIMAPXServer CamelIMAPXServer;
 typedef struct _CamelIMAPXMailbox CamelIMAPXMailbox;
 typedef struct _CamelIMAPXCommand CamelIMAPXCommand;
+
+// The tagged SELECT condition is only available on the completed IMAPX
+// command. The public folder state does not distinguish READ-ONLY.
+struct HsdImapxStatus {
+  gint result;
+  gint condition;
+};
+
+struct _CamelIMAPXCommand {
+  CamelIMAPXServer *server;
+  gint priority;
+  guint32 job;
+  const HsdImapxStatus *status;
+};
 
 struct HsdImapxCapabilityInfo {
   guint32 capabilities;
@@ -69,10 +85,12 @@ using HyprShelld::Emaild::ImapTransportSecurity;
 using HyprShelld::Emaild::MailEndpoint;
 using HyprShelld::Emaild::SentRequest;
 
+constexpr guint32 imapxJobSelect = 7;
 constexpr guint32 imapxJobStatus = 8;
 constexpr guint32 imapxJobGetMessage = 11;
 constexpr guint32 imapxJobAppendMessage = 13;
 constexpr guint32 imapxJobRefreshInfo = 17;
+constexpr guint32 imapxJobSyncChanges = 18;
 constexpr guint32 imapxJobUidSearch = 31;
 constexpr int imapxAtom = 256;
 constexpr int imapxString = 257;
@@ -123,6 +141,7 @@ struct ImapxApi final {
   using CommandNew = CamelIMAPXCommand *(*)(CamelIMAPXServer *, guint32,
                                              const gchar *, ...);
   using CommandUnref = void (*)(CamelIMAPXCommand *);
+  using Tokenise = gint (*)(const gchar *, guint);
   using RegisterHandler = const HsdImapxHandler *(*)(CamelIMAPXServer *,
                                                     const gchar *,
                                                     const HsdImapxHandler *);
@@ -143,11 +162,13 @@ struct ImapxApi final {
   MailboxGetUint32 mailboxGetMessages = nullptr;
   MailboxGetUint32 mailboxGetUnseen = nullptr;
   MailboxGetUint32 mailboxGetUidNext = nullptr;
+  MailboxGetUint32 mailboxGetPermanentFlags = nullptr;
   MailboxGetUint32 mailboxGetUidValidity = nullptr;
   MailboxGetUint64 mailboxGetHighestModSequence = nullptr;
   ServerEnsureSelected serverEnsureSelected = nullptr;
   CommandNew commandNew = nullptr;
   CommandUnref commandUnref = nullptr;
+  Tokenise tokenise = nullptr;
   ServerProcessCommand serverProcessCommand = nullptr;
   RegisterHandler registerHandler = nullptr;
   StreamToken streamToken = nullptr;
@@ -199,6 +220,8 @@ struct ImapxApi final {
         resolve(serverProcessCommand,
                 "camel_imapx_server_process_command_sync");
     resolve(mailboxHasAttribute, "camel_imapx_mailbox_has_attribute");
+    resolve(mailboxGetPermanentFlags, "camel_imapx_mailbox_get_permanentflags");
+    resolve(tokenise, "imapx_tokenise");
     resolve(registerHandler, "camel_imapx_server_register_untagged_handler");
     resolve(streamToken, "camel_imapx_input_stream_token");
   }
@@ -946,6 +969,25 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
   return ok;
 }
 
+bool validFlagRequest(const ImapPageRequest &page) {
+  const auto &targets = page.flags->targets;
+  if (page.body || page.sent || page.inventoryOnly || page.discoverIdentities ||
+      !page.pageToken.isEmpty() || !page.sentEmailId.isEmpty() ||
+      !page.role.isEmpty() || !page.expectedUidValidity ||
+      page.expectedUidValidity > std::numeric_limits<quint32>::max() ||
+      page.mode != ImapPageMode::Newest || page.firstUid != 1 ||
+      targets.isEmpty() || targets.size() > HyprShelld::maximumFlagTargets)
+    return false;
+  QSet<quint64> ids;
+  for (const auto &target : targets) {
+    if (!target.uid || target.uid > std::numeric_limits<quint32>::max() ||
+        ids.contains(target.uid) || !target.nativeId.isEmpty())
+      return false;
+    ids.insert(target.uid);
+  }
+  return true;
+}
+
 bool validSentRequest(const ImapPageRequest &page) {
   const auto &sent = *page.sent;
   if (page.role != u"sent" || page.body || page.inventoryOnly ||
@@ -1404,6 +1446,155 @@ bool messageFlags(const QList<FetchField> &fields,
   return true;
 }
 
+// A tagged OK for UID STORE may refer to no messages. Only the flags read
+// back for a requested UID can confirm that user's change.
+struct FlagCapture {
+  QSet<quint64> targets;
+  QHash<quint64, quint32> received;
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+    QList<FetchField> fields;
+    if (!FetchReader{}.readFields(stream, cancel, error, fields))
+      return false;
+    ImapEnvelopeMetadata message;
+    bool flags = false;
+    for (qsizetype i = 0; i < fields.size();) {
+      if (fields[i].kind != imapxAtom || i + 1 >= fields.size())
+        return false;
+      const auto key = fields[i++].text.toUpper();
+      const auto &value = fields[i++];
+      if (key == "UID" && value.kind == imapxNumber && !message.uid) {
+        message.uid = value.text.toUInt();
+        if (!message.uid)
+          return false;
+      } else if (key == "FLAGS" && value.kind == '(' && !flags) {
+        if (!messageFlags(value.children, message))
+          return false;
+        flags = true;
+      } else if (key != "MODSEQ" || value.kind != '(') {
+        return false;
+      }
+    }
+    if (!flags)
+      return false;
+    if (!targets.contains(message.uid))
+      return true; // Unsolicited updates do not count toward the result.
+    if (received.contains(message.uid))
+      return false;
+    received.insert(message.uid, message.systemFlags);
+    return true;
+  }
+};
+
+ImapSyncResult updateFlags(ImapxApi &api, CamelIMAPXServer *server,
+                           CamelIMAPXMailbox *mailbox, const ImapPageRequest &page,
+                           ImapTransportSecurity security, GCancellable *cancel) {
+  using namespace HyprShelld::Emaild;
+  if (!api.registerHandler || !api.streamToken ||
+      !api.tokenise || !api.mailboxGetPermanentFlags)
+    return result(ImapSyncStatus::DependencyUnavailable);
+  const auto current = [&] {
+    return api.mailboxGetUidValidity(mailbox) == page.expectedUidValidity &&
+           checkedUtf8(api.mailboxGetName(mailbox), maximumFolderIdentity,
+                       false) == page.folderServerIdentity;
+  };
+  if (!current())
+    return result(ImapSyncStatus::FolderUnavailable);
+
+  const auto &request = *page.flags;
+  const auto denied = [] {
+    auto output = result(ImapSyncStatus::ProtocolError);
+    output.flags.permissionDenied = true;
+    return output;
+  };
+  const auto failed = [&](GError *error) {
+    const auto status = mapError(error, security, false, false, false);
+    g_clear_error(&error);
+    return result(status);
+  };
+  GError *error = nullptr;
+  if (!api.serverEnsureSelected(server, mailbox, cancel, &error))
+    return failed(error);
+  if (!current())
+    return result(ImapSyncStatus::FolderUnavailable);
+
+  // Camel may have selected the inbox during authentication. Re-select
+  // that same mailbox explicitly to inspect the tagged access mode.
+  auto *command = api.commandNew(server, imapxJobSelect, "SELECT %M", mailbox);
+  if (!command)
+    return result(ImapSyncStatus::ProtocolError);
+  // Reject an incompatible command layout before inspecting the provider's
+  // tagged response or attempting a write.
+  if (command->server != server || command->job != imapxJobSelect || command->status) {
+    api.commandUnref(command);
+    return result(ImapSyncStatus::DependencyUnavailable);
+  }
+  const bool selected = api.serverProcessCommand(
+      server, command, "Mailbox selection failed", cancel, &error);
+  const auto condition = command->status ? command->status->condition : 0;
+  api.commandUnref(command);
+  if (!selected)
+    return failed(error);
+  if (!current())
+    return result(ImapSyncStatus::FolderUnavailable);
+  const auto flag = request.seen ? CAMEL_MESSAGE_SEEN : CAMEL_MESSAGE_FLAGGED;
+  const auto writable = api.tokenise("READ-WRITE", 10);
+  if (!writable || condition != writable ||
+      !(api.mailboxGetPermanentFlags(mailbox) & flag))
+    return denied();
+
+  FlagCapture verification;
+  QByteArray ids;
+  for (const auto &target : request.targets) {
+    if (target.uid >= api.mailboxGetUidNext(mailbox))
+      return result(ImapSyncStatus::FolderUnavailable);
+    verification.targets.insert(target.uid);
+    if (!ids.isEmpty())
+      ids.append(',');
+    ids += QByteArray::number(target.uid);
+  }
+  // Only decimal UIDs and the two fixed system flags enter these tokens.
+  auto *store = api.commandNew(
+      server, imapxJobSyncChanges, "UID STORE %t %tFLAGS.SILENT (%t)",
+      ids.constData(), request.value ? "+" : "-",
+      request.seen ? "\\Seen" : "\\Flagged");
+  if (!store)
+    return result(ImapSyncStatus::ProtocolError);
+  const bool stored = api.serverProcessCommand(
+      server, store, "Flag update failed", cancel, &error);
+  const bool refused = store->status && store->status->condition &&
+      (store->status->condition == api.tokenise("NOPERM", 6) ||
+       store->status->condition == api.tokenise("READ-ONLY", 9));
+  api.commandUnref(store);
+  if (refused) {
+    g_clear_error(&error);
+    return denied();
+  }
+  if (!stored)
+    return failed(error);
+  if (!current())
+    return result(ImapSyncStatus::FolderUnavailable);
+
+  auto *fetch = api.commandNew(server, imapxJobRefreshInfo,
+                               "UID FETCH %t (UID FLAGS)", ids.constData());
+  if (!runCaptured(api, server, fetch, cancel, verification, &error))
+    return failed(error);
+  if (!current())
+    return result(ImapSyncStatus::FolderUnavailable);
+
+  QSet<quint64> confirmed;
+  const auto bit = request.seen ? ImapMessageSeen : ImapMessageFlagged;
+  for (const auto &[uid, flags] : verification.received.asKeyValueRange()) {
+    if (bool(flags & bit) == request.value)
+      confirmed.insert(uid);
+  }
+  auto output = result(confirmed.size() == request.targets.size()
+                           ? ImapSyncStatus::Ready
+                           : ImapSyncStatus::FolderUnavailable);
+  output.flags.confirmed = std::move(confirmed);
+  return output;
+}
+
 bool readHeaders(const QByteArray &bytes, ImapEnvelopeMetadata &message,
                  const SentRequest *sent) {
   using namespace HyprShelld::Emaild;
@@ -1801,8 +1992,11 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   }
 
   if (selectedIndex < 0) {
-    if (request.sent)
-      return result(ImapSyncStatus::FolderUnavailable);
+    if (request.sent || request.flags) {
+      auto missing = result(ImapSyncStatus::FolderUnavailable);
+      missing.authenticationMechanism = QString::fromLatin1(mechanism);
+      return missing;
+    }
     if (folders.isEmpty())
       return result(ImapSyncStatus::ProtocolError);
     auto inventory = result(request.inventoryOnly ? ImapSyncStatus::Ready
@@ -1829,6 +2023,13 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   if (!selectedMailbox)
     return result(mapError(error.get(), endpoint.security, false, false,
                            false));
+
+  if (request.flags) {
+    auto output = updateFlags(api, capture.server, selectedMailbox.get(),
+                              request, endpoint.security, cancellable);
+    output.authenticationMechanism = QString::fromLatin1(mechanism);
+    return output;
+  }
 
   rawError = nullptr;
   const bool selected = api.serverEnsureSelected(
@@ -2105,6 +2306,7 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
       !validRequestText(request.folderServerIdentity, maximumFolderIdentity,
                         request.sent.has_value()) ||
       (request.sent && !validSentRequest(request)) ||
+      (request.flags && !validFlagRequest(request)) ||
       (request.body &&
        (!request.expectedUidValidity || !request.body->uid ||
         request.body->uid > std::numeric_limits<quint32>::max() ||

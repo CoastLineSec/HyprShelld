@@ -16,6 +16,12 @@ ShellSectionBackground {
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     property bool canRespond: false
+    property bool canManage: false
+    property bool flagsReady: false
+    property string flagError: ""
+    readonly property bool showFlags: canManage && hasMessage && !!message.metadataOnly
+    signal flagRequested(string action)
+    signal retryFlags()
     readonly property bool readComplete: ["loaded", "cached", "no-plain-text", "too-large"].includes(readState)
     readonly property bool showActions: readComplete && !!reading.replyReady && !!reading.sourceScope
     readonly property bool hasMessage: !!message && !!message.messageId
@@ -55,6 +61,38 @@ ShellSectionBackground {
         body.deselect();
     }
 
+    component FlagAction: EmailButton {
+        id: button
+        required property string operation
+        required property string symbol
+        visible: root.showFlags
+        enabled: root.flagsReady
+        flat: true
+        implicitHeight: 38
+        implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
+        horizontalPadding: tools.width < 340 ? 5 : 9
+        Accessible.name: text
+        ToolTip.visible: hovered
+        ToolTip.text: text
+        ToolTip.delay: 350
+        onClicked: root.flagRequested(operation)
+        contentItem: RowLayout {
+            spacing: 6
+            EmailIcon {
+                name: button.symbol
+                color: !button.enabled ? ShellTheme.onSurfaceDisabled
+                    : button.symbol === "starred" && !ControlMetrics.highContrast
+                    ? ShellTheme.warning : ShellTheme.accentText
+            }
+            Label {
+                visible: tools.width >= 640 || (!root.showActions && tools.width >= 320)
+                text: button.text
+                font: button.font
+                color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+            }
+        }
+    }
+
     component Response: EmailButton {
         id: button
         required property string operation
@@ -80,7 +118,7 @@ ShellSectionBackground {
         contentItem: RowLayout {
             spacing: 6
             EmailIcon {
-                visible: tools.width >= 340
+                visible: tools.width >= (root.showFlags ? 390 : 340)
                 name: button.operation
                 color: button.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
             }
@@ -98,7 +136,7 @@ ShellSectionBackground {
         spacing: ControlMetrics.panelGap
         RowLayout {
             id: tools
-            visible: root.showBackButton || root.showActions
+            visible: root.showBackButton || root.showActions || root.showFlags
             Layout.fillWidth: true
             spacing: 4
             EmailButton {
@@ -108,10 +146,43 @@ ShellSectionBackground {
                 enabled: !root.lifecycleBlocked
                 onClicked: root.backRequested()
             }
+            FlagAction {
+                objectName: "emailToggleRead"
+                text: root.message.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                operation: root.message.unread ? "read" : "unread"
+                symbol: root.message.unread ? "read" : "mail"
+            }
+            FlagAction {
+                objectName: "emailToggleStar"
+                text: root.message.flagged ? qsTr("Unstar") : qsTr("Star")
+                operation: root.message.flagged ? "unstar" : "star"
+                symbol: root.message.flagged ? "starred" : "star"
+            }
             Item { Layout.fillWidth: true }
             Response { operation: "reply"; text: qsTr("Reply"); key: "Ctrl+R" }
             Response { operation: "replyAll"; text: qsTr("Reply All"); key: "Ctrl+Shift+R" }
             Response { operation: "forward"; text: qsTr("Forward"); key: "Ctrl+Shift+F" }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.showFlags && !!root.flagError
+            Label {
+                objectName: "emailReaderFlagError"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.flagError
+                textFormat: Text.PlainText
+                color: ShellTheme.error
+                wrapMode: Text.Wrap
+            }
+            EmailButton {
+                objectName: "emailRetryReaderFlag"
+                enabled: root.flagsReady
+                text: qsTr("Retry")
+                implicitHeight: 36
+                onClicked: root.retryFlags()
+            }
         }
 
         ShellScrollView {

@@ -36,6 +36,7 @@ foreach(kind IN ITEMS imap-sync sync-coordinator api-mail smtp smtp-send html)
         -- "$<TARGET_FILE:hyprshelld-emaild-${kind}-test>")
     set_tests_properties(emaild-${kind} PROPERTIES TIMEOUT 90 LABELS email)
 endforeach()
+set_tests_properties(emaild-imap-sync PROPERTIES TIMEOUT 120)
 qt_add_dbus_adaptor(email_test_adaptor
     "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
     email_engine_service.h HyprShelld::Emaild::EmailEngineService

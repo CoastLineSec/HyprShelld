@@ -36,6 +36,26 @@ TestCase {
                 property bool ready: true
                 property bool available: true
                 property bool busy: false
+                property bool changingFlags: false
+                property var flagRequests: []
+                signal messageFlagsFinished(string action, var failedIds, string error)
+                function setMessageFlag(ids, action) {
+                    flagRequests = flagRequests.concat([{ids, action}]);
+                    changingFlags = true;
+                    busy = true;
+                }
+                function finishFlags(failedIds = [], error = "") {
+                    const {ids, action} = flagRequests[flagRequests.length - 1];
+                    messages = messages.map(message => {
+                        if (!ids.includes(message.messageId) || failedIds.includes(message.messageId))
+                            return message;
+                        return Object.assign({}, message, ["read", "unread"].includes(action)
+                            ? {unread: action === "unread"} : {flagged: action === "star"});
+                    });
+                    busy = false;
+                    changingFlags = false;
+                    messageFlagsFinished(action, failedIds, error);
+                }
                 property string errorMessage: ""
                 property string notice: ""
                 property var profiles: []
@@ -1630,6 +1650,193 @@ TestCase {
         verify(openAccounts !== null);
         mouseClick(openAccounts);
         compare(window.mail.accountsOpenCount, 1);
+    }
+
+    function managementWindow(properties = {}) {
+        const window = openWindow(properties, false);
+        const mail = window.mail;
+        mail.profiles = [{profileId: "all", unified: true, accountName: "All Inboxes", syncEligible: true}]
+            .concat(sampleProfiles().map(row => Object.assign({}, row, {syncEligible: true, draftScope: row.profileId})));
+        mail.folders = [{profileId: "all", folderId: "all", name: "All Inboxes", role: "inbox"}].concat(sampleFolders());
+        mail.messages = sampleMessages().slice(0, 2).map((row, i) => Object.assign({}, row, {
+            profileId: "all", folderId: "all", accountName: mail.profiles[i + 1].accountName, metadataOnly: true
+        }));
+        window.view.selectFolder("all", "all");
+        tryCompare(window.view, "selectedFolderId", "all");
+        waitForRendering(window.view);
+        return window;
+    }
+
+    function test_explicitReaderFlags_data() {
+        return [{tag: "wide", width: 900}, {tag: "compact", width: 480}, {tag: "dialog", width: 1160}];
+    }
+
+    function test_explicitReaderFlags(data) {
+        const window = managementWindow({width: data.width, height: 480});
+        if (data.tag === "dialog")
+            window.preferences.readingPane = "hidden";
+        const mail = window.mail;
+        window.view.selectMessage("message-1");
+        const panel = findChild(window, data.tag === "dialog" ? "emailDialogReader"
+            : window.view.compact ? "emailCompactReader" : "emailWideReader");
+        const read = findChild(panel, "emailToggleRead");
+        const star = findChild(panel, "emailToggleStar");
+        tryVerify(() => read.visible && !read.enabled);
+        compare(mail.flagRequests.length, 0);
+        mail.reading = {messageId: "message-1", state: "loaded", plainText: "Keep this open.",
+            replyReady: true, sourceScope: "profile-1"};
+        tryVerify(() => read.enabled);
+        compare(read.text, "Mark as read");
+        compare(star.text, "Unstar");
+        compare(mail.flagRequests.length, 0);
+        read.click();
+        compare(mail.flagRequests[0].action, "read");
+        compare(mail.flagRequests[0].ids, ["message-1"]);
+        verify(!star.enabled);
+        verify(!window.view.requestClose());
+        window.view.selectMessage("message-2");
+        compare(mail.requestedMessageId, "message-1");
+        mail.finishFlags();
+        compare(read.text, "Mark as unread");
+        compare(mail.reading.plainText, "Keep this open.");
+        read.click();
+        compare(mail.flagRequests[1].action, "unread");
+        mail.finishFlags();
+        verify(window.view.selectedMessage.unread);
+        star.click();
+        compare(mail.flagRequests[2].action, "unstar");
+        mail.finishFlags(["message-1"], "Check permissions in Online Accounts.");
+        verify(window.view.selectedMessage.flagged);
+        const error = findChild(panel, "emailReaderFlagError");
+        tryVerify(() => error.visible && error.text.includes("Online Accounts"));
+        findChild(panel, "emailRetryReaderFlag").click();
+        compare(mail.flagRequests[3].action, "unstar");
+        mail.finishFlags();
+        verify(!error.visible);
+        compare(star.text, "Star");
+        star.click();
+        compare(mail.flagRequests[4].action, "star");
+        mail.finishFlags();
+        verify(window.view.selectedMessage.flagged);
+        compare(mail.reading.plainText, "Keep this open.");
+    }
+
+    function test_bulkFlagsKeepOnlyUnconfirmedMessages() {
+        const window = managementWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const panel = findChild(window, "emailCompactMessages");
+        const list = findChild(panel, "emailMessageList");
+        const start = findChild(panel, "emailSelectMessages");
+        start.click();
+        tryCompare(panel, "selecting", true);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        compare(panel.selection, ["message-1"]);
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(panel.selection, ["message-1", "message-2"]);
+        const action = findChild(panel, "emailBulk-unread");
+        action.click();
+        verify(!action.enabled);
+        verify(!start.enabled);
+        compare(mail.requestedMessageId, "");
+        compare(mail.flagRequests[0].ids, ["message-1", "message-2"]);
+        compare(mail.flagRequests[0].action, "unread");
+        mail.finishFlags(["message-2"], "One message needs permission. Open Online Accounts.");
+        compare(panel.selection, ["message-2"]);
+        const retry = findChild(window, "emailRetryFlags");
+        tryVerify(() => retry.visible && retry.enabled);
+        verify(findChild(window, "emailMailboxNotice").text.includes("permission"));
+        retry.click();
+        compare(mail.flagRequests[1].action, "unread");
+        compare(mail.flagRequests[1].ids, ["message-2"]);
+        mail.finishFlags();
+        verify(mail.messages.every(message => message.unread));
+        verify(!retry.visible && !panel.selecting);
+        compare(panel.selection.length, 0);
+        compare(mail.flagRequests.length, 2);
+    }
+
+    function test_bulkFlagsBoundToFilterPageAndAccount() {
+        const window = managementWindow();
+        const mail = window.mail;
+        const panel = findChild(window, "emailWideMessages");
+        const list = findChild(panel, "emailMessageList");
+        list.forceActiveFocus();
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(panel.selection.length, 2);
+        panel.query = "Morgan";
+        verify(!panel.selecting);
+        panel.selectPage();
+        compare(panel.selection, ["message-2"]);
+        findChild(panel, "emailBulk-star").click();
+        compare(mail.flagRequests[0].ids, ["message-2"]);
+        mail.finishFlags(["message-2"], "Check access.");
+        verify(!!window.view.failedFlags);
+        mail.profiles = mail.profiles.map(row => row.profileId === "profile-2"
+            ? Object.assign({}, row, {draftScope: "replacement"}) : row);
+        verify(!panel.selecting && !window.view.failedFlags);
+        panel.query = "";
+        panel.selectPage();
+        mail.messages = [Object.assign({}, mail.messages[0], {messageId: "other-page"})];
+        verify(!panel.selecting);
+        panel.selectPage();
+        findChild(panel, "emailBulk-read").click();
+        mail.available = false;
+        mail.finishFlags(["other-page"], "Connection lost.");
+        verify(!panel.selecting && !window.view.failedFlags);
+        mail.available = true;
+        window.view.retryFlags();
+        compare(mail.flagRequests.length, 2);
+    }
+
+    function test_messageSelectionMouseAndKeys() {
+        const window = managementWindow();
+        const panel = findChild(window, "emailWideMessages");
+        const list = findChild(panel, "emailMessageList");
+        tryVerify(() => !!list.itemAtIndex(0));
+        const first = list.itemAtIndex(0);
+        mouseClick(first, first.width / 2, first.height / 2, Qt.LeftButton, Qt.ControlModifier);
+        compare(panel.selection, ["message-1"]);
+        compare(window.mail.requestedMessageId, "");
+        const second = list.itemAtIndex(1);
+        mouseClick(second);
+        compare(panel.selection, ["message-1", "message-2"]);
+        mouseClick(findChild(second, "emailMessageCheck-1"));
+        compare(panel.selection, ["message-1"]);
+        const page = findChild(panel, "emailSelectPage");
+        page.click();
+        compare(panel.selection.length, 2);
+        page.click();
+        compare(panel.selection.length, 0);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Escape);
+        verify(!panel.selecting);
+        keyClick(Qt.Key_Space, Qt.ControlModifier);
+        compare(panel.selection.length, 1);
+        window.view.selectFolder("profile-1", "inbox-1");
+        verify(!panel.selecting && !panel.selection.length);
+        compare(window.mail.flagRequests.length, 0);
+    }
+
+    function test_messageSelectionAcrossFullPage() {
+        const window = managementWindow();
+        const mail = window.mail;
+        const panel = findChild(window, "emailWideMessages");
+        const page = [];
+        for (let i = 0; i < 100; ++i)
+            page.push(Object.assign({}, mail.messages[i % 2], {messageId: "item-" + i}));
+        mail.messages = page;
+        panel.selectPage();
+        compare(panel.selection.length, 100);
+        findChild(panel, "emailBulk-unstar").click();
+        compare(mail.flagRequests[0].action, "unstar");
+        compare(mail.flagRequests[0].ids.length, 100);
+        mail.finishFlags(["item-0", "item-99"], "Check connection.");
+        compare(panel.selection, ["item-0", "item-99"]);
+        compare(mail.flagRequests.length, 1);
+        findChild(panel, "emailSelectMessages").click();
+        verify(!window.view.failedFlags);
     }
 
     function test_selectionSearchAndRefresh() {

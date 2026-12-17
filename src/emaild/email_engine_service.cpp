@@ -226,6 +226,7 @@ QString displayName(const ImapFolderSnapshot &entry) {
 QVariantMap legacyPage(QVariantMap page) {
   page.remove(QStringLiteral("canFetchOlder"));
   page.remove(QStringLiteral("olderProfiles"));
+  page.remove(QStringLiteral("inboxUnread"));
   for (const auto &key : {QStringLiteral("folders"), QStringLiteral("messages")}) {
     if (!page.contains(key))
       continue;
@@ -521,6 +522,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
   QVector<QVariantMap> merged;
   bool degraded = false;
   QVariantMap olderProfiles;
+  QVariantMap inboxUnread;
   QString firstError;
   const auto snapshot = storage_.snapshot();
   if (snapshot.quiesced || !snapshot.revision) {
@@ -544,6 +546,11 @@ QVariantMap EmailEngineService::GetUnifiedPage(
     // displayed from a quieter folder. Report the earliest affected page.
     qint64 resumeDate = -1;
     for (const auto &folder : folders.folders) {
+      // A combined page is filtered and paginated. Take each account badge
+      // from its real Inbox, regardless of which rows fit on this page.
+      if (folder.folder.specialUse == u"inbox" && folder.folder.unreadMessages)
+        inboxUnread.insert(profile.binding.profileId,
+                           QVariant::fromValue<qulonglong>(*folder.folder.unreadMessages));
       if (folder.matchesRole(role)) {
         names.insert(folder.folder.folderId, displayName(folder));
         if (folder.canFetchOlder())
@@ -604,6 +611,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       {QStringLiteral("hasMore"), hasMore},
       {QStringLiteral("canFetchOlder"), !olderProfiles.isEmpty()},
       {QStringLiteral("olderProfiles"), olderProfiles},
+      {QStringLiteral("inboxUnread"), inboxUnread},
   };
 }
 
@@ -684,6 +692,72 @@ void EmailEngineService::watchApplication() {
     applicationWatcher_.setConnection(connection());
     applicationWatcher_.addWatchedService(QStringLiteral("org.hyprshelld.EmailApp1"));
   }
+}
+
+QVariantMap EmailEngineService::SetMessageFlags(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    const QString &folderId, const QStringList &messageIds, const QString &action) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto change = MessageFlagChange::parse(action);
+  if (!change || !EmailStorage::validOpaqueId(folderId) || messageIds.isEmpty() ||
+      messageIds.size() > maximumFlagTargets ||
+      !std::ranges::all_of(messageIds, [](const auto &id) { return EmailStorage::validOpaqueId(id); }) ||
+      QSet<QString>(messageIds.begin(), messageIds.end()).size() != messageIds.size()) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid message selection or action."));
+    return {};
+  }
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || binding->bindingReceipt != bindingReceipt ||
+      binding->bindingGeneration != generation || !syncRequester_ ||
+      pendingSyncProfiles_.size() >= 4 || pendingSyncProfiles_.contains(profileId) ||
+      activeReads_.contains(profileId)) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("This mail account is unavailable or busy."));
+    return {};
+  }
+
+  watchApplication();
+  MailboxTarget target{folderId};
+  target.flags = FlagOperation{*change, messageIds};
+  const auto bus = connection();
+  const auto call = message();
+  setDelayedReply(true);
+  pendingSyncProfiles_.insert(profileId, {bindingReceipt, generation});
+  pendingTargets_.insert(profileId, target);
+  foregroundOwners_.insert(profileId, call.service());
+  QPointer<EmailEngineService> guard(this);
+  auto finish = [guard, bus, call, binding = *binding, target](EmailSyncOutcome result) {
+    if (!guard || !guard->syncing(binding) ||
+        guard->pendingTargets_.value(binding.profileId) != target)
+      return;
+    const auto &id = binding.profileId;
+    guard->pendingSyncProfiles_.remove(id);
+    guard->pendingTargets_.remove(id);
+    guard->foregroundOwners_.remove(id);
+    guard->dispatchRead(id);
+    const auto current = guard->profileBinding(id, true);
+    if (!guard->authorityAvailable_ || !current ||
+        current->bindingReceipt != binding.bindingReceipt ||
+        current->bindingGeneration != binding.bindingGeneration ||
+        !guard->verifiedApplication(bus, call.service())) {
+      bus.send(call.createErrorReply(emailError(u"ProfileUnavailable"),
+                                     QStringLiteral("Mail access changed. Sync the folder again.")));
+      return;
+    }
+    // Only the requesting peer receives message IDs. The application
+    // refreshes the local page once after all selected groups finish.
+    const QVariantMap reply{{QStringLiteral("confirmed"), result.confirmedMessages},
+                            {QStringLiteral("state"), result.state}};
+    bus.send(call.createReply(QVariant(reply)));
+  };
+  if (!syncRequester_(*binding, target, [guard, finish](EmailSyncOutcome result) {
+        if (guard)
+          QMetaObject::invokeMethod(guard, [finish, result = std::move(result)]() mutable {
+            finish(std::move(result));
+          }, Qt::QueuedConnection);
+      }))
+    finish({QStringLiteral("unconfirmed"), {}});
+  return {};
 }
 
 QVariantMap EmailEngineService::ReadMessage(

@@ -78,6 +78,8 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
+                for (const state of ["flags", "flag-retry"])
+                    rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
@@ -151,6 +153,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
+        const managing = ["flags", "flag-retry"].includes(data.state);
         const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
@@ -238,10 +241,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
+        } else if (managing || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
+            const unified = managing || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
             const role = sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -282,9 +285,26 @@ TestCase {
             if (alias)
                 window.view.selectFolder(profileId, folderId);
             tryCompare(window.view, "selectedFolderId", folderId);
-            window.view.selectMessage("design");
-            verify(findChild(window, "emailReaderMetadataCopy").visible);
-            if (["reading", "cached"].includes(data.state)) {
+            if (!managing || !window.view.compact) {
+                window.view.selectMessage("design");
+                verify(findChild(window, "emailReaderMetadataCopy").visible);
+            }
+            if (managing) {
+                if (!window.view.compact)
+                    window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
+                        replyReady: true, plainText: messages()[0].bodyText};
+                const panel = findChild(window, window.view.compact ? "emailCompactMessages" : "emailWideMessages");
+                tryVerify(() => panel.canSelect);
+                findChild(panel, "emailSelectMessages").click();
+                panel.toggle(0);
+                panel.toggle(3);
+                if (data.state === "flag-retry") {
+                    findChild(panel, "emailBulk-star").click();
+                    tryVerify(() => findChild(window, "emailRetryFlags").visible);
+                    compare(panel.selection.length, 1);
+                }
+                tryVerify(() => findChild(panel, "emailBulk-star").visible);
+            } else if (["reading", "cached"].includes(data.state)) {
                 const plainText = "Hi Alex,\n\nThe updated design is ready for review. I’ve added the final color proofs to the shared folder, along with a few notes on spacing.\n\nCan we meet at the studio on Friday at 10? I’ll bring the paper samples so we can compare them by the window.\n\nThanks,\nAvery";
                 window.mail.reading = {messageId: "design", state: alias ? "cached" : "loaded",
                     sourceScope: "coastline", replyReady: true, plainText};

@@ -28,6 +28,7 @@ struct EmailSyncOutcome final {
   bool moreAttachments = false;
   std::optional<QByteArray> file;
   QString submissionState;
+  QStringList confirmedMessages;
 };
 
 struct OutboxOperation final {
@@ -37,6 +38,12 @@ struct OutboxOperation final {
   friend bool operator==(const OutboxOperation &, const OutboxOperation &) = default;
 };
 
+struct FlagOperation final {
+  MessageFlagChange change;
+  QStringList ids;
+  friend bool operator==(const FlagOperation &, const FlagOperation &) = default;
+};
+
 struct MailboxTarget final {
   QString id = QStringLiteral("inbox");
   bool older = false;
@@ -44,9 +51,11 @@ struct MailboxTarget final {
   QString attachmentId;
   std::function<void(int)> progress;
   std::optional<OutboxOperation> submission;
+  std::optional<FlagOperation> flags;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
-           a.attachmentId == b.attachmentId && a.submission == b.submission;
+           a.attachmentId == b.attachmentId && a.submission == b.submission &&
+           a.flags == b.flags;
   }
 };
 
@@ -78,6 +87,10 @@ public slots:
   [[nodiscard]] QVariantMap GetUnifiedPage(
       const QString &role, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap SetMessageFlags(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong bindingGeneration, const QString &folderId,
+      const QStringList &messageIds, const QString &action);
   [[nodiscard]] QVariantMap ReadMessage(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId,
