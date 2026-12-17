@@ -1,12 +1,21 @@
 #pragma once
 
 #include "camel_imap_adapter.h"
+#include "outbound_message.h"
 
 #include <QNetworkRequest>
 
 #include <functional>
 
 namespace HyprShelld::Emaild {
+
+struct FastmailResult {
+  SubmissionOutcome outcome = SubmissionOutcome::Unknown;
+  bool filed = false;
+  bool deliveryFailed = false;
+  // A Sent copy alone can confirm filing only after a known acceptance.
+  bool filingOnly = false;
+};
 
 // A single manual operation on the worker thread. The injected transport is
 // synchronous and, like the production transport, must never follow redirects.
@@ -27,6 +36,18 @@ public:
                                     const ImapPageRequest &request,
                                     GCancellable *cancel = nullptr,
                                     const QString &accountId = {}) const;
+
+  // Persist the immutable Fastmail Email id before the only call that can
+  // transfer responsibility for delivery. A status check can never submit.
+  [[nodiscard]] FastmailResult submitFastmail(
+      const QByteArray &accessToken, const QString &accountId,
+      const OutboundMessage &message, const QString &identityId,
+      const std::function<bool(const QString &)> &checkpoint,
+      GCancellable *cancel = nullptr) const;
+  [[nodiscard]] FastmailResult checkFastmail(
+      const QByteArray &accessToken, const QString &accountId,
+      const QString &emailId, const QString &messageId,
+      GCancellable *cancel = nullptr) const;
 
 private:
   Transport transport_;

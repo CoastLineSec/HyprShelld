@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 14;
+inline constexpr quint32 emailStorageSchemaVersion = 15;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -203,6 +203,8 @@ struct OutboxEntry final {
   LocalDraft draft;
   QString state;
   QString issue;
+  bool canSend = false;
+  bool canCheck = false;
 };
 
 struct OutboxResult final : StorageResult {
@@ -212,6 +214,10 @@ struct OutboxResult final : StorageResult {
 struct SubmissionResult final : StorageResult {
   QString attemptId;
   OutboundMessage message;
+  QString identityId;
+  QString emailId;
+  bool accepted = false;
+  bool deliveryFailed = false;
 };
 
 struct OutboxListResult final : StorageResult {
@@ -442,12 +448,22 @@ public:
                                          QStringView outboxId);
 
   // Engine only. An attempt is exclusive across processes and restarts.
-  // No UI or sync path starts a submission.
+  [[nodiscard]] OutboxResult reviewOutbox(const ProfileScope &scope,
+                                          QStringView outboxId);
   [[nodiscard]] SubmissionResult beginSubmission(const ProfileScope &scope,
-                                                  QStringView outboxId);
+                                                QStringView outboxId,
+                                                bool fastmail = false);
+  // Persist the imported email before the provider can accept a submission.
+  [[nodiscard]] StorageResult checkpointFastmail(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+      QStringView emailId);
+  [[nodiscard]] SubmissionResult recoverFastmail(const ProfileScope &scope,
+                                                QStringView outboxId);
+  [[nodiscard]] StorageResult completeFastmail(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
   [[nodiscard]] StorageResult finishSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
-      SubmissionOutcome outcome);
+      SubmissionOutcome outcome, bool deliveryFailed = false);
 
   [[nodiscard]] StorageResult queueOutbox(QStringView profileId,
                                           QStringView outboxId,

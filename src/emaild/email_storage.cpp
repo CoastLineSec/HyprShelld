@@ -1038,6 +1038,18 @@ CREATE TABLE IF NOT EXISTS outbox_preparations (
 );
 PRAGMA user_version=14;
 )SQL";
+  // Only attempts started with this protocol are recoverable. An older
+  // unknown submission is never safe to interpret as a pre-upload crash.
+  constexpr auto fastmail = R"SQL(
+CREATE TABLE IF NOT EXISTS fastmail_submissions (
+  outbox_id TEXT PRIMARY KEY REFERENCES outbox_preparations(outbox_id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  email_id TEXT NOT NULL DEFAULT '',
+  uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS sent_drafts (draft_id TEXT PRIMARY KEY);
+PRAGMA user_version=15;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1051,7 +1063,8 @@ PRAGMA user_version=14;
                     (version >= 11 || execute(database, replyMetadata)) &&
                     (version >= 12 || execute(database, senderMetadata)) &&
                     (version >= 13 || execute(database, outboxReviews)) &&
-                    execute(database, preparations) && commit(database);
+                    (version >= 14 || execute(database, preparations)) &&
+                    execute(database, fastmail) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1658,6 +1671,10 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
          hasColumns(database, u"outbox_preparations",
                     {QStringLiteral("outbox_id"), QStringLiteral("digest"),
                      QStringLiteral("attempt_id")}) &&
+         hasColumns(database, u"fastmail_submissions",
+                    {QStringLiteral("outbox_id"), QStringLiteral("message_id"),
+                     QStringLiteral("email_id"), QStringLiteral("uncertain")}) &&
+         hasColumns(database, u"sent_drafts", {QStringLiteral("draft_id")}) &&
          hasColumns(database, u"outbox_reviews",
                     {QStringLiteral("outbox_id"), QStringLiteral("binding_generation"),
                      QStringLiteral("draft_revision"), QStringLiteral("issue")}) &&
@@ -2766,7 +2783,8 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
   if (!existing.prepare(database.get(),
                         "SELECT revision,EXISTS(SELECT 1 FROM outbox WHERE "
                         "outbox.draft_id=drafts.draft_id),identity_id "
-                        "FROM drafts LEFT JOIN draft_senders USING(draft_id) WHERE draft_id=?") ||
+                        "FROM drafts LEFT JOIN draft_senders USING(draft_id) WHERE draft_id=?1 "
+                        "UNION ALL SELECT 0,1,NULL FROM sent_drafts WHERE draft_id=?1") ||
       !bindText(existing.get(), 1, draft.draftId)) {
     rollback(database.get());
     return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
@@ -2777,7 +2795,7 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
   const bool queued = step == SQLITE_ROW && sqlite3_column_int(existing.get(), 1);
   const auto previousSender = current ? readTextColumn(existing.get(), 2) : QString{};
   if (step != SQLITE_DONE &&
-      (step != SQLITE_ROW || !current || sqlite3_step(existing.get()) != SQLITE_DONE)) {
+      (step != SQLITE_ROW || (!queued && !current) || sqlite3_step(existing.get()) != SQLITE_DONE)) {
     rollback(database.get());
     return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
   }
@@ -3020,13 +3038,15 @@ preparedCopy(sqlite3 *db, QStringView id, const LocalDraft &draft) {
 // never be interpreted as permission to queue another copy.
 [[nodiscard]] OutboxListResult outboxRows(sqlite3 *database, const ProfileScope &scope,
                                          quint32 offset, QStringView outboxId = {},
-                                         QStringView draftId = {}) {
+                                         QStringView draftId = {}, bool fastmail = false) {
   QByteArray sql = R"SQL(
 SELECT d.draft_id,d.revision,d.updated_utc_ms,d.interrupted,d.recipients_to,
        d.subject,d.created_utc_ms,(SELECT count(*) FROM draft_attachments WHERE draft_id=d.draft_id),
        o.outbox_id,o.state,o.binding_receipt,r.binding_generation,r.draft_revision,r.issue,
-       EXISTS(SELECT 1 FROM outbox other WHERE other.draft_id=o.draft_id AND other.outbox_id<>o.outbox_id)
+       EXISTS(SELECT 1 FROM outbox other WHERE other.draft_id=o.draft_id AND other.outbox_id<>o.outbox_id),
+       p.attempt_id, f.outbox_id
 FROM outbox o JOIN drafts d USING(draft_id) LEFT JOIN outbox_reviews r USING(outbox_id)
+LEFT JOIN outbox_preparations p USING(outbox_id) LEFT JOIN fastmail_submissions f USING(outbox_id)
 WHERE )SQL";
   if (!outboxId.isEmpty())
     sql += "o.outbox_id=?1";
@@ -3056,16 +3076,25 @@ WHERE )SQL";
     if (!validUuid(entry.outboxId) || !readDraftRow(row, entry.draft, true) ||
         !validOutboxState(entry.state))
       return {failed};
-    if (sqlite3_column_int(row, 14) ||
-        (entry.state != u"queued" && entry.state != u"retryable" && entry.state != u"user-action")) {
+    const bool current = readTextColumn(row, 10) == scope.bindingReceipt &&
+                         readUnsignedColumn(row, 11) == scope.generation &&
+                         readUnsignedColumn(row, 12) == entry.draft.revision;
+    const bool duplicate = sqlite3_column_int(row, 14);
+    const bool inFlight = sqlite3_column_type(row, 16) != SQLITE_NULL;
+    if (fastmail && current && !duplicate && inFlight && validUuid(readTextColumn(row, 15)) &&
+        (entry.state == u"unknown" || entry.state == u"accepted")) {
+      entry.canCheck = true;
+      entry.issue = readTextColumn(row, 13);
+    } else if (duplicate || inFlight || !readTextColumn(row, 15).isEmpty() ||
+               (entry.state != u"queued" && entry.state != u"retryable" && entry.state != u"user-action")) {
       entry.state = QStringLiteral("unknown");
-    } else if (readTextColumn(row, 10) != scope.bindingReceipt ||
-               readUnsignedColumn(row, 11) != scope.generation ||
-               readUnsignedColumn(row, 12) != entry.draft.revision) {
+    } else if (!current) {
       entry.state = QStringLiteral("user-action");
       entry.issue = QStringLiteral("changed-binding");
     } else {
       entry.issue = readTextColumn(row, 13);
+      entry.canSend = fastmail && entry.state == u"queued" && entry.issue.isEmpty() &&
+                      sqlite3_column_type(row, 15) != SQLITE_NULL;
     }
     result.entries.push_back(std::move(entry));
   }
@@ -3106,10 +3135,11 @@ WHERE )SQL";
 OutboxListResult EmailStorage::listOutbox(const ProfileScope &scope, quint32 offset) {
   QMutexLocker lock(&impl_->mutex);
   Database database;
-  const auto opened = impl_->openBoundProfile(scope, database);
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
   if (!opened.ok())
     return {opened};
-  return outboxRows(database.get(), scope, offset);
+  return outboxRows(database.get(), scope, offset, {}, {}, adapter == u"fastmail-jmap-mail");
 }
 
 OutboxResult EmailStorage::reviewDraft(const ProfileScope &scope,
@@ -3217,8 +3247,168 @@ OutboxResult EmailStorage::retryOutbox(const ProfileScope &scope, QStringView ou
   return result;
 }
 
+namespace {
+
+[[nodiscard]] OutboxResult checkedSubmission(sqlite3 *db, const ProfileScope &scope,
+                                              QStringView adapter, QStringView outboxId,
+                                              OutboundMessage &message) {
+  const auto current = localOutboxEntry(db, scope, outboxId);
+  if (!current.ok())
+    return current;
+  const auto &entry = current.entry;
+  if (entry.state != u"queued" || !entry.issue.isEmpty())
+    return {{StorageError::Conflict, QStringLiteral("submission-not-ready")}};
+  auto checked = checkDraft(db, scope, adapter,
+                            {entry.draft.draftId, entry.draft.revision}, true);
+  if (!checked.ok())
+    return checked;
+  if (!checked.entry.issue.isEmpty() || checked.entry.draft.identityId.isEmpty())
+    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
+  auto copy = preparedCopy(db, outboxId, checked.entry.draft);
+  if (!copy)
+    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
+  message = std::move(*copy);
+  checked.entry.outboxId = entry.outboxId;
+  checked.entry.canSend = adapter == u"fastmail-jmap-mail";
+  return checked;
+}
+
+struct Attempt {
+  QString id;
+  QString draftId;
+  QString messageId;
+  QString emailId;
+  bool uncertain = false;
+  bool accepted = false;
+  bool deliveryFailed = false;
+  [[nodiscard]] bool fastmail() const { return !messageId.isEmpty(); }
+};
+
+// All callers reserve the writer before reading the attempt and keep that
+// reservation through the corresponding state transition.
+[[nodiscard]] std::optional<Attempt> currentAttempt(sqlite3 *db, const ProfileScope &scope,
+                                                     QStringView outboxId) {
+  Statement query;
+  if (!validUuid(outboxId) || !query.prepare(db, R"SQL(
+SELECT p.attempt_id, o.draft_id, f.message_id, f.email_id, f.uncertain, o.state, r.issue
+FROM outbox o JOIN outbox_reviews r USING(outbox_id)
+JOIN outbox_preparations p USING(outbox_id) JOIN drafts d USING(draft_id)
+LEFT JOIN fastmail_submissions f USING(outbox_id)
+WHERE o.outbox_id=? AND o.binding_receipt=? AND r.binding_generation=?
+  AND r.draft_revision=d.revision AND o.state IN ('unknown','accepted')
+)SQL") || !bindText(query.get(), 1, outboxId) ||
+      !bindText(query.get(), 2, scope.bindingReceipt) ||
+      !bindUnsigned(query.get(), 3, scope.generation) || sqlite3_step(query.get()) != SQLITE_ROW)
+    return {};
+  auto *row = query.get();
+  Attempt result{readTextColumn(row, 0), readTextColumn(row, 1), readTextColumn(row, 2),
+                 readTextColumn(row, 3), sqlite3_column_int(row, 4) != 0,
+                 readTextColumn(row, 5) == u"accepted", readTextColumn(row, 6) == u"delivery-failed"};
+  if (!validUuid(result.id) || !validUuid(result.draftId) ||
+      (sqlite3_column_type(row, 2) != SQLITE_NULL &&
+       (!EmailThread::validId(result.messageId) || !validSingleLine(result.emailId, 1024) ||
+        (result.emailId.isEmpty() && (result.uncertain || result.accepted)))))
+    return {};
+  return result;
+}
+
+[[nodiscard]] bool updateOne(sqlite3 *db, const char *sql, QStringView key) {
+  Statement stmt;
+  return stmt.prepare(db, sql) && bindText(stmt.get(), 1, key) &&
+         sqlite3_step(stmt.get()) == SQLITE_DONE && sqlite3_changes(db) == 1;
+}
+
+[[nodiscard]] bool releaseAttempt(sqlite3 *db, QStringView outboxId, bool fastmail) {
+  return (!fastmail || updateOne(db, "DELETE FROM fastmail_submissions WHERE outbox_id=?", outboxId)) &&
+         updateOne(db, "UPDATE outbox_preparations SET attempt_id='' WHERE outbox_id=?", outboxId);
+}
+
+[[nodiscard]] bool sealAttempt(sqlite3 *db, QStringView outboxId) {
+  return updateOne(db, "UPDATE fastmail_submissions SET uncertain=1 WHERE outbox_id=?", outboxId);
+}
+
+} // namespace
+
+OutboxResult EmailStorage::reviewOutbox(const ProfileScope &scope, QStringView outboxId) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return {opened};
+  if (adapter != u"fastmail-jmap-mail")
+    return {{StorageError::Conflict, QStringLiteral("submission-unavailable")}};
+  if (!begin(database.get()))
+    return {{StorageError::StorageFailure, QStringLiteral("submission-review-failed")}};
+  OutboundMessage message;
+  return checkedSubmission(database.get(), scope, adapter, outboxId, message);
+}
+
 SubmissionResult EmailStorage::beginSubmission(const ProfileScope &scope,
-                                                QStringView outboxId) {
+                                                QStringView outboxId, bool fastmail) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return {opened};
+  if (fastmail && adapter != u"fastmail-jmap-mail")
+    return {{StorageError::Conflict, QStringLiteral("submission-unavailable")}};
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-start-failed")};
+  if (!begin(db))
+    return {failed};
+  OutboundMessage message;
+  const auto checked = checkedSubmission(db, scope, adapter, outboxId, message);
+  if (!checked.ok())
+    return {{checked.error, checked.detail}};
+
+  // Record an unknown outcome before releasing the message. After a
+  // crash there may be no way to tell whether the server accepted it.
+  const auto attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  Statement claim;
+  Statement record;
+  if (!claim.prepare(db, "UPDATE outbox_preparations SET attempt_id=? "
+                         "WHERE outbox_id=? AND attempt_id=''") ||
+      !bindText(claim.get(), 1, attempt) || !bindText(claim.get(), 2, outboxId) ||
+      sqlite3_step(claim.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 ||
+      (fastmail && (!record.prepare(db, "INSERT INTO fastmail_submissions(outbox_id,message_id) VALUES(?,?)") ||
+                    !bindText(record.get(), 1, outboxId) || !bindText(record.get(), 2, message.messageId) ||
+                    sqlite3_step(record.get()) != SQLITE_DONE)) ||
+      !updateOutboxStatus(db, outboxId, u"unknown", u"") ||
+      impl_->injectFailure(u"submission-start-before-commit") || !commit(db))
+    return {failed};
+  return {{}, attempt, std::move(message), checked.entry.draft.identityId};
+}
+
+StorageResult EmailStorage::checkpointFastmail(const ProfileScope &scope, QStringView outboxId,
+                                               QStringView attemptId, QStringView emailId) {
+  QMutexLocker lock(&impl_->mutex);
+  if (emailId.isEmpty() || !validSingleLine(emailId, 1024))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-email-id")};
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-checkpoint-failed")};
+  if (!begin(db))
+    return failed;
+  const auto attempt = currentAttempt(db, scope, outboxId);
+  if (adapter != u"fastmail-jmap-mail" || !attempt || !attempt->fastmail() ||
+      attempt->id != attemptId || !attempt->emailId.isEmpty())
+    return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  Statement checkpoint;
+  if (!checkpoint.prepare(db, "UPDATE fastmail_submissions SET email_id=? WHERE outbox_id=?") ||
+      !bindText(checkpoint.get(), 1, emailId) || !bindText(checkpoint.get(), 2, outboxId) ||
+      sqlite3_step(checkpoint.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 ||
+      impl_->injectFailure(u"submission-checkpoint-before-commit") || !commit(db))
+    return failed;
+  return {};
+}
+
+SubmissionResult EmailStorage::recoverFastmail(const ProfileScope &scope, QStringView outboxId) {
   QMutexLocker lock(&impl_->mutex);
   Database database;
   QString adapter;
@@ -3226,50 +3416,40 @@ SubmissionResult EmailStorage::beginSubmission(const ProfileScope &scope,
   if (!opened.ok())
     return {opened};
   auto *db = database.get();
-  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-start-failed")};
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-recovery-failed")};
   if (!begin(db))
     return {failed};
-  const auto current = localOutboxEntry(db, scope, outboxId);
-  if (!current.ok())
-    return {{current.error, current.detail}};
-  const auto &entry = current.entry;
-  if (entry.state != u"queued" || !entry.issue.isEmpty())
-    return {{StorageError::Conflict, QStringLiteral("submission-not-ready")}};
-  const auto checked = checkDraft(db, scope, adapter,
-                                  {entry.draft.draftId, entry.draft.revision}, true);
-  if (!checked.ok())
-    return {{checked.error, checked.detail}};
-  if (!checked.entry.issue.isEmpty() || checked.entry.draft.identityId.isEmpty())
-    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
-  auto message = preparedCopy(db, outboxId, checked.entry.draft);
-  if (!message)
-    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
-
-  // Record an unknown outcome before releasing the message. After a
-  // crash there may be no way to tell whether the server accepted it.
-  const auto attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  Statement claim;
-  if (!claim.prepare(db, "UPDATE outbox_preparations SET attempt_id=? "
-                         "WHERE outbox_id=? AND attempt_id=''") ||
-      !bindText(claim.get(), 1, attempt) || !bindText(claim.get(), 2, outboxId) ||
-      sqlite3_step(claim.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 ||
-      !updateOutboxStatus(db, outboxId, u"unknown", u"") ||
-      impl_->injectFailure(u"submission-start-before-commit") || !commit(db))
+  const auto attempt = currentAttempt(db, scope, outboxId);
+  if (adapter != u"fastmail-jmap-mail" || !attempt || !attempt->fastmail())
+    return {{StorageError::Conflict, QStringLiteral("submission-not-current")}};
+  // Before the checkpoint, releasing the attempt also invalidates any late
+  // checkpoint callback. After it, only provider evidence can resolve a send.
+  if (attempt->emailId.isEmpty()) {
+    if (!releaseAttempt(db, outboxId, true) ||
+        !updateOutboxStatus(db, outboxId, u"retryable", u"submission-temporary") || !commit(db))
+      return {failed};
+    return {};
+  }
+  if ((!attempt->accepted && !sealAttempt(db, outboxId)) || !commit(db))
     return {failed};
-  return {{}, attempt, std::move(*message)};
+  return {{}, attempt->id, {.messageId = attempt->messageId}, {}, attempt->emailId,
+          attempt->accepted, attempt->deliveryFailed};
 }
 
 StorageResult EmailStorage::finishSubmission(
     const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
-    SubmissionOutcome outcome) {
+    SubmissionOutcome outcome, bool deliveryFailed) {
   QMutexLocker lock(&impl_->mutex);
-  if (!validUuid(outboxId) || !validUuid(attemptId))
+  if (!validUuid(outboxId) || !validUuid(attemptId) ||
+      (deliveryFailed && outcome != SubmissionOutcome::Accepted))
     return {StorageError::InvalidValue, QStringLiteral("invalid-submission")};
   QStringView state = u"unknown";
   QStringView issue = u"";
   switch (outcome) {
   case SubmissionOutcome::Accepted:
     state = u"accepted";
+    if (deliveryFailed)
+      issue = u"delivery-failed";
     break;
   case SubmissionOutcome::TemporaryFailure:
     state = u"retryable";
@@ -3284,28 +3464,60 @@ StorageResult EmailStorage::finishSubmission(
   }
 
   Database database;
-  const auto opened = impl_->openBoundProfile(scope, database);
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
   if (!opened.ok())
     return opened;
   auto *db = database.get();
   const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-finish-failed")};
-  Statement finish;
-  // A late result from a prior attempt must not unlock a later attempt,
-  // even when both used the same immutable message.
-  if (!begin(db) || !finish.prepare(db, R"SQL(
-UPDATE outbox_preparations SET attempt_id=''
-WHERE outbox_id=? AND attempt_id=? AND outbox_id IN (
-  SELECT o.outbox_id FROM outbox o JOIN outbox_reviews r USING(outbox_id)
-  WHERE o.state='unknown' AND o.binding_receipt=? AND r.binding_generation=?)
-)SQL") ||
-      !bindText(finish.get(), 1, outboxId) || !bindText(finish.get(), 2, attemptId) ||
-      !bindText(finish.get(), 3, scope.bindingReceipt) ||
-      !bindUnsigned(finish.get(), 4, scope.generation) || sqlite3_step(finish.get()) != SQLITE_DONE)
+  if (!begin(db))
     return failed;
-  if (sqlite3_changes(db) != 1)
+  const auto attempt = currentAttempt(db, scope, outboxId);
+  if (!attempt || attempt->id != attemptId || (attempt->accepted && !deliveryFailed) ||
+      (deliveryFailed && !attempt->fastmail()) ||
+      (attempt->fastmail() && (adapter != u"fastmail-jmap-mail" ||
+          (attempt->emailId.isEmpty() && outcome == SubmissionOutcome::Accepted) ||
+          (attempt->uncertain && outcome != SubmissionOutcome::Accepted))))
     return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  if (attempt->fastmail() && (outcome == SubmissionOutcome::Unknown ||
+                              outcome == SubmissionOutcome::Accepted)) {
+    if (outcome == SubmissionOutcome::Unknown && !attempt->emailId.isEmpty() &&
+        !sealAttempt(db, outboxId))
+      return failed;
+  } else if (!releaseAttempt(db, outboxId, attempt->fastmail())) {
+    return failed;
+  }
   if (!updateOutboxStatus(db, outboxId, state, issue) ||
       impl_->injectFailure(u"submission-finish-before-commit") || !commit(db))
+    return failed;
+  return {};
+}
+
+StorageResult EmailStorage::completeFastmail(const ProfileScope &scope, QStringView outboxId,
+                                             QStringView attemptId) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-complete-failed")};
+  if (!begin(db))
+    return failed;
+  const auto attempt = currentAttempt(db, scope, outboxId);
+  if (adapter != u"fastmail-jmap-mail" || !attempt || !attempt->fastmail() ||
+      attempt->id != attemptId || !attempt->accepted || attempt->deliveryFailed)
+    return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  // A synced Sent copy replaces the queue and all local draft revisions.
+  // Keep only the opaque draft ID to reject a replay of the first autosave.
+  Statement history;
+  if (!updateOne(db, "INSERT INTO sent_drafts(draft_id) VALUES(?)", attempt->draftId) ||
+      !updateOne(db, "DELETE FROM outbox WHERE outbox_id=?", outboxId) ||
+      !updateOne(db, "DELETE FROM drafts WHERE draft_id=?", attempt->draftId) ||
+      !history.prepare(db, "DELETE FROM draft_revisions WHERE draft_id=?") ||
+      !bindText(history.get(), 1, attempt->draftId) || sqlite3_step(history.get()) != SQLITE_DONE ||
+      impl_->injectFailure(u"submission-complete-before-commit") || !commit(db))
     return failed;
   return {};
 }

@@ -120,7 +120,7 @@ descriptions can appear in place of pictures.
 Emaild accepts up to 512 KiB of UTF-8 text per version of the body. If the
 formatted version exceeds the limit, the reader can still show a usable
 plain-text alternative. If neither version is readable, the header stays
-available along with any attachments Emaild could identify. Sending mail remains unavailable.
+available along with any attachments Emaild could identify. For sending, see [Send with Fastmail](#send-with-fastmail).
 
 Emaild keeps up to 128 downloaded messages per profile in its private local
 database. Each copy includes plain text, any filtered formatting and a list
@@ -240,12 +240,12 @@ Choose a draft to reopen it. **Discard** asks for confirmation and removes
 the draft and its local revision history. Choose **Cancel** to continue editing.
 
 Drafts are plain text, stored only on this device under the selected account.
-Recipient fields can contain unfinished addresses. Emaild does not contact
-recipients, send messages or synchronize drafts.
+Recipient fields can contain unfinished addresses. Saving a draft never
+contacts recipients or uploads the message to your account.
 
 ## Review and queue a message
 
-**Delivery is disabled.** The Outbox holds reviewed messages on this device.
+The Outbox holds reviewed messages on this device.
 Moving a message there never contacts a recipient, uploads a draft or puts a
 copy in Sent.
 
@@ -285,6 +285,37 @@ To prepare one, choose **Return to drafts**, review it and move it back
 to the Outbox. Accounts without a verified sender can still use the local
 queue. Emaild never guesses a From address from an account label.
 
+## Send with Fastmail
+
+Sending requires [Fastmail browser sign-in](online-accounts.md#fastmail-browser-account-sign-in)
+and **Connect Email** in Online Accounts. Your build must include a Fastmail
+client registration. Enable this account in Emaild and sync its Inbox to load
+your From addresses. Fastmail app passwords use IMAP. That connection and
+other providers keep the Outbox local.
+
+1. [Review and queue the message](#review-and-queue-a-message). In that
+   account's **Outbox**, choose **Review & send…**.
+2. Check the **From** address, every **To**, **Cc** and **Bcc** recipient,
+   the subject and attachment count. Choose **Cancel** to keep the message
+   in the Outbox. To change anything, choose **Return to drafts**.
+3. Choose **Send now** to send that message once. A review expires after two
+   minutes. If it expires, open **Review & send…** again.
+
+Emaild checks the selected alias with Fastmail again before uploading the
+message. It uses the account's Drafts folder to prepare the submission,
+including attached copies. Blind recipients are supplied separately to Fastmail.
+The message in Sent omits Bcc. If a send fails after upload, a copy can remain
+in Fastmail's Drafts folder. Check the Outbox before sending from another app.
+
+After Fastmail accepts the message, Emaild syncs the matching copy into
+**Sent** and **All Sent** and clears the local Outbox entry. Acceptance means
+Fastmail took responsibility for the message. A recipient's server may still
+reject it later. Check your Inbox for delivery notices.
+
+Opening Emaild, syncing folders, rechecking a message and restarting the
+computer never send queued mail. Closing the window after **Send now** cannot
+guarantee cancellation. Reopen the Outbox to check the result.
+
 ## Check the Outbox or cancel a queued message
 
 Select the account and open **Outbox** below **Local drafts**. The list
@@ -295,10 +326,12 @@ reply information and attached files.
 
 | Status | What to do |
 | --- | --- |
-| **Pending** | The message is saved locally. **Recheck** validates it again without sending it. |
-| **Retry available** | If the sender list was unavailable, sync the account from its Inbox. Return to the Outbox and choose **Retry** to check the same entry. |
+| **Pending** | Use **Review & send…** for eligible Fastmail messages. **Recheck**, where shown, validates a local entry without sending it. |
+| **Retry available** | If needed, sync the Inbox to refresh From addresses. **Retry** checks the entry again. Sending still requires a new confirmation. |
 | **Needs attention** | Follow the message beside the entry. If the sender has been removed, return to drafts and choose a new From address. If account access changed, review the draft again before queueing. |
-| **Status unknown** | The previous outcome is uncertain. Emaild disables retry and cancellation. Check the account before making another copy. |
+| **Accepted** | Fastmail accepted the message. Choose **Check status** to sync its Sent copy without sending again. |
+| **Delivery issue** | Fastmail reported a cancellation or a delivery failure. Some recipients may have received the message. Check Fastmail before composing another copy. |
+| **Status unknown** | Choose **Check status** when available. Emaild checks for a submission and can finish filing a confirmed message in Sent. An interruption before submission allows a fresh review. If the outcome stays uncertain, retry and cancellation remain blocked to avoid duplicates. |
 
 If the window loses confirmation of a move, choose **View Outbox**. The
 editor protects the last saved version from further changes. If the message

@@ -182,6 +182,31 @@
       <arg name="page" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="ReviewOutbox">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="outboxId" type="s" direction="in"/>
+      <arg name="result" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SendOutbox">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="outboxId" type="s" direction="in"/>
+      <arg name="confirmation" type="s" direction="in"/>
+      <arg name="result" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="CheckSubmission">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="outboxId" type="s" direction="in"/>
+      <arg name="result" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="RetryOutbox">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>

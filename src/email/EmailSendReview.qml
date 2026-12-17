@@ -10,12 +10,14 @@ ShellAppDialog {
 
     required property string account
     required property bool queuing
+    property bool finalSend: false
     property var draft: ({})
     readonly property string body: draft.plainBody || ""
     readonly property var files: Array.from(draft.attachments || [])
     signal queueRequested()
+    signal sendRequested()
 
-    objectName: "emailSendReview"
+    objectName: finalSend ? "emailConfirmSend" : "emailSendReview"
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(580, parent ? parent.width - 28 : 580)
@@ -23,7 +25,7 @@ ShellAppDialog {
     modal: true
     focus: true
     closePolicy: queuing ? Popup.NoAutoClose : Popup.CloseOnEscape
-    title: qsTr("Review message")
+    title: finalSend ? qsTr("Send with Fastmail?") : qsTr("Review message")
     onOpened: back.forceActiveFocus(Qt.TabFocusReason)
     onClosed: draft = ({})
 
@@ -66,7 +68,8 @@ ShellAppDialog {
     contentItem: ColumnLayout {
         spacing: 12
         Detail {
-            text: qsTr("This message will stay in the local Outbox. Delivery is disabled.")
+            text: root.finalSend ? qsTr("Check the sender and all recipients before sending.")
+                : qsTr("Moving this message to the Outbox saves it locally without sending.")
             color: ShellTheme.accentText
             font.weight: Font.Medium
         }
@@ -109,6 +112,7 @@ ShellAppDialog {
                 }
                 Detail {
                     objectName: "emailReviewBody"
+                    visible: !root.finalSend
                     text: !root.body.trim() ? qsTr("No message text")
                         : root.body.length > 2048 ? root.body.slice(0, 2048) + "…" : root.body
                     color: root.body.trim() ? ShellTheme.onSurface : ShellTheme.error
@@ -125,8 +129,9 @@ ShellAppDialog {
                     color: ShellTheme.outline
                 }
                 Detail {
-                    visible: root.files.length > 0
-                    text: qsTr("Attachments (%1)").arg(root.files.length)
+                    objectName: "emailReviewAttachmentCount"
+                    visible: root.finalSend || root.files.length > 0
+                    text: qsTr("Attachments (%1)").arg(root.finalSend ? root.draft.attachmentCount || 0 : root.files.length)
                     font.weight: Font.DemiBold
                 }
                 Repeater {
@@ -151,17 +156,17 @@ ShellAppDialog {
             EmailButton {
                 id: back
                 objectName: "emailReviewBack"
-                text: qsTr("Back to draft")
+                text: root.finalSend ? qsTr("Cancel") : qsTr("Back to draft")
                 enabled: !root.queuing
                 onClicked: root.reject()
             }
             Item { Layout.fillWidth: true }
             EmailButton {
-                objectName: "emailQueueDraft"
+                objectName: root.finalSend ? "emailSendNow" : "emailQueueDraft"
                 highlighted: true
-                text: root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
-                enabled: !root.queuing
-                onClicked: root.queueRequested()
+                text: root.finalSend ? qsTr("Send now") : root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
+                enabled: !root.queuing && (!root.finalSend || !!root.draft.confirmation)
+                onClicked: root.finalSend ? root.sendRequested() : root.queueRequested()
             }
         }
     }

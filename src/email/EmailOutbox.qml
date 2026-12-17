@@ -14,7 +14,10 @@ ShellSectionBackground {
     readonly property string scope: profile.draftScope || ""
     readonly property bool active: visible && !!scope && mail.available && !lifecycleBlocked
     readonly property bool small: width < 560 || height < 445
+    readonly property bool confirming: confirmation.visible
     property string pending: ""
+    property string pendingId: ""
+    property string notice: ""
     property bool stale: false
     property var rows: []
     property int offset: 0
@@ -24,26 +27,60 @@ ShellSectionBackground {
 
     objectName: "emailOutbox"
 
-    function reload(start = offset) {
+    function reload(start = offset, status = "", warning = "") {
         if (!active || pending)
             return;
         offset = start;
-        error = "";
+        notice = status;
+        error = warning;
         pending = "outbox";
         mail.requestDraft("outbox", scope, {offset});
     }
 
     function change(operation, entry) {
-        if (!active || pending || !["queued", "user-action", "retryable"].includes(entry.state))
+        if (!active || pending || confirming)
             return;
-        if (operation === "retryOutbox" ? entry.canRetry === false : entry.canCancel === false)
+        if (operation === "reviewOutbox") {
+            if (!profile.fastmailSending || !entry.canSend || entry.state !== "queued")
+                return;
+        } else if (operation === "checkSubmission") {
+            if (!profile.fastmailSending || !entry.canCheck || !["accepted", "unknown"].includes(entry.state))
+                return;
+        } else if (!["queued", "user-action", "retryable"].includes(entry.state)
+                || !(operation === "retryOutbox" && entry.canRetry !== false
+                    || operation === "cancelOutbox" && entry.canCancel !== false)) {
             return;
+        }
         error = "";
+        notice = "";
+        pendingId = entry.outboxId;
         pending = operation;
         mail.requestDraft(operation, scope, {outboxId: entry.outboxId});
     }
 
+    EmailSendReview {
+        id: confirmation
+        account: root.profile.accountName || ""
+        finalSend: true
+        queuing: !!root.pending
+        onSendRequested: {
+            if (!opened || root.pending || !root.active || !root.profile.fastmailSending
+                    || !draft.confirmation || !root.rows.some(row => row.outboxId === draft.outboxId && row.canSend))
+                return;
+            const request = {outboxId: draft.outboxId, confirmation: draft.confirmation};
+            root.pendingId = request.outboxId;
+            root.pending = "sendOutbox";
+            close();
+            root.mail.requestDraft("sendOutbox", root.scope, request);
+        }
+    }
+
     function reset() {
+        if (confirming) {
+            confirmation.draft = {};
+            confirmation.close();
+        }
+        notice = "";
         stale = !!pending;
         rows = [];
         more = false;
@@ -62,12 +99,32 @@ ShellSectionBackground {
         function onDraftFinished(operation, scope, result, error) {
             if (!root.pending || root.pending !== operation)
                 return;
+            const id = root.pendingId;
+            root.pendingId = "";
             root.pending = "";
             if (root.stale || !root.active || scope !== root.scope) {
                 root.reset();
                 return;
             }
-            if (error) {
+            if (operation === "sendOutbox" || operation === "checkSubmission") {
+                if (error || id !== result.outboxId) {
+                    root.reload(root.offset, "", error || qsTr("Check the Outbox and Sent before sending again."));
+                    return;
+                }
+                const state = result.state;
+                const notice = state === "complete" ? qsTr("Fastmail accepted the message. A copy is in Sent.")
+                    : state === "accepted" ? qsTr("Fastmail accepted the message. Check status to sync Sent.") : "";
+                const warning = state === "unknown" ? qsTr("Sending is unconfirmed. Check status before sending a new copy.")
+                    : state === "delivery-failed" ? qsTr("Some recipients may not have received the message. Check Fastmail.")
+                    : state === "retryable" ? qsTr("The message was not sent. Retry checks it again without sending.")
+                    : state === "user-action" ? qsTr("Fastmail rejected the message. Return it to drafts for review.") : "";
+                root.reload(root.offset, notice, warning);
+            } else if (operation === "reviewOutbox") {
+                if (error || id !== result.outboxId || !result.confirmation || !root.profile.fastmailSending)
+                    root.reload(root.offset, "", error || qsTr("Review unavailable. Check the Outbox."));
+                else
+                    confirmation.show(result);
+            } else if (error) {
                 root.error = error;
                 if (operation === "outbox") {
                     root.rows = [];
@@ -78,7 +135,7 @@ ShellSectionBackground {
             } else if (operation === "retryOutbox") {
                 root.reload();
             } else if (!result.items.length && root.offset) {
-                root.reload(Math.max(0, root.offset - 50));
+                root.reload(Math.max(0, root.offset - 50), root.notice, root.error);
             } else {
                 root.rows = result.items;
                 root.more = result.hasMore;
@@ -122,7 +179,13 @@ ShellSectionBackground {
             }
         }
         Detail {
-            text: qsTr("Messages stay on this device. Delivery is disabled. Return a message to drafts to edit it.")
+            objectName: "emailOutboxNotice"
+            text: root.pending === "sendOutbox" ? qsTr("Sending with Fastmail…")
+                : root.pending === "checkSubmission" ? qsTr("Checking Fastmail and syncing Sent…")
+                : root.notice || (root.profile.fastmailSending ? qsTr("Review a message to send it through Fastmail.")
+                    : qsTr("Messages stay on this device. Return a message to drafts to edit it."))
+            color: root.notice || root.pending === "sendOutbox" || root.pending === "checkSubmission"
+                ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
             wrapMode: Text.Wrap
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
@@ -142,7 +205,7 @@ ShellSectionBackground {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             model: root.rows
-            enabled: root.active && !root.pending
+            enabled: root.active && !root.pending && !root.confirming
             activeFocusOnTab: count > 0 || activeFocus
             keyNavigationEnabled: true
             Accessible.role: Accessible.List
@@ -165,6 +228,9 @@ ShellSectionBackground {
                 required property int index
                 readonly property string entryState: modelData.state
                 readonly property bool editable: ["queued", "user-action", "retryable"].includes(entryState)
+                readonly property bool canSend: !!root.profile.fastmailSending && !!modelData.canSend && entryState === "queued"
+                readonly property bool canCheck: !!root.profile.fastmailSending && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
+                readonly property bool working: modelData.outboxId === root.pendingId
                 width: list.width - bar.implicitWidth - 6
                 spacing: root.small ? 6 : 8
 
@@ -180,12 +246,16 @@ ShellSectionBackground {
                     }
                     Label {
                         objectName: "emailOutboxState-" + item.index
-                        text: item.entryState === "queued" ? qsTr("Pending")
+                        text: item.working && root.pending === "sendOutbox" ? qsTr("Sending…")
+                            : item.working && root.pending === "checkSubmission" ? qsTr("Checking…")
+                            : item.modelData.deliveryFailed ? qsTr("Delivery issue")
+                            : item.entryState === "accepted" ? qsTr("Accepted")
+                            : item.entryState === "queued" ? qsTr("Pending")
                             : item.entryState === "retryable" ? qsTr("Retry available")
                             : item.entryState === "user-action" ? qsTr("Needs attention")
                             : item.entryState === "unknown" ? qsTr("Status unknown") : qsTr("Read-only")
-                        color: item.entryState === "queued" ? ShellTheme.accentText : ShellTheme.error
-                        Accessible.name: item.entryState === "queued" ? qsTr("Pending in the local Outbox. Delivery is disabled.") : text
+                        color: (item.entryState === "queued" || item.entryState === "accepted") && !item.modelData.deliveryFailed
+                            ? ShellTheme.accentText : ShellTheme.error
                         font.weight: Font.Medium
                     }
                 }
@@ -194,9 +264,13 @@ ShellSectionBackground {
                 }
                 Detail {
                     visible: !!text
-                    text: item.modelData.issue || ""
+                    text: item.modelData.issue || (item.entryState === "accepted"
+                        ? qsTr("Select Check status to sync the Sent copy.")
+                        : item.entryState === "unknown" ? qsTr("Sending is unconfirmed. Check your account before sending a new copy.")
+                        : root.profile.fastmailSending && item.entryState === "queued" && !item.canSend
+                        ? qsTr("Return to drafts and review this message again to enable sending.") : "")
                     wrapMode: Text.Wrap
-                    color: ShellTheme.error
+                    color: item.modelData.issue || item.entryState === "unknown" ? ShellTheme.error : ShellTheme.onSurfaceMuted
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -207,7 +281,7 @@ ShellSectionBackground {
                     }
                     EmailButton {
                         objectName: "emailOutboxRetry-" + item.index
-                        visible: item.editable && item.modelData.canRetry !== false
+                        visible: item.editable && !item.canSend && item.modelData.canRetry !== false
                         implicitHeight: root.small ? 34 : 38
                         text: item.entryState === "queued" ? qsTr("Recheck") : qsTr("Retry")
                         Accessible.description: qsTr("Check the saved message again without sending.")
@@ -220,6 +294,23 @@ ShellSectionBackground {
                         text: qsTr("Return to drafts")
                         Accessible.description: qsTr("Cancel this entry and keep its attachments.")
                         onClicked: root.change("cancelOutbox", item.modelData)
+                    }
+                    EmailButton {
+                        objectName: "emailOutboxReview-" + item.index
+                        visible: item.canSend
+                        implicitHeight: root.small ? 34 : 38
+                        highlighted: true
+                        text: qsTr("Review & send…")
+                        Accessible.description: qsTr("Confirm the sender and recipients before sending with Fastmail.")
+                        onClicked: root.change("reviewOutbox", item.modelData)
+                    }
+                    EmailButton {
+                        objectName: "emailOutboxCheck-" + item.index
+                        visible: item.canCheck
+                        implicitHeight: root.small ? 34 : 38
+                        text: qsTr("Check status")
+                        Accessible.description: qsTr("Check with Fastmail and sync Sent without resending.")
+                        onClicked: root.change("checkSubmission", item.modelData)
                     }
                 }
                 Rectangle {

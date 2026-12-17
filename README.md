@@ -132,7 +132,9 @@ alias in To or Cc. Forwarded attachments are opt-in. Review a saved message
 and its attachments, move it to the account’s [local Outbox](docs/emaild.md#review-and-queue-a-message)
 or return it to drafts. For verified senders, Emaild prepares the message
 and attachments locally. The delivery recipient list keeps Bcc addresses
-out of message headers. Delivery is disabled. Scripts and remote content
+out of message headers. A browser-connected Fastmail JMAP account can
+[send a reviewed message](docs/emaild.md#send-with-fastmail) and sync its
+Sent copy. Other accounts keep a local Outbox. Scripts and remote content
 stay blocked.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,

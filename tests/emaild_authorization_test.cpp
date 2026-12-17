@@ -296,6 +296,11 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
     QCOMPARE(invoke(bus, queue, discard).errorName(), error);
     QCOMPARE(invoke(bus, outbox, page).errorName(), error);
     QCOMPARE(invoke(bus, retry, draft).errorName(), error);
+    QCOMPARE(invoke(bus, QStringLiteral("ReviewOutbox"), draft).errorName(), error);
+    if (error != unavailable) {
+      QCOMPARE(invoke(bus, QStringLiteral("SendOutbox"), draft + QVariantList{uuid()}).errorName(), error);
+      QCOMPARE(invoke(bus, QStringLiteral("CheckSubmission"), draft).errorName(), error);
+    }
     QCOMPARE(invoke(bus, cancel, draft).errorName(), error);
     QCOMPARE(invoke(bus, save, create).errorName(), error);
     QCOMPARE(invoke(bus, remove, discard).errorName(), error);

@@ -82,6 +82,7 @@ TestCase {
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
                 rows.push({tag: "outbox-" + style + "-" + layout, mode, state: "outbox", style, layout});
+                rows.push({tag: "confirm-" + style + "-" + layout, mode, state: "confirm", style, layout});
             }
         }
         return rows;
@@ -143,7 +144,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
-        const withFiles = ["received", "reply", "sender", "review", "outbox"].includes(data.state);
+        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -152,9 +153,10 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (data.state === "review" || data.state === "outbox") {
+        if (["review", "outbox", "confirm"].includes(data.state)) {
             const mail = window.mail;
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
+                fastmailSending: row.profileId === "coastline",
                 identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
             })));
             mail.folders = folders();
@@ -181,6 +183,20 @@ TestCase {
                 tryCompare(list, "count", 3);
                 tryVerify(() => !!findChild(list, "emailOutboxCancel-0")?.visible);
                 tryVerify(() => !!findChild(list, "emailOutboxRetry-1")?.enabled);
+                const review = findChild(list, "emailOutboxReview-0");
+                verify(review.visible && review.enabled);
+                if (data.state === "confirm") {
+                    review.click();
+                    const dialog = findChild(window, "emailConfirmSend");
+                    tryCompare(dialog, "opened", true);
+                    wait(ControlMetrics.popupDuration);
+                    compare(findChild(dialog, "emailReviewBcc").value, mail.workshopDraft.bcc);
+                    const button = findChild(dialog, "emailSendNow");
+                    verify(button.visible && button.enabled);
+                    const point = button.mapToItem(window.captureRoot, 0, 0);
+                    verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
+                    verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
+                }
             }
         } else if (data.state === "sender" && data.style === "structured") {
             window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {

@@ -147,7 +147,8 @@ TestCase {
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
                     if (["reply", "replyAll", "forward", "defaultIdentity", "review", "queue",
-                            "outbox", "retryOutbox", "cancelOutbox"].includes(operation)) {
+                            "outbox", "retryOutbox", "cancelOutbox", "reviewOutbox", "sendOutbox",
+                            "checkSubmission"].includes(operation)) {
                         writes.push({scope, operation, values});
                         return;
                     }
@@ -756,6 +757,114 @@ TestCase {
         tryCompare(list, "count", 1);
         compare(search.text, "");
         compare(outbox.count, 0);
+    }
+
+    function fastmailOutbox(window, state = "queued") {
+        const mail = window.mail;
+        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", fastmailSending: true}];
+        window.view.selectLocalOutbox();
+        tryVerify(() => mail.writes.length === 1);
+        const row = {draftId: "d", revision: "2", outboxId: "first", to: "to@example.test", subject: "Print",
+            state, canSend: state === "queued", canCheck: state !== "queued", issue: "", attachmentCount: 1};
+        mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
+        tryCompare(findChild(window, "emailOutboxList"), "count", 1);
+        return row;
+    }
+
+    function reviewForFastmail(window, row) {
+        const mail = window.mail;
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => !!findChild(list, "emailOutboxReview-0")?.enabled);
+        findChild(list, "emailOutboxReview-0").click();
+        compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "reviewOutbox", values: {outboxId: "first"}});
+        const review = {outboxId: row.outboxId, confirmation: "nonce", subject: "<b>Print</b>", identityAddress: "alias@example.test",
+            to: row.to, cc: "cc@example.test", bcc: "blind@example.test", attachmentCount: row.attachmentCount};
+        mail.draftFinished("reviewOutbox", "local", review, "");
+        const dialog = findChild(window, "emailConfirmSend");
+        tryCompare(dialog, "opened", true);
+        verify(!list.enabled);
+        verify(!window.view.requestClose());
+        compare(dialog.draft.identityAddress, review.identityAddress);
+        compare(dialog.draft.cc, review.cc);
+        compare(findChild(dialog, "emailReviewBcc").value, review.bcc);
+        compare(findChild(dialog, "emailReviewSubject").text, review.subject);
+        compare(findChild(dialog, "emailReviewSubject").textFormat, Text.PlainText);
+        compare(findChild(dialog, "emailReviewAttachmentCount").text, "Attachments (1)");
+        verify(!findChild(dialog, "emailReviewBody").visible);
+        return dialog;
+    }
+
+    function test_fastmailSendRequiresFreshConfirmation() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const row = fastmailOutbox(window);
+        const dialog = reviewForFastmail(window, row);
+        const cancel = findChild(dialog, "emailReviewBack");
+        compare(cancel.text, "Cancel");
+        cancel.click();
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        compare(mail.writes.length, 2);
+        reviewForFastmail(window, row);
+        const send = findChild(dialog, "emailSendNow");
+        const point = send.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= 0 && point.x + send.width <= window.width);
+        verify(point.y >= 0 && point.y + send.height <= window.height);
+        send.click();
+        dialog.sendRequested();
+        compare(mail.writes.length, 4);
+        compare(mail.writes[3], {scope: "local", operation: "sendOutbox", values: {outboxId: "first", confirmation: "nonce"}});
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        const notice = findChild(window, "emailOutboxNotice");
+        verify(notice.text.includes("Sending"));
+        verify(!window.view.requestClose());
+        mail.draftFinished("sendOutbox", "local", {outboxId: "first", state: "complete"}, "");
+        compare(mail.writes[4].operation, "outbox");
+        mail.draftFinished("outbox", "local", {items: [], hasMore: false}, "");
+        compare(findChild(window, "emailOutboxList").count, 0);
+        verify(notice.text.includes("Sent"));
+        verify(window.view.requestClose());
+    }
+
+    function test_fastmailReviewClosesOnScopeChange() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const row = fastmailOutbox(window);
+        const dialog = reviewForFastmail(window, row);
+        mail.profiles = [{profileId: "one", draftScope: "other", accountName: "Other"}];
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        dialog.sendRequested();
+        tryVerify(() => mail.writes.length === 3);
+        compare(mail.writes[2], {scope: "other", operation: "outbox", values: {offset: 0}});
+        mail.draftFinished("outbox", "other", {items: [row], hasMore: false}, "");
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => !!findChild(list, "emailOutboxReview-0"));
+        verify(!findChild(list, "emailOutboxReview-0").visible);
+    }
+
+    function test_fastmailRecoveryNeverResends() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const row = fastmailOutbox(window, "unknown");
+        const list = findChild(window, "emailOutboxList");
+        for (const state of ["unknown", "accepted", "delivery-failed", "complete"]) {
+            tryVerify(() => !!findChild(list, "emailOutboxCheck-0")?.visible);
+            for (const suffix of ["Retry", "Cancel", "Review"])
+                verify(!findChild(list, "emailOutbox" + suffix + "-0").visible);
+            findChild(list, "emailOutboxCheck-0").click();
+            compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "checkSubmission", values: {outboxId: "first"}});
+            mail.draftFinished("checkSubmission", "local", {state, outboxId: "first"}, "");
+            compare(mail.writes[mail.writes.length - 1].operation, "outbox");
+            if (state === "delivery-failed")
+                verify(findChild(window, "emailOutboxError").text.includes("recipients"));
+            const entry = Object.assign({}, row, {state: state === "unknown" ? "unknown" : "accepted",
+                deliveryFailed: state === "delivery-failed"});
+            mail.draftFinished("outbox", "local", {items: state === "complete" ? [] : [entry], hasMore: false}, "");
+        }
+        compare(list.count, 0);
+        verify(!mail.writes.some(change => change.operation === "sendOutbox"));
     }
 
     function test_outboxPagingUnknownAndStaleAccount() {
