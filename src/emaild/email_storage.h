@@ -1,5 +1,6 @@
 #pragma once
 
+#include "email_flags.h"
 #include "email_identity.h"
 #include "outbound_message.h"
 #include "received_part.h"
@@ -337,6 +338,10 @@ struct MessageSource final {
   friend bool operator==(const MessageSource &, const MessageSource &) = default;
 };
 
+struct FlagSources final : StorageResult {
+  QVector<MessageSource> messages;
+};
+
 struct MessageReadResult final : StorageResult {
   MessageSource source;
   std::optional<QString> cachedText;
@@ -516,6 +521,11 @@ public:
   [[nodiscard]] StorageResult setInboxFolder(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
       QStringView folderId, bool included);
+  [[nodiscard]] FlagSources flagSources(
+      const ProfileScope &scope, QStringView folderId, const QStringList &ids) const;
+  [[nodiscard]] StorageResult applyMessageFlags(
+      const ProfileScope &scope, const QVector<MessageSource> &confirmed,
+      MessageFlagChange change);
   [[nodiscard]] MessageReadResult readMessage(
       const ProfileScope &scope, QStringView folderId, QStringView messageId) const;
   [[nodiscard]] StorageResult cacheMessageText(

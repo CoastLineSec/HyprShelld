@@ -1,8 +1,8 @@
 # Emaild foundation requirement coverage
 
 This record defines the accepted boundary for Emaild's product and consumer
-foundation. It covers account handoff, local drafts and on-demand read-only
-folder and header synchronization, formatted reading, offline copies and
+foundation. It covers account handoff, local drafts, on-demand folder and header
+synchronization, explicit read and star changes, formatted reading, offline copies and
 received attachment downloads, Outbox recovery, message preparation and
 submission through Gmail, Microsoft Graph, Fastmail JMAP and encrypted SMTP.
 A row marked **Implemented** has a product path and focused automated evidence.
@@ -32,13 +32,27 @@ separate acceptance work.
 Run `emaild-api-mail`, `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-mailbox-service`,
 `email-credential-lease`, `emaild-storage`, `email-client` and `qml-email-basic`
 for the mailbox path. The [loopback server](../../tests/fixtures/emaild/imap_server.py)
-uses temporary certificates and synthetic messages. It rejects mutations, unbounded fetches and unexpected body requests.
+uses temporary certificates and synthetic messages. It rejects unbounded fetches, unexpected
+body requests and writes outside the selected scenario. Flag tests exercise a
+writable selection, a bounded UID STORE for a single system flag and a UID
+FETCH of the resulting flags. The read-only fixture must see no STORE.
 An explicit read permits BODYSTRUCTURE and scoped BODY.PEEK requests for
 text and HTML. A separate file request checks the structure again and fetches
 only the selected section. The end-to-end test exercises the
 Email1 adaptor, client, worker, encrypted IMAP session and persistent cache.
 It substitutes a synthetic lease and test peer identity. Separate tests
 exercise lease admission, cancellation and account replacement.
+
+SetMessageFlags accepts only absolute changes. The [client](../../src/email/email_client.cpp)
+groups at most 100 selected headers by source account and folder. Each group
+contains up to 50 opaque IDs. The [coordinator](../../src/emaild/imap_sync_coordinator.cpp)
+resolves those IDs before leasing access, then commits just the confirmed
+subset. The [cache](../../src/emaild/email_storage.cpp) checks the binding and
+message identities again and changes the flag and unread counts atomically.
+API copies with the same native ID share changes within one account. IMAP
+UIDs are scoped to the selected folder and UIDVALIDITY. Only a membership
+sync adds or removes rows in a filtered label. Timeouts and access failures
+never trigger a background write or an automatic retry.
 
 An explicit ReadMessage request uses the actual profile, receipt, generation,
 folder and message even in combined mailboxes. The engine resolves the provider
@@ -271,6 +285,7 @@ mutation rejection, and exact request binding for denial replies.
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
 | Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |
+| Mark selected messages read, unread, starred or unstarred. Recover partial results without toggling confirmed items. | **Implemented prototype** | [API tests](../../tests/emaild_api_mail_test.cpp), [IMAP tests](../../tests/emaild_imap_sync_test.cpp), `emaild-mailbox-service`, `emaild-sync-coordinator`, `email-client`, `qml-email-basic` and the visual matrix. Live provider and shared mailbox checks remain pending. |
 | Remote content, general draft synchronization, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
@@ -282,6 +297,13 @@ mutation rejection, and exact request binding for denial replies.
 | Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, verified send-as addresses, paged metadata and selected text from the bounded MIME response |
 | Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections. **Implemented prototype** for verified primary senders, confirmed submission and Sent recovery |
 | Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Identity/get, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values. **Implemented prototype** for confirmed submission and Sent recovery |
+
+For explicit flag changes, Gmail modifies only UNREAD or STARRED. Microsoft
+Graph patches isRead or flag in groups of at most 20. JMAP checks the rights
+of all owning mailboxes and applies a conditional keyword patch. IMAP and
+Proton Mail Bridge require READ-WRITE and the requested permanent flag.
+Requalify the IMAPX command and status layout on Camel upgrades using the
+encrypted loopback tests, including read-only selection and denied STORE.
 
 Gmail can include inline MIME data in a message response. Only an unnamed
 inline body can trigger an additional part request during reading. Graph

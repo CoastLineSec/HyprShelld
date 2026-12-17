@@ -7,6 +7,7 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -133,6 +134,23 @@ struct SentRequest final {
   std::function<bool()> claimAppend;
 };
 
+struct FlagTarget final {
+  quint64 uid = 0;
+  QString nativeId;
+};
+
+// Change exactly one flag, leaving all other server state intact.
+struct FlagRequest final {
+  bool seen = false; // true selects Seen, false selects Flagged
+  bool value = false;
+  QVector<FlagTarget> targets;
+};
+
+struct FlagResult final {
+  QSet<quint64> confirmed;
+  bool permissionDenied = false;
+};
+
 struct ImapPageRequest final {
   QString folderServerIdentity = QStringLiteral("INBOX");
   ImapPageMode mode = ImapPageMode::Newest;
@@ -147,6 +165,7 @@ struct ImapPageRequest final {
   // Include an older message when reconciling the Sent mailbox.
   QString sentEmailId;
   std::optional<SentRequest> sent;
+  std::optional<FlagRequest> flags;
 };
 
 struct ImapSyncResult final {
@@ -164,6 +183,7 @@ struct ImapSyncResult final {
   QString nextPageToken;
   BodyResult body;
   std::optional<QList<SendingIdentity>> identities;
+  FlagResult flags;
 };
 
 class CamelImapAdapter final {

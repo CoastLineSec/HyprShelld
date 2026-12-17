@@ -94,6 +94,13 @@ ApplicationWindow {
         property var folders: []
         property var messages: []
         property var reading: ({})
+        property bool changingFlags: false
+        signal messageFlagsFinished(string action, var failedIds, string error)
+        function setMessageFlag(ids, action) {
+            messages = messages.map(message => message.messageId === ids[0]
+                ? Object.assign({}, message, {flagged: true}) : message);
+            messageFlagsFinished(action, [ids[1]], "One message could not be updated. Check Email access in Online Accounts.");
+        }
         property var transfer: ({})
         property Files receivedStore: Files {}
         property Files attachmentStore: Files {}

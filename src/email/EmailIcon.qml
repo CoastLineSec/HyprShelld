@@ -23,7 +23,7 @@ Item {
         scale: Math.min(icon.width, icon.height) / 24
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            fillColor: "transparent"
+            fillColor: icon.name === "starred" ? icon.color : "transparent"
             strokeColor: icon.color
             strokeWidth: ControlMetrics.highContrast ? 2.3 : 1.8
             capStyle: ShapePath.RoundCap
@@ -31,6 +31,9 @@ Item {
             PathSvg {
                 path: {
                     switch (icon.name) {
+                    case "star":
+                    case "starred": return "M12 2L15 8.6L22 9.5L16.8 14.4L18.1 21.5L12 18L5.9 21.5L7.2 14.4L2 9.5L9 8.6Z";
+                    case "read": return "M2 9L12 2L22 9V19Q22 21 20 21H4Q2 21 2 19Z M2 9L12 15L22 9";
                     case "mail": return "M5 4.5H19Q22 4.5 22 7.5V16.5Q22 19.5 19 19.5H5Q2 19.5 2 16.5V7.5Q2 4.5 5 4.5Z M3 6L12 13L21 6";
                     case "inbox": return "M2 13L6 4H18L22 13V20H2Z M2 13H8L10 16H14L16 13H22";
                     case "reply": return "M9 4L3 10L9 16 M3 10H12Q21 10 21 20";

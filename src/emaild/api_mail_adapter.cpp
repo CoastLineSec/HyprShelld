@@ -1,5 +1,6 @@
 #include "api_mail_adapter.h"
 #include "email_attachment.h"
+#include "email_flags.h"
 #include "email_identity.h"
 #include "email_mime.h"
 #include "email_recipients.h"
@@ -49,6 +50,14 @@ constexpr auto submissionScope = "urn:ietf:params:jmap:submission";
 constexpr auto blobScope = "urn:ietf:params:jmap:blob";
 
 enum class Payload { Metadata, Base64File, BinaryFile, Upload, Mutation };
+
+bool gmailRateLimited(const QByteArray &body) {
+  const auto reason = QJsonDocument::fromJson(body)
+                          .object()[u"error"][u"errors"][0][u"reason"]
+                          .toString();
+  return reason == u"dailyLimitExceeded" || reason == u"userRateLimitExceeded" ||
+         reason == u"rateLimitExceeded";
+}
 
 // Qt can rewind a buffered POST on a connection error. Never let the HTTP
 // layer silently replay an import, submission, or mailbox change.
@@ -262,6 +271,10 @@ private:
   bool appendFolder(ImapFolderMetadata folder);
   bool appendMessage(const QString &id, ImapEnvelopeMetadata message);
   bool select();
+  bool changeFlags(const QString &kind, const QString &account);
+  bool gmailFlags();
+  bool graphFlags();
+  bool fastmailFlags(const QString &account);
   bool gmail();
   struct GmailMatch {
     QString id;
@@ -531,6 +544,9 @@ std::optional<QByteArray> Operation::transfer(const QUrl &url,
       !(payload == Payload::Upload && response.status == 201)) {
     if (missing && response.status == 404)
       *missing = true;
+    else if (request_.flags && response.status == 403 && host_ == u"gmail.googleapis.com" &&
+             response.body.size() <= maximum && gmailRateLimited(response.body))
+      failure_ = Status::Offline;
     else if (response.status == 401 || response.status == 403)
       failure_ = Status::AuthenticationRejected;
     else if (response.status == 429 || response.status >= 500)
@@ -1255,11 +1271,17 @@ QJsonObject Operation::jmap(const QUrl &url, const QString &account,
     return {};
   }
   const auto entry = results.at(0).toArray();
-  if (submission && results.size() == 1 && entry.size() == 3 &&
+  if ((submission || request_.flags) && results.size() == 1 && entry.size() == 3 &&
       entry.at(0) == u"error"_s && entry.at(2) == u"mail"_s &&
       (entry.at(1)[u"accountId"].isUndefined() ||
        entry.at(1)[u"accountId"] == account)) {
-    submission->methodError = entry.at(1)[u"type"].toString();
+    const auto type = entry.at(1)[u"type"].toString();
+    if (submission)
+      submission->methodError = type;
+    if (request_.flags && (type == u"forbidden" || type == u"accountReadOnly"))
+      failure_ = Status::AuthenticationRejected;
+    else if (request_.flags && type == u"stateMismatch")
+      failure_ = Status::FolderUnavailable;
     return {};
   }
   if (entry.size() != 3 || entry.at(0).toString() != method ||
@@ -1709,11 +1731,7 @@ SubmissionOutcome gmailRefusal(const ApiMailAdapter::Response &error) {
   case 429:
     return SubmissionOutcome::TemporaryFailure;
   case 403: {
-    const auto reason = QJsonDocument::fromJson(error.body)
-                            .object()[u"error"][u"errors"][0][u"reason"]
-                            .toString();
-    if (reason == u"dailyLimitExceeded" || reason == u"userRateLimitExceeded" ||
-        reason == u"rateLimitExceeded")
+    if (gmailRateLimited(error.body))
       return SubmissionOutcome::TemporaryFailure;
     return SubmissionOutcome::Rejected;
   }
@@ -2200,6 +2218,254 @@ void Operation::discoverIdentities(const QString &kind, const QString &account,
     result_.identities = std::move(entries);
 }
 
+bool Operation::changeFlags(const QString &kind, const QString &account) {
+  const auto &targets = request_.flags->targets;
+  const bool graph = kind == u"microsoft-graph-mail";
+  const bool fastmail = kind == u"fastmail-jmap-mail";
+  const auto validId = graph ? GraphSubmission::validId : apiId;
+  if (request_.expectedUidValidity != 1 || request_.body || request_.sent ||
+      request_.mode != ImapPageMode::Newest || request_.firstUid != 1 ||
+      request_.inventoryOnly || request_.discoverIdentities ||
+      !request_.role.isEmpty() || !request_.pageToken.isEmpty() ||
+      !request_.sentEmailId.isEmpty() || !validId(request_.folderServerIdentity) ||
+      targets.isEmpty() || targets.size() > maximumFlagTargets ||
+      (fastmail && !identifier(account))) {
+    failure_ = Status::Invalid;
+    return false;
+  }
+  // Validate the entire group before the first write. The native id and
+  // its local UID must be the same pair the header adapter published.
+  for (const auto &target : targets) {
+    if (!validId(target.nativeId) || target.uid != messageUid(target.nativeId) ||
+        uids_.contains(target.uid)) {
+      failure_ = Status::Invalid;
+      return false;
+    }
+    uids_.insert(target.uid);
+  }
+  if (graph)
+    return graphFlags();
+  if (fastmail)
+    return fastmailFlags(account);
+  if (kind == u"gmail-api")
+    return gmailFlags();
+  failure_ = Status::Invalid;
+  return false;
+}
+
+bool Operation::gmailFlags() {
+  const auto &flags = *request_.flags;
+  const auto label = flags.seen ? u"UNREAD"_s : u"STARRED"_s;
+  const bool add = flags.seen ? !flags.value : flags.value;
+  const auto key = add ? u"addLabelIds"_s : u"removeLabelIds"_s;
+  const auto patch = QJsonDocument(QJsonObject{{key, QJsonArray{label}}})
+                         .toJson(QJsonDocument::Compact);
+  const auto validLabels = [](const QJsonValue &labels) {
+    return labels.isArray() && std::ranges::all_of(labels.toArray(), [](const QJsonValue &id) {
+      return apiId(id.toString());
+    });
+  };
+  // Each selected message can require two sequential round trips. Allow
+  // two full groups to finish within the client's two-minute page limit.
+  deadline_ = QDeadlineTimer(50000);
+  remainingRequests_ = 2 * flags.targets.size();
+  for (const auto &target : flags.targets) {
+    const auto url = QString::fromLatin1(gmailBase) + u"messages/" + target.nativeId;
+    // A label can disappear between loading the local page and the action.
+    // Check the current membership without fetching the body or headers.
+    bool missing = false;
+    const auto before = fetch(QUrl(url + u"?format=minimal&fields=id,labelIds"),
+                              {}, &missing);
+    if (missing) {
+      failure_ = Status::FolderUnavailable;
+      continue;
+    }
+    if (before[u"id"] != target.nativeId || !validLabels(before[u"labelIds"]))
+      return false;
+    const auto labels = before[u"labelIds"].toArray();
+    if (labels.contains(label) != add) {
+      if (!labels.contains(request_.folderServerIdentity)) {
+        failure_ = Status::FolderUnavailable;
+        continue;
+      }
+      const auto after = fetch(QUrl(url + u"/modify?fields=id,labelIds"), patch,
+                               &missing, false, Payload::Mutation);
+      if (missing) {
+        failure_ = Status::FolderUnavailable;
+        continue;
+      }
+      if (after[u"id"] != target.nativeId || !validLabels(after[u"labelIds"]) ||
+          after[u"labelIds"].toArray().contains(label) != add)
+        return false;
+    }
+    result_.flags.confirmed.insert(target.uid);
+  }
+  return result_.flags.confirmed.size() == flags.targets.size();
+}
+
+bool Operation::graphFlags() {
+  const auto &flags = *request_.flags;
+  const auto status = flags.value ? u"flagged"_s : u"notFlagged"_s;
+  const auto patch = flags.seen
+      ? QJsonObject{{"isRead", flags.value}}
+      : QJsonObject{{"flag", QJsonObject{{"flagStatus", status}}}};
+  const auto path = u"/me/mailFolders/"_s +
+      QString::fromLatin1(QUrl::toPercentEncoding(request_.folderServerIdentity)) +
+      u"/messages/";
+  const auto fields = flags.seen ? u"?$select=id,parentFolderId,isRead"_s
+                                 : u"?$select=id,parentFolderId,flag"_s;
+  const QJsonObject headers{{"Content-Type", "application/json"},
+                            {"Prefer", "IdType=\"ImmutableId\""}};
+
+  // Graph limits a JSON batch to 20 requests. Responses can be returned in
+  // any order and a 200 for the batch says nothing about individual writes.
+  for (qsizetype start = 0; start < flags.targets.size(); start += 20) {
+    QJsonArray requests;
+    QHash<QString, FlagTarget> pending;
+    const auto end = std::min<qsizetype>(start + 20, flags.targets.size());
+    for (auto i = start; i < end; ++i) {
+      const auto &target = flags.targets.at(i);
+      const auto id = QString::number(i + 1);
+      const auto url = path + QString::fromLatin1(QUrl::toPercentEncoding(target.nativeId)) + fields;
+      requests.append(QJsonObject{{"id", id}, {"method", "PATCH"}, {"url", url},
+                                  {"headers", headers}, {"body", patch}});
+      pending.insert(id, target);
+    }
+    const auto payload = QJsonDocument(QJsonObject{{"requests", requests}})
+                             .toJson(QJsonDocument::Compact);
+    const auto batch = fetch(QUrl(u"https://graph.microsoft.com/v1.0/$batch"_s),
+                             payload, nullptr, false, Payload::Mutation);
+    const auto replies = batch[u"responses"].toArray();
+    if (replies.size() != pending.size())
+      return false;
+    QSet<quint64> confirmed;
+    for (const auto &reply : replies) {
+      const auto target = pending.take(reply[u"id"].toString());
+      if (!target.uid)
+        return false;
+      const auto code = reply[u"status"].toInt();
+      if (code == 401 || code == 403) {
+        result_.flags.permissionDenied = true;
+        failure_ = Status::AuthenticationRejected;
+        continue;
+      }
+      if (code == 404)
+        failure_ = Status::FolderUnavailable;
+      const auto item = reply[u"body"].toObject();
+      if (code == 200 && item[u"id"] == target.nativeId &&
+          item[u"parentFolderId"] == request_.folderServerIdentity &&
+          (flags.seen ? item[u"isRead"] == QJsonValue(flags.value)
+                      : item[u"flag"][u"flagStatus"] == status))
+        confirmed.insert(target.uid);
+    }
+    result_.flags.confirmed.unite(confirmed);
+    if (confirmed.size() != requests.size())
+      return false;
+  }
+  return true;
+}
+
+bool Operation::fastmailFlags(const QString &account) {
+  const auto &flags = *request_.flags;
+  QJsonObject session;
+  QUrl url;
+  if (!openFastmail(account, session, url))
+    return false;
+  if (session[u"accounts"][account][u"isReadOnly"] != QJsonValue(false)) {
+    failure_ = Status::AuthenticationRejected;
+    return false;
+  }
+
+  // RFC 8621 §2. The applicable right must be held for every mailbox
+  // containing this email, including those outside the current view.
+  const auto boxes = jmap(url, account, u"Mailbox/get"_s,
+      {{"ids", QJsonValue::Null}, {"properties", QJsonArray{"id", "myRights"}}});
+  const auto mailboxes = boxes[u"list"].toArray();
+  if (mailboxes.isEmpty() || mailboxes.size() > maxFolders ||
+      !boxes[u"notFound"].toArray().isEmpty())
+    return false;
+  QSet<QString> known, writable;
+  const auto right = flags.seen ? u"maySetSeen"_s : u"maySetKeywords"_s;
+  for (const auto &box : mailboxes) {
+    const auto id = box[u"id"].toString();
+    if (!identifier(id) || known.contains(id))
+      return false;
+    known.insert(id);
+    if (box[u"myRights"][right].toBool() && box[u"myRights"][u"mayReadItems"].toBool())
+      writable.insert(id);
+  }
+  if (!known.contains(request_.folderServerIdentity))
+    return staleMessage();
+  if (!writable.contains(request_.folderServerIdentity)) {
+    failure_ = Status::AuthenticationRejected;
+    return false;
+  }
+  const auto keyword = flags.seen ? u"keywords/$seen"_s : u"keywords/$flagged"_s;
+  const QJsonObject patch{{keyword, flags.value ? QJsonValue(true) : QJsonValue::Null}};
+  const auto core = session[u"capabilities"][QString::fromLatin1(coreScope)];
+  const auto size = std::min<qsizetype>({
+      maximumFlagTargets, core[u"maxObjectsInGet"].toInt(maximumFlagTargets),
+      core[u"maxObjectsInSet"].toInt(maximumFlagTargets)});
+  if (size < 1)
+    return false;
+  for (qsizetype start = 0; start < flags.targets.size(); start += size) {
+    QJsonArray ids;
+    QSet<QString> pending;
+    const auto end = std::min<qsizetype>(start + size, flags.targets.size());
+    for (auto i = start; i < end; ++i) {
+      ids.append(flags.targets.at(i).nativeId);
+      pending.insert(flags.targets.at(i).nativeId);
+    }
+    const auto emails = jmap(url, account, u"Email/get"_s,
+        {{"ids", ids}, {"properties", QJsonArray{"id", "mailboxIds"}}});
+    const auto state = emails[u"state"].toString();
+    if (!identifier(state) || !emails[u"list"].isArray() || !emails[u"notFound"].isArray())
+      return false;
+    for (const auto &id : emails[u"notFound"].toArray()) {
+      if (!pending.remove(id.toString()))
+        return false;
+      failure_ = Status::FolderUnavailable;
+    }
+    QJsonObject changes;
+    for (const auto &email : emails[u"list"].toArray()) {
+      const auto id = email[u"id"].toString();
+      const auto owners = email[u"mailboxIds"].toObject();
+      if (!pending.remove(id) || owners.isEmpty())
+        return false;
+      if (!owners.value(request_.folderServerIdentity).toBool()) {
+        failure_ = Status::FolderUnavailable;
+        continue;
+      }
+      bool allowed = true;
+      for (auto it = owners.begin(); it != owners.end(); ++it)
+        allowed &= it.value().toBool() && writable.contains(it.key());
+      if (allowed)
+        changes.insert(id, patch);
+      else
+        result_.flags.permissionDenied = true;
+    }
+    if (!pending.isEmpty())
+      return false;
+    if (changes.isEmpty())
+      continue;
+    const auto response = jmap(url, account, u"Email/set"_s,
+                               {{"ifInState", state}, {"update", changes}});
+    const auto errors = response[u"notUpdated"];
+    if (response.isEmpty() ||
+        !(errors.isUndefined() || errors.isNull() || errors.isObject()))
+      return false;
+    for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
+      if (updatedEmail(response, it.key()))
+        result_.flags.confirmed.insert(messageUid(it.key()));
+      else if (errors[it.key()][u"type"] == u"forbidden"_s)
+        result_.flags.permissionDenied = true;
+      else if (errors[it.key()][u"type"] == u"notFound"_s)
+        failure_ = Status::FolderUnavailable;
+    }
+  }
+  return result_.flags.confirmed.size() == flags.targets.size();
+}
+
 ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   host_ = EmailCredentialLease::mailApiEndpoint(kind).host;
   if (selectingFile())
@@ -2227,6 +2493,8 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   bool success = false;
   if (!valid)
     failure_ = Status::Invalid;
+  else if (request_.flags)
+    success = changeFlags(kind, account);
   else if (kind == u"gmail-api")
     success = gmail();
   else if (kind == u"fastmail-jmap-mail" && identifier(account))
@@ -2262,7 +2530,12 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
     }
   }
   if (!success) {
-    result_ = {};
+    // Each acknowledged write survives a later failure in the same batch.
+    // No partial mailbox inventory or content may be published.
+    if (!request_.flags)
+      result_ = {};
+    else if (failure_ == Status::AuthenticationRejected)
+      result_.flags.permissionDenied = true;
     result_.status = failure_;
   } else if (result_.status != Status::FolderUnavailable) {
     result_.status = Status::Ready;

@@ -27,7 +27,15 @@ Item {
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
         || replyDialog.saving || !!mail.receivedStore?.exporting
-    readonly property bool localBusy: drafts.discarding || !!outbox.pending || outbox.confirming
+    property var flagRequest: null
+    property var failedFlags: null
+    readonly property bool changingFlags: !!flagRequest || mail.changingFlags === true
+    readonly property bool canManage: syncTarget && mail.available && !!mail.setMessageFlag
+    readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing && !changingFlags
+    readonly property string flagScope: JSON.stringify([selectedProfileId, selectedFolderId,
+        selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
+            .map(item => item.draftScope).sort() : selectedProfile.draftScope])
+    readonly property bool localBusy: changingFlags || drafts.discarding || !!outbox.pending || outbox.confirming
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
@@ -161,7 +169,7 @@ Item {
     }
 
     function selectMessage(messageId) {
-        if (lifecycleBlocked || !messageById(messageId).messageId
+        if (lifecycleBlocked || changingFlags || !messageById(messageId).messageId
                 || (attachments.active && selectedMessageId === messageId))
             return;
         selectedMessageId = messageId;
@@ -170,6 +178,45 @@ Item {
         else if (!sideBySide)
             readingDialog.open();
         mail.selectMessage(messageId);
+    }
+
+    function changeFlags(ids, action, reader) {
+        if (!flagsReady || !ids.length || !ids.every(id => messageList.visibleIds.includes(id)))
+            return;
+        failedFlags = null;
+        flagRequest = {ids, action, reader, scope: flagScope, page: messageList.pageKey};
+        mail.setMessageFlag(ids, action);
+    }
+
+    function retryFlags() {
+        if (failedFlags)
+            changeFlags(failedFlags.ids, failedFlags.action, failedFlags.reader);
+    }
+
+    onFlagScopeChanged: messageList.clearSelection()
+    onCanManageChanged: if (!canManage) messageList.clearSelection()
+    onSelectedMessageIdChanged: if (failedFlags?.reader) failedFlags = null
+
+    Connections {
+        target: root.mail
+        ignoreUnknownSignals: true
+        function onMessageFlagsFinished(action, failedIds, error) {
+            const request = root.flagRequest;
+            if (!request || request.action !== action)
+                return;
+            root.flagRequest = null;
+            if (!root.canManage || request.scope !== root.flagScope || request.page !== messageList.pageKey)
+                return;
+            const ids = request.ids.filter(id => failedIds.includes(id));
+            if (!request.reader) {
+                if (!ids.length)
+                    messageList.clearSelection();
+                else
+                    messageList.retainFailures(ids);
+            }
+            if (ids.length && (!request.reader || ids.includes(root.selectedMessageId)))
+                root.failedFlags = {action, ids, reader: request.reader, error};
+        }
     }
 
     function refresh() {
@@ -296,7 +343,7 @@ Item {
             }
             EmailButton {
                 objectName: "emailRefresh"
-                text: root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
+                text: root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
                     : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
                     : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
                     : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
@@ -318,26 +365,44 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: Math.min(statusText.implicitHeight + 20, root.height / 4)
+            id: banner
+            readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
+            readonly property bool warning: retry || !!root.mail.errorMessage
+            implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry ? 36 : 0) + 20, root.height / 4)
             visible: !root.showDrafts && !root.showStatus && statusText.text.length > 0
             radius: ControlMetrics.fieldRadius
-            color: root.mail.errorMessage ? ShellTheme.errorContainer : ShellTheme.infoContainer
-            border.color: root.mail.errorMessage ? ShellTheme.errorOutline : ShellTheme.infoOutline
-            ShellScrollView {
-                id: statusScroll
+            color: warning ? ShellTheme.errorContainer : ShellTheme.infoContainer
+            border.color: warning ? ShellTheme.errorOutline : ShellTheme.infoOutline
+            RowLayout {
                 anchors.fill: parent
                 anchors.margins: 10
-                stableGutter: true
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                Label {
-                    id: statusText
-                    width: statusScroll.availableWidth
-                    text: root.mail.errorMessage || root.mail.notice || ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: root.mail.errorMessage ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
+                ShellScrollView {
+                    id: statusScroll
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.fillHeight: true
+                    stableGutter: true
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    Label {
+                        id: statusText
+                        objectName: "emailMailboxNotice"
+                        width: statusScroll.availableWidth
+                        text: banner.retry ? root.failedFlags?.error || "" : root.mail.errorMessage || root.mail.notice || ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: banner.warning ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
+                    }
+                }
+                EmailButton {
+                    objectName: "emailRetryFlags"
+                    visible: banner.retry
+                    text: qsTr("Retry")
+                    Accessible.description: qsTr("Retry the update for the remaining messages")
+                    implicitHeight: 36
+                    enabled: root.flagsReady
+                    onClicked: root.retryFlags()
                 }
             }
         }
@@ -416,6 +481,10 @@ Item {
                 Layout.fillWidth: root.compact || !reader.visible
                 Layout.fillHeight: true
                 messages: root.visibleMessages
+                canManage: root.canManage
+                changingFlags: root.changingFlags
+                onSelectionEdited: root.failedFlags = null
+                onFlagRequested: (ids, action) => root.changeFlags(ids, action, false)
                 selectedMessageId: root.selectedMessageId
                 attachmentMessageId: attachments.active ? root.selectedMessageId : ""
                 folderName: root.selectedFolder.name || qsTr("Messages")
@@ -442,6 +511,11 @@ Item {
             }
             EmailReader {
                 id: reader
+                canManage: root.canManage
+                flagsReady: root.flagsReady && !messageList.selecting
+                flagError: root.failedFlags?.reader ? root.failedFlags.error : ""
+                onFlagRequested: action => root.changeFlags([root.selectedMessageId], action, true)
+                onRetryFlags: root.retryFlags()
                 htmlAvailable: root.htmlAvailable
                 objectName: root.compact ? "emailCompactReader" : "emailWideReader"
                 Layout.fillWidth: true
@@ -562,7 +636,7 @@ Item {
         width: Math.min(parent ? parent.width - 32 : 760, 760)
         height: Math.min(parent ? parent.height - 32 : 700, 700)
         modal: true
-        closePolicy: root.readerModal ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: root.readerModal || root.changingFlags ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
         onClosed: {
             if (!root.compact && !root.sideBySide && root.mail.reading?.messageId)
@@ -570,6 +644,11 @@ Item {
         }
         contentItem: EmailReader {
             id: dialogReader
+            canManage: root.canManage
+            flagsReady: root.flagsReady && !messageList.selecting
+            flagError: root.failedFlags?.reader ? root.failedFlags.error : ""
+            onFlagRequested: action => root.changeFlags([root.selectedMessageId], action, true)
+            onRetryFlags: root.retryFlags()
             htmlAvailable: root.htmlAvailable
             objectName: "emailDialogReader"
             message: readingDialog.visible ? root.selectedMessage : ({})
@@ -582,7 +661,7 @@ Item {
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked
             showBackButton: true
-            onBackRequested: readingDialog.close()
+            onBackRequested: if (!root.changingFlags) readingDialog.close()
         }
     }
 

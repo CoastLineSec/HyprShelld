@@ -115,7 +115,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("challenge", protocol)
         email_xml = (ROOT / "src/emaild/org.hyprshelld.Email1.xml").read_text()
         for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "ReadMessage", "SetInboxFolder",
-                       "ReviewOutbox", "SendOutbox", "CheckSubmission"):
+                       "ReviewOutbox", "SendOutbox", "CheckSubmission", "SetMessageFlags"):
             with self.subTest(method=method):
                 self.assertIn(f'<method name="{method}">', email_xml)
 

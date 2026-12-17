@@ -122,11 +122,15 @@ separately enable its non-secret profile for Emaild. Emaild creates a private
 profile without requesting folders or messages. On request, it reads folders
 and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
 Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
-Custom delivery folders can join All Inboxes. Opening a message loads its body on
-demand. Emaild shows filtered HTML or plain text and saves a bounded offline
-copy. You can download selected attachments, preview images and PDFs, and
-save one file or a batch. Reply, Reply All and Forward create recoverable
-local drafts under the account you choose. Gmail and Fastmail JMAP let you
+Custom delivery folders can join All Inboxes. Opening a message loads its body
+on demand and leaves its read status unchanged. You can
+[mark messages as read or unread and manage stars](docs/emaild.md#mark-messages-and-manage-stars)
+one at a time or in batches. Emaild shows filtered HTML or plain text and
+saves a bounded offline copy. You can download selected attachments, preview
+images and PDFs, and save one file or a batch.
+
+Reply, Reply All and Forward create recoverable local drafts under the
+account you choose. Gmail and Fastmail JMAP let you
 choose a default From address for each account. Microsoft uses the verified
 primary address for Outlook.com and Microsoft 365. Replies can match a verified
 alias in To or Cc. Forwarded attachments are opt-in. Review a saved message

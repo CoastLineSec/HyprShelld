@@ -135,6 +135,8 @@ private slots:
   void resumesFromThePersistedNumericCursor();
   void olderPagesDoNotRewindTheForwardCursor();
   void nativeAliasFoldersRefreshTogetherAndSurviveRestart();
+  void messageFlagChanges_data();
+  void messageFlagChanges();
   void staleBindingCannotCommitWorkerResults();
 };
 
@@ -444,6 +446,165 @@ void EmaildSyncCoordinatorTest::resumesFromThePersistedNumericCursor() {
       folders.folders.front().folder.folderId, 10);
   QVERIFY(messages.ok());
   QCOMPARE(messages.messages.size(), 2);
+}
+
+void EmaildSyncCoordinatorTest::messageFlagChanges_data() {
+  QTest::addColumn<QString>("scenario");
+  QTest::addColumn<QString>("state");
+  QTest::addColumn<int>("leases");
+  QTest::addColumn<int>("writes");
+  const auto row = [](const char *scenario, const char *state, int leases, int writes) {
+    QTest::newRow(scenario) << QString::fromLatin1(scenario)
+                            << QString::fromLatin1(state) << leases << writes;
+  };
+  row("repeat", "complete", 2, 2);
+  row("partial", "needs-sync", 1, 1);
+  row("partial-permission", "permission", 1, 1);
+  row("unknown-confirmation", "unconfirmed", 1, 1);
+  row("missing-confirmation", "unconfirmed", 1, 1);
+  row("cancelled", "cancelled", 1, 1);
+  row("rollback", "needs-sync", 1, 1);
+  row("stale-binding", "needs-sync", 0, 0);
+  row("wrong-folder", "needs-sync", 0, 0);
+  row("unknown-message", "needs-sync", 0, 0);
+  row("duplicate-message", "needs-sync", 0, 0);
+  row("denied-lease", "access", 1, 0);
+  row("expired-lease", "access", 1, 0);
+  row("wrong-lease", "access", 1, 0);
+}
+
+void EmaildSyncCoordinatorTest::messageFlagChanges() {
+  QFETCH(QString, scenario);
+  QFETCH(QString, state);
+  QFETCH(int, leases);
+  QFETCH(int, writes);
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  bool injected = false;
+  EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
+    if (scenario != u"rollback" || point != u"flags-before-commit")
+      return false;
+    injected = true;
+    return true;
+  });
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+
+  int acquired = 0;
+  QVector<ImapPageRequest> updates;
+  std::optional<EmailSyncOutcome> result;
+  ImapSyncCoordinator worker(storage, {
+      .acquireLease = [&](auto request, int) {
+        auto lease = leaseFor(request);
+        if (++acquired > 1) {
+          if (scenario == u"denied-lease")
+            return EmailCredentialLeaseResult{};
+          if (scenario == u"expired-lease")
+            lease.expiresAtUnixMs = 1;
+          if (scenario == u"wrong-lease")
+            lease.bindingReceipt = id();
+        }
+        return lease;
+      },
+      .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+        if (!request.flags) {
+          auto initial = page(15, 16);
+          initial.firstFetchedUid = 13;
+          initial.messages.prepend(message(13));
+          initial.folders.first().unreadMessages = 2;
+          initial.selectedFolder->unreadMessages = 2;
+          return initial;
+        }
+        updates.append(request);
+        ImapSyncResult response;
+        response.status = ImapSyncStatus::Ready;
+        response.flags.confirmed = {13, 15};
+        if (scenario == u"partial" || scenario == u"partial-permission") {
+          response.flags.confirmed = {13};
+          response.flags.permissionDenied = scenario == u"partial-permission";
+          response.status = response.flags.permissionDenied
+              ? ImapSyncStatus::ProtocolError : ImapSyncStatus::FolderUnavailable;
+        } else if (scenario == u"unknown-confirmation") {
+          response.flags.confirmed = {13, 99};
+        } else if (scenario == u"missing-confirmation") {
+          response.flags.confirmed.clear();
+        } else if (scenario == u"cancelled") {
+          response.status = ImapSyncStatus::Cancelled;
+        }
+        return response;
+      }}, {});
+  const auto done = [&](EmailSyncOutcome outcome) { result = std::move(outcome); };
+  QVERIFY(worker.request(profile, done));
+  QTRY_VERIFY(result.has_value());
+  QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  QCOMPARE(acquired, 1);
+  const auto folders = [&] {
+    return storage.queryImapFolders(profile.profileId, profile.bindingReceipt,
+                                    profile.bindingGeneration).folders;
+  };
+  const auto initial = folders();
+  QCOMPARE(initial.size(), 1);
+  const auto folderId = initial.first().folder.folderId;
+  const auto messages = [&] {
+    return storage.queryImapMessages(profile.profileId, profile.bindingReceipt,
+                                     profile.bindingGeneration, folderId, 10).messages;
+  };
+  const auto before = messages();
+  QCOMPARE(before.size(), 2);
+  QCOMPARE(before.first().uid, quint64(15));
+  QCOMPARE(before.last().uid, quint64(13));
+  const QStringList ids{before.first().messageId, before.last().messageId};
+  MailboxTarget target{folderId};
+  target.flags = FlagOperation{{true, true}, ids};
+  auto caller = profile;
+  if (scenario == u"stale-binding")
+    ++caller.bindingGeneration;
+  if (scenario == u"wrong-folder")
+    target.id = id();
+  if (scenario == u"unknown-message")
+    target.flags->ids.last() = id();
+  if (scenario == u"duplicate-message")
+    target.flags->ids.last() = ids.first();
+
+  // Only a confirmed UID can change a row or the folder count. Repeating
+  // an absolute assignment after a lost reply must not decrement twice.
+  auto expected = before;
+  QStringList confirmed;
+  if (scenario == u"repeat") {
+    confirmed = ids;
+    expected.first().systemFlags |= imapMessageFlagSeen;
+    expected.last().systemFlags |= imapMessageFlagSeen;
+  } else if (scenario == u"partial" || scenario == u"partial-permission") {
+    confirmed.append(ids.last());
+    expected.last().systemFlags |= imapMessageFlagSeen;
+  }
+  const int repetitions = scenario == u"repeat" ? 2 : 1;
+  for (int i = 0; i < repetitions; ++i) {
+    result.reset();
+    QVERIFY(worker.request(caller, done, target));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, state);
+    QCOMPARE(result->confirmedMessages, confirmed);
+    QVERIFY(messages() == expected);
+    const auto after = folders();
+    QCOMPARE(after.size(), 1);
+    QCOMPARE(after.first().syncCursor, initial.first().syncCursor);
+    QCOMPARE(after.first().folder.unreadMessages,
+             std::optional<quint64>(2 - confirmed.size()));
+  }
+  QCOMPARE(injected, scenario == u"rollback");
+  QCOMPARE(acquired - 1, leases);
+  QCOMPARE(updates.size(), writes);
+  for (const auto &request : std::as_const(updates)) {
+    QCOMPARE(request.folderServerIdentity, QStringLiteral("INBOX"));
+    QCOMPARE(request.expectedUidValidity, quint64(777));
+    QVERIFY(!request.body && !request.sent && !request.discoverIdentities);
+    QVERIFY(request.flags->seen && request.flags->value);
+    QCOMPARE(request.flags->targets.size(), 2);
+    QCOMPARE(request.flags->targets.first().uid, quint64(15));
+    QCOMPARE(request.flags->targets.last().uid, quint64(13));
+  }
 }
 
 void EmaildSyncCoordinatorTest::staleBindingCannotCommitWorkerResults() {

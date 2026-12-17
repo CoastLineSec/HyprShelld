@@ -176,11 +176,20 @@ Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
 owner for an active matching receipt and generation. Foreground work stops
 when that owner goes away. The worker commits inventory, selected folder
 headers, flags and cursor together for each successful page. GetMailboxPage
-and GetUnifiedPage return bounded local pages. GetMailbox and GetUnifiedInbox
+and GetUnifiedPage return bounded local pages. The latter includes the
+known per-account Inbox counts in `inboxUnread`, independent of search,
+pagination and additional alias folders. GetMailbox and GetUnifiedInbox
 remain available for existing clients. SetInboxFolder changes only a local
 preference for a selectable custom folder. All Inboxes includes these folders
 alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
+SetMessageFlags requires the verified application, active profile, matching
+receipt and generation, one folder and 1–50 distinct message IDs from it.
+Allowed actions are `read`, `unread`, `star` and `unstar`. The engine uses
+the existing API or incoming role and checks write access with the provider.
+The private reply lists only confirmed local IDs and a result state. Opening
+a message never requests a read-status change. Recheck the folder after an
+interruption. Retrying a change requires another explicit request.
 ReadMessage returns the selected message's plain text and optional sanitized
 HTML fragment in a private reply after verifying the caller and exact account
 binding. Opening a cached copy requires no network or credential lease.
