@@ -71,7 +71,7 @@ contacts are not accessed. You do not need a separate HyprShelld cloud account.
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. Other accounts keep a local Outbox. |
+| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -256,6 +256,12 @@ create a generation-bound profile. This explicit second action does not read
 folders or messages. See
 [Give an account access](emaild.md#give-an-account-access).
 
+For [SMTP sending](emaild.md#send-with-smtp), the outgoing login must be a
+full email address accepted by the SMTP server. In Emaild, choose **Sync inbox**
+to verify it. If your provider requires a username without a domain, you can
+still read mail and save local drafts. Emaild cannot infer a sender from the
+incoming login, an alias folder or the account label.
+
 Use **Check email** to repeat the same bounded authentication probes. An offline,
 TLS or authentication failure leaves the existing saved connection intact and
 reports the service-specific problem. **Reconnect email** verifies a replacement
@@ -415,6 +421,10 @@ arbitrary mailboxes, fetch message content or send a test message. HyprShelld
 stores the Bridge-generated local password in the system keyring and stores the
 exact certificate fingerprint and endpoint details as non-secret account
 metadata. Bridge retains the Proton login, message cache and cloud credentials.
+
+Keep Bridge running for **Sync inbox**, [sending](emaild.md#send-with-smtp)
+and **Check status**. Emaild uses the address authenticated by Bridge and
+looks for the copy that Proton files in Sent.
 
 Use **Check email** while Bridge is running to repeat version, executable,
 certificate and local endpoint checks. If Bridge changes its generated password,

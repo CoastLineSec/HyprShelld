@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 17;
+inline constexpr quint32 emailStorageSchemaVersion = 18;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -221,6 +221,8 @@ struct SubmissionResult final : StorageResult {
   // Gmail learns the provider ID only after submission. An empty ID alone
   // cannot distinguish a local interruption from a lost server response.
   bool checkpointed = false;
+  // A lost IMAP APPEND response permits another Sent lookup only.
+  bool appendClaimed = false;
 };
 
 struct OutboxListResult final : StorageResult {
@@ -358,6 +360,8 @@ struct ImapEnvelopeBatch final {
   quint64 endUid = 0;
   enum class ApiPage { None, First, Older };
   ApiPage apiPage = ApiPage::None;
+  // A targeted Sent lookup is independent of both paging directions.
+  bool exactLookup = false;
 };
 
 struct ImapFolderInventoryResult final : StorageResult {
@@ -458,12 +462,14 @@ public:
                                                 bool providerSubmission = false);
   // Persist the checkpoint before the only request that can send mail.
   // Graph and Fastmail provide a stable draft ID here. Gmail only supplies
-  // its message ID on acceptance.
+  // its message ID on acceptance. SMTP uses the reviewed Message-ID.
   [[nodiscard]] StorageResult checkpointSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
       QStringView emailId = {});
   [[nodiscard]] SubmissionResult recoverSubmission(const ProfileScope &scope,
                                                     QStringView outboxId);
+  [[nodiscard]] StorageResult claimSentAppend(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
   [[nodiscard]] StorageResult completeSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
   [[nodiscard]] StorageResult finishSubmission(

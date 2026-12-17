@@ -25,7 +25,7 @@ target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
     hyprshelld-emaild-core Qt6::Test SQLite3::SQLite3)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
-foreach(kind IN ITEMS imap-sync sync-coordinator api-mail html)
+foreach(kind IN ITEMS imap-sync sync-coordinator api-mail smtp smtp-send html)
     string(REPLACE "-" "_" test_source "${kind}")
     qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
     target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE
@@ -50,6 +50,20 @@ qt_add_dbus_adaptor(api_test_adaptor
 target_sources(hyprshelld-emaild-api-mail-test PRIVATE ${api_test_adaptor})
 target_include_directories(hyprshelld-emaild-api-mail-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-emaild-api-mail-test PRIVATE hyprshelld-email-client Qt6::Gui)
+qt_add_dbus_adaptor(smtp_test_adaptor
+    "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
+    email_engine_service.h HyprShelld::Emaild::EmailEngineService
+    smtp_test_adaptor Email1Adaptor)
+target_sources(hyprshelld-emaild-smtp-send-test PRIVATE ${smtp_test_adaptor})
+target_include_directories(hyprshelld-emaild-smtp-send-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-emaild-smtp-send-test PRIVATE hyprshelld-email-client Qt6::Gui)
+foreach(kind IN ITEMS smtp smtp-send)
+    target_compile_definitions(hyprshelld-emaild-${kind}-test PRIVATE
+        HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
+        HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"
+        HYPRSHELLD_EMAILD_SMTP_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/emaild/smtp_server.py"
+        HYPRSHELLD_EMAILD_IMAP_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/emaild/imap_server.py")
+endforeach()
 target_compile_definitions(hyprshelld-emaild-imap-sync-test PRIVATE
     HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
     HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"

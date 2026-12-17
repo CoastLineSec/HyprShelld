@@ -1041,16 +1041,20 @@ PRAGMA user_version=14;
   constexpr auto submissions = R"SQL(
 CREATE TABLE IF NOT EXISTS provider_submissions (
   outbox_id TEXT PRIMARY KEY REFERENCES outbox_preparations(outbox_id) ON DELETE CASCADE,
-  adapter TEXT NOT NULL CHECK(adapter IN ('fastmail-jmap-mail','gmail-api','microsoft-graph-mail')),
+  adapter TEXT NOT NULL CHECK(adapter IN ('fastmail-jmap-mail','gmail-api','microsoft-graph-mail',
+                                            'imap-smtp','proton-mail-bridge')),
   message_id TEXT NOT NULL,
   email_id TEXT NOT NULL DEFAULT '',
   checkpointed INTEGER NOT NULL DEFAULT 0 CHECK(checkpointed IN (0,1)),
   uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1)),
+  append_claimed INTEGER NOT NULL DEFAULT 0 CHECK(append_claimed IN (0,1)),
+  CHECK(append_claimed=0 OR (adapter IN ('imap-smtp','proton-mail-bridge') AND checkpointed=1)),
+  CHECK(adapter NOT IN ('imap-smtp','proton-mail-bridge') OR checkpointed=0 OR email_id=message_id),
   CHECK(uncertain<=checkpointed AND (checkpointed OR email_id='')),
   CHECK(adapter='gmail-api' OR checkpointed=(email_id<>''))
 );
 CREATE TABLE IF NOT EXISTS sent_drafts (draft_id TEXT PRIMARY KEY);
-PRAGMA user_version=17;
+PRAGMA user_version=18;
 )SQL";
   // Only Fastmail could submit under schema 15. Its nonempty import ID
   // was the durable boundary between local preparation and a possible send.
@@ -1060,15 +1064,16 @@ SELECT outbox_id,'fastmail-jmap-mail',message_id,email_id,email_id<>'',uncertain
 FROM fastmail_submissions;
 DROP TABLE fastmail_submissions;
 )SQL";
-  // Rebuild the v16 table to widen its adapter constraint. Keep the original
-  // checkpoint and uncertainty flags even when Gmail has not returned an ID.
+  // Preserve every v16/v17 attempt, including Gmail checkpoints without
+  // a provider ID. No previous adapter could have claimed a Sent append.
+  const bool rebuildSubmissions = version == 16 || version == 17;
   constexpr auto renameSubmissions =
-      "ALTER TABLE provider_submissions RENAME TO provider_submissions_v16";
+      "ALTER TABLE provider_submissions RENAME TO previous_submissions";
   constexpr auto migrateSubmissions = R"SQL(
 INSERT INTO provider_submissions(outbox_id,adapter,message_id,email_id,checkpointed,uncertain)
 SELECT outbox_id,adapter,message_id,email_id,checkpointed,uncertain
-FROM provider_submissions_v16;
-DROP TABLE provider_submissions_v16;
+FROM previous_submissions;
+DROP TABLE previous_submissions;
 )SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
@@ -1084,10 +1089,10 @@ DROP TABLE provider_submissions_v16;
                     (version >= 12 || execute(database, senderMetadata)) &&
                     (version >= 13 || execute(database, outboxReviews)) &&
                     (version >= 14 || execute(database, preparations)) &&
-                    (version != 16 || execute(database, renameSubmissions)) &&
+                    (!rebuildSubmissions || execute(database, renameSubmissions)) &&
                     execute(database, submissions) &&
                     (version != 15 || execute(database, migrateFastmail)) &&
-                    (version != 16 || execute(database, migrateSubmissions)) && commit(database);
+                    (!rebuildSubmissions || execute(database, migrateSubmissions)) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1697,7 +1702,8 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
          hasColumns(database, u"provider_submissions",
                     {QStringLiteral("outbox_id"), QStringLiteral("adapter"),
                      QStringLiteral("message_id"), QStringLiteral("email_id"),
-                     QStringLiteral("checkpointed"), QStringLiteral("uncertain")}) &&
+                     QStringLiteral("checkpointed"), QStringLiteral("uncertain"),
+                     QStringLiteral("append_claimed")}) &&
          hasColumns(database, u"sent_drafts", {QStringLiteral("draft_id")}) &&
          hasColumns(database, u"outbox_reviews",
                     {QStringLiteral("outbox_id"), QStringLiteral("binding_generation"),
@@ -3007,12 +3013,14 @@ namespace {
 // Read under the same writer reservation as retry or admission. Keep only
 // the digest on disk, without duplicating the body, files or blind recipients.
 [[nodiscard]] std::optional<OutboundMessage>
-preparedCopy(sqlite3 *db, QStringView id, const LocalDraft &draft) {
+preparedCopy(sqlite3 *db, QStringView id, const LocalDraft &draft,
+             QStringView attemptId = u"") {
   Statement original;
   if (!original.prepare(db, "SELECT o.created_utc_ms,p.digest FROM outbox o "
                             "JOIN outbox_preparations p USING(outbox_id) "
-                            "WHERE o.outbox_id=? AND p.attempt_id=''") ||
-      !bindText(original.get(), 1, id) || sqlite3_step(original.get()) != SQLITE_ROW ||
+                            "WHERE o.outbox_id=? AND p.attempt_id=?") ||
+      !bindText(original.get(), 1, id) || !bindText(original.get(), 2, attemptId) ||
+      sqlite3_step(original.get()) != SQLITE_ROW ||
       sqlite3_column_bytes(original.get(), 1) != 32)
     return {};
   auto message = prepareMessage(draft, id, sqlite3_column_int64(original.get(), 0));
@@ -3308,6 +3316,7 @@ struct Attempt {
   bool uncertain = false;
   bool accepted = false;
   bool deliveryFailed = false;
+  bool appendClaimed = false;
   [[nodiscard]] bool providerSubmission() const { return !messageId.isEmpty(); }
 };
 
@@ -3318,7 +3327,7 @@ struct Attempt {
   Statement query;
   if (!validUuid(outboxId) || !query.prepare(db, R"SQL(
 SELECT p.attempt_id, o.draft_id, f.message_id, f.email_id, s.address, f.checkpointed,
-       f.uncertain, o.state, r.issue, f.adapter
+       f.uncertain, o.state, r.issue, f.adapter, f.append_claimed
 FROM outbox o JOIN outbox_reviews r USING(outbox_id)
 JOIN outbox_preparations p USING(outbox_id) JOIN drafts d USING(draft_id)
 LEFT JOIN draft_senders s USING(draft_id)
@@ -3333,13 +3342,15 @@ WHERE o.outbox_id=? AND o.binding_receipt=? AND r.binding_generation=?
   Attempt result{readTextColumn(row, 0), readTextColumn(row, 1), readTextColumn(row, 2),
                  readTextColumn(row, 3), readTextColumn(row, 4), sqlite3_column_int(row, 5) != 0,
                  sqlite3_column_int(row, 6) != 0, readTextColumn(row, 7) == u"accepted",
-                 readTextColumn(row, 8) == u"delivery-failed"};
+                 readTextColumn(row, 8) == u"delivery-failed", sqlite3_column_int(row, 10) != 0};
   if (!validUuid(result.id) || !validUuid(result.draftId))
     return {};
   if (sqlite3_column_type(row, 9) != SQLITE_NULL &&
       (readTextColumn(row, 9) != adapter || !supportsSubmission(adapter) ||
        !EmailIdentity::validAddress(result.sender) || !EmailThread::validId(result.messageId) ||
        !validSingleLine(result.emailId, 1024) ||
+       (result.appendClaimed && (!EmailIdentity::usesSmtp(adapter) || !result.accepted)) ||
+       (EmailIdentity::usesSmtp(adapter) && result.checkpointed && result.emailId != result.messageId) ||
        (result.accepted && (!result.checkpointed || result.emailId.isEmpty()))))
     return {};
   return result;
@@ -3431,7 +3442,8 @@ StorageResult EmailStorage::checkpointSubmission(const ProfileScope &scope, QStr
     return failed;
   const auto attempt = currentAttempt(db, scope, outboxId, adapter);
   if (!attempt || !attempt->providerSubmission() || attempt->id != attemptId ||
-      attempt->checkpointed || (adapter == u"gmail-api") != emailId.isEmpty())
+      attempt->checkpointed || (adapter == u"gmail-api") != emailId.isEmpty() ||
+      (EmailIdentity::usesSmtp(adapter) && emailId != attempt->messageId))
     return {StorageError::Conflict, QStringLiteral("submission-not-current")};
   Statement checkpoint;
   if (!checkpoint.prepare(db, "UPDATE provider_submissions SET email_id=?,checkpointed=1 WHERE outbox_id=?") ||
@@ -3464,10 +3476,23 @@ SubmissionResult EmailStorage::recoverSubmission(const ProfileScope &scope, QStr
       return {failed};
     return {};
   }
+  OutboundMessage message{.sender = attempt->sender, .messageId = attempt->messageId};
+  if (attempt->accepted && EmailIdentity::usesSmtp(adapter)) {
+    // Sent filing needs the exact reviewed MIME, even if the live sender
+    // directory has since changed. Never release a copy for an uncertain send.
+    const auto draft = loadDraft(db, attempt->draftId, true);
+    if (!draft.ok())
+      return {failed};
+    auto copy = preparedCopy(db, outboxId, draft.draft, attempt->id);
+    if (!copy || copy->messageId != attempt->messageId || copy->sender != attempt->sender)
+      return {failed};
+    // The SMTP envelope, including Bcc, never belongs to IMAP.
+    message.mime = std::move(copy->mime);
+  }
   if ((!attempt->accepted && !sealAttempt(db, outboxId)) || !commit(db))
     return {failed};
-  return {{}, attempt->id, {.sender = attempt->sender, .messageId = attempt->messageId},
-          {}, attempt->emailId, attempt->accepted, attempt->deliveryFailed, true};
+  return {{}, attempt->id, std::move(message), {}, attempt->emailId, attempt->accepted,
+          attempt->deliveryFailed, true, attempt->appendClaimed};
 }
 
 StorageResult EmailStorage::finishSubmission(
@@ -3515,6 +3540,11 @@ StorageResult EmailStorage::finishSubmission(
     if (!attempt->checkpointed || (emailId.isEmpty() && attempt->emailId.isEmpty()) ||
         (!emailId.isEmpty() && !attempt->emailId.isEmpty() && attempt->emailId != emailId))
       return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+    // An uncertain SMTP send can only be resolved by finding a Sent
+    // copy. Keep recovery lookup-only if final cleanup is interrupted.
+    if (attempt->uncertain && EmailIdentity::usesSmtp(adapter) &&
+        !updateOne(db, "UPDATE provider_submissions SET append_claimed=1 WHERE outbox_id=?", outboxId))
+      return failed;
     if (attempt->emailId.isEmpty()) {
       // Gmail returns its provider ID after sending. Commit it with the
       // acceptance so an interrupted Sent sync can fetch the exact copy.
@@ -3532,6 +3562,32 @@ StorageResult EmailStorage::finishSubmission(
   }
   if (!updateOutboxStatus(db, outboxId, state, issue) ||
       impl_->injectFailure(u"submission-finish-before-commit") || !commit(db))
+    return failed;
+  return {};
+}
+
+StorageResult EmailStorage::claimSentAppend(const ProfileScope &scope, QStringView outboxId,
+                                            QStringView attemptId) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("sent-append-claim-failed")};
+  if (!begin(db))
+    return failed;
+  const auto attempt = currentAttempt(db, scope, outboxId, adapter);
+  // Proton Mail Bridge owns Sent filing for its account.
+  if (adapter != u"imap-smtp" || !attempt || !attempt->providerSubmission() ||
+      attempt->id != attemptId || !attempt->accepted || attempt->deliveryFailed || attempt->appendClaimed)
+    return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  // Commit before writing APPEND. A crash may leave the copy missing, but
+  // retrying a command that succeeded without a reply would duplicate it.
+  if (!updateOne(db, "UPDATE provider_submissions SET append_claimed=1 "
+                     "WHERE outbox_id=? AND append_claimed=0", outboxId) ||
+      impl_->injectFailure(u"sent-append-before-commit") || !commit(db))
     return failed;
   return {};
 }
@@ -3864,7 +3920,10 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
     const EmailStorage::CancellationCheck &cancelled) {
   ImapEnvelopeBatchResult result;
   const bool completeRange = batch.firstUid != 0;
-  if ((!completeRange && batch.endUid) ||
+  if ((batch.exactLookup && (!completeRange || batch.endUid != batch.firstUid + 1 ||
+                             batch.messages.size() != 1 ||
+                             batch.apiPage != ImapEnvelopeBatch::ApiPage::None)) ||
+      (!completeRange && batch.endUid) ||
       (completeRange &&
        (batch.endUid < batch.firstUid || !validSqliteUnsigned(batch.endUid) ||
         (batch.uidNext && batch.endUid > batch.uidNext))) ||
@@ -4113,8 +4172,9 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                         ? batch.uidNext : storedUidNext;
   const auto highest = batch.highestModSequence || result.uidValidityReset
                            ? batch.highestModSequence : storedHighestModSequence;
-  const auto cursor = completeRange || !messages.isEmpty() ||
-                              batch.apiPage != ImapEnvelopeBatch::ApiPage::None
+  const bool paged = completeRange || !messages.isEmpty() ||
+                     batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
+  const auto cursor = paged && !batch.exactLookup
                           ? batch.cursor
                           : result.uidValidityReset ? QString{} : storedCursor;
   Statement updateFolder;
@@ -4132,7 +4192,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
       sqlite3_bind_int64(updateFolder.get(), 5, nowMilliseconds()) != SQLITE_OK ||
       !bindText(updateFolder.get(), 6, batch.folderId) ||
       !bindUnsigned(updateFolder.get(), 7, bindingGeneration) ||
-      !bindUnsigned(updateFolder.get(), 8, batch.firstUid) ||
+      !bindUnsigned(updateFolder.get(), 8, batch.exactLookup ? 0 : batch.firstUid) ||
       sqlite3_bind_int(updateFolder.get(), 9, result.uidValidityReset) != SQLITE_OK ||
       sqlite3_step(updateFolder.get()) != SQLITE_DONE ||
       sqlite3_changes(database.get()) != 1)

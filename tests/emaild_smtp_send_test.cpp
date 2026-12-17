@@ -1,0 +1,385 @@
+#include "email/email_client.h"
+#include "emaild/imap_sync_coordinator.h"
+#include "emaild/smtp_adapter.h"
+#include "smtp_test_adaptor.h"
+
+#include <QDBusConnection>
+#include <QFile>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUuid>
+
+using namespace Qt::StringLiterals;
+using namespace HyprShelld::Emaild;
+namespace Lease = HyprShelld::EmailCredentialLease;
+
+namespace {
+
+QString uuid() {
+  return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+struct Server {
+  QProcess process;
+  quint16 port = 0;
+  QByteArray pin;
+
+  bool start(QString script, QString mode, const QString &record) {
+    QStringList args{u"-B"_s, script, mode, QStringLiteral(HYPRSHELLD_TEST_OPENSSL)};
+    if (!record.isEmpty())
+      args << record;
+    process.start(QStringLiteral(HYPRSHELLD_TEST_PYTHON), args);
+    if (!process.waitForReadyRead(10000))
+      return false;
+    const auto fields = process.readLine().trimmed().split(' ');
+    port = fields.value(1).toUShort();
+    pin = QByteArray::fromHex(fields.value(2));
+    return fields.value(0) == "READY" && port && pin.size() == 32;
+  }
+
+  QByteArray audit() {
+    process.waitForReadyRead(20);
+    return process.readAllStandardError();
+  }
+
+  ~Server() {
+    process.terminate();
+    if (!process.waitForFinished(1500)) {
+      process.kill();
+      process.waitForFinished(1500);
+    }
+  }
+};
+
+const auto login = u"person@example.test"_s;
+
+EmailCredentialLeaseResult grantFor(const Lease::Request &request) {
+  EmailCredentialLeaseResult grant;
+  grant.granted = true;
+  grant.requestId = request.requestId;
+  grant.profileId = request.profileId;
+  grant.role = request.role;
+  grant.bindingGeneration = request.bindingGeneration;
+  grant.bindingReceipt = request.bindingReceipt;
+  grant.loginName = login;
+  grant.secret = SecureLeaseBytes("synthetic-emaild-password"_ba);
+  grant.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
+  return grant;
+}
+
+EmailProfileBinding mailbox(bool bridge) {
+  return {.profileId = uuid(), .accountId = uuid(), .serviceConnectionId = uuid(),
+          .providerId = u"test"_s, .displayName = u"other@example.test"_s,
+          .adapterKind = bridge ? u"proton-mail-bridge"_s : u"imap-smtp"_s,
+          .bindingReceipt = uuid(), .bindingGeneration = 1, .activationState = u"active"_s};
+}
+
+} // namespace
+
+class SmtpSendTest final : public QObject {
+  Q_OBJECT
+private slots:
+  void outgoingIdentity_data() {
+    QTest::addColumn<QString>("fault");
+    for (const auto *name : {"valid", "denied", "username", "expired", "wrong-role", "stale",
+                             "wrong-audience", "wrong-request", "cleartext", "pin", "auth"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+
+  void outgoingIdentity() {
+    QFETCH(QString, fault);
+    QTemporaryDir temp;
+    EmailStorage storage(temp.filePath(u"mail"_s));
+    const auto profile = mailbox(false);
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const auto stale = HyprShelld::EmailIdentity::make(u"smtp", u"old@example.test");
+    QVERIFY(storage.replaceIdentities(scope, {*stale}, true).ok());
+
+    int authentications = 0;
+    ImapSyncCoordinator worker(storage, {
+        .acquireLease = [&](Lease::Request request, int) {
+          auto grant = grantFor(request);
+          const bool smtp = request.role == u"outgoing";
+          grant.endpoint = {smtp ? u"smtp"_s : u"imap"_s, u"example.test"_s, 465, u"tls"_s, {}};
+          if (!smtp)
+            grant.loginName = u"reader@example.test"_s;
+          grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, request.role);
+          if (smtp) {
+            if (fault == u"denied") grant.granted = false;
+            if (fault == u"username") grant.loginName = u"user"_s;
+            if (fault == u"expired") grant.expiresAtUnixMs = 0;
+            if (fault == u"wrong-role") grant.role = u"incoming"_s;
+            if (fault == u"stale") ++grant.bindingGeneration;
+            if (fault == u"wrong-audience") grant.audience.clear();
+            if (fault == u"wrong-request") grant.requestId = uuid();
+            if (fault == u"cleartext") grant.endpoint.transportSecurity = u"plain"_s;
+            if (fault == u"pin") {
+              grant.endpoint.host = u"127.0.0.1"_s;
+              grant.endpoint.certificateSha256 = QByteArray(32, 'X');
+              grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, request.role);
+            }
+          }
+          return grant;
+        },
+        .sync = [](auto &&...) {
+          ImapFolderMetadata inbox{.serverIdentity = u"INBOX"_s, .displayName = u"Inbox"_s,
+              .specialUse = ImapSpecialUse::Inbox, .uidValidity = 1, .uidNext = 1};
+          return ImapSyncResult{.status = ImapSyncStatus::Ready, .folders = {inbox},
+              .selectedFolder = inbox, .nextFirstUid = 1, .firstFetchedUid = 1};
+        },
+        .smtpVerify = [&](const auto &endpoint, const auto &, auto *) {
+          ++authentications;
+          return endpoint.loginName == login && fault != u"auth";
+        }}, {});
+    std::optional<EmailSyncOutcome> outcome;
+    QVERIFY(worker.request(profile, [&](auto result) { outcome = result; }));
+    QTRY_VERIFY(outcome);
+    QCOMPARE(outcome->state, u"metadata-ready"_s);
+    QCOMPARE(authentications, (fault == u"valid" || fault == u"auth") ? 1 : 0);
+    const auto identities = storage.readIdentities(scope);
+    QVERIFY(identities.ok());
+    QCOMPARE(identities.available, fault == u"valid");
+    if (identities.available) {
+      QCOMPARE(identities.identities.size(), 1);
+      QCOMPARE(identities.identities.first().address, login);
+    }
+  }
+
+  void confirmedSend_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::addColumn<QString>("state");
+    QTest::newRow("append") << u"append"_s << u"complete"_s;
+    QTest::newRow("bcc-only") << u"blind"_s << u"complete"_s;
+    QTest::newRow("auto-filed") << u"auto"_s << u"complete"_s;
+    QTest::newRow("bridge") << u"bridge"_s << u"complete"_s;
+    QTest::newRow("bridge-delay") << u"delay"_s << u"accepted"_s;
+    QTest::newRow("lost-final") << u"drop-final"_s << u"unknown"_s;
+    QTest::newRow("lost-append") << u"sent-lost"_s << u"accepted"_s;
+    QTest::newRow("incoming-offline") << u"offline"_s << u"accepted"_s;
+    QTest::newRow("partial-refusal") << u"partial"_s << u"user-action"_s;
+    QTest::newRow("temporary") << u"final-temp"_s << u"retryable"_s;
+    QTest::newRow("changed-sender") << u"changed"_s << u"user-action"_s;
+    QTest::newRow("revoked") << u"revoked"_s << u"retryable"_s;
+  }
+
+  void confirmedSend() {
+    QFETCH(QString, fault);
+    QFETCH(QString, state);
+    QTemporaryDir temp;
+    const bool bridge = fault == u"bridge" || fault == u"delay";
+    const bool automatic = bridge || fault == u"auto" || fault == u"drop-final";
+    const auto record = temp.filePath(u"accepted.eml"_s);
+    const auto filed = temp.filePath(u"filed.eml"_s);
+    const bool scripted = fault == u"partial" || fault == u"final-temp" ||
+                          fault == u"drop-final" || fault == u"blind";
+    const auto mode = scripted ? fault : bridge ? u"starttls"_s : u"mixed"_s;
+    Server smtp, imap;
+    QVERIFY(smtp.start(QStringLiteral(HYPRSHELLD_EMAILD_SMTP_FIXTURE), mode, record));
+    QVERIFY(imap.start(QStringLiteral(HYPRSHELLD_EMAILD_IMAP_FIXTURE),
+        fault == u"sent-lost" ? fault : u"sent-append"_s,
+        (fault == u"delay" || fault == u"drop-final") ? filed : automatic ? record : QString{}));
+    const auto profile = mailbox(bridge);
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    EmailStorage storage(temp.filePath(u"mail"_s));
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QStringList roles;
+    bool initial = true;
+    const auto lease = [&](Lease::Request request, int) {
+      roles << request.role;
+      const bool outgoing = request.role == u"outgoing";
+      auto grant = grantFor(request);
+      if (!initial && outgoing && fault == u"changed")
+        grant.loginName = u"new@example.test"_s;
+      if (!initial && outgoing && fault == u"revoked")
+        grant.granted = false;
+      if (!initial && !outgoing && fault == u"offline" && roles.count(u"incoming"_s) == 2)
+        grant.granted = false;
+      const auto &server = outgoing ? smtp : imap;
+      grant.endpoint = {outgoing ? u"smtp"_s : u"imap"_s, u"127.0.0.1"_s, server.port,
+          outgoing && bridge ? u"starttls"_s : u"tls"_s, bridge ? server.pin : QByteArray{}};
+      grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, grant.role);
+      return grant;
+    };
+    // The ordinary IMAP account has no Bridge pins. Trust each synthetic
+    // server only at the test transport boundary, after lease validation.
+    ImapSyncCoordinator::Runtime runtime{
+        .acquireLease = lease,
+        .sync = [&](MailEndpoint ep, QByteArray secret, const auto &page, auto *cancel) {
+          if (!bridge) ep.certificateSha256 = imap.pin;
+          return CamelImapAdapter().sync(ep, std::move(secret), page, cancel);
+        },
+        .smtpVerify = [&](MailEndpoint ep, const auto &secret, auto *cancel) {
+          if (!bridge) ep.certificateSha256 = smtp.pin;
+          return SmtpAdapter::verify(ep, secret, cancel);
+        },
+        .smtpSubmit = [&](MailEndpoint ep, const auto &secret, const auto &message,
+                          const auto &checkpoint, auto *cancel) {
+          if (!bridge) ep.certificateSha256 = smtp.pin;
+          return SmtpAdapter::submit(ep, secret, message, checkpoint, cancel);
+        }};
+    {
+      ImapSyncCoordinator worker(storage, runtime, {});
+      std::optional<EmailSyncOutcome> outcome;
+      QVERIFY(worker.request(profile, [&](auto result) { outcome = result; }));
+      QTRY_VERIFY_WITH_TIMEOUT(outcome, 15000);
+      QCOMPARE(outcome->state, u"metadata-ready"_s);
+      QCOMPARE(roles, QStringList({u"incoming"_s, u"outgoing"_s}));
+    }
+    initial = false;
+    const auto identities = storage.readIdentities(scope);
+    QVERIFY(identities.ok() && identities.available);
+    QCOMPARE(identities.identities.size(), 1);
+    const auto sender = identities.identities.first();
+    QCOMPARE(sender.address, login);
+    LocalDraft draft{.draftId = uuid(), .to = u"visible@example.test"_s,
+        .bcc = u"blind@example.test"_s, .subject = u"Reviewed"_s, .plainBody = u"Private"_s};
+    if (fault == u"blind")
+      draft.to.clear();
+    draft.inReplyTo = u"<parent@example.test>"_s;
+    draft.references = draft.inReplyTo;
+    draft.attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}};
+    draft.identitySpecified = true;
+    draft.identityId = sender.id;
+    draft.identityAddress = sender.address;
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(!key.isEmpty());
+    auto engine = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    const auto disconnectBuses = qScopeGuard([&] {
+      app.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+      engine.unregisterService(QString::fromLatin1(emailBusName));
+      QDBusConnection::disconnectFromBus(engine.name());
+      QDBusConnection::disconnectFromBus(app.name());
+    });
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
+    QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
+    const auto run = [&](bool recovery) {
+      ImapSyncCoordinator worker(storage, runtime, {});
+      EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+        return owner == app.baseService();
+      });
+      service.setSyncRuntime([&](auto binding, auto target, auto done) {
+        return worker.request(binding, std::move(done), target);
+      }, [&](auto id) { worker.cancel(id); });
+      Email1Adaptor adaptor(&service);
+      const auto path = QString::fromLatin1(emailObjectPath);
+      QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAdaptors));
+      const auto unregister = qScopeGuard([&] { engine.unregisterObject(path); });
+      HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const QString &owner) {
+        return owner == engine.baseService();
+      });
+      client.start();
+      QTRY_VERIFY(client.available());
+      client.selectProfile(profile.profileId);
+      QTRY_VERIFY(!client.busy());
+      const auto account = client.profiles().first().toMap();
+      QCOMPARE(account["sendingProvider"].toString(), bridge ? "Proton Mail Bridge" : "SMTP");
+      const auto handle = account["draftScope"].toString();
+      QSignalSpy replies(&client, &HyprShelld::EmailClient::draftFinished);
+      QVariantMap result;
+      const auto call = [&](const QString &op, const QVariantMap &values, bool success = true) {
+        QTRY_VERIFY(!client.busy());
+        client.requestDraft(op, handle, values);
+        QTRY_COMPARE(replies.size(), 1);
+        const auto reply = replies.takeFirst();
+        const auto error = reply.at(3).toString();
+        QVERIFY2(error.isEmpty() == success, qPrintable(op + u" " + error));
+        result = reply.at(2).toMap();
+      };
+      const QVariantMap action{{"outboxId", key}};
+      call("outbox", {{"offset", 0}});
+      const auto rows = result["items"].toList();
+      QCOMPARE(rows.size(), 1);
+      const auto entry = rows.first().toMap();
+      QVERIFY(!entry.contains("bcc"));
+      QCOMPARE(entry["canCheck"].toBool(), recovery);
+      QCOMPARE(entry["canSend"].toBool(), !recovery);
+      if (recovery) {
+        call("reviewOutbox", action, false);
+        call("retryOutbox", action, false);
+        if (fault == u"drop-final" || fault == u"delay") {
+          call("checkSubmission", action);
+          QCOMPARE(result["state"].toString(), state);
+          QVERIFY(!storage.retryOutbox(scope, key).ok());
+          QVERIFY(QFile::copy(record, filed));
+        }
+        call("checkSubmission", action);
+        QCOMPARE(result["state"].toString(), "complete");
+      } else {
+        call("reviewOutbox", action);
+        QCOMPARE(result["identityAddress"].toString(), sender.address);
+        QCOMPARE(result["bcc"].toString(), draft.bcc);
+        QCOMPARE(result["attachmentCount"].toUInt(), 1U);
+        const QVariantMap send{{"outboxId", key}, {"confirmation", result["confirmation"]}};
+        QCOMPARE(roles.count(u"outgoing"_s), 1);
+        call("sendOutbox", send);
+        QCOMPARE(result["state"].toString(), state);
+        call("sendOutbox", send, false);
+      }
+    };
+    run(false);
+    if (QTest::currentTestFailed())
+      return;
+    if (state == u"accepted" || state == u"unknown") {
+      storage.close();
+      QVERIFY(storage.open().ok());
+      run(true);
+      if (QTest::currentTestFailed())
+        return;
+    }
+
+    QCOMPARE(roles.count(u"outgoing"_s), 2);
+    const auto delivery = smtp.audit();
+    const auto filing = imap.audit();
+    QVERIFY(!delivery.contains("BCC") && !filing.contains("VIOLATION"));
+    QVERIFY(!delivery.contains("blind@example.test") && !filing.contains("blind@example.test"));
+    const bool submitted = state != u"user-action" && state != u"retryable";
+    QCOMPARE(delivery.count("AUDIT smtp ACCEPT"), submitted ? 1 : 0);
+    QCOMPARE(delivery.count("AUDIT smtp DATA"), submitted || fault == u"final-temp" ? 1 : 0);
+    QCOMPARE(filing.count("AUDIT imap APPEND"), submitted && !automatic ? 1 : 0);
+    if (!submitted) {
+      const auto pending = storage.listOutbox(scope, 0);
+      QCOMPARE(pending.entries.size(), 1);
+      QCOMPARE(pending.entries.first().state, state);
+      QVERIFY(!pending.entries.first().canSend);
+      QVERIFY(!filing.contains("AUDIT imap SEARCH"));
+      return;
+    }
+
+    QFile received(record);
+    QVERIFY(received.open(QIODevice::ReadOnly));
+    const auto mime = received.readAll();
+    QVERIFY(!mime.contains("blind@example.test"));
+    QVERIFY(mime.contains("proof.txt"));
+    QVERIFY(mime.contains("In-Reply-To: <parent@example.test>\r\n"));
+    if (fault == u"blind")
+      QVERIFY(mime.contains("To: undisclosed-recipients:;\r\n"));
+    QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
+    const auto sent = storage.queryImapMessages(scope.profileId, scope.bindingReceipt,
+                                                1, {}, 50, 0, {}, u"sent", true);
+    QCOMPARE(sent.messages.size(), 1);
+    const auto &item = sent.messages.first();
+    QVERIFY(!item.recipients.contains(draft.bcc));
+    QVERIFY(mime.contains("Message-ID: " + item.rfcMessageId.toLatin1() + "\r\n"));
+    const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
+    QVERIFY(folders.ok());
+    for (const auto &entry : folders.folders) {
+      if (entry.folder.folderId == item.sourceFolderId) {
+        QVERIFY(entry.syncCursor.isEmpty());
+        QCOMPARE(entry.oldestUid, 0U);
+        return;
+      }
+    }
+    QFAIL("Missing Sent folder");
+  }
+};
+
+QTEST_GUILESS_MAIN(SmtpSendTest)
+#include "emaild_smtp_send_test.moc"

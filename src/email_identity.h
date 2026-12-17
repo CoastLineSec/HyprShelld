@@ -20,10 +20,15 @@ struct SendingIdentity {
 
 namespace EmailIdentity {
 
+inline bool usesSmtp(QStringView adapter)
+{
+    return adapter == u"imap-smtp" || adapter == u"proton-mail-bridge";
+}
+
 inline bool supported(QStringView adapter)
 {
     return adapter == u"gmail-api" || adapter == u"fastmail-jmap-mail"
-        || adapter == u"microsoft-graph-mail";
+        || adapter == u"microsoft-graph-mail" || usesSmtp(adapter);
 }
 
 // Only concrete mailboxes supported by the composer can be selected. A

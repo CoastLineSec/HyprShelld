@@ -35,7 +35,7 @@ TestCase {
 
     function senderProfile(profile) {
         const studio = profile.profileId === "studio";
-        const addresses = profile.sendingProvider === "Microsoft" ? ["workshop@coastline.test"]
+        const addresses = ["Microsoft", "SMTP", "Proton Mail Bridge"].includes(profile.sendingProvider) ? ["workshop@coastline.test"]
             : studio ? ["hello@studio.test", "bookings@studio.test"]
             : ["alex@coastline.test", "workshop@coastline.test", "prints@coastline.test"];
         const choices = addresses.map((address, index) => ({
@@ -87,6 +87,8 @@ TestCase {
                     rows.push({tag, mode, state, style, layout, provider: "Fastmail"});
                     rows.push({tag: "gmail-" + tag, mode, state, style, layout, provider: "Gmail"});
                     rows.push({tag: "graph-" + tag, mode, state, style, layout, provider: "Microsoft"});
+                    rows.push({tag: "smtp-" + tag, mode, state, style, layout, provider: "SMTP"});
+                    rows.push({tag: "bridge-" + tag, mode, state, style, layout, provider: "Proton Mail Bridge"});
                 }
             }
         }
@@ -200,6 +202,7 @@ TestCase {
                     compare(findChild(dialog, "emailReviewBcc").value, mail.workshopDraft.bcc);
                     compare(findChild(dialog, "emailReviewGmailBcc").visible, data.provider === "Gmail");
                     compare(findChild(dialog, "emailReviewMicrosoftCopy").visible, data.provider === "Microsoft");
+                    compare(findChild(dialog, "emailReviewSmtp").visible, ["SMTP", "Proton Mail Bridge"].includes(data.provider));
                     const button = findChild(dialog, "emailSendNow");
                     verify(button.visible && button.enabled);
                     const point = button.mapToItem(window.captureRoot, 0, 0);

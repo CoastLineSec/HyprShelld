@@ -14,7 +14,7 @@ enum class ImapTransportSecurity {
 };
 
 // A deliberately narrow, credential-free endpoint. The coordinator maps the
-// authority-checked incoming lease descriptor to this value and passes the
+// authority-checked lease descriptor to this value and passes the
 // leased secret separately for one blocking operation.
 struct MailEndpoint final {
   QString protocol = QStringLiteral("imap");
@@ -27,8 +27,10 @@ struct MailEndpoint final {
   friend bool operator==(const MailEndpoint &, const MailEndpoint &) = default;
 };
 
-[[nodiscard]] inline bool validMailEndpoint(const MailEndpoint &endpoint) {
-  if (endpoint.protocol != QStringLiteral("imap") ||
+[[nodiscard]] inline bool validMailEndpointForRole(const MailEndpoint &endpoint,
+                                                     const QString &role) {
+  if ((endpoint.security != ImapTransportSecurity::ImplicitTls &&
+       endpoint.security != ImapTransportSecurity::StartTlsRequired) ||
       endpoint.loginName.isEmpty() || endpoint.loginName.size() > 1024 ||
       endpoint.loginName != endpoint.loginName.trimmed() ||
       endpoint.loginName.contains(QChar::Null))
@@ -52,8 +54,15 @@ struct MailEndpoint final {
           : QStringLiteral("starttls"),
       endpoint.certificateSha256,
   };
-  return EmailCredentialLease::validEndpointDescriptor(
-      descriptor, QStringLiteral("incoming"));
+  return EmailCredentialLease::validEndpointDescriptor(descriptor, role);
+}
+
+[[nodiscard]] inline bool validMailEndpoint(const MailEndpoint &endpoint) {
+  return validMailEndpointForRole(endpoint, QStringLiteral("incoming"));
+}
+
+[[nodiscard]] inline bool validSmtpEndpoint(const MailEndpoint &endpoint) {
+  return validMailEndpointForRole(endpoint, QStringLiteral("outgoing"));
 }
 
 } // namespace HyprShelld::Emaild

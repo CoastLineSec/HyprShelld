@@ -29,6 +29,10 @@ public:
     std::function<ImapSyncResult(const QString &, const EmailCredentialLeaseResult &,
                                  const ImapPageRequest &, GCancellable *)> apiSync;
     std::optional<ApiMailAdapter> submissionAdapter;
+    std::function<bool(const MailEndpoint &, const QByteArray &, GCancellable *)> smtpVerify;
+    std::function<SubmissionOutcome(const MailEndpoint &, const QByteArray &,
+                                    const OutboundMessage &, const std::function<bool()> &,
+                                    GCancellable *)> smtpSubmit;
   };
 
   struct Options final {
@@ -59,6 +63,11 @@ private:
   [[nodiscard]] EmailSyncOutcome runSync(
       const EmailProfileBinding &binding, const MailboxTarget &target,
       GCancellable *cancellable) const;
+  [[nodiscard]] EmailCredentialLeaseResult acquire(
+      const EmailProfileBinding &binding, const QString &role, MailEndpoint &endpoint) const;
+  [[nodiscard]] EmailSyncOutcome runSmtpSubmission(
+      const EmailProfileBinding &binding, const OutboxOperation &operation,
+      SubmissionResult attempt, GCancellable *cancel) const;
   [[nodiscard]] EmailSyncOutcome runSubmission(
       const EmailProfileBinding &binding, const OutboxOperation &operation,
       const EmailCredentialLeaseResult &lease, SubmissionResult attempt,

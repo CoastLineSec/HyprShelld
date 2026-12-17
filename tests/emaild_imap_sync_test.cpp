@@ -162,6 +162,20 @@ const ImapFolderMetadata *folder(const ImapSyncResult &result,
   return found == result.folders.end() ? nullptr : &*found;
 }
 
+ImapPageRequest sentRequest(const QString &messageId, int &claims) {
+  ImapPageRequest page;
+  page.role = QStringLiteral("sent");
+  page.folderServerIdentity.clear();
+  page.expectedUidValidity = 778;
+  page.sent = SentRequest{
+      messageId, QStringLiteral("person@example.test"),
+      "Message-ID: " + messageId.toLatin1() +
+          "\r\nFrom: person@example.test\r\nTo: undisclosed-recipients:;\r\n"
+          "Subject: Sent test\r\n\r\nTest body\r\n",
+      [&claims] { return ++claims == 1; }};
+  return page;
+}
+
 } // namespace
 
 class EmaildImapSyncTest final : public QObject {
@@ -270,6 +284,139 @@ private slots:
     QCOMPARE(auditCount(transcript, QStringLiteral("STARTTLS")), 2);
     QCOMPARE(auditCount(transcript, QStringLiteral("TLS")), 2);
     verifySafeAudit(fixture);
+  }
+
+  void sentSearchFindsOlderMessageOutsideNewestPage() {
+    ImapServerFixture fixture(QStringLiteral("sent-append"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    int claims = 0;
+    auto request = sentRequest(QStringLiteral("<sent-2@example.test>"), claims);
+    request.maximumMessages = 1;
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture),
+                                                QByteArray(password), request);
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QCOMPARE(output.messages.size(), 1);
+    QCOMPARE(output.messages.front().uid, quint64(2));
+    QCOMPARE(output.firstFetchedUid, quint64(2));
+    QCOMPARE(output.nextFirstUid, quint64(3));
+    QCOMPARE(claims, 0);
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "SEARCH"), 1);
+    QCOMPARE(auditCount(transcript, "APPEND"), 0);
+    QCOMPARE(auditCount(transcript, "UID_FETCH 2:2"), 1);
+    verifySafeAudit(fixture);
+  }
+
+  void sentAppendAndRecover_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::newRow("implicit") << QStringLiteral("sent-append");
+    QTest::newRow("starttls") << QStringLiteral("sent-append-starttls");
+    QTest::newRow("response-lost") << QStringLiteral("sent-lost");
+  }
+
+  void sentAppendAndRecover() {
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint =
+        pinnedEndpoint(fixture, mode.endsWith(u"starttls")
+                                    ? ImapTransportSecurity::StartTlsRequired
+                                    : ImapTransportSecurity::ImplicitTls);
+    int claims = 0;
+    auto request = sentRequest(QStringLiteral("<new@example.test>"), claims);
+    const auto mimeSize = request.sent->mime.size();
+    const auto result =
+        CamelImapAdapter().sync(endpoint, QByteArray(password), request);
+    const bool lost = mode == u"sent-lost";
+    QVERIFY2((result.status == ImapSyncStatus::Ready) == !lost,
+             qPrintable(result.diagnosticCode + fixture.transcript()));
+    QCOMPARE(claims, 1);
+    if (!lost) {
+      QVERIFY(result.selectedFolder);
+      QCOMPARE(result.selectedFolder->specialUse, ImapSpecialUse::Sent);
+      QCOMPARE(result.selectedFolder->uidNext, quint64(2002));
+      QCOMPARE(result.messages.size(), 1);
+      QCOMPARE(result.messages.front().uid, quint64(2001));
+      QCOMPARE(result.messages.front().rfcSize, quint64(mimeSize));
+      QCOMPARE(result.messages.front().systemFlags, quint32(ImapMessageSeen));
+      QCOMPARE(result.messages.front().subject, QStringLiteral("Sent test"));
+    }
+    request.sent->mime.clear();
+    request.sent->claimAppend = {};
+    const auto recovered =
+        CamelImapAdapter().sync(endpoint, QByteArray(password), request);
+    QVERIFY2(recovered.status == ImapSyncStatus::Ready,
+             qPrintable(recovered.diagnosticCode + fixture.transcript()));
+    QCOMPARE(recovered.messages.size(), 1);
+    QCOMPARE(recovered.messages.front().rfcMessageId, request.sent->messageId);
+    QCOMPARE(recovered.messages.front().uid, quint64(2001));
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "SEARCH"), lost ? 2 : 3);
+    QCOMPARE(auditCount(transcript, "APPEND"), 1);
+    QCOMPARE(auditCount(transcript, "UID_FETCH 2001:2001"), lost ? 1 : 2);
+  }
+
+  void sentFailsClosed_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<QString>("failure");
+    QTest::newRow("two folders")
+        << QStringLiteral("sent-ambiguous") << QString{};
+    QTest::newRow("name only") << QStringLiteral("sent-no-role") << QString{};
+    for (const auto *mode :
+         {"sent-wrong-sender", "sent-empty-headers", "sent-draft"})
+      QTest::newRow(mode) << QString::fromLatin1(mode)
+                          << QStringLiteral("headers");
+    QTest::newRow("message ID") << QStringLiteral("sent-wrong-id") << QString{};
+    QTest::newRow("two hits") << QStringLiteral("sent-multiple") << QString{};
+    QTest::newRow("no response")
+        << QStringLiteral("sent-missing-response") << QString{};
+    for (const auto *failure : {"validity", "claim", "lookup", "bcc", "mixed"})
+      QTest::newRow(failure)
+          << QStringLiteral("sent-append") << QString::fromLatin1(failure);
+  }
+
+  void sentFailsClosed() {
+    QFETCH(QString, mode);
+    QFETCH(QString, failure);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    int claims = 0;
+    auto request = sentRequest(failure == u"headers"
+                                   ? QStringLiteral("<sent-2@example.test>")
+                                   : QStringLiteral("<new@example.test>"),
+                               claims);
+    if (failure == u"validity")
+      request.expectedUidValidity = 900;
+    if (failure == u"claim")
+      request.sent->claimAppend = [&] {
+        ++claims;
+        return false;
+      };
+    if (failure == u"lookup") {
+      request.sent->claimAppend = {};
+      request.sent->mime.clear();
+    }
+    if (failure == u"bcc")
+      request.sent->mime.prepend("bCc: hidden@example.test\r\n");
+    if (failure == u"mixed")
+      request.role.clear();
+    const auto output = CamelImapAdapter().sync(pinnedEndpoint(fixture),
+                                                QByteArray(password), request);
+    QVERIFY2(output.status != ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + fixture.transcript()));
+    QVERIFY(output.messages.isEmpty());
+    QCOMPARE(claims, failure == u"claim" ? 1 : 0);
+    const auto transcript = fixture.transcript();
+    QVERIFY2(!transcript.contains("VIOLATION"), qPrintable(transcript));
+    QCOMPARE(auditCount(transcript, "APPEND"), 0);
+    if (failure == u"bcc" || failure == u"mixed")
+      QCOMPARE(auditCount(transcript, "CONNECT"), 0);
+    if (failure == u"lookup")
+      QCOMPARE(auditCount(transcript, "SEARCH"), 1);
+    if (failure == u"headers" || mode == u"sent-wrong-id")
+      QCOMPARE(auditCount(transcript, "UID_FETCH 2:2"), 1);
   }
 
   void exactBridgePinRejectsCertificateRotation() {

@@ -8,9 +8,10 @@ Accountsd owns account metadata, grants, credential renewal and removal; it does
 not become an event, message or file-content database.
 
 CalDAV calendar sharing and the explicit Emaild profile handoff are implemented.
-The Emaild engine can request an incoming password for IMAP or Bridge, or
-a provider access token for Gmail, Graph Mail or Fastmail JMAP. Only the verified Emaild application can
-request a refresh, open a message or read cached mailbox data. Files connections have
+The Emaild engine can request an incoming IMAP or outgoing SMTP password
+for a mail server or Bridge, or a provider access token for Gmail, Graph
+Mail or Fastmail JMAP. Only the verified Emaild application can request
+a refresh, open a message or read cached mailbox data. Files connections have
 no content consumer.
 
 ## Current handoff status
@@ -167,8 +168,9 @@ denied. Public D-Bus, QML, logs, arguments, environment, configuration and the
 account registry never carry lease bytes. Accountsd handles native
 provider renewal and never lends the refresh token. The API role binds the
 access token to the provider and account. It has a local lifetime of at most
-five minutes, subject to provider expiry. The incoming role binds protocol,
-host, port, transport security and any required Bridge certificate pin.
+five minutes, subject to provider expiry. Each password role binds the
+protocol, login, host, port, transport security and any required Bridge
+certificate pin.
 
 Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
 owner for an active matching receipt and generation. Foreground work stops
@@ -190,6 +192,10 @@ copied into a forward or released. The active source account authorizes
 the read. The selected From account independently authorizes draft creation.
 Emaild uses the existing account lease to discover Gmail send-as entries,
 the primary Microsoft Graph mailbox and Fastmail JMAP identities.
+On IMAP and Bridge refresh, a separate outgoing lease authenticates the SMTP
+login over implicit TLS or mandatory STARTTLS. Only a full email address
+authenticated as that login enters the directory. Incoming credentials
+alone cannot establish a sender.
 The account registry's reserved sendingIdentityIds field stays empty.
 GetIdentities and SetDefaultIdentity require the verified Emaild window and
 the exact active profile, receipt and generation. SaveDraft accepts a sender
@@ -213,24 +219,32 @@ exposed on Email1. The engine checks the grant and reviewed message again
 before reserving an attempt. Only a matching attempt may record an outcome.
 The loopback delivery fixture is confined to tests.
 
-Gmail API, Microsoft Graph and Fastmail JMAP support submission. ReviewOutbox reveals
-the reviewed sender, subject, recipient fields and file count to the verified
-application. SendOutbox consumes a two-minute, single-use confirmation bound
+Gmail API, Microsoft Graph, Fastmail JMAP and SMTP support submission.
+ReviewOutbox reveals the reviewed sender, subject, recipient fields and
+file count to the verified application. SendOutbox consumes a two-minute, single-use confirmation bound
 to that peer, profile, grant generation and queue entry. CheckSubmission
 cannot send. It may finish filing a confirmed submission in Sent. Both
-operations share the per-profile worker and existing API credential lease.
+operations use the per-profile worker and the lease for the requested role.
 Neither operation accepts caller-provided provider URLs, MIME, sender IDs,
-envelopes or remote message identifiers. The worker verifies the exact alias
+envelopes or remote message identifiers. The worker verifies the exact address
 with the provider before upload. Gmail uses the existing `gmail.modify`
 grant. Its private upload includes Bcc addresses. Fastmail receives blind
 recipients through the JMAP envelope. Graph verifies the primary address
 with delegated `User.Read` on `/me`. Existing mail grants can renew without
 adding this permission. Explicit reauthorization enables the lookup. The
 Microsoft draft can retain Bcc. The worker verifies its recipient groups and
-stores the immutable item ID before sending. All three transports record a durable
+stores the immutable item ID before sending. Each API transport records a durable
 checkpoint before the send request. A lost response permits a status lookup
 without replay. Raw responses and recipient delivery details stay private.
 Remote content remains blocked.
+
+SMTP submission requires a fresh outgoing lease and reauthentication of
+the reviewed address. The worker checkpoints the Message-ID before sending
+the body. Bcc stays in the envelope. Sent synchronization uses the incoming
+lease and a unique selectable `\Sent` folder. Only a confirmed SMTP acceptance
+and an empty search permit one IMAP APPEND of the reviewed MIME. Bridge
+and uncertain submissions only search. Checking status never requests
+an outgoing password or repeats SMTP delivery.
 
 ## Files boundary
 

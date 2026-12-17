@@ -109,6 +109,14 @@ ShellAppDialog {
                     color: ShellTheme.onSurfaceMuted
                 }
                 Detail {
+                    objectName: "emailReviewSmtp"
+                    visible: root.finalSend && (root.sendingProvider === "SMTP" || root.sendingProvider === "Proton Mail Bridge")
+                    text: root.sendingProvider === "Proton Mail Bridge"
+                        ? qsTr("Emaild connects to your local Bridge over TLS and checks Sent for the server copy.")
+                        : qsTr("Emaild requires an encrypted connection to the outgoing server. Check the Outbox if sending stops.")
+                    color: ShellTheme.onSurfaceMuted
+                }
+                Detail {
                     objectName: "emailReviewMicrosoftCopy"
                     visible: root.finalSend && root.sendingProvider === "Microsoft"
                     text: root.draft.bcc?.trim()

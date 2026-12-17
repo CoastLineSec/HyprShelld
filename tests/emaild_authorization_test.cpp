@@ -551,7 +551,12 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
              QStringLiteral("org.hyprshelld.Email1.Error.NotFound"));
   // Neither the queue acknowledgement nor the list copies the reviewed
   // Bcc, body or attachment payload. Replaying a lost reply is idempotent.
-  QCOMPARE(invoke(editor, save, create).arguments().value(0), QVariant(1ULL));
+  const auto sender = HyprShelld::EmailIdentity::make(u"smtp", u"sender@example.test", {}, true);
+  QVERIFY(sender);
+  QVERIFY(storage.replaceIdentities({profileId, receipt, 1}, {*sender}, true).ok());
+  initial.insert(QStringLiteral("identityId"), sender->id);
+  QCOMPARE(invoke(editor, save, draft + QVariantList{0ULL, initial}).arguments().value(0),
+           QVariant(1ULL));
   const auto checked = qdbus_cast<QVariantMap>(
       invoke(editor, review, discard).arguments().value(0));
   QCOMPARE(checked.value(QStringLiteral("bcc")), fields.value(QStringLiteral("bcc")));

@@ -978,6 +978,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         if (syncEligible && EmailIdentity::supported(adapter))
             directories.insert(scope, directories_.value(scope));
         const auto sendingProvider = !syncEligible ? QString{}
+            : adapter == u"imap-smtp" ? u"SMTP"_s
+            : adapter == u"proton-mail-bridge" ? u"Proton Mail Bridge"_s
             : adapter == u"microsoft-graph-mail" ? u"Microsoft"_s
             : adapter == u"gmail-api" ? u"Gmail"_s
             : adapter == u"fastmail-jmap-mail" ? u"Fastmail"_s : QString{};

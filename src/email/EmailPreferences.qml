@@ -245,7 +245,7 @@ ShellAppDialog {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             implicitHeight: 42
-                            visible: entry.ready && entry.modelData.sendingProvider !== "Microsoft"
+                            visible: entry.ready && !sender.singleSender
                             enabled: root.editable
                             offerAutomatic: true
                             profile: entry.modelData
@@ -256,10 +256,10 @@ ShellAppDialog {
                         Label {
                             objectName: "emailDefaultIdentityInfo-" + entry.index
                             Layout.fillWidth: true
-                            visible: !entry.ready || entry.modelData.sendingProvider === "Microsoft"
+                            visible: !entry.ready || sender.singleSender
                             textFormat: Text.PlainText
                             text: sender.verificationHelp || (entry.ready
-                                ? qsTr("Primary address · %1").arg(entry.modelData.identities[0].address)
+                                ? (sender.smtp ? qsTr("Outgoing address · %1") : qsTr("Primary address · %1")).arg(entry.modelData.identities[0].address)
                                 : entry.modelData.identityState === "ready"
                                 ? qsTr("No verified From addresses are available.")
                                 : qsTr("Sync this account to check its verified addresses."))

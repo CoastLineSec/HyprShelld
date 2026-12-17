@@ -3,8 +3,9 @@
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
 folder and header synchronization, formatted reading, offline copies and
-received attachment downloads, Outbox recovery, message preparation and submission through Gmail, Microsoft Graph and Fastmail. A row
-marked **Implemented** has a product path and focused automated evidence.
+received attachment downloads, Outbox recovery, message preparation and
+submission through Gmail, Microsoft Graph, Fastmail JMAP and encrypted SMTP.
+A row marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
 **Implemented; source-audited** distinguishes a code-path audit from a runtime
@@ -22,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 17 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 18 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -129,12 +130,31 @@ sender, a sent timestamp and a non-draft copy in Sent Items. Exchange can
 assign a different Internet Message-ID. Run `emaild-api-mail` for simulated
 Graph submission, attachment and recovery checks.
 
+Profile schema 18 retains the earlier attempts and adds a durable claim
+for IMAP Sent filing. The [SMTP adapter](../../src/emaild/smtp_adapter.cpp)
+requires implicit TLS or mandatory STARTTLS before PLAIN or LOGIN
+authentication. Refresh verifies
+the outgoing login as the only concrete From address. Submission verifies
+it again and sends Bcc only through the SMTP envelope. Every recipient
+must be accepted before DATA. The worker records the reviewed Message-ID
+after the server requests data and before writing the message.
+
+The [IMAP adapter](../../src/emaild/camel_imap_adapter.cpp) requires one
+selectable folder explicitly marked `\Sent`. It searches by Message-ID
+and verifies the sender and flags. After confirmed SMTP acceptance, an
+empty search can authorize one APPEND marked `\Seen` on a standard IMAP
+account. The claim commits before APPEND and survives a lost reply.
+Bridge and uncertain submissions use lookup only. If a match resolves an
+uncertain send, acceptance and the consumed claim commit together.
+Run `emaild-smtp` and `emaild-smtp-send` for local encrypted transport and
+submission recovery checks using synthetic accounts.
+
 Run `emaild-outbound-message` to reopen synthetic MIME messages with an
 independent parser. Run `emaild-delivery` to exercise the storage transitions
 with a [loopback-only SMTP fixture](../../tests/emaild_delivery_test.cpp).
 The fixture stops before sending any content if one recipient fails.
-Only the test executable contains the SMTP exchange. `emaild-storage` covers
-concurrent claims, failed commits, changed envelopes and migration.
+`emaild-storage` covers concurrent claims, failed commits, changed envelopes
+and migration.
 
 The [HTML filter](../../src/emaild/email_html.cpp) rebuilds an allowlist of
 elements and fixed formatting keywords. The [mail profile](../../src/email/mail_profile.cpp)
@@ -250,14 +270,15 @@ mutation rejection, and exact request binding for denial replies.
 | Prepare MIME for verified senders, preserve attachment bytes and thread headers, and keep Bcc in the private envelope. | **Implemented** | [Encoder](../../src/emaild/outbound_message.cpp), [independent parser](../../tests/emaild_outbound_reopen.py) and [storage](../../src/emaild/email_storage.cpp) |
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
-| Remote content, general draft synchronization, sending through other providers, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
+| Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |
+| Remote content, general draft synchronization, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. No SMTP or server edits. |
-| Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. **Implemented prototype** for authenticated SMTP submission and a single IMAP Sent append after confirmed acceptance. |
+| Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** IMAP reading with repeated refresh and certificate rotation covered by a local fixture. **Implemented prototype** for SMTP submission and lookup of the provider-filed Sent copy. Live Bridge acceptance remains open. |
 | Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, verified send-as addresses, paged metadata and selected text from the bounded MIME response |
 | Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections. **Implemented prototype** for verified primary senders, confirmed submission and Sent recovery |
 | Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Identity/get, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values. **Implemented prototype** for confirmed submission and Sent recovery |

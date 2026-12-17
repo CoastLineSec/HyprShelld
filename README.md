@@ -132,10 +132,11 @@ primary address for Outlook.com and Microsoft 365. Replies can match a verified
 alias in To or Cc. Forwarded attachments are opt-in. Review a saved message
 and its attachments, move it to the account’s [local Outbox](docs/emaild.md#review-and-queue-a-message)
 or return it to drafts. For verified senders, Emaild prepares the message
-and attachments locally. Browser-connected Gmail, Microsoft and Fastmail
-JMAP accounts can [send a reviewed message](docs/emaild.md#send-a-message)
-and sync its Sent copy. Bcc stays out of message summaries and draft exports.
-Other accounts keep a local Outbox. Scripts and remote content stay blocked.
+and attachments locally. [Send a reviewed message](docs/emaild.md#send-a-message)
+through Gmail, Microsoft Graph, Fastmail JMAP or encrypted SMTP and sync its
+Sent copy. [SMTP and Proton Mail Bridge](docs/emaild.md#send-with-smtp) use
+the authenticated outgoing email address. Bcc stays out of message summaries
+and draft exports. Scripts and remote content stay blocked.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays
