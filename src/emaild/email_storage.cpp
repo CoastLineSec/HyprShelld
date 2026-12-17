@@ -1041,16 +1041,16 @@ PRAGMA user_version=14;
   constexpr auto submissions = R"SQL(
 CREATE TABLE IF NOT EXISTS provider_submissions (
   outbox_id TEXT PRIMARY KEY REFERENCES outbox_preparations(outbox_id) ON DELETE CASCADE,
-  adapter TEXT NOT NULL CHECK(adapter IN ('fastmail-jmap-mail','gmail-api')),
+  adapter TEXT NOT NULL CHECK(adapter IN ('fastmail-jmap-mail','gmail-api','microsoft-graph-mail')),
   message_id TEXT NOT NULL,
   email_id TEXT NOT NULL DEFAULT '',
   checkpointed INTEGER NOT NULL DEFAULT 0 CHECK(checkpointed IN (0,1)),
   uncertain INTEGER NOT NULL DEFAULT 0 CHECK(uncertain IN (0,1)),
   CHECK(uncertain<=checkpointed AND (checkpointed OR email_id='')),
-  CHECK(adapter!='fastmail-jmap-mail' OR checkpointed=(email_id<>''))
+  CHECK(adapter='gmail-api' OR checkpointed=(email_id<>''))
 );
 CREATE TABLE IF NOT EXISTS sent_drafts (draft_id TEXT PRIMARY KEY);
-PRAGMA user_version=16;
+PRAGMA user_version=17;
 )SQL";
   // Only Fastmail could submit under schema 15. Its nonempty import ID
   // was the durable boundary between local preparation and a possible send.
@@ -1059,6 +1059,16 @@ INSERT INTO provider_submissions(outbox_id,adapter,message_id,email_id,checkpoin
 SELECT outbox_id,'fastmail-jmap-mail',message_id,email_id,email_id<>'',uncertain
 FROM fastmail_submissions;
 DROP TABLE fastmail_submissions;
+)SQL";
+  // Rebuild the v16 table to widen its adapter constraint. Keep the original
+  // checkpoint and uncertainty flags even when Gmail has not returned an ID.
+  constexpr auto renameSubmissions =
+      "ALTER TABLE provider_submissions RENAME TO provider_submissions_v16";
+  constexpr auto migrateSubmissions = R"SQL(
+INSERT INTO provider_submissions(outbox_id,adapter,message_id,email_id,checkpointed,uncertain)
+SELECT outbox_id,adapter,message_id,email_id,checkpointed,uncertain
+FROM provider_submissions_v16;
+DROP TABLE provider_submissions_v16;
 )SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
@@ -1074,8 +1084,10 @@ DROP TABLE fastmail_submissions;
                     (version >= 12 || execute(database, senderMetadata)) &&
                     (version >= 13 || execute(database, outboxReviews)) &&
                     (version >= 14 || execute(database, preparations)) &&
+                    (version != 16 || execute(database, renameSubmissions)) &&
                     execute(database, submissions) &&
-                    (version != 15 || execute(database, migrateFastmail)) && commit(database);
+                    (version != 15 || execute(database, migrateFastmail)) &&
+                    (version != 16 || execute(database, migrateSubmissions)) && commit(database);
   if (!okay)
     rollback(database);
   return okay;

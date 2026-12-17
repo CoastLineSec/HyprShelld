@@ -13,6 +13,9 @@ ShellComboBox {
     readonly property var identities: profile?.identityState === "ready" ? Array.from(profile.identities || []) : []
     readonly property var selected: identities.find(item => item.id === identityId)
     readonly property bool missing: !!identityId && !selected
+    readonly property string verificationHelp: profile?.sendingProvider === "Microsoft" && !identities.length
+        ? qsTr("Choose Sync inbox to verify your Microsoft address. If it’s still missing, choose Reauthorize Email in Online Accounts and sync again.")
+        : ""
     signal chosen(string id, string address)
 
     textRole: "address"

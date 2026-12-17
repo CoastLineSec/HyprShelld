@@ -174,7 +174,8 @@ Accounts::Credential credential() {
 QStringList serviceScopes(const QString &kind) {
   QStringList values{QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
   if (kind == QStringLiteral("calendar")) values << QStringLiteral("Calendars.ReadWrite");
-  else if (kind == QStringLiteral("email")) values << QStringLiteral("Mail.ReadWrite") << QStringLiteral("Mail.Send");
+  else if (kind == QStringLiteral("email"))
+    values << QStringLiteral("Mail.ReadWrite") << QStringLiteral("Mail.Send") << QStringLiteral("User.Read");
   else values << QStringLiteral("Files.ReadWrite");
   return values;
 }
@@ -247,6 +248,42 @@ private slots:
              kind == QStringLiteral("email")
                  ? (QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")})
                  : (QStringList{QStringLiteral("read"), QStringLiteral("write")}));
+  }
+
+  void mailRejectsPermissionChanges_data() {
+    QTest::addColumn<bool>("refresh");
+    QTest::addColumn<bool>("legacy");
+    QTest::newRow("connect-missing-profile") << false << false;
+    QTest::newRow("refresh-lost-profile") << true << false;
+    QTest::newRow("legacy-unrequested-profile") << true << true;
+  }
+
+  void mailRejectsPermissionChanges() {
+    QFETCH(bool, refresh);
+    QFETCH(bool, legacy);
+    FakeNetwork network; MicrosoftProvider provider(&network, options());
+    QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
+    QSignalSpy failed(&provider, &MicrosoftProvider::failed);
+    const auto kind = QStringLiteral("email");
+    const auto current = serviceScopes(kind);
+    auto old = current;
+    old.removeAll(QStringLiteral("User.Read"));
+    auto body = tokenBody("synthetic-id", !refresh);
+    body.insert(QStringLiteral("scope"), (legacy ? current : old).join(QLatin1Char(' ')));
+    network.responses.enqueue({200, json(body)});
+    QTcpSocket callback;
+    if (refresh) {
+      provider.checkService(kind, account(), legacy ? old : current, credential());
+    } else {
+      QSignalSpy browser(&provider, &MicrosoftProvider::authorizationRequired);
+      provider.beginService(kind, subject, issuer());
+      QCOMPARE(browser.size(), 1);
+      sendCallback(callback, browser.front().front().toUrl());
+    }
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(failed.first().first().toString(), QStringLiteral("insufficient-scope"));
+    QCOMPARE(network.requests.size(), 1);
+    QVERIFY(authorized.isEmpty());
   }
 
   void serviceRejectsPartialScopeAndWrongTenant() {
@@ -326,10 +363,18 @@ private slots:
     QCOMPARE(invalid.size(), 1);
   }
 
+  void serviceRefreshRotatesAndStaysTenantBound_data() {
+    QTest::addColumn<bool>("legacy");
+    QTest::newRow("verified-sender") << false;
+    QTest::newRow("legacy-mail") << true;
+  }
+
   void serviceRefreshRotatesAndStaysTenantBound() {
+    QFETCH(bool, legacy);
     FakeNetwork network; MicrosoftProvider provider(&network, options());
     QSignalSpy authorized(&provider, &MicrosoftProvider::serviceAuthorized);
-    const auto scopes = serviceScopes(QStringLiteral("email"));
+    auto scopes = serviceScopes(QStringLiteral("email"));
+    if (legacy) scopes.removeAll(QStringLiteral("User.Read"));
     auto body = tokenBody(); body.insert(QStringLiteral("scope"), scopes.join(QLatin1Char(' ')));
     body.insert(QStringLiteral("refresh_token"), QStringLiteral("rotated-service-refresh"));
     network.responses.enqueue({200, json(body)}); network.responses.enqueue({200, userInfo()});
@@ -339,6 +384,9 @@ private slots:
     QCOMPARE(network.requests.front().request.url().host(), QStringLiteral("login.microsoftonline.com"));
     QVERIFY(network.requests.front().request.url().path().startsWith(QStringLiteral("/") + tenant + QStringLiteral("/")));
     const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
+    const QUrlQuery form(QString::fromLatin1(network.requests.first().body));
+    QCOMPARE(form.queryItemValue(QStringLiteral("scope")), scopes.join(QLatin1Char(' ')) + QStringLiteral(" offline_access"));
+    QCOMPARE(result.grantedScopes, scopes);
     QCOMPARE(result.credential.refreshToken, QByteArray("rotated-service-refresh"));
     QCOMPARE(result.credential.issuer, issuer());
     QCOMPARE(result.mailAccessToken, QByteArray("synthetic-access"));

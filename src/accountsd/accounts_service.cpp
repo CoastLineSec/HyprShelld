@@ -3676,7 +3676,9 @@ void AccountsService::registeredServiceAuthorized(const RegisteredServiceAuthori
     const bool scopesValid = providerId == QStringLiteral("google")
         ? validGoogleServiceScopes(authorization.grantedScopes, kind)
         : providerId == QStringLiteral("microsoft")
-            ? validMicrosoftServiceScopes(authorization.grantedScopes, kind)
+            ? (operation_->kind == QStringLiteral("check-service")
+                ? validMicrosoftServiceScopes(authorization.grantedScopes, kind)
+                : authorization.grantedScopes == microsoftServiceScopes(kind))
             : providerId == QStringLiteral("fastmail")
                 ? validFastmailServiceScopes(authorization.grantedScopes, kind)
                 : validDropboxServiceScopes(authorization.grantedScopes, kind);

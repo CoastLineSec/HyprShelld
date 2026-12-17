@@ -139,8 +139,10 @@ class OnlineAccountsCoverage(unittest.TestCase):
             guide,
         )
         self.assertIn("[download and save received attachments](emaild.md#download-received-attachments)", guide)
-        self.assertIn("Browser-connected Gmail and Fastmail JMAP accounts can", guide)
-        self.assertIn("[send a confirmed message](emaild.md#send-with-gmail-or-fastmail)", guide)
+        self.assertIn("Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can", guide)
+        self.assertIn("[send a confirmed message](emaild.md#send-a-message)", guide)
+        self.assertIn("profile access (`User.Read`)", guide)
+        self.assertIn("emaild.md#send-with-microsoft", guide)
         self.assertIn("Other accounts keep a local Outbox.", guide)
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(

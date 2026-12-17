@@ -108,6 +108,14 @@ ShellAppDialog {
                     text: qsTr("Gmail may keep Bcc addresses in your Sent copy.")
                     color: ShellTheme.onSurfaceMuted
                 }
+                Detail {
+                    objectName: "emailReviewMicrosoftCopy"
+                    visible: root.finalSend && root.sendingProvider === "Microsoft"
+                    text: root.draft.bcc?.trim()
+                        ? qsTr("Microsoft may keep Bcc addresses in Drafts and Sent. If sending stops, check the Outbox before sending again.")
+                        : qsTr("If sending stops, a draft may remain in Outlook. Check the Outbox before sending again.")
+                    color: ShellTheme.onSurfaceMuted
+                }
 
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
                 Detail {

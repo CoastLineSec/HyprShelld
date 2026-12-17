@@ -771,14 +771,14 @@ TestCase {
         return row;
     }
 
-    function reviewForSend(window, row) {
+    function reviewForSend(window, row, bcc = "blind@example.test") {
         const mail = window.mail;
         const list = findChild(window, "emailOutboxList");
         tryVerify(() => !!findChild(list, "emailOutboxReview-0")?.enabled);
         findChild(list, "emailOutboxReview-0").click();
         compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "reviewOutbox", values: {outboxId: "first"}});
         const review = {outboxId: row.outboxId, confirmation: "nonce", subject: "<b>Print</b>", identityAddress: "alias@example.test",
-            to: row.to, cc: "cc@example.test", bcc: "blind@example.test", attachmentCount: row.attachmentCount};
+            to: row.to, cc: "cc@example.test", bcc, attachmentCount: row.attachmentCount};
         mail.draftFinished("reviewOutbox", "local", review, "");
         const dialog = findChild(window, "emailConfirmSend");
         tryCompare(dialog, "opened", true);
@@ -786,7 +786,14 @@ TestCase {
         verify(!window.view.requestClose());
         const provider = mail.profiles[0].sendingProvider;
         compare(dialog.title, "Send with " + provider + "?");
-        compare(findChild(dialog, "emailReviewGmailBcc").visible, provider === "Gmail");
+        compare(findChild(dialog, "emailReviewGmailBcc").visible, provider === "Gmail" && !!bcc);
+        const copyNotice = findChild(dialog, "emailReviewMicrosoftCopy");
+        compare(copyNotice.visible, provider === "Microsoft");
+        if (copyNotice.visible) {
+            compare(copyNotice.text.includes("Bcc"), !!bcc);
+            verify(copyNotice.text.includes("Outbox"));
+            verify(!copyNotice.text.includes("blind@example.test"));
+        }
         compare(dialog.draft.identityAddress, review.identityAddress);
         compare(dialog.draft.cc, review.cc);
         compare(findChild(dialog, "emailReviewBcc").value, review.bcc);
@@ -798,7 +805,8 @@ TestCase {
     }
 
     function submissionProviders() {
-        return [{tag: "fastmail", provider: "Fastmail"}, {tag: "gmail", provider: "Gmail"}];
+        return [{tag: "fastmail", provider: "Fastmail"}, {tag: "gmail", provider: "Gmail"},
+                {tag: "graph", provider: "Microsoft"}];
     }
 
     function test_sendRequiresFreshConfirmation_data() {
@@ -836,6 +844,16 @@ TestCase {
         compare(findChild(window, "emailOutboxList").count, 0);
         verify(notice.text.includes("Sent"));
         verify(window.view.requestClose());
+    }
+
+    function test_graphReviewWithoutBlindRecipients() {
+        const window = draftWindow({width: 480, height: 480});
+        const row = providerOutbox(window, "Microsoft");
+        const dialog = reviewForSend(window, row, "");
+        verify(!findChild(dialog, "emailReviewBcc").visible);
+        findChild(dialog, "emailReviewBack").click();
+        tryCompare(dialog, "visible", false);
+        verify(!window.mail.writes.some(change => change.operation === "sendOutbox"));
     }
 
     function test_reviewClosesOnProviderChange() {
@@ -1985,6 +2003,53 @@ TestCase {
         draftControl(window, "Body").text = "Keep unpinned";
         draftControl(window, "Done").click();
         verify(!("identityId" in mail.writes[0].values));
+    }
+
+    function graphProfile(profile, ready) {
+        const primary = {id: "primary", address: "primary@example.test", preferred: true};
+        return Object.assign({}, profile, {syncEligible: true, sendingProvider: "Microsoft",
+            identityState: ready ? "ready" : "unavailable", identities: ready ? [primary] : [],
+            suggestedIdentityId: ready ? primary.id : "", defaultIdentityId: ""});
+    }
+
+    function test_graphPrimaryAddressAndRecoveryHelp() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const profile = mail.profiles[0];
+        mail.profiles = [graphProfile(profile, false)];
+        window.view.selectLocalDrafts();
+        tryCompare(window.view, "showDrafts", true);
+        compose(window);
+        const notice = draftControl(window, "Notice");
+        verify(notice.text.includes("Reauthorize Email"));
+        const sender = draftControl(window, "Identity");
+        verify(!sender.visible);
+        mail.profiles = [graphProfile(profile, true)];
+        tryCompare(sender, "visible", true);
+        compare(sender.displayText, "primary@example.test");
+        verify(!notice.text.includes("Reauthorize Email"));
+        draftControl(window, "Body").text = "Proof";
+        draftControl(window, "Done").click();
+        tryVerify(() => mail.writes.length === 1);
+        compare(mail.writes[0].values.identityId, "primary");
+        verify(!("identityAddress" in mail.writes[0].values));
+    }
+
+    function test_graphPreferencesShowOneVerifiedPrimaryAddress() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const profile = mail.profiles[0];
+        mail.profiles = [graphProfile(profile, false)];
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const info = () => findChild(dialog.contentItem, "emailDefaultIdentityInfo-0");
+        tryVerify(() => !!info()?.visible);
+        verify(info().text.includes("Reauthorize Email"));
+        mail.profiles = [graphProfile(profile, true)];
+        tryVerify(() => !!info()?.text.includes("primary@example.test"));
+        verify(!findChild(dialog.contentItem, "emailDefaultIdentity-0").visible);
+        verify(!dialog.dirty);
     }
 
     function test_lateIdentityDirectoryAppliesOnceToNewDraft() {

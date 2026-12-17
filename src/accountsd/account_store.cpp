@@ -1362,16 +1362,27 @@ bool validGoogleServiceScopes(const QStringList &scopes, const QString &kind)
     return false;
 }
 
-bool validMicrosoftServiceScopes(const QStringList &scopes, const QString &kind)
+QStringList microsoftServiceScopes(const QString &kind)
 {
     const QStringList identity{QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
     if (kind == QStringLiteral("calendar"))
-        return scopes == (identity + QStringList{QStringLiteral("Calendars.ReadWrite")});
+        return identity + QStringList{QStringLiteral("Calendars.ReadWrite")};
     if (kind == QStringLiteral("email"))
-        return scopes == (identity + QStringList{QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")});
+        return identity + QStringList{QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send"),
+                                      QStringLiteral("User.Read")};
     if (kind == QStringLiteral("files"))
-        return scopes == (identity + QStringList{QStringLiteral("Files.ReadWrite")});
-    return false;
+        return identity + QStringList{QStringLiteral("Files.ReadWrite")};
+    return {};
+}
+
+bool validMicrosoftServiceScopes(const QStringList &scopes, const QString &kind)
+{
+    auto expected = microsoftServiceScopes(kind);
+    // Existing mail connections can still read mail. Only an interactive
+    // authorization can add profile access for sender verification.
+    if (kind == QStringLiteral("email") && !scopes.contains(QStringLiteral("User.Read")))
+        expected.removeAll(QStringLiteral("User.Read"));
+    return !expected.isEmpty() && scopes == expected;
 }
 
 bool validFastmailServiceScopes(const QStringList &scopes, const QString &kind)

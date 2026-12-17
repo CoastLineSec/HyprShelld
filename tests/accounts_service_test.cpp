@@ -478,7 +478,8 @@ class AccountsServiceTest final : public QObject {
             result.credential = microsoftCredential();
             result.grantedScopes = {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
             if (kind == QStringLiteral("calendar")) result.grantedScopes.append(QStringLiteral("Calendars.ReadWrite"));
-            else if (kind == QStringLiteral("email")) result.grantedScopes.append({QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")});
+            else if (kind == QStringLiteral("email"))
+                result.grantedScopes.append({QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send"), QStringLiteral("User.Read")});
             else result.grantedScopes.append(QStringLiteral("Files.ReadWrite"));
             result.adapter = kind == QStringLiteral("calendar") ? QStringLiteral("microsoft-graph-calendar")
                 : kind == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")

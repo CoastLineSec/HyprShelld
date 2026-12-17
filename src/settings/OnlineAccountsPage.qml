@@ -2121,7 +2121,9 @@ Page {
                     text: serviceAuthorizationDialog.kind === "calendar"
                         ? qsTr("HyprShelld will request permission to read and manage calendars for this account.")
                         : serviceAuthorizationDialog.kind === "email"
-                        ? qsTr("HyprShelld will request permission to read and manage mail and to send messages for this account.")
+                        ? serviceAuthorizationDialog.account && serviceAuthorizationDialog.account.provider === "microsoft"
+                            ? qsTr("HyprShelld will request permission to read and manage mail, send messages and read your Microsoft profile to verify your sending address.")
+                            : qsTr("HyprShelld will request permission to read and manage mail and to send messages for this account.")
                         : qsTr("HyprShelld will request permission to read and manage files for this account.")
                     color: ShellTheme.onSurface
                     wrapMode: Text.Wrap

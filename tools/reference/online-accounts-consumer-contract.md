@@ -188,8 +188,8 @@ directed progress and a private reply. CancelAttachment stops the identified
 request. Downloaded bytes stay in the application until saved, explicitly
 copied into a forward or released. The active source account authorizes
 the read. The selected From account independently authorizes draft creation.
-Emaild uses the existing account lease to discover Gmail send-as entries
-and JMAP identities from the authorized Fastmail submission account.
+Emaild uses the existing account lease to discover Gmail send-as entries,
+the primary Microsoft Graph mailbox and Fastmail JMAP identities.
 The account registry's reserved sendingIdentityIds field stays empty.
 GetIdentities and SetDefaultIdentity require the verified Emaild window and
 the exact active profile, receipt and generation. SaveDraft accepts a sender
@@ -213,7 +213,7 @@ exposed on Email1. The engine checks the grant and reviewed message again
 before reserving an attempt. Only a matching attempt may record an outcome.
 The loopback delivery fixture is confined to tests.
 
-Gmail API and Fastmail JMAP accounts support submission. ReviewOutbox reveals
+Gmail API, Microsoft Graph and Fastmail JMAP support submission. ReviewOutbox reveals
 the reviewed sender, subject, recipient fields and file count to the verified
 application. SendOutbox consumes a two-minute, single-use confirmation bound
 to that peer, profile, grant generation and queue entry. CheckSubmission
@@ -223,7 +223,11 @@ Neither operation accepts caller-provided provider URLs, MIME, sender IDs,
 envelopes or remote message identifiers. The worker verifies the exact alias
 with the provider before upload. Gmail uses the existing `gmail.modify`
 grant. Its private upload includes Bcc addresses. Fastmail receives blind
-recipients through the JMAP envelope. Both transports record a durable
+recipients through the JMAP envelope. Graph verifies the primary address
+with delegated `User.Read` on `/me`. Existing mail grants can renew without
+adding this permission. Explicit reauthorization enables the lookup. The
+Microsoft draft can retain Bcc. The worker verifies its recipient groups and
+stores the immutable item ID before sending. All three transports record a durable
 checkpoint before the send request. A lost response permits a status lookup
 without replay. Raw responses and recipient delivery details stay private.
 Remote content remains blocked.

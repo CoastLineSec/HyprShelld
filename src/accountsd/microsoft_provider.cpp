@@ -22,19 +22,7 @@ constexpr auto keysEndpoint = "https://login.microsoftonline.com/common/discover
 constexpr auto userInfoEndpoint = "https://graph.microsoft.com/oidc/userinfo";
 constexpr auto requestedScopes = "openid profile email offline_access";
 
-QStringList serviceScopes(const QString &kind) {
-  if (kind == QStringLiteral("calendar"))
-    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
-            QStringLiteral("Calendars.ReadWrite")};
-  if (kind == QStringLiteral("email"))
-    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
-            QStringLiteral("Mail.ReadWrite"), QStringLiteral("Mail.Send")};
-  if (kind == QStringLiteral("files"))
-    return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email"),
-            QStringLiteral("Files.ReadWrite")};
-  return {};
-}
-
+using Accounts::microsoftServiceScopes;
 using OAuthProviderUtils::clear;
 using OAuthProviderUtils::printable;
 using OAuthProviderUtils::identityText;
@@ -43,20 +31,18 @@ QStringList identityScopes() {
   return {QStringLiteral("openid"), QStringLiteral("profile"), QStringLiteral("email")};
 }
 
-QStringList scopes(const QString &value, const QString &serviceKind) {
+bool matchesScopes(const QString &value, const QStringList &expected) {
   if (value.size() > 2048)
-    return {};
+    return false;
   auto list = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-  const auto count = list.size();
-  list.removeDuplicates();
-  if (list.size() != count) return {};
+  if (list.removeDuplicates())
+    return false;
   list.removeAll(QStringLiteral("offline_access"));
-  const auto expected = serviceKind.isEmpty() ? identityScopes() : serviceScopes(serviceKind);
   if (list.size() != expected.size())
-    return {};
+    return false;
   for (const auto &scope : expected)
-    if (!list.contains(scope)) return {};
-  return expected;
+    if (!list.contains(scope)) return false;
+  return true;
 }
 
 bool displayText(const QString &value) {
@@ -132,7 +118,7 @@ void MicrosoftProvider::begin() {
 
 void MicrosoftProvider::beginService(const QString &serviceKind, const QString &expectedIdentity,
                                      const QString &expectedIssuer) {
-  if (serviceScopes(serviceKind).isEmpty()) {
+  if (microsoftServiceScopes(serviceKind).isEmpty()) {
     emit failed(QStringLiteral("invalid-credentials"));
     return;
   }
@@ -142,7 +128,7 @@ void MicrosoftProvider::beginService(const QString &serviceKind, const QString &
 void MicrosoftProvider::beginAuthorization(const QString &serviceKind, const QString &expectedIdentity,
                                             const QString &expectedIssuer) {
   cancel();
-  if (!serviceKind.isEmpty() && (serviceScopes(serviceKind).isEmpty() ||
+  if (!serviceKind.isEmpty() && (microsoftServiceScopes(serviceKind).isEmpty() ||
       !identityText(expectedIdentity, 255) || !Accounts::validMicrosoftIssuer(expectedIssuer))) {
     emit failed(QStringLiteral("invalid-credentials"));
     return;
@@ -166,7 +152,7 @@ void MicrosoftProvider::beginAuthorization(const QString &serviceKind, const QSt
   }
   context_.clientId = options_.clientId;
   context_.nonce = credential_.oidcNonce;
-  scopes_ = serviceKind.isEmpty() ? identityScopes() : serviceScopes(serviceKind);
+  scopes_ = serviceKind.isEmpty() ? identityScopes() : microsoftServiceScopes(serviceKind);
   serviceKind_ = serviceKind;
   expectedSubject_ = expectedIdentity;
   expectedIssuer_ = expectedIssuer;
@@ -196,7 +182,7 @@ void MicrosoftProvider::check(const Accounts::ResolvedAccount &account, const Ac
 
 void MicrosoftProvider::checkService(const QString &serviceKind, const Accounts::ResolvedAccount &account,
                                       const QStringList &grantedScopes, const Accounts::Credential &credential) {
-  if (serviceScopes(serviceKind).isEmpty()) {
+  if (microsoftServiceScopes(serviceKind).isEmpty()) {
     emit failed(QStringLiteral("invalid-credentials"));
     return;
   }
@@ -213,7 +199,7 @@ void MicrosoftProvider::checkAuthorization(const QString &serviceKind, const Acc
   if (account.providerId != QStringLiteral("microsoft") || !Accounts::validMicrosoftIssuer(account.server) ||
       !identityText(account.identity, 255) ||
       (serviceKind.isEmpty() ? !Accounts::validMicrosoftScopes(grantedScopes)
-                             : grantedScopes != serviceScopes(serviceKind)) ||
+                             : !Accounts::validMicrosoftServiceScopes(grantedScopes, serviceKind)) ||
       credential.providerId != QStringLiteral("microsoft") || credential.issuer != account.server ||
       !credential.loginName.isEmpty() || !credential.password.isEmpty() ||
       !credential.dpopKey.isEmpty() || !credential.nonce.isEmpty() ||
@@ -290,8 +276,9 @@ void MicrosoftProvider::request(Stage stage) {
   auto request = OAuthProviderUtils::request(url, options_.requestTimeoutMs);
   if (stage == Stage::Token) {
     request.setRawHeader("Content-Type", "application/x-www-form-urlencoded");
-    const QByteArray requested = serviceKind_.isEmpty() ? QByteArray(requestedScopes)
-        : (serviceScopes(serviceKind_).join(QLatin1Char(' ')) + QStringLiteral(" offline_access")).toUtf8();
+    // A refresh must request exactly the saved grant, even when a new
+    // browser sign-in would request additional permissions.
+    const QByteArray requested = (scopes_.join(QLatin1Char(' ')) + QStringLiteral(" offline_access")).toUtf8();
     QByteArray payload = "client_id=" + QUrl::toPercentEncoding(options_.clientId) +
                          "&scope=" + requested.toPercentEncoding();
     if (refresh_)
@@ -411,12 +398,9 @@ void MicrosoftProvider::acceptTokens(const QJsonObject &object) {
     fail(QStringLiteral("invalid-response"));
     return;
   }
-  // Omission retains the explicitly requested scopes, as defined by Microsoft's
-  // token response. An explicit grant must never widen this identity-only slice.
-  if (!granted.isUndefined())
-    scopes_ = granted.isString() ? scopes(granted.toString(), serviceKind_) : QStringList{};
-  if (serviceKind_.isEmpty() ? !Accounts::validMicrosoftScopes(scopes_)
-                             : scopes_ != serviceScopes(serviceKind_)) {
+  // Identity-only responses may omit the scopes. Reject any change to
+  // the permissions requested in the browser or saved for renewal.
+  if (!granted.isUndefined() && (!granted.isString() || !matchesScopes(granted.toString(), scopes_))) {
     fail(QStringLiteral("insufficient-scope")); return;
   }
   accessToken_ = access.toString().toLatin1();

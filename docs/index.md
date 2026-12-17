@@ -79,7 +79,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   folders, read formatted or plain-text mail online or offline, download
   attachments, choose a From address, save replies and forwards as drafts,
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message)
-  and [send with Gmail or Fastmail JMAP](emaild.md#send-with-gmail-or-fastmail).
+  and [send with Gmail, Microsoft or Fastmail JMAP](emaild.md#send-a-message).
 
 ## Hypr Ecosystem
 

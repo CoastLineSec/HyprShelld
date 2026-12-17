@@ -54,7 +54,10 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
 
   OutboundMessage result;
   result.sender = draft.identityAddress;
-  if (!appendEnvelope(result, draft.to) || !appendEnvelope(result, draft.cc))
+  if (!appendEnvelope(result, draft.to))
+    return std::nullopt;
+  result.toCount = result.recipients.size();
+  if (!appendEnvelope(result, draft.cc))
     return std::nullopt;
   const auto visible = result.recipients.size();
   if (!appendEnvelope(result, draft.bcc))
@@ -92,17 +95,28 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
   result.mime += "From: " + result.sender.toLatin1() + "\r\n";
   if (draft.to.trimmed().isEmpty() && draft.cc.trimmed().isEmpty())
     result.mime += "To: undisclosed-recipients:;\r\n";
+  const auto prefix = result.mime;
   if (!EmailMime::appendContent(result.mime, content, boundary))
     return std::nullopt;
+  result.hasAttachments = !content.attachments.isEmpty();
+  // Leave room for base64 expansion and the private recipient field in
+  // Graph's 4 MiB request. Larger files use attachment requests.
+  constexpr qsizetype inlineLimit = 3 * 1024 * 1024 - 64 * 1024;
+  if (result.hasAttachments && result.mime.size() > inlineLimit) {
+    result.files.swap(content.attachments);
+    result.detachedMime = prefix;
+    if (!EmailMime::appendContent(result.detachedMime, content, boundary))
+      return std::nullopt;
+  }
   return result;
 }
 
-std::optional<QByteArray> gmailSubmissionMime(const OutboundMessage &message) {
-  // Gmail's messages.send API takes its envelope from the MIME headers.
-  // Construct a private copy only here. Keep the blind names, canonical
-  // message, draft export and other delivery transports separate.
+std::optional<QByteArray> privateSubmissionMime(const OutboundMessage &message,
+                                                 bool detached) {
+  // This copy may contain blind addresses. Never cache or export it.
+  const auto &mime = detached ? message.detachedMime : message.mime;
   constexpr qsizetype limit = 35 * 1024 * 1024;
-  if (message.mime.isEmpty() || message.mime.size() > limit ||
+  if (mime.isEmpty() || mime.size() > limit ||
       message.recipients.isEmpty() || message.blindCount < 0 ||
       message.blindCount > message.recipients.size() ||
       !EmailIdentity::validAddress(message.sender) ||
@@ -110,14 +124,14 @@ std::optional<QByteArray> gmailSubmissionMime(const OutboundMessage &message) {
       !EmailThread::valid(message.inReplyTo, message.references))
     return std::nullopt;
 
-  const auto end = message.mime.indexOf("\r\n\r\n");
+  const auto end = mime.indexOf("\r\n\r\n");
   if (end <= 0)
     return std::nullopt;
   // Require the same single sender and recovery key as the canonical
   // encoder. The API reads these from the upload itself.
   bool from = false;
   bool id = false;
-  for (const auto &line : message.mime.first(end).split('\n')) {
+  for (const auto &line : mime.first(end).split('\n')) {
     const auto name = line.left(line.indexOf(':')).trimmed().toLower();
     if (name == "bcc" || name == "resent-bcc")
       return std::nullopt;
@@ -149,11 +163,11 @@ std::optional<QByteArray> gmailSubmissionMime(const OutboundMessage &message) {
       blind += address.toUtf8();
     }
   }
-  if (message.mime.size() + blind.size() > limit)
+  if (mime.size() + blind.size() > limit)
     return std::nullopt;
   if (blind.isEmpty())
-    return message.mime;
-  auto upload = message.mime;
+    return mime;
+  auto upload = mime;
   upload.insert(end, blind);
   return upload;
 }

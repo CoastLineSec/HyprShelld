@@ -19,6 +19,8 @@
 #include <QTest>
 #include <QUrlQuery>
 
+#include <type_traits>
+
 using namespace Qt::StringLiterals;
 using namespace HyprShelld::Emaild;
 
@@ -379,6 +381,12 @@ struct Fixture {
   Reply microsoft(const QUrl &url) {
     const auto path = url.path();
     const QUrlQuery query(url);
+    if (path == u"/v1.0/me") {
+      ++identityLookups;
+      validRequests &= query.queryItemValue("$select") == "id,mail,displayName";
+      return json({{"id", "graph-user"}, {"displayName", "Studio"},
+                   {"mail", "work@example.test"}});
+    }
     if (path.endsWith("/archive"))
       return {404, {}};
     if (query.queryItemValue("$select") == "id")
@@ -578,6 +586,109 @@ struct GmailFixture {
 
   GmailResult check(const QString &id = {}) {
     return adapter().checkGmail(token, id, message.messageId, message.sender);
+  }
+};
+
+struct GraphFixture {
+  Fixture profile;
+  LocalDraft draft{.to = u"to@example.test"_s,
+                   .bcc = u"hidden@example.test"_s,
+                   .subject = u"Re: Workshop"_s,
+                   .plainBody = u"Hello"_s,
+                   .inReplyTo = u"<parent+id@example.test>"_s,
+                   .references = u"<parent+id@example.test>"_s,
+                   .identityAddress = u"work@example.test"_s};
+  Reply response{202, {}};
+  QString fault;
+  QStringList calls;
+
+  Reply respond(const QNetworkRequest &request, const QByteArray &body) {
+    auto &valid = profile.validRequests;
+    const auto url = request.url();
+    const auto path = url.path();
+    const QUrlQuery query(url);
+    valid &= url.scheme() == u"https" && url.authority() == u"graph.microsoft.com" &&
+             !url.hasFragment() && !url.toEncoded().contains(token) &&
+             !url.toEncoded().contains("hidden") &&
+             request.attribute(QNetworkRequest::RedirectPolicyAttribute) ==
+                 QNetworkRequest::ManualRedirectPolicy &&
+             request.rawHeader("Authorization") == "Bearer " + token &&
+             request.rawHeader("Prefer").contains("IdType=\"ImmutableId\"");
+    if (path == u"/v1.0/me/messages/parent/createReply") {
+      calls.append("reply");
+      const auto mime = QByteArray::fromBase64(body);
+      valid &= body == mime.toBase64() &&
+               request.rawHeader("Content-Type").startsWith("text/plain") &&
+               request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool() &&
+               mime.contains("\r\nFrom: work@example.test\r\n") &&
+               mime.contains("\r\nIn-Reply-To: <parent+id@example.test>\r\n") &&
+               mime.contains("\r\nReferences: <parent+id@example.test>\r\n") &&
+               mime.contains("\r\nBcc: hidden@example.test\r\n") &&
+               mime.contains("Content-Disposition: attachment") &&
+               mime.contains("\r\ndGVzdA==\r\n");
+      auto result = json({{"id", "immutable=="}, {"isDraft", true},
+                          {"conversationId", "topic"}, {"changeKey", "v1"}});
+      result.status = 201;
+      return result;
+    }
+    valid &= body.isEmpty();
+    if (path == u"/v1.0/me") {
+      calls.append("me");
+      if (fault == "revoked")
+        return json({{"id", "graph-user"}, {"mail", "other@example.test"}});
+      return profile.microsoft(url);
+    }
+    if (path == u"/v1.0/me/messages") {
+      calls.append("parent");
+      valid &= query.queryItemValue("$filter", QUrl::FullyDecoded) ==
+               u"internetMessageId eq '<parent+id@example.test>'";
+      return json({{"value", QJsonArray{QJsonObject{
+          {"id", "parent"}, {"internetMessageId", draft.inReplyTo},
+          {"conversationId", "topic"}, {"subject", "Workshop"}, {"isDraft", false}}}}});
+    }
+    if (path == u"/v1.0/me/messages/immutable==/send") {
+      valid &= calls.contains("draft") && !url.hasQuery() &&
+               request.rawHeader("If-Match") == "W/\"v1\"" &&
+               request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool() &&
+               request.rawHeader("Content-Length") == "0";
+      calls.append("send");
+      return response;
+    }
+    if (path == u"/v1.0/me/messages/immutable==") {
+      const bool sent = calls.contains("send");
+      calls.append(sent ? "sent" : "draft");
+      if (sent && fault == "absent")
+        return {404, {}};
+      // A server may return blind addresses even if the projection omits them.
+      const auto fields = query.queryItemValue("$select");
+      valid &= fields.contains("bccRecipients") == !sent;
+      const auto recipient = [](const QString &address) {
+        return QJsonObject{{"emailAddress", QJsonObject{{"address", address}}}};
+      };
+      const auto from = recipient(sent && fault == "sender" ? u"other@example.test"_s
+                                                            : draft.identityAddress);
+      return json({{"id", "immutable=="}, {"isDraft", !sent},
+                   {"conversationId", "topic"}, {"changeKey", "v1"}, {"@odata.etag", "W/\"v1\""},
+                   {"subject", draft.subject}, {"isRead", true}, {"hasAttachments", true},
+                   {"from", from}, {"sender", from}, {"replyTo", QJsonArray{}},
+                   {"toRecipients", QJsonArray{recipient(draft.to)}}, {"ccRecipients", QJsonArray{}},
+                   {"bccRecipients", QJsonArray{recipient(draft.bcc)}},
+                   {"internetMessageId", "<rewritten@example.test>"},
+                   {"parentFolderId", sent && fault != "wrongFolder" ? "sentitems-id" : "drafts-id"},
+                   {"sentDateTime", "2026-12-05T08:00:01Z"},
+                   {"receivedDateTime", "2026-12-05T08:00:01Z"}});
+    }
+    if (path == u"/v1.0/me/mailFolders/sentitems-id/messages") {
+      valid &= !query.queryItemValue("$select").contains("bccRecipients");
+      return json({{"value", QJsonArray{}}});
+    }
+    return profile.microsoft(url);
+  }
+
+  ApiMailAdapter adapter() {
+    return ApiMailAdapter([this](const auto &request, const auto &body) {
+      return respond(request, body);
+    });
   }
 };
 
@@ -827,7 +938,14 @@ private slots:
     QTest::newRow("delayed-filing") << u"wrongFolder"_s << u"accepted"_s;
   }
 
-  void confirmedGmailSend() {
+  void confirmedGmailSend() { confirmedSend<GmailFixture>(); }
+  void confirmedGraphSend_data() { confirmedGmailSend_data(); }
+  void confirmedGraphSend() { confirmedSend<GraphFixture>(); }
+
+private:
+  template <typename Provider>
+  void confirmedSend() {
+    constexpr bool microsoft = std::is_same_v<Provider, GraphFixture>;
     QFETCH(QString, fault);
     QFETCH(QString, state);
     namespace Lease = HyprShelld::EmailCredentialLease;
@@ -836,11 +954,11 @@ private slots:
     QVERIFY(temporary.isValid());
     EmailStorage storage(temporary.filePath(u"mail"_s));
     const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
-        .serviceConnectionId = uuid(), .providerId = u"google"_s,
-        .displayName = u"Test"_s, .adapterKind = gmail, .bindingReceipt = uuid(),
+        .serviceConnectionId = uuid(), .providerId = microsoft ? u"microsoft"_s : u"google"_s,
+        .displayName = u"Test"_s, .adapterKind = microsoft ? graph : gmail, .bindingReceipt = uuid(),
         .bindingGeneration = 1, .activationState = u"active"_s};
     const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
-    GmailFixture fixture;
+    Provider fixture;
     fixture.fault = fault;
     if (fault == u"lost")
       fixture.response = {0, {}};
@@ -849,9 +967,11 @@ private slots:
     auto &draft = fixture.draft;
     draft.draftId = uuid();
     draft.identitySpecified = true;
-    draft.identityId = fixture.identityId;
     draft.attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}};
-    const auto sender = HyprShelld::EmailIdentity::make(u"gmail", draft.identityAddress);
+    const auto sender = HyprShelld::EmailIdentity::make(
+        microsoft ? u"graph-user" : u"gmail", draft.identityAddress);
+    QVERIFY(sender.has_value());
+    draft.identityId = sender->id;
     QVERIFY(storage.open().ok());
     QVERIFY(storage.reconcileProfile(profile).ok());
     QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
@@ -869,7 +989,7 @@ private slots:
     });
     QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
     QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
-    const auto lease = [](Lease::Request request, int) {
+    const auto lease = [&](Lease::Request request, int) {
       EmailCredentialLeaseResult grant;
       grant.granted = request.role == u"api";
       grant.requestId = request.requestId;
@@ -877,7 +997,7 @@ private slots:
       grant.role = request.role;
       grant.bindingGeneration = request.bindingGeneration;
       grant.bindingReceipt = request.bindingReceipt;
-      grant.endpoint = Lease::mailApiEndpoint(gmail);
+      grant.endpoint = Lease::mailApiEndpoint(profile.adapterKind);
       grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, grant.role);
       grant.loginName = u"1234567890"_s;
       grant.secret = SecureLeaseBytes(token);
@@ -910,7 +1030,7 @@ private slots:
       client.selectProfile(profile.profileId);
       QTRY_VERIFY(!client.busy());
       const auto account = client.profiles().first().toMap();
-      QCOMPARE(account["sendingProvider"].toString(), "Gmail");
+      QCOMPARE(account["sendingProvider"].toString(), microsoft ? "Microsoft" : "Gmail");
       const auto handle = account["draftScope"].toString();
       QSignalSpy replies(&client, &HyprShelld::EmailClient::draftFinished);
       QVariantMap result;
@@ -950,7 +1070,7 @@ private slots:
         QCOMPARE(result["attachmentCount"].toUInt(), 1U);
         const QVariantMap send{{"outboxId", key}, {"confirmation", result["confirmation"]}};
         QVERIFY(fixture.calls.isEmpty());
-        if (fault == u"revoked")
+        if (!microsoft && fault == u"revoked")
           fixture.profile.identities.removeLast();
         call("sendOutbox", send);
         QCOMPARE(result["state"].toString(), state);
@@ -969,11 +1089,23 @@ private slots:
     }
     QVERIFY(fixture.profile.validRequests);
     QCOMPARE(fixture.calls.count("send"), fault == u"revoked" ? 0 : 1);
+    if constexpr (microsoft) {
+      QVERIFY(fixture.calls.contains("me"));
+      QCOMPARE(fixture.calls.count("reply"), fault == u"revoked" ? 0 : 1);
+      QCOMPARE(fixture.calls.count("draft"), fault == u"revoked" ? 0 : 1);
+    }
     if (fault == u"revoked" || fault == u"quota") {
-      QCOMPARE(storage.listOutbox(scope, 0).entries.size(), 1);
+      const auto pending = storage.listOutbox(scope, 0);
+      QCOMPARE(pending.entries.size(), 1);
+      QCOMPARE(pending.entries.first().state, state);
+      QVERIFY(!pending.entries.first().canSend);
       return;
     }
-    QCOMPARE(fixture.posted["threadId"].toString(), "discussion");
+    if constexpr (microsoft) {
+      QVERIFY(fixture.calls.contains("sent"));
+    } else {
+      QCOMPARE(fixture.posted["threadId"].toString(), "discussion");
+    }
     QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
     const auto sent = storage.queryImapMessages(scope.profileId, scope.bindingReceipt,
                                                 1, {}, 50, 0, {}, u"sent", true);
@@ -982,9 +1114,10 @@ private slots:
     QVERIFY(!item.recipients.contains(draft.bcc));
     const auto stored = storage.readMessage(scope, item.sourceFolderId, item.messageId);
     QVERIFY(stored.ok());
-    QCOMPARE(stored.source.nativeId, "remote");
+    QCOMPARE(stored.source.nativeId, microsoft ? "immutable==" : "remote");
   }
 
+private slots:
   void confirmedFastmailSend_data() {
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");
@@ -1296,7 +1429,7 @@ private slots:
     const auto raw = fixture.posted["raw"].toString().toLatin1();
     const auto mime =
         QByteArray::fromBase64(raw, QByteArray::Base64UrlEncoding);
-    QCOMPARE(mime, gmailSubmissionMime(fixture.message).value());
+    QCOMPARE(mime, privateSubmissionMime(fixture.message).value());
     QVERIFY(mime.contains("\r\nFrom: work@example.test\r\n"));
     QVERIFY(mime.contains("\r\nBcc: hidden@example.test\r\n"));
     QVERIFY(mime.contains("\r\nIn-Reply-To: <parent+id@example.test>\r\n"));
@@ -1740,6 +1873,237 @@ private slots:
     QVERIFY(!result.selectedFolder);
     QCOMPARE(fixture.methods.size(), 2);
     QVERIFY(fixture.validRequests);
+  }
+
+
+  void graphDiscoversOnlyTheMailboxAddress() {
+    ImapPageRequest page;
+    page.role = "inbox";
+    page.discoverIdentities = true;
+    Fixture fixture;
+    auto result = fixture.adapter("graph.microsoft.com").sync(graph, token, page);
+    QVERIFY(fixture.validRequests);
+    QCOMPARE(fixture.identityLookups, 1);
+    QCOMPARE(result.status, Status::Ready);
+    QVERIFY(result.identities && result.identities->size() == 1);
+    const auto primary = HyprShelld::EmailIdentity::make(u"graph-user", u"work@example.test");
+    QCOMPARE(result.identities->first().id, primary->id);
+    QVERIFY(result.identities->first().preferred);
+    for (int status : {200, 403, 503}) {
+      ApiMailAdapter adapter([&](const auto &request, const auto &) {
+        if (request.url().path() != u"/v1.0/me")
+          return fixture.microsoft(request.url());
+        auto response = json({{"id", "graph-user"}, {"mail", QJsonValue::Null},
+                              {"userPrincipalName", "login@example.test"},
+                              {"proxyAddresses", QJsonArray{"smtp:alias@example.test"}}});
+        response.status = status;
+        return response;
+      });
+      result = adapter.sync(graph, token, page);
+      QCOMPARE(result.status, Status::Ready);
+      QVERIFY(!result.messages.isEmpty());
+      QVERIFY(!result.identities || result.identities->isEmpty());
+    }
+  }
+
+  void graphChecksDraftBeforeSend_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::addColumn<int>("status");
+    QTest::addColumn<int>("expected");
+    using Outcome = SubmissionOutcome;
+    for (const auto *fault : {"wrong-account", "changed", "private-to-visible", "missing-blind",
+                              "sender", "attachment-missing", "wrong-conversation", "path"})
+      QTest::newRow(fault) << QString::fromLatin1(fault) << 0 << int(Outcome::Rejected);
+    QTest::newRow("offline") << u"offline"_s << 0 << int(Outcome::TemporaryFailure);
+    QTest::newRow("checkpoint") << u"checkpoint"_s << 0 << int(Outcome::TemporaryFailure);
+    for (int status : {202, 302, 400, 401, 403, 404, 408, 429, 500, 503}) {
+      const auto outcome = status == 202 ? Outcome::Accepted
+          : status == 400 || status == 403 ? Outcome::Rejected
+          : status == 401 || status == 429 ? Outcome::TemporaryFailure : Outcome::Unknown;
+      QTest::newRow(qPrintable(QString::number(status))) << QString{} << status << int(outcome);
+    }
+  }
+
+  void graphChecksDraftBeforeSend() {
+    QFETCH(QString, fault);
+    QFETCH(int, status);
+    QFETCH(int, expected);
+    GraphFixture fixture;
+    auto &draft = fixture.draft;
+    draft.attachmentCount = 1;
+    draft.attachments = QVector<DraftAttachment>{{"id", "proof.txt", "test"_ba}};
+    const auto message = prepareMessage(draft, QUuid::createUuid().toString(QUuid::WithoutBraces),
+                                        1700000000000);
+    QVERIFY(message);
+    const auto sender = HyprShelld::EmailIdentity::make(u"graph-user", draft.identityAddress);
+    fixture.response = {status, {}};
+    ApiMailAdapter adapter([&](const auto &request, const auto &body) {
+      const auto path = request.url().path();
+      auto reply = fixture.respond(request, body);
+      auto value = QJsonDocument::fromJson(reply.body).object();
+      if (path == u"/v1.0/me" && fault == "wrong-account")
+        value["id"] = "different-user";
+      if (path.endsWith(u"/createReply") && fault == "path")
+        value["id"] = "../send";
+      if (path.endsWith(u"/immutable==")) {
+        if (fault == "offline")
+          return Reply{503, {}};
+        if (fault == "changed")
+          value["changeKey"] = "v2";
+        if (fault == "sender")
+          value.remove("from");
+        if (fault == "attachment-missing")
+          value["hasAttachments"] = false;
+        if (fault == "private-to-visible")
+          value["ccRecipients"] = value.value("bccRecipients");
+        if (fault == "missing-blind")
+          value.remove("bccRecipients");
+        if (fault == "wrong-conversation")
+          value["conversationId"] = "unrelated";
+      }
+      if (!value.isEmpty())
+        reply.body = json(value).body;
+      return reply;
+    });
+    const auto result = adapter.submitGraph(token, *message, sender->id, [&](const QString &id) {
+      fixture.calls.append("checkpoint");
+      return id == "immutable==" && fault != "checkpoint";
+    });
+    QCOMPARE(int(result), expected);
+    QVERIFY(fixture.profile.validRequests);
+    QCOMPARE(fixture.calls.count("send"), status ? 1 : 0);
+    QCOMPARE(fixture.calls.count("checkpoint"), status || fault == "checkpoint" ? 1 : 0);
+    if (status)
+      QCOMPARE(fixture.calls.last(2), QStringList({"checkpoint", "send"}));
+    if (fault == "wrong-account")
+      QCOMPARE(fixture.calls, QStringList{"me"});
+  }
+
+  void graphPrivateMessageAndUpload_data() {
+    QTest::addColumn<QString>("scenario");
+    for (const auto *name : {"new", "ambiguous-parent", "changed-subject", "large",
+                             "external-upload", "bad-range", "expired-upload"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+
+  void graphPrivateMessageAndUpload() {
+    QFETCH(QString, scenario);
+    const bool reply = scenario == "ambiguous-parent" || scenario == "changed-subject";
+    const bool large = !reply && scenario != "new";
+    const bool success = !large || scenario == "large";
+    const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
+    LocalDraft draft{.bcc = u"hidden@example.test"_s, .subject = u"New topic"_s,
+                     .plainBody = u"Text"_s, .identityAddress = u"work@example.test"_s};
+    if (reply) {
+      draft.inReplyTo = u"<sender's+id@example.test>"_s;
+      draft.references = draft.inReplyTo;
+    }
+    QByteArray file;
+    if (large) {
+      file = QByteArray(4 * 1024 * 1024, 'z');
+      file[3500000] = 'x';
+      draft.attachmentCount = 2;
+      draft.attachments = QVector<DraftAttachment>{{uuid(), "large.bin", file},
+                                                  {uuid(), "small.txt", "data"_ba}};
+    }
+    const auto message = prepareMessage(draft, uuid(), 1700000000000);
+    QVERIFY(message);
+    QVERIFY(!message->mime.contains("hidden@example.test"));
+    const auto sender = HyprShelld::EmailIdentity::make(u"graph-user", draft.identityAddress);
+    bool valid = true;
+    QStringList calls;
+    QByteArray received;
+    Fixture profile;
+    ApiMailAdapter adapter([&](const QNetworkRequest &request, const QByteArray &body) -> Reply {
+      const auto url = request.url();
+      const auto path = url.path();
+      if (url.host() == u"outlook.office.com") {
+        calls << "chunk";
+        const auto start = received.size();
+        received += body;
+        valid &= !request.hasRawHeader("Authorization") && !request.hasRawHeader("Prefer") &&
+                 request.rawHeader("Content-Range") == "bytes " + QByteArray::number(start) +
+                     '-' + QByteArray::number(received.size() - 1) + '/' + QByteArray::number(file.size()) &&
+                 request.header(QNetworkRequest::ContentLengthHeader).toLongLong() == body.size() &&
+                 request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool() &&
+                 request.attribute(QNetworkRequest::RedirectPolicyAttribute) ==
+                     QNetworkRequest::ManualRedirectPolicy;
+        if (scenario == "expired-upload")
+          return {401, {}};
+        if (received.size() == file.size())
+          return {201, {}};
+        return json({{"nextExpectedRanges", QJsonArray{QString::number(
+            scenario == "bad-range" ? 1 : received.size())}}});
+      }
+      valid &= url.authority() == "graph.microsoft.com" &&
+               request.rawHeader("Authorization") == "Bearer " + token;
+      if (path == "/v1.0/me")
+        return profile.microsoft(url);
+      if (path.endsWith(u"/messages") && body.isEmpty()) {
+        calls << "parent";
+        valid &= QUrlQuery(url).queryItemValue("$filter", QUrl::FullyDecoded) ==
+                 "internetMessageId eq '<sender''s+id@example.test>'";
+        const QJsonObject item{{"id", "parent"}, {"internetMessageId", draft.inReplyTo},
+            {"conversationId", "topic"}, {"subject", "Original"}, {"isDraft", false}};
+        return json({{"value", scenario == "ambiguous-parent" ? QJsonArray{item, item}
+                                                              : QJsonArray{item}}});
+      }
+      if (path.endsWith(u"/messages")) {
+        calls << "create";
+        const auto wire = QByteArray::fromBase64(body);
+        valid &= wire.contains("\r\nTo: undisclosed-recipients:;\r\n") &&
+                 wire.contains("\r\nBcc: hidden@example.test\r\n") &&
+                 wire.contains("\r\nIn-Reply-To:") == reply &&
+                 !wire.contains("Content-Disposition: attachment");
+        return {201, json({{"id", "remote"}, {"changeKey", "first"}, {"isDraft", true}}).body};
+      }
+      if (path.endsWith(u"/createUploadSession")) {
+        calls << "session";
+        const auto item = QJsonDocument::fromJson(body).object()["AttachmentItem"].toObject();
+        valid &= item["size"].toInteger() == file.size() && item["name"] == "large.bin";
+        const auto host = scenario == "external-upload" ? u"unrelated.example.test"_s
+                                                        : u"outlook.office.com"_s;
+        return {201, json({{"uploadUrl", u"https://" + host +
+            u"/api/v2.0/Users('u')/Messages('i')/AttachmentSessions('s')?token=test"}}).body};
+      }
+      if (path.endsWith(u"/attachments")) {
+        calls << "attachment";
+        valid &= QJsonDocument::fromJson(body).object()["contentBytes"] == "ZGF0YQ==";
+        return {201, json({{"id", "small"}}).body};
+      }
+      if (path.endsWith(u"/remote")) {
+        calls << "verify";
+        const auto address = [](const QString &value) {
+          return QJsonObject{{"emailAddress", QJsonObject{{"address", value}}}};
+        };
+        return json({{"id", "remote"}, {"isDraft", true}, {"from", address(draft.identityAddress)},
+                     {"subject", draft.subject}, {"hasAttachments", large},
+                     {"bccRecipients", QJsonArray{address(draft.bcc)}},
+                     {"changeKey", large ? "final" : "first"}});
+      }
+      if (path.endsWith(u"/remote/send")) {
+        calls << "send";
+        return {202, {}};
+      }
+      valid = false;
+      return {};
+    });
+    const auto result = adapter.submitGraph(token, *message, sender->id, [&](const QString &id) {
+      calls << "checkpoint";
+      return id == "remote";
+    });
+    QVERIFY(valid);
+    QCOMPARE(result == SubmissionOutcome::Accepted, success);
+    QCOMPARE(calls.count("parent"), reply ? 1 : 0);
+    QCOMPARE(calls.count("create"), 1);
+    QCOMPARE(calls.count("send"), success ? 1 : 0);
+    QCOMPARE(calls.count("checkpoint"), success ? 1 : 0);
+    if (scenario == "large") {
+      QCOMPARE(received, file);
+      QCOMPARE(calls.count("attachment"), 1);
+    } else if (large) {
+      QCOMPARE(calls.count("chunk"), scenario == "external-upload" ? 0 : 1);
+    }
   }
 
   void graphLocalizedSpecialRolesAndPaging() {
