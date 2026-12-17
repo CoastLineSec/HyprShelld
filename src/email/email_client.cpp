@@ -346,6 +346,9 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
         return {};
     auto result = normalizedMap(variantMap(reply.arguments().first()));
     const auto html = result.take(u"htmlText"_s);
+    const auto attachments = result.take(u"attachments"_s);
+    const auto more = result.take(u"moreAttachments"_s);
+    const auto check = result.take(u"checkAttachments"_s);
     static const QSet<QString> keys{u"version"_s, u"profileId"_s, u"folderId"_s,
         u"messageId"_s, u"state"_s, u"plainText"_s};
     const auto version = result.value(u"version"_s);
@@ -369,6 +372,25 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
     QVariantMap reading{{u"messageId"_s, messageId}, {u"state"_s, state}, {u"plainText"_s, body}};
     if (html.isValid())
         reading.insert(u"htmlText"_s, html);
+    if (check.isValid()) {
+        if (!boolean(check) || !check.toBool() || state.toString() != u"cached" || attachments.isValid())
+            return {};
+        reading.insert(u"checkAttachments"_s, true);
+    }
+    if (attachments.isValid() || more.isValid()) {
+        const auto items = variantList(attachments);
+        if (!items || items->isEmpty() || items->size() > EmailAttachment::maxFiles
+            || (more.isValid() && !boolean(more))
+            || !QStringList{u"loaded"_s, u"cached"_s, u"too-large"_s, u"no-plain-text"_s}.contains(state.toString()))
+            return {};
+        QVariantList files;
+        for (const auto &item : *items)
+            files.append(normalizedMap(variantMap(item)));
+        if (!Emaild::parseParts(files))
+            return {};
+        reading.insert(u"attachments"_s, files);
+        reading.insert(u"moreAttachments"_s, more.toBool());
+    }
     return reading;
 }
 
@@ -580,6 +602,9 @@ void EmailClient::start()
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("MailboxChanged"),
         this, SLOT(mailboxChanged(QString,QString,QString)));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"AttachmentProgress"_s,
+        this, SLOT(attachmentProgress(QString,int)));
     refresh();
 }
 
@@ -1180,6 +1205,12 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
 
 void EmailClient::clearReading()
 {
+    cancelAttachment();
+    if (!transfer_.isEmpty()) {
+        transfer_.clear();
+        emit transferChanged();
+    }
+    received_.clear();
     if (readCall_) {
         readCall_->deleteLater();
         readCall_ = nullptr;
@@ -1191,6 +1222,17 @@ void EmailClient::clearReading()
 }
 
 void EmailClient::selectMessage(const QString &messageId)
+{
+    requestMessage(messageId, false);
+}
+
+void EmailClient::checkAttachments()
+{
+    if (reading_.value(u"checkAttachments"_s).toBool())
+        requestMessage(reading_.value(u"messageId"_s).toString(), true);
+}
+
+void EmailClient::requestMessage(const QString &messageId, bool check)
 {
     if (messageId.isEmpty()) {
         clearReading();
@@ -1204,6 +1246,7 @@ void EmailClient::selectMessage(const QString &messageId)
         return;
     if (readCall_ && reading_.value(u"messageId"_s) == messageId)
         return;
+    const auto previous = check ? reading_ : QVariantMap{};
     clearReading();
     reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"loading"_s}};
     if (!verifyOwner()) {
@@ -1212,13 +1255,13 @@ void EmailClient::selectMessage(const QString &messageId)
         return;
     }
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
-        QString::fromLatin1(interface), u"ReadMessage"_s);
+        QString::fromLatin1(interface), check ? u"CheckAttachments"_s : u"ReadMessage"_s);
     call.setAutoStartService(false);
     call.setArguments(draftBindings_.value(scope) + QVariantList{source.folder, messageId});
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, readTimeout), this);
     readCall_ = watcher;
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, watcher, source, messageId, scope, generation = ownerGeneration_] {
+        [this, watcher, source, messageId, scope, previous, generation = ownerGeneration_] {
             watcher->deleteLater();
             if (readCall_ != watcher)
                 return;
@@ -1229,11 +1272,174 @@ void EmailClient::selectMessage(const QString &messageId)
                 return;
             }
             reading_ = readResult(watcher->reply(), source.profile, source.folder, messageId);
-            if (reading_.isEmpty())
+            if (!previous.isEmpty() && reading_.value(u"state"_s) != u"loaded"_s
+                && reading_.value(u"state"_s) != u"cached"_s && !reading_.contains(u"attachments"_s)) {
+                reading_ = previous;
+                reading_.insert(u"checkFailed"_s, true);
+            } else if (reading_.isEmpty()) {
                 reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"unavailable"_s}};
+            }
             emit readingChanged();
         });
     emit readingChanged();
+}
+
+void EmailClient::downloadAttachment(const QString &id)
+{
+    if (!id.isEmpty())
+        startTransfer(id, false);
+}
+
+void EmailClient::downloadAllAttachments()
+{
+    startTransfer({}, true);
+}
+
+void EmailClient::startTransfer(const QString &id, bool all)
+{
+    if (!available() || readCall_ || !pendingFiles_.isEmpty() || received_.exporting()
+        || (all && reading_.value(u"moreAttachments"_s).toBool()))
+        return;
+    const auto parts = Emaild::parseParts(reading_.value(u"attachments"_s).toList());
+    if (!parts || parts->isEmpty())
+        return;
+    QSet<QString> downloaded;
+    for (const auto &item : received_.items())
+        downloaded.insert(item.toMap().value(u"id"_s).toString());
+    QList<Emaild::ReceivedPart> missing;
+    qint64 minimum = received_.totalBytes();
+    for (const auto &part : *parts) {
+        if ((!all && id != part.id) || downloaded.contains(part.id))
+            continue;
+        if (!part.downloadable)
+            return;
+        if (!part.encodedSize)
+            minimum += part.size;
+        missing.append(part);
+    }
+    if (missing.isEmpty())
+        return;
+    pendingFiles_ = std::move(missing);
+    transfer_ = {{u"all"_s, all}, {u"total"_s, int(pendingFiles_.size())}, {u"index"_s, 1},
+                 {u"id"_s, pendingFiles_.first().id}, {u"progress"_s, -1}};
+    if (minimum > EmailAttachment::maxTotalBytes)
+        finishTransfer(u"limit"_s);
+    else
+        downloadNext();
+}
+
+void EmailClient::downloadNext()
+{
+    const auto part = pendingFiles_.first();
+    const auto messageId = reading_.value(u"messageId"_s).toString();
+    const auto source = messageSources_.value(messageId);
+    const auto scope = mailboxScopes_.value(source.profile);
+    if (!available() || scope.isEmpty() || !draftBindings_.contains(scope) || !verifyOwner()) {
+        finishTransfer(u"failed"_s);
+        return;
+    }
+    const auto requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"DownloadAttachment"_s);
+    call.setAutoStartService(false);
+    call.setArguments(QVariantList{requestId} + draftBindings_.value(scope)
+        + QVariantList{source.folder, messageId, part.id});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, readTimeout), this);
+    transferCall_ = watcher;
+    transferId_ = requestId;
+    transfer_[u"id"_s] = part.id;
+    transfer_[u"state"_s] = u"downloading"_s;
+    transfer_[u"index"_s] = transfer_.value(u"total"_s).toInt() - int(pendingFiles_.size()) + 1;
+    transfer_[u"progress"_s] = -1;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [this, watcher, requestId, source, scope, messageId, part, generation = ownerGeneration_] {
+            watcher->deleteLater();
+            if (watcher != transferCall_ || transferId_ != requestId)
+                return;
+            transferCall_ = nullptr;
+            if (!available() || generation != ownerGeneration_ || mailboxScopes_.value(source.profile) != scope
+                || messageSources_.value(messageId) != source || reading_.value(u"messageId"_s) != messageId) {
+                clearReading();
+                return;
+            }
+            const auto reply = watcher->reply();
+            const auto result = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+                ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
+            const auto version = result.value(u"version"_s);
+            const auto state = result.value(u"state"_s);
+            const auto data = result.value(u"data"_s);
+            const auto matches = [&](const QString &key, const QString &expected) {
+                const auto value = result.value(key);
+                return value.typeId() == QMetaType::QString && value.toString() == expected;
+            };
+            if (version.typeId() != QMetaType::UInt || version.toUInt() != 1
+                || !matches(u"requestId"_s, requestId) || !matches(u"attachmentId"_s, part.id)
+                || !matches(u"profileId"_s, source.profile) || !matches(u"folderId"_s, source.folder)
+                || !matches(u"messageId"_s, messageId) || state.typeId() != QMetaType::QString) {
+                finishTransfer(u"failed"_s);
+                return;
+            }
+            if (state != u"ready"_s || result.size() != 8 || data.typeId() != QMetaType::QByteArray) {
+                finishTransfer(state == u"limit"_s ? u"limit"_s : u"failed"_s);
+                return;
+            }
+            const auto size = data.toByteArray().size();
+            if (size > EmailAttachment::maxFileBytes || received_.totalBytes() + size > EmailAttachment::maxTotalBytes) {
+                finishTransfer(u"limit"_s);
+                return;
+            }
+            if ((!part.encodedSize && size != part.size)
+                || !received_.appendReceived(scope, messageId,
+                    {{u"id"_s, part.id}, {u"name"_s, part.name}, {u"data"_s, data}})) {
+                finishTransfer(u"failed"_s);
+                return;
+            }
+            if (transferId_ != requestId)
+                return;
+            pendingFiles_.removeFirst();
+            if (pendingFiles_.isEmpty())
+                finishTransfer(u"ready"_s);
+            else
+                downloadNext();
+        });
+    emit transferChanged();
+}
+
+void EmailClient::attachmentProgress(const QString &requestId, int progress)
+{
+    if (!transferCall_ || requestId != transferId_ || progress < 0 || progress > 100
+        || progress <= transfer_.value(u"progress"_s).toInt())
+        return;
+    transfer_[u"progress"_s] = progress;
+    emit transferChanged();
+}
+
+void EmailClient::finishTransfer(const QString &state)
+{
+    pendingFiles_.clear();
+    transferId_.clear();
+    transfer_[u"state"_s] = state;
+    if (state == u"ready")
+        transfer_[u"progress"_s] = 100;
+    emit transferChanged();
+}
+
+void EmailClient::cancelAttachment()
+{
+    if (transferId_.isEmpty())
+        return;
+    if (transferCall_) {
+        transferCall_->deleteLater();
+        transferCall_ = nullptr;
+        if (!verifiedOwner_.isEmpty()) {
+            auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+                QString::fromLatin1(interface), u"CancelAttachment"_s);
+            call.setAutoStartService(false);
+            call << transferId_;
+            connection_.asyncCall(call, timeout);
+        }
+    }
+    finishTransfer(u"cancelled"_s);
 }
 
 EmailClient::PageKey EmailClient::lastPageKey() const

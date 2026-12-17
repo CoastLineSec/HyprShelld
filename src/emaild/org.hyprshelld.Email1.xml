@@ -44,6 +44,34 @@
       <arg name="message" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="CheckAttachments">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="messageId" type="s" direction="in"/>
+      <arg name="message" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="DownloadAttachment">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="messageId" type="s" direction="in"/>
+      <arg name="attachmentId" type="s" direction="in"/>
+      <arg name="attachment" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="CancelAttachment">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="cancelled" type="b" direction="out"/>
+    </method>
+    <signal name="AttachmentProgress">
+      <arg name="requestId" type="s"/>
+      <arg name="progress" type="i"/>
+    </signal>
     <method name="RequestFolderSync">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="profileId" type="s" direction="in"/>

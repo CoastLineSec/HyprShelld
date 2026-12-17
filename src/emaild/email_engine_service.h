@@ -23,13 +23,21 @@ struct EmailSyncOutcome final {
   QString errorCode;
   QString plainText;
   QString htmlText;
+  QList<ReceivedPart> attachments;
+  bool moreAttachments = false;
+  std::optional<QByteArray> file;
 };
 
 struct MailboxTarget final {
   QString id = QStringLiteral("inbox");
   bool older = false;
   std::optional<MessageSource> read;
-  friend bool operator==(const MailboxTarget &, const MailboxTarget &) = default;
+  QString attachmentId;
+  std::function<void(int)> progress;
+  friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
+    return a.id == b.id && a.older == b.older && a.read == b.read &&
+           a.attachmentId == b.attachmentId;
+  }
 };
 
 class EmailEngineService final : public QObject, protected QDBusContext {
@@ -64,6 +72,15 @@ public slots:
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId,
       const QString &messageId);
+  [[nodiscard]] QVariantMap CheckAttachments(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong bindingGeneration, const QString &folderId,
+      const QString &messageId);
+  [[nodiscard]] QVariantMap DownloadAttachment(
+      const QString &requestId, const QString &profileId, const QString &bindingReceipt,
+      qulonglong bindingGeneration, const QString &folderId,
+      const QString &messageId, const QString &attachmentId);
+  [[nodiscard]] bool CancelAttachment(const QString &requestId);
   [[nodiscard]] QVariantMap RequestFolderSync(
       const QString &requestId, const QString &profileId,
       const QString &bindingReceipt, qulonglong bindingGeneration,
@@ -131,6 +148,10 @@ private:
   void dispatchRead(const QString &profileId);
   void completeRead(const std::shared_ptr<ReadRequest> &read,
                     EmailSyncOutcome outcome);
+  QVariantMap requestRead(const QString &profileId, const QString &bindingReceipt,
+                          qulonglong bindingGeneration, const QString &folderId,
+                          const QString &messageId, const QString &requestId,
+                          const QString &attachmentId, bool refresh = false);
   void cancelReads(const QString &profileId = {}, const QString &owner = {});
   [[nodiscard]] bool admitConfigMutation();
   [[nodiscard]] bool authorizedCaller(QStringView wellKnownService) const;

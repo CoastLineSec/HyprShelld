@@ -64,14 +64,24 @@ TestCase {
             for (const state of ["mail", "empty", "error", "preferences", "reader", "headers", "unified", "alias", "sent", "drafts", "composer", "reading", "cached", "retry"])
                 for (const layout of ["wide", "compact", "minimum", "rtl"])
                     rows.push({tag: mode + "-" + state + "-" + layout, mode, state, layout});
+        for (const style of ["fluid", "structured", "precise", "simple"]) {
+            const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
+            for (const layout of ["wide", "compact"])
+                rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
+        }
         return rows;
     }
 
     function test_capture(data) {
         ShellTheme.previewMode = data.mode;
+        if (data.style) {
+            ControlMetrics.active = true;
+            ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
+                appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+        }
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
-            height: data.layout === "wide" ? 820 : data.layout === "minimum" ? 480 : 620
+            height: data.layout === "wide" ? 820 : data.state === "received" ? 760 : data.layout === "minimum" ? 480 : 620
         });
         verify(window !== null);
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
@@ -88,10 +98,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry"].includes(data.state)) {
+        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = ["unified", "reading", "retry"].includes(data.state) || sent;
+            const unified = ["unified", "reading", "retry", "received"].includes(data.state) || sent;
             const role = sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -113,7 +123,8 @@ TestCase {
             window.mail.canFetchOlder = true;
             window.mail.messages = messages().filter(message => unified || message.profileId === profileId)
                 .map(message => ({profileId, folderId, messageId: message.messageId,
-                    subject: message.profileId === "studio" ? "Color proofs for the exhibition" : message.subject,
+                    subject: data.state === "received" && message.messageId === "design" ? "Saturday print workshop"
+                        : message.profileId === "studio" ? "Color proofs for the exhibition" : message.subject,
                     senderName: sent ? "Me" : message.senderName,
                     senderAddress: sent ? message.profileId === "studio" ? "hello@studio.test" : "art@coastline.test" : message.senderAddress,
                     unread: !sent && message.unread,
@@ -132,6 +143,25 @@ TestCase {
                 const plainText = "Hi Alex,\n\nThe updated design is ready for review. I’ve added the final color proofs to the shared folder, along with a few notes on spacing.\n\nCan we meet at the studio on Friday at 10? I’ll bring the paper samples so we can compare them by the window.\n\nThanks,\nAvery";
                 window.mail.reading = {messageId: "design", state: alias ? "cached" : "loaded", plainText};
                 compare(findChild(window, "emailBody").text, plainText);
+            } else if (data.state === "received") {
+                const attachments = [
+                    {id: "proof", name: "Print workshop.pdf", mimeType: "application/pdf", size: 98304, downloadable: true},
+                    {id: "sky", name: "Lakefront at dusk.png", mimeType: "image/png", size: 2211840, downloadable: true},
+                    {id: "plan", name: "Studio layout.jpg", mimeType: "image/jpeg", size: 344064, downloadable: true}
+                ];
+                window.mail.reading = {messageId: "design", state: "loaded", attachments,
+                    plainText: "Hi Alex,\n\nHere are the proofs and the updated studio plan for Saturday. Let me know which print you prefer."};
+                window.mail.receivedStore.items = [attachments[0]];
+                if (data.layout === "wide" && ["fluid", "simple"].includes(data.style))
+                    window.mail.transfer = {id: "sky", state: "downloading", progress: 64};
+                else if (data.layout === "compact" && ["fluid", "structured"].includes(data.style))
+                    window.mail.transfer = {id: "sky", state: "failed"};
+                const panel = findChild(window, "emailReceivedAttachments");
+                tryVerify(() => panel?.height > 140 && panel.width > 240);
+                if (data.layout === "compact" && data.style === "precise") {
+                    findChild(panel, "emailReceivedSaveAll").click();
+                    tryCompare(findChild(panel, "emailReceivedConfirm"), "opened", true);
+                }
             } else if (data.state === "retry") {
                 window.mail.reading = {messageId: "design", state: "unavailable", plainText: ""};
                 verify(findChild(window, "emailReadMessage").visible);
@@ -193,5 +223,9 @@ TestCase {
         verify(saved, path);
     }
 
-    function cleanup() { ShellTheme.previewMode = ""; }
+    function cleanup() {
+        ShellTheme.appearanceProvider = null;
+        ShellTheme.previewMode = "";
+        ControlMetrics.active = false;
+    }
 }

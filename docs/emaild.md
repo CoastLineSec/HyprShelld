@@ -120,15 +120,45 @@ descriptions can appear in place of pictures.
 Emaild accepts up to 512 KiB of UTF-8 text per version of the body. If the
 formatted version exceeds the limit, the reader can still show a usable
 plain-text alternative. If neither version is readable, the header stays
-available. Opening server attachments and sending mail are unavailable.
+available along with any attachments Emaild could identify. Sending mail remains unavailable.
 
 Emaild keeps up to 128 downloaded messages per profile in its private local
-database. Each copy includes plain text and any filtered formatting. Emaild
-does not encrypt this database itself. Messages cached by a plain-text-only
-version stay in plain text until fetched again. Older copies can be fetched
-again after eviction. Removing a cached header also removes its body. This
+database. Each copy includes plain text, any filtered formatting and a list
+of attachments with names, types and sizes. Emaild does not encrypt this
+database itself. Older copies can be fetched again after eviction. Removing a cached header also removes its body. This
 can happen when refreshing an API folder drops older messages from the
 current batch. Use **Load older** to find them again.
+
+## Download received attachments
+
+Find **Attachments** below the message body. In a long message, choose
+**Attachments** near the recipients to jump to the list. If an older offline
+copy has no file list, choose **Check for attachments** while connected.
+A failed check leaves the saved message available.
+
+1. Choose **Download** beside a file. **Cancel** stops an active transfer.
+   **Retry** starts that file again. Files that finished earlier stay available.
+2. Choose **Preview** to inspect a supported image, a static PDF page or
+   plain text. Downloading a file never launches it. Check the sender and
+   filename before opening a saved file in another application.
+3. Use **Save as…** to keep a file. **Save all…** asks before downloading
+   missing files one at a time, then lets you choose a local folder. If the
+   full batch is unavailable, use **Save downloaded…** for the copies you
+   have. See [filename conflicts](#save-attachments-to-a-folder) for replacement
+   and numbering options.
+
+Emaild shows up to **10 files** per message. A file can be up to **10 MiB**
+after decoding. Downloaded copies for the open message can total **25 MiB**.
+An encoded size can include mail formatting overhead. Use **×** to release
+a temporary copy and make room for another download. Leaving the message
+releases temporary copies. Saved files and the original message stay in place.
+
+Opening a message requests no separate attachment download. Gmail can include
+small files in the message response. These stay encoded until selected and
+are excluded from the offline copy. Outlook cloud references and embedded
+Outlook items are unsupported. Fastmail files require a download method
+available on the authorized API host. If a file is unavailable or too large,
+use the provider's own mail application.
 
 ## Write a local draft
 

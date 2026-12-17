@@ -356,19 +356,48 @@ struct EmailEngineService::ReadRequest final {
   QDBusMessage call;
   ProfileScope scope;
   MessageSource source;
+  QString requestId;
+  QString attachmentId;
   bool cancelled = false;
+  int progress = -1;
+  std::optional<QString> previousText;
+  QString previousHtml;
 
-  void reply(const QString &state, const QString &text = {}, const QString &html = {}) const {
+  QVariantMap response(const QString &state) const {
     QVariantMap body{
         {QStringLiteral("version"), emailInterfaceVersion},
         {QStringLiteral("profileId"), scope.profileId},
         {QStringLiteral("folderId"), source.folderId},
         {QStringLiteral("messageId"), source.messageId},
         {QStringLiteral("state"), state},
-        {QStringLiteral("plainText"), text},
     };
-    if (!html.isEmpty())
-      body.insert(QStringLiteral("htmlText"), html);
+    if (!attachmentId.isEmpty()) {
+      body.insert(QStringLiteral("requestId"), requestId);
+      body.insert(QStringLiteral("attachmentId"), attachmentId);
+    }
+    return body;
+  }
+
+  void deliver(const QByteArray &file) const {
+    auto body = response(QStringLiteral("ready"));
+    body.insert(QStringLiteral("data"), file);
+    bus.send(call.createReply(QVariant(body)));
+  }
+
+  void reply(const QString &state, const QString &text = {}, const QString &html = {},
+             const QList<ReceivedPart> &parts = {}, bool more = false, bool legacy = false) const {
+    auto body = response(state);
+    if (attachmentId.isEmpty()) {
+      body.insert(QStringLiteral("plainText"), text);
+      if (!html.isEmpty())
+        body.insert(QStringLiteral("htmlText"), html);
+      if (!parts.isEmpty())
+        body.insert(QStringLiteral("attachments"), partList(parts));
+      if (more)
+        body.insert(QStringLiteral("moreAttachments"), true);
+      if (legacy)
+        body.insert(QStringLiteral("checkAttachments"), true);
+    }
     bus.send(call.createReply(QVariant(body)));
   }
 };
@@ -598,6 +627,57 @@ void EmailEngineService::watchApplication() {
 QVariantMap EmailEngineService::ReadMessage(
     const QString &profileId, const QString &bindingReceipt,
     qulonglong bindingGeneration, const QString &folderId, const QString &messageId) {
+  return requestRead(profileId, bindingReceipt, bindingGeneration, folderId, messageId, {}, {});
+}
+
+QVariantMap EmailEngineService::CheckAttachments(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &folderId, const QString &messageId) {
+  return requestRead(profileId, bindingReceipt, bindingGeneration, folderId, messageId, {}, {}, true);
+}
+
+QVariantMap EmailEngineService::DownloadAttachment(
+    const QString &requestId, const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &folderId, const QString &messageId,
+    const QString &attachmentId) {
+  if (!validRequestId(requestId) || !EmailStorage::validOpaqueId(attachmentId)) {
+    if (admitApplicationAccess())
+      fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid attachment reference."));
+    return {};
+  }
+  return requestRead(profileId, bindingReceipt, bindingGeneration, folderId, messageId,
+                     requestId, attachmentId);
+}
+
+bool EmailEngineService::CancelAttachment(const QString &requestId) {
+  if (!admitApplicationAccess() || !validRequestId(requestId))
+    return false;
+  const auto caller = message().service();
+  const auto matches = [&](const auto &read) {
+    return read->requestId == requestId && read->call.service() == caller;
+  };
+  for (const auto &read : std::as_const(queuedReads_)) {
+    if (matches(read)) {
+      const auto pending = queuedReads_.take(read->scope.profileId);
+      pending->reply(QStringLiteral("cancelled"));
+      return true;
+    }
+  }
+  for (const auto &read : std::as_const(activeReads_)) {
+    if (matches(read) && !read->cancelled) {
+      read->cancelled = true;
+      if (syncCanceller_)
+        syncCanceller_(read->scope.profileId);
+      return true;
+    }
+  }
+  return false;
+}
+
+QVariantMap EmailEngineService::requestRead(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+    const QString &folderId, const QString &messageId, const QString &requestId,
+    const QString &attachmentId, bool refresh) {
   watchApplication();
   if (!admitApplicationAccess())
     return {};
@@ -619,25 +699,38 @@ QVariantMap EmailEngineService::ReadMessage(
     fail(errorName(local.error), QStringLiteral("This message is no longer available."));
     return {};
   }
+  if (!attachmentId.isEmpty() && !std::ranges::any_of(local.attachments, [&](const auto &part) {
+        return part.id == attachmentId && part.downloadable;
+      })) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("This attachment is unavailable."));
+    return {};
+  }
   // Only the requesting window receives the response. Never put body text
   // on a mailbox signal, in a list page or in the account snapshot.
   auto read = std::make_shared<ReadRequest>(
-      ReadRequest{connection(), message(), scope, local.source});
+      ReadRequest{connection(), message(), scope, local.source, requestId, attachmentId});
   setDelayedReply(true);
   if (const auto older = queuedReads_.take(profileId))
     older->reply(QStringLiteral("cancelled"));
-  if (const auto active = activeReads_.value(profileId)) {
+  if (const auto active = activeReads_.value(profileId); active && !active->cancelled) {
     active->cancelled = true;
     if (syncCanceller_)
       syncCanceller_(profileId);
   }
-  if (local.cachedText) {
-    read->reply(QStringLiteral("cached"), *local.cachedText, local.cachedHtml);
+  if (local.cachedText && attachmentId.isEmpty() && !(refresh && local.cachedState.isEmpty())) {
+    const auto state = local.cachedState.isEmpty() || local.cachedState == u"loaded"
+        ? QStringLiteral("cached") : local.cachedState;
+    read->reply(state, *local.cachedText, local.cachedHtml, local.attachments,
+                local.moreAttachments, local.cachedState.isEmpty());
   } else if (local.source.nativeId.isEmpty() &&
              !EmailCredentialLease::mailApiEndpoint(binding->adapterKind).protocol.isEmpty()) {
     // Older databases have a local hash but lack the provider's retrieval ID.
     read->reply(QStringLiteral("needs-sync"));
   } else {
+    if (refresh) {
+      read->previousText = local.cachedText;
+      read->previousHtml = local.cachedHtml;
+    }
     queuedReads_.insert(profileId, read);
     dispatchRead(profileId);
   }
@@ -660,8 +753,26 @@ void EmailEngineService::dispatchRead(const QString &profileId) {
   }
   QPointer<EmailEngineService> guard(this);
   activeReads_.insert(profileId, read);
+  MailboxTarget target{read->source.folderId, false, read->source, read->attachmentId};
+  if (!read->attachmentId.isEmpty()) {
+    target.progress = [guard, read](int percent) {
+      if (!guard || percent < 0 || percent > 100)
+        return;
+      QMetaObject::invokeMethod(guard, [guard, read, percent] {
+        if (!guard || read->cancelled || percent <= read->progress ||
+            guard->activeReads_.value(read->scope.profileId) != read)
+          return;
+        read->progress = percent;
+        auto signal = QDBusMessage::createTargetedSignal(read->call.service(),
+            QString::fromLatin1(emailObjectPath), QString::fromLatin1(emailBusName),
+            QStringLiteral("AttachmentProgress"));
+        signal << read->requestId << percent;
+        read->bus.send(signal);
+      }, Qt::QueuedConnection);
+    };
+  }
   if (!syncRequester_ ||
-      !syncRequester_(*binding, {read->source.folderId, false, read->source},
+      !syncRequester_(*binding, std::move(target),
                       [guard, read](EmailSyncOutcome outcome) mutable {
         if (guard)
           QMetaObject::invokeMethod(guard, [guard, read, outcome = std::move(outcome)]() mutable {
@@ -680,14 +791,36 @@ void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
   if (activeReads_.value(profileId) != read)
     return;
   activeReads_.remove(profileId);
+  // Checking an old copy only adds an inventory. Keep its readable version
+  // even if the provider now returns an empty or oversized body.
+  if (read->previousText && (outcome.state == u"loaded" ||
+      outcome.state == u"no-plain-text" || outcome.state == u"too-large")) {
+    outcome.state = QStringLiteral("loaded");
+    outcome.plainText = *read->previousText;
+    outcome.htmlText = read->previousHtml;
+  }
   if (read->cancelled || !authorityAvailable_ ||
       !verifiedApplication(read->bus, read->call.service())) {
     read->reply(QStringLiteral("cancelled"));
-  } else if (outcome.state == u"loaded") {
+  } else if (!read->attachmentId.isEmpty()) {
+    // A download can outlive its original folder, UID or account binding.
+    const auto local = storage_.readMessage(read->scope, read->source.folderId, read->source.messageId);
+    if (outcome.state == u"ready" && outcome.file && local.ok() && local.source == read->source &&
+        outcome.attachments.size() == 1 && local.attachments.contains(outcome.attachments.first()) &&
+        outcome.attachments.first().id == read->attachmentId &&
+        outcome.attachments.first().downloadable &&
+        outcome.file->size() <= EmailAttachment::maxFileBytes &&
+        (outcome.attachments.first().encodedSize || outcome.file->size() == outcome.attachments.first().size))
+      read->deliver(*outcome.file);
+    else
+      read->reply(outcome.state == u"limit" ? QStringLiteral("limit") : QStringLiteral("failed"));
+  } else if (outcome.state == u"loaded" || (!outcome.attachments.isEmpty() &&
+             (outcome.state == u"no-plain-text" || outcome.state == u"too-large"))) {
     const auto saved = storage_.cacheMessageText(read->scope, read->source, outcome.plainText,
-                                                 outcome.htmlText);
+        outcome.htmlText, outcome.attachments, outcome.moreAttachments, outcome.state);
     if (saved.ok())
-      read->reply(QStringLiteral("loaded"), outcome.plainText, outcome.htmlText);
+      read->reply(outcome.state, outcome.plainText, outcome.htmlText, outcome.attachments,
+                  outcome.moreAttachments);
     else
       read->reply(saved.error == StorageError::Conflict
                       ? QStringLiteral("needs-sync") : QStringLiteral("unavailable"));

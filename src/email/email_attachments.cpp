@@ -156,6 +156,15 @@ QVariantList EmailAttachments::items() const
     return result;
 }
 
+bool EmailAttachments::appendReceived(const QString &scope, const QString &messageId, const QVariantMap &file)
+{
+    if (importing_ || exporting_ || (!files_.isEmpty() && (scope_ != scope || draftId_ != messageId)))
+        return false;
+    auto files = files_;
+    files.append(file);
+    return restore(scope, messageId, files);
+}
+
 bool EmailAttachments::restore(const QString &scope, const QString &draftId, const QVariantList &files)
 {
     if (scope.isEmpty() || draftId.isEmpty() || files.size() > maxFiles)

@@ -137,7 +137,8 @@ class OnlineAccountsCoverage(unittest.TestCase):
             "Emaild loads formatted mail on demand with a plain-text fallback",
             guide,
         )
-        self.assertIn("Sending and viewing server attachments are unavailable.", guide)
+        self.assertIn("[download and save received attachments](emaild.md#download-received-attachments)", guide)
+        self.assertIn("Sending remains unavailable.", guide)
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"

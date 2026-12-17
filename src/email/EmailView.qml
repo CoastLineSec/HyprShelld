@@ -20,12 +20,17 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
+    readonly property bool attachmentModal: !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
+        || !!mail.receivedStore?.exporting
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing
+        && !attachmentModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
         && !preferencesDialog.visible && !readingDialog.visible && !closeDialog.visible
     readonly property EmailMessagePreview preview: previewLoader.item as EmailMessagePreview
-    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
+    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !attachmentModal
+        && !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
     // Qt exposes the client's QVariantList properties as array-like sequences.
     readonly property var profiles: Array.from(mail.profiles || [])
@@ -37,7 +42,7 @@ Item {
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
     readonly property bool syncTarget: !localDrafts && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
-    readonly property bool readingPending: mail.reading?.state === "loading"
+    readonly property bool readingPending: mail.reading?.state === "loading" || downloading || attachmentModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
@@ -132,7 +137,8 @@ Item {
     }
 
     function selectMessage(messageId) {
-        if (lifecycleBlocked || !messageById(messageId).messageId)
+        if (lifecycleBlocked || !messageById(messageId).messageId
+                || (attachments.active && selectedMessageId === messageId))
             return;
         selectedMessageId = messageId;
         if (compact)
@@ -187,6 +193,7 @@ Item {
         return true;
     }
 
+    onLifecycleBlockedChanged: if (lifecycleBlocked && downloading) mail.cancelAttachment()
     onProfilesChanged: Qt.callLater(reconcileSelection)
     onFoldersChanged: Qt.callLater(reconcileSelection)
     onMessagesChanged: Qt.callLater(reconcileSelection)
@@ -214,7 +221,7 @@ Item {
 
         RowLayout {
             visible: !drafts.editing
-            enabled: !drafts.discarding
+            enabled: !drafts.discarding && !root.attachmentModal
             Layout.fillWidth: true
             spacing: ControlMetrics.panelGap
 
@@ -273,7 +280,7 @@ Item {
             EmailButton {
                 objectName: "emailPreferencesButton"
                 text: qsTr("Preferences")
-                enabled: !root.lifecycleBlocked && root.preferences.available && !root.preferences.busy
+                enabled: !root.lifecycleBlocked && !root.downloading && root.preferences.available && !root.preferences.busy
                 onClicked: preferencesDialog.showPreferences()
             }
         }
@@ -321,7 +328,7 @@ Item {
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
                 localDrafts: root.localDrafts
-                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding
+                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding || root.attachmentModal
                 onProfileSelected: profileId => root.selectProfile(profileId)
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onLocalDraftsRequested: root.selectLocalDrafts()
@@ -363,6 +370,7 @@ Item {
                 Layout.fillHeight: true
                 messages: root.visibleMessages
                 selectedMessageId: root.selectedMessageId
+                attachmentMessageId: attachments.active ? root.selectedMessageId : ""
                 folderName: root.selectedFolder.name || qsTr("Messages")
                 role: root.selectedFolder.role || "folder"
                 canInclude: root.selectedFolder.canIncludeInInbox === true
@@ -374,7 +382,7 @@ Item {
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
                 density: root.preferences.density || "comfortable"
-                lifecycleBlocked: root.lifecycleBlocked
+                lifecycleBlocked: root.lifecycleBlocked || root.attachmentModal
                 onMessageSelected: messageId => root.selectMessage(messageId)
                 onNewerRequested: root.mail.newerMessages()
                 onOlderRequested: root.mail.olderMessages()
@@ -395,6 +403,7 @@ Item {
                 message: visible ? root.selectedMessage : ({})
                 reading: visible ? root.mail.reading || {} : ({})
                 onReadRequested: root.selectMessage(root.selectedMessageId)
+                onCheckAttachmentsRequested: root.mail.checkAttachments()
                 sourceAccount: root.selectedProfile.accountName || ""
                 sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
                 lifecycleBlocked: root.lifecycleBlocked
@@ -483,6 +492,18 @@ Item {
         lifecycleBlocked: root.lifecycleBlocked || closeDialog.visible
     }
 
+    // Keep the same transfer, confirmation and save dialogs across layout changes.
+    Loader {
+        id: attachments
+        parent: readingDialog.visible ? dialogReader.attachmentArea : reader.attachmentArea
+        width: parent.width
+        active: !root.lifecycleBlocked && root.mail.available && !!root.mail.receivedStore
+            && !!root.selectedMessage.messageId && root.selectedMessage.metadataOnly === true
+            && root.mail.reading?.messageId === root.selectedMessage.messageId
+            && (!!root.mail.reading.attachments?.length || !!root.mail.reading.moreAttachments)
+        sourceComponent: EmailReceivedAttachments { mail: root.mail }
+    }
+
     ShellAppDialog {
         id: readingDialog
         objectName: "emailReadingDialog"
@@ -490,18 +511,20 @@ Item {
         width: Math.min(parent ? parent.width - 32 : 760, 760)
         height: Math.min(parent ? parent.height - 32 : 700, 700)
         modal: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: root.attachmentModal ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
         onClosed: {
             if (!root.compact && !root.sideBySide && root.mail.reading?.messageId)
                 root.mail.selectMessage("");
         }
         contentItem: EmailReader {
+            id: dialogReader
             htmlAvailable: root.htmlAvailable
             objectName: "emailDialogReader"
             message: readingDialog.visible ? root.selectedMessage : ({})
             reading: readingDialog.visible ? root.mail.reading || {} : ({})
             onReadRequested: root.mail.selectMessage(root.selectedMessageId)
+            onCheckAttachmentsRequested: root.mail.checkAttachments()
             sourceAccount: root.selectedProfile.accountName || ""
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked

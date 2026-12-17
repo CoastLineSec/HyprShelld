@@ -12,6 +12,8 @@
 #include <QTest>
 #include <QUuid>
 
+#include <sqlite3.h>
+
 using namespace HyprShelld::Emaild;
 
 namespace {
@@ -119,7 +121,7 @@ class EmaildMailboxServiceTest final : public QObject {
     const auto reply = watcher.reply();
     if (reply.type() == QDBusMessage::ErrorMessage)
       return {{QStringLiteral("error"), reply.errorName()}};
-    if (method == u"SetInboxFolder")
+    if (method == u"SetInboxFolder" || method == u"CancelAttachment")
       return {{QStringLiteral("accepted"), reply.arguments().value(0)}};
     auto value = qdbus_cast<QVariantMap>(reply.arguments().value(0));
     for (const auto &name : {QStringLiteral("folders"), QStringLiteral("messages")}) {
@@ -138,6 +140,14 @@ class EmaildMailboxServiceTest final : public QObject {
                                 profile.bindingGeneration});
   }
 
+  QVariantList delivered;
+  int unrelated = 0;
+public slots:
+  void deliveredProgress(const QString &request, int progress) {
+    delivered = {request, progress};
+  }
+  void unrelatedProgress(const QString &, int) { ++unrelated; }
+
 private slots:
   void initTestCase() {
     QVERIFY(engine.registerService(emailBusName));
@@ -148,6 +158,8 @@ private slots:
   void mergesUnifiedInboxDeterministically();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
   void readsArePrivateScopedAndCached();
+  void checkingOlderCopiesPreservesTheBody();
+  void downloadsRequireAnActiveListedAttachment();
   void lateReadCannotOutliveSelectionOrAuthority();
   void newestReadWaitsForInFlightRefresh();
   void synchronizationIsBoundedAndLifecycleCancellable();
@@ -409,6 +421,140 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QVERIFY(!projection.contains("Private markup"));
   QVERIFY(!projection.contains(header.nativeId.toUtf8()));
   QVERIFY(!QJsonDocument::fromVariant(service.GetSnapshot()).toJson().contains("Private body"));
+}
+
+void EmaildMailboxServiceTest::checkingOlderCopiesPreservesTheBody() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Work"));
+  const auto folder = id(), key = id();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
+  seed(storage, profile, folder, {envelope(key, 1, 1000)});
+  const auto local = storage.readMessage(scope, folder, key);
+  QVERIFY(storage.cacheMessageText(scope, local.source, u"Saved", u"<p>Saved</p>").ok());
+  const auto path = storage.rootPath() + QStringLiteral("/profiles/") + profile.profileId +
+                    QStringLiteral("/mail.sqlite");
+  storage.close();
+  sqlite3 *db = nullptr;
+  QCOMPARE(sqlite3_open_v2(path.toUtf8().constData(), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+  const auto status = sqlite3_exec(db, "ALTER TABLE message_text DROP COLUMN attachment_info;"
+                                     "PRAGMA user_version=9;", nullptr, nullptr, nullptr);
+  sqlite3_close(db);
+  QCOMPARE(status, SQLITE_OK);
+  QVERIFY(storage.open().ok());
+
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  int requests = 0;
+  const auto part = receivedPart(u"key", u"file.pdf", u"application/pdf", 3);
+  service.setSyncRuntime([&](auto, auto, auto done) {
+    ++requests;
+    done({QStringLiteral("too-large"), {}, {}, {}, {part}});
+    return true;
+  }, {});
+  const QVariantList args{profile.profileId, profile.bindingReceipt, 7ULL, folder, key};
+  QVERIFY(call("ReadMessage", args).value("checkAttachments").toBool());
+  QCOMPARE(requests, 0);
+  QVERIFY(call("CheckAttachments", args).contains("attachments"));
+  const auto saved = call("ReadMessage", args);
+  QCOMPARE(saved.value("plainText").toString(), "Saved");
+  QCOMPARE(saved.value("htmlText").toString(), "<p>Saved</p>");
+  QVERIFY(saved.contains("attachments") && !saved.contains("checkAttachments"));
+  QCOMPARE(requests, 1);
+}
+
+void EmaildMailboxServiceTest::downloadsRequireAnActiveListedAttachment() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Personal"));
+  const auto folder = id(), key = id();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
+  seed(storage, profile, folder, {envelope(key, 1, 1000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const auto part = receivedPart(u"provider-id", u"private.txt", u"text/plain", 3);
+  const auto blocked = receivedPart(u"bad", u"large.txt", u"text/plain", 12000000);
+  const QVariantList source{profile.profileId, profile.bindingReceipt, 7ULL, folder, key};
+  const auto args = [&](const QString &request, const QString &attachment) {
+    return QVariantList{request} + source + QVariantList{attachment};
+  };
+  const auto local = storage.readMessage(scope, folder, key);
+  QVERIFY(local.ok());
+  QVERIFY(call("DownloadAttachment", args(id(), part.id)).contains("error"));
+  QVERIFY(storage.cacheMessageText(scope, local.source, {}, {}, {part, blocked}, false, u"no-plain-text").ok());
+  const auto cached = call("ReadMessage", source);
+  QCOMPARE(cached.value("state").toString(), "no-plain-text");
+  QCOMPARE(qdbus_cast<QVariantList>(cached.value("attachments")).size(), 2);
+  QVERIFY(call("DownloadAttachment", args(id(), blocked.id)).contains("error"));
+  QVERIFY(call("DownloadAttachment", args(id(), id())).contains("error"));
+  const auto list = call("GetMailboxPage", {profile.profileId, folder, 0LL, QString{}, 10u});
+  QVERIFY(!QJsonDocument::fromVariant(list).toJson().contains("private.txt"));
+
+  int cancellations = 0;
+  QList<EmailEngineService::SyncCompletion> pending;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    if (target.attachmentId != part.id || !target.progress || target.read != local.source)
+      return false;
+    target.progress(30);
+    pending.append(std::move(done));
+    return true;
+  }, [&](auto) { ++cancellations; });
+  const auto start = [&](const QString &requestId) {
+    auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath,
+                                                  emailBusName, "DownloadAttachment");
+    request.setArguments(args(requestId, part.id));
+    return app.asyncCall(request, 5000);
+  };
+  const auto cancel = [&](const QString &request) {
+    return call("CancelAttachment", {request}).value("accepted").toBool();
+  };
+  const auto finish = [&](QDBusPendingCallWatcher &watcher, const QString &state) {
+    pending.takeFirst()({QStringLiteral("ready"), {}, {}, {}, {part}, false, QByteArray("abc")});
+    QTRY_VERIFY(watcher.isFinished());
+    const auto reply = qdbus_cast<QVariantMap>(watcher.reply().arguments().value(0));
+    QCOMPARE(reply.value("state").toString(), state);
+    if (state == u"ready")
+      QCOMPARE(reply.value("data").toByteArray(), QByteArray("abc"));
+    else
+      QVERIFY(!reply.contains("data"));
+  };
+  QVERIFY(app.connect(emailBusName, emailObjectPath, emailBusName, "AttachmentProgress",
+                      this, SLOT(deliveredProgress(QString,int))));
+  auto observer = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "mailbox-observer");
+  QVERIFY(observer.connect(emailBusName, emailObjectPath, emailBusName, "AttachmentProgress",
+                           this, SLOT(unrelatedProgress(QString,int))));
+  const auto active = id(), queued = id();
+  QDBusPendingCallWatcher a(start(active));
+  QTRY_COMPARE(pending.size(), 1);
+  QTRY_COMPARE(delivered, (QVariantList{active, 30}));
+  QVERIFY(!cancel(id()));
+  QVERIFY(cancel(active));
+  QCOMPARE(cancellations, 1);
+  QDBusPendingCallWatcher b(start(queued));
+  QVERIFY(cancel(queued));
+  QTRY_VERIFY(b.isFinished());
+  QVERIFY(!qdbus_cast<QVariantMap>(b.reply().arguments().value(0)).contains("data"));
+  finish(a, QStringLiteral("cancelled"));
+  QDBusPendingCallWatcher retry(start(id()));
+  QTRY_COMPARE(pending.size(), 1);
+  finish(retry, QStringLiteral("ready"));
+  QDBusPendingCallWatcher stale(start(id()));
+  QTRY_COMPARE(pending.size(), 1);
+  QVERIFY(storage.cacheMessageText(scope, local.source, u"new inventory").ok());
+  finish(stale, QStringLiteral("failed"));
+  QVERIFY(storage.cacheMessageText(scope, local.source, u"body", {}, {part}).ok());
+  QDBusPendingCallWatcher lost(start(id()));
+  QTRY_COMPARE(pending.size(), 1);
+  service.setAuthorityAvailable(false);
+  finish(lost, QStringLiteral("cancelled"));
+  QCOMPARE(unrelated, 0);
+  QDBusConnection::disconnectFromBus("mailbox-observer");
 }
 
 void EmaildMailboxServiceTest::lateReadCannotOutliveSelectionOrAuthority() {

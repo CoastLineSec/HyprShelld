@@ -40,7 +40,8 @@ ImapPageRequest bodyRequest(const ImapSyncResult &headers) {
     request.folderServerIdentity = headers.selectedFolder->serverIdentity;
     request.expectedUidValidity = headers.selectedFolder->uidValidity;
     const auto &first = headers.messages.first();
-    request.body = BodyRequest{first.uid, first.rfcSize, first.nativeId};
+    request.body =
+        BodyRequest{first.uid, first.rfcSize, first.nativeId, {}, {}};
   }
   return request;
 }
@@ -58,6 +59,11 @@ struct Fixture {
   std::optional<QJsonObject> readMessage;
   QJsonObject inlinePart;
   std::optional<QJsonObject> graphPlain;
+  bool selectingFile = false;
+  QJsonObject graphFiles;
+  Reply raw;
+  QString downloadUrl;
+  std::optional<QJsonObject> blob;
 
   ApiMailAdapter adapter(const QString &host) {
     return ApiMailAdapter([this, host](const QNetworkRequest &request,
@@ -93,13 +99,31 @@ struct Fixture {
       }
       if (readMessage && host == u"graph.microsoft.com") {
         const auto prefer = request.rawHeader("Prefer");
+        if (!prefer.contains("IdType=\"ImmutableId\""))
+          validRequests = false;
+        if (url.path() == u"/v1.0/me/messages/one/attachments") {
+          if (QUrlQuery(url).queryItemValue("$select") !=
+                  "id,name,size,contentType,isInline" ||
+              url.query().contains("contentBytes"))
+            validRequests = false;
+          return json(graphFiles);
+        }
+        if (url.path() == u"/v1.0/me/messages/one/attachments/file=/$value") {
+          if (!selectingFile ||
+              request.rawHeader("Accept") != "application/octet-stream")
+            validRequests = false;
+          return raw;
+        }
         const bool text = prefer.contains("outlook.body-content-type=\"text\"");
         if (url.path() != u"/v1.0/me/messages/one" ||
             QUrlQuery(url).queryItemValue("$select") !=
-                "id,parentFolderId,body" ||
-            (text ? !graphPlain
-                  : !prefer.contains("outlook.body-content-type=\"html\"")) ||
-            !prefer.contains("IdType=\"ImmutableId\""))
+                (selectingFile ? "id,parentFolderId,hasAttachments"
+                               : "id,parentFolderId,hasAttachments,body") ||
+            (selectingFile
+                 ? prefer.contains("body-content-type")
+                 : (text ? !graphPlain
+                         : !prefer.contains(
+                               "outlook.body-content-type=\"html\""))))
           validRequests = false;
         return json(text && graphPlain ? *graphPlain : *readMessage);
       }
@@ -156,16 +180,25 @@ struct Fixture {
   Reply jmap(const QUrl &url, const QByteArray &body) {
     if (url.path() == u"/jmap/session" && body.isEmpty()) {
       const auto scope = u"urn:ietf:params:jmap:mail"_s;
+      QJsonObject capabilities{{scope, QJsonObject{}}};
+      if (blob)
+        capabilities["urn:ietf:params:jmap:blob"] = QJsonObject{};
       return json(
           {{"accounts",
             QJsonObject{
                 {account, QJsonObject{{"isPersonal", true},
-                                      {"accountCapabilities",
-                                       QJsonObject{{scope, QJsonObject{}}}}}}}},
+                                      {"accountCapabilities", capabilities}}}}},
+           {"downloadUrl", downloadUrl},
            {"primaryAccounts",
             QJsonObject{{scope, wrongAccount ? "other" : "personal"}}},
            {"apiUrl", unsafeRoute ? "https://unrelated.example.test/jmap/api/"
                                   : "https://api.fastmail.com/jmap/api/"}});
+    }
+    if (url.path() == u"/jmap/download/personal/GTEST/attachment" &&
+        body.isEmpty()) {
+      if (!selectingFile)
+        validRequests = false;
+      return raw;
     }
     if (url.path() != u"/jmap/api/" || body.isEmpty())
       validRequests = false;
@@ -174,20 +207,32 @@ struct Fixture {
     methods.append(call);
     if (call.size() != 3 || call.at(1)[u"accountId"] != account ||
         (!readMessage && body.contains("body")) || body.contains("bcc") ||
-        body.contains("attachments") ||
+        (!readMessage && body.contains("attachments")) ||
         request[u"methodCalls"].toArray().size() != 1)
       validRequests = false;
     const auto method = call.at(0).toString();
     QJsonObject result{{"accountId", account}};
-    if (readMessage) {
+    if (method == u"Blob/get" && blob) {
+      if (!selectingFile ||
+          call.at(1)[u"ids"].toArray() != QJsonArray{"GTEST"} ||
+          !request[u"using"].toArray().contains("urn:ietf:params:jmap:blob") ||
+          !call.at(1)[u"properties"].toArray().contains("data:asBase64"))
+        validRequests = false;
+      result["list"] = QJsonArray{*blob};
+      result["notFound"] = QJsonArray{};
+    } else if (readMessage) {
       if (method != u"Email/get" ||
           call.at(1)[u"ids"].toArray() != QJsonArray{"mail1"} ||
-          !call.at(1)[u"fetchTextBodyValues"].toBool() ||
-          call.at(1)[u"maxBodyValueBytes"].toInteger() !=
-              maximumPlainBodyBytes ||
-          !call.at(1)[u"fetchHTMLBodyValues"].toBool() ||
+          !call.at(1)[u"bodyProperties"].toArray().contains("blobId") ||
+          !call.at(1)[u"properties"].toArray().contains("attachments") ||
           body.contains("fetchAllBodyValues") ||
-          !call.at(1)[u"properties"].toArray().contains("htmlBody"))
+          (selectingFile
+               ? body.contains("BodyValues") || body.contains("bodyValues")
+               : !call.at(1)[u"fetchTextBodyValues"].toBool() ||
+                     call.at(1)[u"maxBodyValueBytes"].toInteger() !=
+                         maximumPlainBodyBytes ||
+                     !call.at(1)[u"fetchHTMLBodyValues"].toBool() ||
+                     !call.at(1)[u"properties"].toArray().contains("htmlBody")))
         validRequests = false;
       result["list"] = QJsonArray{*readMessage};
       result["notFound"] = QJsonArray{};
@@ -760,6 +805,284 @@ private slots:
     QVERIFY(stale.body.plainText.isEmpty() && stale.body.htmlText.isEmpty());
     (*fixture.readMessage)["parentFolderId"] = "moved";
     QCOMPARE(read("text", "Moved").status, Status::FolderUnavailable);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void gmailListsFilesAfterBodyAndFetchesOnlyTheSelection() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    auto request = bodyRequest(adapter.sync(gmail, token, {}));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    const QByteArray bytes("a\0b\xfa\xef", 5);
+    const QJsonObject text{{"mimeType", "text/plain"},
+                           {"body", dataPart("Body")}};
+    QJsonObject separate{
+        {"partId", "1"},
+        {"mimeType", "application/pdf"},
+        {"filename", "Report.pdf"},
+        {"body", QJsonObject{{"size", 5}, {"attachmentId", "old-locator"}}}};
+    const QJsonObject embedded{{"partId", "2"},
+                               {"mimeType", "text/plain"},
+                               {"filename", "../file"},
+                               {"body", dataPart("private")}};
+    const QJsonObject empty{{"partId", "3"},
+                            {"mimeType", "application/octet-stream"},
+                            {"filename", "zero"},
+                            {"body", QJsonObject{{"size", 0}}}};
+    auto message = [&] {
+      fixture.readMessage = QJsonObject{
+          {"id", "abc"},
+          {"labelIds", QJsonArray{"INBOX"}},
+          {"payload", QJsonObject{{"mimeType", "multipart/mixed"},
+                                  {"parts", QJsonArray{text, separate, embedded,
+                                                       empty}}}}};
+    };
+    message();
+    const auto read = adapter.sync(gmail, token, request);
+    QCOMPARE(read.status, Status::Ready);
+    QCOMPARE(read.body.plainText, "Body");
+    QVERIFY(!read.body.file);
+    QCOMPARE(read.body.attachments.size(), 3);
+    const auto file = read.body.attachments.first();
+    QCOMPARE(file.name, "Report.pdf");
+    QVERIFY(!QUuid::fromString(file.id).isNull());
+    QCOMPARE(file.size, 5);
+    QCOMPARE(read.body.attachments.at(1).name, "Attachment");
+    QCOMPARE(fixture.urls.size(), 1);
+
+    request.body->attachmentId = file.id;
+    separate["body"] = QJsonObject{{"size", 5}, {"attachmentId", "inline"}};
+    message();
+    fixture.inlinePart = dataPart(bytes);
+    QList<int> progress;
+    request.body->progress = [&](int percent) { progress << percent; };
+    const auto download = adapter.sync(gmail, token, request);
+    QCOMPARE(download.status, Status::Ready);
+    QCOMPARE(download.body.attachments, QList<ReceivedPart>{file});
+    QVERIFY(download.body.file && *download.body.file == bytes);
+    QVERIFY(download.body.plainText.isEmpty() &&
+            download.body.htmlText.isEmpty());
+    QCOMPARE(fixture.urls.size(), 3);
+    QVERIFY(fixture.urls.last().path().endsWith("/attachments/inline"));
+    QCOMPARE(progress, QList<int>({99, 100}));
+
+    fixture.inlinePart = dataPart("shorter");
+    const auto invalid = adapter.sync(gmail, token, request);
+    QCOMPARE(invalid.status, Status::MalformedResponse);
+    QVERIFY(!invalid.body.file);
+    fixture.inlinePart = QJsonObject{{"size", 5}, {"data", "***"}};
+    QCOMPARE(adapter.sync(gmail, token, request).status,
+             Status::MalformedResponse);
+    fixture.urls.clear();
+    separate["partId"] = "wrong";
+    message();
+    QCOMPARE(adapter.sync(gmail, token, request).status,
+             Status::FolderUnavailable);
+    separate["partId"] = "1";
+    separate["filename"] = "new.pdf";
+    message();
+    QCOMPARE(adapter.sync(gmail, token, request).status,
+             Status::FolderUnavailable);
+    request.body->attachmentId = read.body.attachments.at(1).id;
+    const auto small = adapter.sync(gmail, token, request);
+    QVERIFY(small.body.file && *small.body.file == "private");
+    request.body->attachmentId = read.body.attachments.at(2).id;
+    const auto zero = adapter.sync(gmail, token, request);
+    QVERIFY(zero.body.file && zero.body.file->isEmpty());
+    QCOMPARE(fixture.urls.size(), 4);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void gmailEnforcesDecodedByteAndFileCountLimits() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    auto request = bodyRequest(adapter.sync(gmail, token, {}));
+    QVERIFY(request.body);
+    constexpr int maxBytes = HyprShelld::EmailAttachment::maxFileBytes;
+    constexpr int maxFiles = HyprShelld::EmailAttachment::maxFiles;
+    QJsonArray parts;
+    for (int i = 0; i <= maxFiles; ++i) {
+      parts.append(QJsonObject{
+          {"partId", QString::number(i)},
+          {"mimeType", "application/pdf"},
+          {"filename", "report.pdf"},
+          {"body",
+           QJsonObject{{"size", maxBytes + i},
+                       {"attachmentId", i == 0 ? "inline" : "oversized"}}}});
+    }
+    fixture.readMessage =
+        QJsonObject{{"id", "abc"},
+                    {"labelIds", QJsonArray{"INBOX"}},
+                    {"payload", QJsonObject{{"mimeType", "multipart/mixed"},
+                                            {"parts", parts}}}};
+    const auto read = adapter.sync(gmail, token, request);
+    QCOMPARE(read.body.state, BodyState::NoPlainText);
+    QCOMPARE(read.body.attachments.size(), maxFiles);
+    QVERIFY(read.body.moreAttachments);
+    QVERIFY(read.body.attachments.first().downloadable);
+    QVERIFY(!read.body.attachments.at(1).downloadable);
+    fixture.urls.clear();
+    request.body->attachmentId = read.body.attachments.at(1).id;
+    QCOMPARE(adapter.sync(gmail, token, request).status,
+             Status::BoundsExceeded);
+    QCOMPARE(fixture.urls.size(), 1);
+    request.body->attachmentId = read.body.attachments.first().id;
+    fixture.inlinePart = dataPart(QByteArray(maxBytes, '\xfe'));
+    const auto large = adapter.sync(gmail, token, request);
+    QVERIFY(large.body.file && large.body.file->size() == maxBytes);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void graphDownloadsFilesOnlyAndRechecksTheParentOnRetry() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("graph.microsoft.com");
+    ImapPageRequest headers;
+    headers.role = "inbox";
+    auto request = bodyRequest(adapter.sync(graph, token, headers));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    fixture.readMessage = QJsonObject{
+        {"id", "one"},
+        {"parentFolderId", "inbox-id"},
+        {"hasAttachments", true},
+        {"body", QJsonObject{{"contentType", "text"}, {"content", "Hello"}}}};
+    const QJsonObject file{{"@odata.type", "#microsoft.graph.fileAttachment"},
+                           {"id", "file="},
+                           {"name", "photo.png"},
+                           {"size", 4},
+                           {"isInline", false},
+                           {"contentType", "image/png"}};
+    auto resource = file;
+    resource["isInline"] = true;
+    auto reference = file;
+    reference["@odata.type"] = "#microsoft.graph.referenceAttachment";
+    reference["sourceUrl"] = "https://example.test/file";
+    auto item = file;
+    item["@odata.type"] = "#microsoft.graph.itemAttachment";
+    fixture.graphFiles = {
+        {"value", QJsonArray{resource, reference, item, file}}};
+    const auto read = adapter.sync(graph, token, request);
+    QCOMPARE(read.body.plainText, "Hello");
+    QCOMPARE(read.body.attachments.size(), 1);
+    QCOMPARE(fixture.urls.size(), 2);
+    QVERIFY(!read.body.file);
+    (*fixture.readMessage)["body"] = QJsonValue::Null;
+    const auto noText = adapter.sync(graph, token, request);
+    QCOMPARE(noText.body.state, BodyState::NoPlainText);
+    QCOMPARE(noText.body.attachments, read.body.attachments);
+    request.body->attachmentId = read.body.attachments.first().id;
+    fixture.selectingFile = true;
+    fixture.raw = {200, QByteArray("a\0b\xfc", 4)};
+    auto *stop = g_cancellable_new();
+    request.body->progress = [stop](int percent) {
+      if (percent > 0 && percent < 100)
+        g_cancellable_cancel(stop);
+    };
+    const auto cancelled = adapter.sync(graph, token, request, stop);
+    g_object_unref(stop);
+    QCOMPARE(cancelled.status, Status::Cancelled);
+    QVERIFY(!cancelled.body.file && cancelled.body.attachments.isEmpty());
+    request.body->progress = {};
+    const auto retried = adapter.sync(graph, token, request);
+    QVERIFY(retried.body.file && *retried.body.file == fixture.raw.body);
+    fixture.raw = {200, "oversize"};
+    QCOMPARE(adapter.sync(graph, token, request).status,
+             Status::BoundsExceeded);
+    fixture.raw = {200, "few"};
+    QCOMPARE(adapter.sync(graph, token, request).status,
+             Status::MalformedResponse);
+    fixture.raw = {302, "move"};
+    QCOMPARE(adapter.sync(graph, token, request).status, Status::ProtocolError);
+    fixture.graphFiles["value"] = QJsonArray{file, file};
+    const auto ambiguous = adapter.sync(graph, token, request);
+    QVERIFY(ambiguous.status != Status::Ready && !ambiguous.body.file);
+    fixture.graphFiles["@odata.nextLink"] =
+        "https://unrelated.example.test/attachments";
+    QCOMPARE(adapter.sync(graph, token, request).status,
+             Status::MalformedResponse);
+    fixture.graphFiles.remove("@odata.nextLink");
+    fixture.urls.clear();
+    fixture.graphFiles["value"] = QJsonArray{item};
+    QCOMPARE(adapter.sync(graph, token, request).status,
+             Status::FolderUnavailable);
+    QCOMPARE(fixture.urls.size(), 2);
+    (*fixture.readMessage)["parentFolderId"] = "moved";
+    QCOMPARE(adapter.sync(graph, token, request).status,
+             Status::FolderUnavailable);
+    QCOMPARE(fixture.urls.size(), 3);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void fastmailBindsBlobsToTheSelectedMessageAndLeaseHost() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("api.fastmail.com");
+    ImapPageRequest headers;
+    headers.folderServerIdentity = "alias";
+    auto request =
+        bodyRequest(adapter.sync(fastmail, token, headers, nullptr, account));
+    QVERIFY(request.body);
+    auto sync = [&] {
+      return adapter.sync(fastmail, token, request, nullptr, account);
+    };
+    fixture.urls.clear();
+    QJsonObject file{{"partId", "2"},
+                     {"name", "letter.pdf"},
+                     {"size", 5},
+                     {"type", "application/pdf"},
+                     {"blobId", "GTEST"}};
+    fixture.readMessage =
+        QJsonObject{{"id", "mail1"},
+                    {"mailboxIds", QJsonObject{{"alias", true}}},
+                    {"attachments", QJsonArray{file}},
+                    {"textBody", QJsonArray{}},
+                    {"htmlBody", QJsonArray{}}};
+    fixture.downloadUrl =
+        "https://example.test/jmap/download/{accountId}/{blobId}/{name}";
+    const auto blocked = sync();
+    QCOMPARE(blocked.body.attachments.size(), 1);
+    QVERIFY(!blocked.body.attachments.first().downloadable);
+    const QByteArray bytes("x\xff\x00\xfa!", 5);
+    fixture.blob =
+        QJsonObject{{"id", "GTEST"},
+                    {"size", 5},
+                    {"data:asBase64", QString::fromLatin1(bytes.toBase64())}};
+    const auto read = sync();
+    QCOMPARE(read.body.state, BodyState::NoPlainText);
+    QCOMPARE(read.body.attachments.size(), 1);
+    QVERIFY(read.body.attachments.first().downloadable);
+    QVERIFY(!read.body.file);
+    QCOMPARE(fixture.urls.size(), 4);
+    request.body->attachmentId = read.body.attachments.first().id;
+    fixture.selectingFile = true;
+    QList<int> progress;
+    request.body->progress = [&](int percent) { progress << percent; };
+    const auto download = sync();
+    QVERIFY(download.body.file && *download.body.file == bytes);
+    QCOMPARE(progress, QList<int>({99, 100}));
+    QCOMPARE(fixture.urls.size(), 7);
+    (*fixture.blob)["id"] = "another";
+    QCOMPARE(sync().status, Status::MalformedResponse);
+    (*fixture.blob)["id"] = "GTEST";
+    (*fixture.blob)["isTruncated"] = true;
+    QCOMPARE(sync().status, Status::MalformedResponse);
+    fixture.blob.reset();
+    fixture.urls.clear();
+    const auto rejected = sync();
+    QVERIFY(rejected.status != Status::Ready && !rejected.body.file);
+    QCOMPARE(fixture.urls.size(), 2);
+    fixture.downloadUrl = "https://api.fastmail.com/jmap/download/{accountId}/"
+                          "{blobId}/{name}?type={type}";
+    fixture.raw = {200, bytes};
+    progress.clear();
+    const auto direct = sync();
+    QVERIFY(direct.body.file && *direct.body.file == bytes);
+    QCOMPARE(progress, QList<int>({99, 100}));
+    file["blobId"] = "another";
+    (*fixture.readMessage)["attachments"] = QJsonArray{file};
+    fixture.urls.clear();
+    QCOMPARE(sync().status, Status::FolderUnavailable);
+    QCOMPARE(fixture.urls.size(), 2);
     QVERIFY(fixture.validRequests);
   }
 

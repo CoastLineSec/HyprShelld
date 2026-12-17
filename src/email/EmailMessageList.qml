@@ -10,6 +10,7 @@ ShellSectionBackground {
 
     required property var messages
     property string selectedMessageId: ""
+    property string attachmentMessageId: ""
     property string folderName: ""
     property string role: "folder"
     property bool canInclude: false
@@ -124,6 +125,7 @@ ShellSectionBackground {
                 required property var modelData
                 required property int index
                 readonly property bool selected: root.selectedMessageId === modelData.messageId
+                readonly property bool hasAttachment: modelData.hasAttachment === true || root.attachmentMessageId === modelData.messageId
                 readonly property string sender: root.role === "sent" && modelData.recipients
                     ? qsTr("To %1").arg(modelData.recipients)
                     : modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
@@ -146,7 +148,7 @@ ShellSectionBackground {
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
                 Accessible.name: [modelData.unread ? qsTr("Unread") : "", context, sender, subject, received,
-                    modelData.hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Flagged") : ""].filter(Boolean).join(" · ")
+                    hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Flagged") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
                 onClicked: {
                     list.currentIndex = index;
@@ -204,7 +206,7 @@ ShellSectionBackground {
                             font.weight: row.modelData.unread ? Font.DemiBold : Font.Normal
                         }
                         EmailIcon {
-                            visible: row.modelData.hasAttachment === true
+                            visible: row.hasAttachment
                             name: "attachment"
                             implicitWidth: 14
                             implicitHeight: 14

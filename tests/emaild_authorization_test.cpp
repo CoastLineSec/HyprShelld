@@ -177,6 +177,9 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"GetMailboxPage", {profileId, QString{}, 0LL, QString{}, 50u}},
            {"GetUnifiedPage", {QStringLiteral("sent"), 0LL, QString{}, 50u}},
            {"ReadMessage", {profileId, receipt, 1ULL, uuid(), uuid()}},
+           {"CheckAttachments", {profileId, receipt, 1ULL, uuid(), uuid()}},
+           {"DownloadAttachment", {uuid(), profileId, receipt, 1ULL, uuid(), uuid(), uuid()}},
+           {"CancelAttachment", {uuid()}},
            {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
            {"SetInboxFolder", {profileId, receipt, 1ULL, uuid(), true}},
            {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {

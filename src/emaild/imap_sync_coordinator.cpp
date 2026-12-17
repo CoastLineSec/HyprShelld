@@ -179,6 +179,8 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
        !EmailStorage::validOpaqueId(target.id)) ||
       (target.read && (target.older || target.id != target.read->folderId ||
                        !EmailStorage::validOpaqueId(target.read->messageId))) ||
+      (!target.attachmentId.isEmpty() &&
+       (!target.read || !EmailStorage::validOpaqueId(target.attachmentId))) ||
       active_.contains(binding.profileId) ||
       active_.size() >= options_.maximumActiveProfiles)
     return false;
@@ -263,6 +265,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         source.folderId, source.messageId);
     if (!local.ok() || local.source != source || (native && source.nativeId.isEmpty()))
       return {QStringLiteral("needs-sync"), {}};
+    if (!target.attachmentId.isEmpty() &&
+        !std::ranges::any_of(local.attachments, [&](const auto &part) {
+          return part.id == target.attachmentId && part.downloadable;
+        }))
+      return {QStringLiteral("unavailable"), {}};
   }
   const auto role = native ? QStringLiteral("api") : QStringLiteral("incoming");
   EmailCredentialLease::Request leaseRequest{
@@ -309,7 +316,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     ImapPageRequest page;
     page.folderServerIdentity = source.serverIdentity;
     page.expectedUidValidity = source.uidValidity;
-    page.body = BodyRequest{source.uid, source.rfcSize, source.nativeId};
+    page.body = BodyRequest{source.uid, source.rfcSize, source.nativeId,
+                            target.attachmentId, target.progress};
     auto result = native
         ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
         : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
@@ -317,8 +325,24 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       return cancellationOutcome();
     if (result.status == ImapSyncStatus::FolderUnavailable)
       return {QStringLiteral("needs-sync"), {}};
+    if (!target.attachmentId.isEmpty()) {
+      if (result.status == ImapSyncStatus::BoundsExceeded ||
+          (result.body.file && result.body.file->size() > EmailAttachment::maxFileBytes))
+        return {QStringLiteral("limit"), {}};
+      if (result.status != ImapSyncStatus::Ready || !result.body.file ||
+          result.body.attachments.size() != 1 || result.body.attachments.first().id != target.attachmentId)
+        return {QStringLiteral("unavailable"), {}};
+      EmailSyncOutcome outcome{QStringLiteral("ready"), {}};
+      outcome.attachments = std::move(result.body.attachments);
+      outcome.file = std::move(result.body.file);
+      return outcome;
+    }
     if (result.status != ImapSyncStatus::Ready)
       return {QStringLiteral("unavailable"), {}};
+    const auto body = [&](QString state, QString plainText = {}, QString html = {}) {
+      return EmailSyncOutcome{std::move(state), {}, std::move(plainText), std::move(html),
+                              result.body.attachments, result.body.moreAttachments};
+    };
     switch (result.body.state) {
     case BodyState::Html:
     case BodyState::PlainText: {
@@ -329,10 +353,10 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         if (text.trimmed().isEmpty())
           text = std::move(html.plainText);
         if (text.isEmpty())
-          return {QStringLiteral("no-plain-text"), {}};
+          return body(QStringLiteral("no-plain-text"));
       }
       if (text.size() > maximumPlainBodyBytes || text.toUtf8().size() > maximumPlainBodyBytes)
-        return {QStringLiteral("too-large"), {}};
+        return body(QStringLiteral("too-large"));
       if (!text.isValidUtf16() || text.contains(QChar::Null))
         return {QStringLiteral("unavailable"), {}};
       text.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(u'\r', u'\n');
@@ -341,12 +365,12 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
             character != u'\n' && character != u'\t')
           character = u' ';
       }
-      return {QStringLiteral("loaded"), {}, std::move(text), std::move(html.fragment)};
+      return body(QStringLiteral("loaded"), std::move(text), std::move(html.fragment));
     }
     case BodyState::NoPlainText:
-      return {QStringLiteral("no-plain-text"), {}};
+      return body(QStringLiteral("no-plain-text"));
     case BodyState::TooLarge:
-      return {QStringLiteral("too-large"), {}};
+      return body(QStringLiteral("too-large"));
     case BodyState::Unavailable:
       return {QStringLiteral("unavailable"), {}};
     }

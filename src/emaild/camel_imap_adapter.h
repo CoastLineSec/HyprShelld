@@ -2,6 +2,7 @@
 
 #include "email_html.h"
 #include "mail_endpoint.h"
+#include "received_part.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -9,6 +10,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 
 typedef struct _GCancellable GCancellable;
@@ -103,6 +105,8 @@ struct BodyRequest final {
   quint64 uid = 0;
   quint64 rfcSize = 0;
   QString nativeId;
+  QString attachmentId;
+  std::function<void(int)> progress;
 };
 
 enum class BodyState { Unavailable, PlainText, NoPlainText, TooLarge, Html };
@@ -110,6 +114,9 @@ struct BodyResult final {
   BodyState state = BodyState::Unavailable;
   QString plainText;
   QString htmlText;
+  QList<ReceivedPart> attachments;
+  bool moreAttachments = false;
+  std::optional<QByteArray> file;
 };
 
 struct ImapPageRequest final {

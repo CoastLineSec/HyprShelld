@@ -2,7 +2,8 @@
 
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
-folder and header synchronization, formatted reading and offline copies. A row
+folder and header synchronization, formatted reading, offline copies and
+received attachment downloads. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -21,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 9 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 10 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -31,7 +32,9 @@ Run `emaild-api-mail`, `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-ma
 `email-credential-lease`, `emaild-storage`, `email-client` and `qml-email-basic`
 for the mailbox path. The [loopback server](../../tests/fixtures/emaild/imap_server.py)
 uses temporary certificates and synthetic messages. It rejects mutations, unbounded fetches and unexpected body requests.
-An explicit read permits BODYSTRUCTURE and one scoped BODY.PEEK. The end-to-end test exercises the
+An explicit read permits BODYSTRUCTURE and scoped BODY.PEEK requests for
+text and HTML. A separate file request checks the structure again and fetches
+only the selected section. The end-to-end test exercises the
 Email1 adaptor, client, worker, encrypted IMAP session and persistent cache.
 It substitutes a synthetic lease and test peer identity. Separate tests
 exercise lease admission, cancellation and account replacement.
@@ -54,8 +57,11 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
-Profile schema 9 stores a private native message ID and a separate table of
-plain text and optional filtered fragments. Cache reads require an active account binding. The engine
+Profile schema 10 stores a private native message ID and a separate table of
+plain text, optional filtered fragments and bounded attachment inventories.
+The inventory holds display metadata and opaque part IDs. The reader keeps
+the downloaded payloads in a separate in-memory store. No received file
+payloads enter the cache, mailbox signals or QML. Cache reads require an active account binding. The engine
 rechecks the message source before committing a response. A foreign key
 removes text when its header is deleted. Unchanged header refreshes retain
 the copy. Each profile retains at most 128 bodies with at most 512 KiB per representation in UTF-8.
@@ -150,7 +156,8 @@ mutation rejection, and exact request binding for denial replies.
 | Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent, All Trash and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
 | Explicit message reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
-| Remote content, server attachment viewing, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
+| Download received files on demand, cancel and retry, preview and save one or all with conflict handling. | **Implemented** | [Received files](../../src/email/EmailReceivedAttachments.qml), [part metadata](../../src/received_part.h), `emaild-mailbox-service`, `email-client`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
+| Remote content, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
 
@@ -163,11 +170,22 @@ mutation rejection, and exact request binding for denial replies.
 | Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values |
 
 Gmail can include inline MIME data in a message response. Only an unnamed
-inline body can trigger an additional part request. Graph requests HTML and
-can retry with a text projection for an invalid or oversized response. Fastmail checks mailbox
-membership and rejects truncated text. IMAP validates UIDVALIDITY, UID and
-section, caps the encoded part at 2 MiB and skips named files and attachments.
-In mixed or related mail the IMAP reader follows the first body branch.
+inline body can trigger an additional part request during reading. Graph
+requests HTML and can retry with a text projection for an invalid or oversized
+response. Fastmail checks mailbox membership and rejects truncated text.
+IMAP validates UIDVALIDITY, UID and section. The reader caps each encoded
+body part at 2 MiB and skips named files when selecting the body.
+
+Each file request resolves the current provider inventory again and checks
+the source before delivery. IMAP uses BODY.PEEK for one section with wire
+limits of 14 MiB for base64 and 32 MiB for quoted-printable. Gmail resolves
+the selected part's current locator or decodes its embedded value. Graph
+requests metadata and retrieves only non-inline file attachments via $value.
+Fastmail uses Blob/get when available or an exact api.fastmail.com download
+template. A lease cannot follow a redirect or switch to a file host. The
+reader accepts ten listed files, 10 MiB decoded per file and 25 MiB of
+completed copies per message. The save and preview controls share the local
+draft file limits and destination checks.
 
 Fresh API requests replace the selected folder's cached header pages on success.
 Older pages append to that sequence. IMAP refreshes reconcile a bounded UID

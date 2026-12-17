@@ -205,6 +205,11 @@ public:
     bool delayReading = false;
     QVariantMap bodyOverrides;
     QList<QVariantList> bodyRequests;
+    QList<QVariantList> downloads;
+    QStringList cancellations;
+    QVariantMap fileOverrides;
+    QVariantMap delayedFile;
+    bool delayDownload = false;
     QVariantMap olderProfiles;
     QVariantList combinedMessages;
     QVariantMap mailbox;
@@ -233,6 +238,35 @@ public slots:
                            {"state", "loaded"}, {"plainText", "Hi\n<img src='https://example.invalid/pixel'>"}};
         result.insert(bodyOverrides);
         return result;
+    }
+
+    QVariantMap CheckAttachments(const QString &id, const QString &receipt, qulonglong generation,
+                                 const QString &folder, const QString &key)
+    {
+        return ReadMessage(id, receipt, generation, folder, key);
+    }
+
+    QVariantMap DownloadAttachment(const QString &request, const QString &id, const QString &receipt,
+                                   qulonglong generation, const QString &folder, const QString &key,
+                                   const QString &file)
+    {
+        downloads.append({request, id, receipt, generation, folder, key, file});
+        QVariantMap reply{{"requestId", request}, {"profileId", id}, {"version", 1u}, {"folderId", folder},
+                          {"messageId", key}, {"attachmentId", file}, {"state", "ready"}, {"data", QByteArray("abc")}};
+        reply.insert(fileOverrides);
+        if (delayDownload) {
+            delayed = message();
+            delayedFile = reply;
+            setDelayedReply(true);
+            return {};
+        }
+        return reply;
+    }
+
+    bool CancelAttachment(const QString &request)
+    {
+        cancellations.append(request);
+        return true;
     }
 
     QVariantMap ListDrafts(const QString &id, const QString &receipt, qulonglong generation, uint offset)
@@ -397,6 +431,7 @@ public slots:
     }
 
 signals:
+    void AttachmentProgress(const QString &request, int progress);
     void SnapshotChanged(qulonglong revision);
     void MailboxChanged(const QString &id, const QString &state, const QString &error);
     void AuthorityChanged(bool available);
@@ -543,6 +578,155 @@ private slots:
         QCOMPARE(runtime.bodyRequests.size(), 2);
     }
 
+    void receivedFilesStayBoundToTheOpenMessage()
+    {
+        using namespace HyprShelld::Emaild;
+        const auto first = receivedPart(u"one", u"same.txt", u"text/plain", 3);
+        const auto second = receivedPart(u"two", u"same.txt", u"text/plain", 6, true);
+        const auto third = receivedPart(u"three", u"empty.txt", u"text/plain", 0);
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.bodyOverrides = {{"state", "cached"}, {"checkAttachments", true}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        auto *files = static_cast<EmailAttachments *>(client.receivedStore());
+        const auto state = [&] { return client.transfer().value("state").toString(); };
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("checkAttachments").toBool());
+        runtime.bodyOverrides = {{"state", "unavailable"}, {"plainText", ""}};
+        client.checkAttachments();
+        QTRY_VERIFY(client.reading().value("checkFailed").toBool());
+        QVERIFY(!client.reading().value("plainText").toString().isEmpty());
+        runtime.bodyOverrides = {{"attachments", partList({first, second, third})}};
+        client.checkAttachments();
+        QTRY_COMPARE(client.reading().value("attachments").toList().size(), 3);
+        client.downloadAttachment(identityId);
+        QVERIFY(runtime.downloads.isEmpty() && files->items().isEmpty());
+        runtime.delayDownload = true;
+        client.downloadAttachment(first.id);
+        client.downloadAllAttachments();
+        QTRY_COMPARE(runtime.downloads.size(), 1);
+        QCOMPARE(runtime.downloads.first().mid(1), (QVariantList{profileId, bindingReceipt, 4ULL,
+                                                                 inboxId, messageId, first.id}));
+        const auto request = runtime.downloads.first().first().toString();
+        emit runtime.AttachmentProgress(request, 45);
+        QTRY_COMPARE(client.transfer().value("progress").toInt(), 45);
+        emit runtime.AttachmentProgress(request, 5);
+        emit runtime.AttachmentProgress(request, 101);
+        emit runtime.AttachmentProgress(identityId, 75);
+        QTest::qWait(30);
+        QCOMPARE(client.transfer().value("progress").toInt(), 45);
+        client.cancelAttachment();
+        QTRY_COMPARE(runtime.cancellations, QStringList{request});
+        QCOMPARE(state(), "cancelled");
+        runtime.delayDownload = false;
+        runtime.fileOverrides = {{"attachmentId", second.id}};
+        client.downloadAttachment(first.id);
+        QTRY_COMPARE(state(), "failed");
+        QVERIFY(files->items().isEmpty());
+        runtime.fileOverrides = {{"data", QByteArray("incomplete")}};
+        client.downloadAttachment(first.id);
+        QTRY_COMPARE(state(), "failed");
+        runtime.fileOverrides.clear();
+        client.downloadAttachment(first.id);
+        QTRY_COMPARE(state(), "ready");
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(runtime.delayedFile))));
+        QTest::qWait(30);
+        QCOMPARE(files->items().size(), 1);
+        QCOMPARE(files->totalBytes(), 3);
+        QVERIFY(!files->items().first().toMap().contains("data"));
+        QVERIFY(!client.reading().contains("data"));
+        QVERIFY(static_cast<EmailAttachments *>(client.attachmentStore())->items().isEmpty());
+        client.downloadAllAttachments();
+        QTRY_COMPARE(state(), "failed");
+        QCOMPARE(files->items().size(), 2);
+        QCOMPARE(runtime.downloads.size(), 6);
+        QCOMPARE(runtime.downloads.at(4).last().toString(), second.id);
+        QCOMPARE(runtime.downloads.at(5).last().toString(), third.id);
+        runtime.fileOverrides = {{"data", QByteArray()}};
+        client.downloadAllAttachments();
+        QTRY_COMPARE(state(), "ready");
+        QCOMPARE(runtime.downloads.size(), 7);
+        QCOMPARE(files->items().size(), 3);
+        QCOMPARE(files->totalBytes(), 6);
+        QCOMPARE(client.transfer().value("progress").toInt(), 100);
+        QVERIFY(client.transfer().value("all").toBool());
+
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto destination = QUrl::fromLocalFile(folder.filePath(first.name));
+        QSignalSpy conflicts(files, &EmailAttachments::confirmExport);
+        files->saveFile(first.id, destination);
+        QTRY_VERIFY(!files->exporting());
+        QVERIFY(!files->exportFailed());
+        files->saveAll(QUrl::fromLocalFile(folder.path()));
+        QTRY_COMPARE(conflicts.size(), 1);
+        QCOMPARE(conflicts.first().first().toStringList(), QStringList{first.name});
+        files->resolveConflict(false);
+        QTRY_VERIFY(!files->exporting());
+        QVERIFY(!files->exportFailed());
+        for (const auto name : {"same.txt", "same (2).txt", "same (3).txt"}) {
+            QFile saved(folder.filePath(name));
+            QVERIFY(saved.open(QIODevice::ReadOnly));
+            QCOMPARE(saved.readAll(), QByteArray("abc"));
+        }
+        files->saveFile(third.id, destination);
+        QTRY_COMPARE(conflicts.size(), 2);
+        files->resolveConflict(true);
+        QTRY_VERIFY(!files->exporting());
+        QVERIFY(!files->exportFailed());
+        QCOMPARE(QFileInfo(destination.toLocalFile()).size(), 0);
+        files->remove(third.id);
+        runtime.delayDownload = true;
+        client.downloadAttachment(third.id);
+        QTRY_COMPARE(runtime.downloads.size(), 8);
+        client.selectMessage({});
+        QTRY_COMPARE(runtime.cancellations.size(), 2);
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(runtime.delayedFile))));
+        QTest::qWait(30);
+        QVERIFY(files->items().isEmpty() && client.transfer().isEmpty());
+    }
+
+    void receivedSizeLimitsApplyBeforeAndAfterDecoding()
+    {
+        using namespace HyprShelld::Emaild;
+        const auto attachments = [](bool encoded) {
+            QList<ReceivedPart> parts;
+            for (const auto key : {u"one", u"two", u"three"})
+                parts.append(receivedPart(key, u"f", u"application/octet-stream", 10 * 1024 * 1024, encoded));
+            return partList(parts);
+        };
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.bodyOverrides = {{"attachments", attachments(false)}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        auto *files = static_cast<EmailAttachments *>(client.receivedStore());
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().contains("attachments"));
+        client.downloadAllAttachments();
+        QCOMPARE(client.transfer().value("state").toString(), "limit");
+        QVERIFY(runtime.downloads.isEmpty());
+        runtime.bodyOverrides = {{"attachments", attachments(true)}};
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().contains("attachments"));
+        runtime.fileOverrides = {{"data", QByteArray(files->byteLimit() + 1, 'x')}};
+        client.downloadAllAttachments();
+        QTRY_COMPARE(client.transfer().value("state").toString(), "limit");
+        QCOMPARE(runtime.downloads.size(), 1);
+        QVERIFY(files->items().isEmpty());
+        runtime.fileOverrides = {{"data", QByteArray(9 * 1024 * 1024, 'x')}};
+        client.downloadAllAttachments();
+        QTRY_COMPARE(client.transfer().value("state").toString(), "limit");
+        QCOMPARE(files->items().size(), 2);
+        QCOMPARE(files->totalBytes(), 18 * 1024 * 1024);
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(files->items().isEmpty());
+    }
+
     void rejectsMismatchedOrMalformedMessageBodies_data()
     {
         QTest::addColumn<QVariantMap>("overrides");
@@ -550,6 +734,11 @@ private slots:
         QTest::newRow("folder") << QVariantMap{{"folderId", archiveId}};
         QTest::newRow("message") << QVariantMap{{"messageId", connectionId}};
         QTest::newRow("version") << QVariantMap{{"version", 2u}};
+        const auto file = HyprShelld::Emaild::receivedPart(u"part", u"file", u"text/plain", 4);
+        auto invalid = HyprShelld::Emaild::partList({file}).first().toMap();
+        invalid["name"] = "../file";
+        QTest::newRow("unsafe name") << QVariantMap{{"attachments", QVariantList{invalid}}};
+        QTest::newRow("duplicate file") << QVariantMap{{"attachments", HyprShelld::Emaild::partList({file, file})}};
         QTest::newRow("unexpected body") << QVariantMap{{"state", "too-large"}};
         QTest::newRow("extra field") << QVariantMap{{"html", "<img>"}};
         QTest::newRow("oversize markup") << QVariantMap{{"htmlText", QString(262145, QChar(0x00e9))}};

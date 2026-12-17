@@ -357,6 +357,9 @@ private slots:
         << int(BodyState::PlainText) << QString{} << QStringList{};
     QTest::newRow("named-files") << QStringLiteral("body-named") << 15
         << int(BodyState::NoPlainText) << QString{} << QStringList{};
+    QTest::newRow("invalid-display-with-file")
+        << QStringLiteral("body-bad-display") << 15
+        << int(BodyState::NoPlainText) << QString{} << QStringList{"1"};
     QTest::newRow("related-only-root") << QStringLiteral("body-related") << 15
         << int(BodyState::Html) << QString{} << QStringList{"2"};
     QTest::newRow("html-size-known") << QStringLiteral("body-html-oversized") << 15
@@ -386,6 +389,18 @@ private slots:
              qPrintable(output.diagnosticCode + QLatin1Char('\n') + transcript));
     QCOMPARE(output.body.state, BodyState(state));
     QCOMPARE(output.body.plainText, text);
+    QVERIFY(!output.body.file);
+    if (mode == u"body-named") {
+      QCOMPARE(output.body.attachments.size(), 2);
+      QCOMPARE(output.body.attachments[0].name, QStringLiteral("saved.html"));
+      QCOMPARE(output.body.attachments[1].name, QStringLiteral("private.txt"));
+    } else if (mode == u"body-bad-display") {
+      QCOMPARE(output.body.attachments.size(), 1);
+      QCOMPARE(output.body.attachments.first().name,
+               QStringLiteral("private.txt"));
+    } else if (mode == u"body-related") {
+      QVERIFY(output.body.attachments.isEmpty());
+    }
     if (output.body.state == BodyState::Html)
       QVERIFY(output.body.htmlText.startsWith(u"<p><strong>Café</strong> notes</p>"));
     else
@@ -397,6 +412,130 @@ private slots:
     for (const auto &section : sections)
       QVERIFY(transcript.contains("PEEK " + section));
     verifySafeAudit(fixture, false);
+  }
+
+  void attachmentDownloadCanBeCancelledAndRetried() {
+    ImapServerFixture fixture(QStringLiteral("body-files"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(fixture);
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = 15};
+    const CamelImapAdapter adapter;
+    const auto listing = adapter.sync(endpoint, QByteArray(password), request);
+    QCOMPARE(listing.status, ImapSyncStatus::Ready);
+    QCOMPARE(listing.body.state, BodyState::NoPlainText);
+    QVERIFY(!listing.body.file);
+    const auto &parts = listing.body.attachments;
+    QCOMPARE(parts.size(), 10);
+    QVERIFY(listing.body.moreAttachments);
+    QCOMPARE(parts[0].name, QStringLiteral("Café.bin"));
+    QCOMPARE(parts[0].name, parts[1].name);
+    QCOMPARE(parts[0].mimeType, QStringLiteral("application/octet-stream"));
+    QCOMPARE(parts[0].size, 262146);
+    QVERIFY(parts[0].encodedSize && parts[0].downloadable);
+    QVERIFY(!QUuid::fromString(parts[0].id).isNull());
+    QVERIFY(parts[0].id != parts[1].id);
+    QCOMPARE(parts[2].name, QStringLiteral("Attachment"));
+    QVERIFY(parts[2].downloadable && !parts[2].encodedSize);
+    QVERIFY(!parts[3].downloadable && !parts[4].downloadable &&
+            !parts[5].downloadable);
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 0);
+
+    request.body->attachmentId = parts.first().id;
+    auto *cancel = g_cancellable_new();
+    QList<int> progress;
+    request.body->progress = [&](int percent) {
+      progress.append(percent);
+      g_cancellable_cancel(cancel);
+    };
+    const auto stopped =
+        adapter.sync(endpoint, QByteArray(password), request, cancel);
+    g_object_unref(cancel);
+    QCOMPARE(stopped.status, ImapSyncStatus::Cancelled);
+    QVERIFY(!stopped.body.file && stopped.body.attachments.isEmpty());
+    QCOMPARE(progress.size(), 1);
+    QVERIFY(progress.first() > 0 && progress.first() < 100);
+
+    progress.clear();
+    request.body->progress = [&](int percent) { progress.append(percent); };
+    const auto download = adapter.sync(endpoint, QByteArray(password), request);
+    const auto transcript = fixture.transcript();
+    QVERIFY2(download.status == ImapSyncStatus::Ready,
+             qPrintable(download.diagnosticCode + u'\n' + transcript));
+    QVERIFY(progress.size() > 2 && progress.size() <= 100);
+    QVERIFY(std::ranges::is_sorted(progress));
+    QCOMPARE(progress.last(), 100);
+    QCOMPARE(download.body.attachments, QList{parts.first()});
+    QVERIFY(!download.body.moreAttachments);
+    QVERIFY(download.body.file);
+    QByteArray expected;
+    for (int i = 0; i < 256; ++i)
+      expected += char(i);
+    QCOMPARE(*download.body.file, expected.repeated(768));
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), 3);
+    QCOMPARE(auditCount(transcript, "PEEK"), 2);
+    QCOMPARE(auditCount(transcript, "PEEK 1.1"), 2);
+    verifySafeAudit(fixture, false, 3);
+  }
+
+  void selectedAttachmentMustMatchTheCurrentStructure_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<int>("index");
+    QTest::addColumn<bool>("peek");
+    QTest::newRow("quoted-printable")
+        << QStringLiteral("body-files-starttls") << 1 << true;
+    QTest::newRow("malformed-escape")
+        << QStringLiteral("body-files-bad-escape") << 1 << true;
+    QTest::newRow("empty") << QStringLiteral("body-files") << 2 << false;
+    QTest::newRow("unsupported") << QStringLiteral("body-files") << 4 << false;
+    QTest::newRow("oversize") << QStringLiteral("body-files") << 5 << false;
+    QTest::newRow("renamed")
+        << QStringLiteral("body-files-renamed") << 0 << false;
+    for (const auto *mode :
+         {"body-files-wrong-uid", "body-files-wrong-part", "body-files-short",
+          "body-files-invalid", "body-files-limit", "body-files-oversized"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << 0 << true;
+  }
+
+  void selectedAttachmentMustMatchTheCurrentStructure() {
+    QFETCH(QString, mode);
+    QFETCH(int, index);
+    QFETCH(bool, peek);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint =
+        pinnedEndpoint(fixture, mode.endsWith(u"starttls")
+                                    ? ImapTransportSecurity::StartTlsRequired
+                                    : ImapTransportSecurity::ImplicitTls);
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = 15};
+    const CamelImapAdapter adapter;
+    const auto listing = adapter.sync(endpoint, QByteArray(password), request);
+    QCOMPARE(listing.status, ImapSyncStatus::Ready);
+    QVERIFY(listing.body.attachments.size() > index);
+    request.body->attachmentId = listing.body.attachments[index].id;
+    const auto result = adapter.sync(endpoint, QByteArray(password), request);
+    if (mode.endsWith(u"starttls") || index == 2) {
+      QCOMPARE(result.status, ImapSyncStatus::Ready);
+      QVERIFY(result.body.file);
+      QCOMPARE(*result.body.file,
+               index == 1 ? QByteArray("ABC\0\xff\r\n", 7) : QByteArray{});
+    } else {
+      QVERIFY(result.status != ImapSyncStatus::Ready);
+      QVERIFY(!result.body.file && result.body.attachments.isEmpty());
+      if (mode == u"body-files-renamed")
+        QCOMPARE(result.status, ImapSyncStatus::FolderUnavailable);
+      if (index >= 4 || mode == u"body-files-limit")
+        QCOMPARE(result.status, ImapSyncStatus::BoundsExceeded);
+    }
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), 2);
+    QCOMPARE(auditCount(transcript, "PEEK"), peek ? 1 : 0);
+    if (peek)
+      QCOMPARE(auditCount(transcript, index == 1 ? "PEEK 1.2" : "PEEK 1.1"), 1);
+    verifySafeAudit(fixture, false, 2);
   }
 
   void decodedBodyLimitRejectsTheWholePart() {
@@ -658,6 +797,7 @@ private slots:
     QVERIFY(backend.registerService(emailBusName));
     QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
     QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
+    QString attachmentId;
     for (bool cached : {false, true}) {
       if (cached) {
         storage.close();
@@ -698,14 +838,42 @@ private slots:
       QVERIFY(!html.contains(u"script", Qt::CaseInsensitive));
       QVERIFY(!html.contains(u"example.test"));
       QCOMPARE(client.messages().first().toMap(), header);
+      const auto files = client.reading().value("attachments").toList();
+      QCOMPARE(files.size(), 1);
+      const auto file = files.first().toMap();
+      QCOMPARE(file.value("name").toString(), QStringLiteral("private.txt"));
+      QVERIFY(file.value("downloadable").toBool());
+      QVERIFY(!file.value("encodedSize").toBool());
+      QCOMPARE(file.value("size").toLongLong(), 21);
+      QVERIFY(!file.contains("data") && !file.contains("section"));
+      QVERIFY(client.receivedStore()->property("items").toList().isEmpty());
+      QCOMPARE(requests.load(), 2);
+      if (!cached) {
+        attachmentId = file.value("id").toString();
+        QVERIFY(!QUuid::fromString(attachmentId).isNull());
+      } else {
+        QCOMPARE(file.value("id").toString(), attachmentId);
+        QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 2);
+        client.downloadAttachment(attachmentId);
+        QTRY_COMPARE_WITH_TIMEOUT(client.transfer().value("state").toString(),
+                                  QStringLiteral("ready"), 10000);
+        const auto saved = client.receivedStore()->property("items").toList();
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved.first().toMap().value("id").toString(), attachmentId);
+        QCOMPARE(saved.first().toMap().value("size").toLongLong(), 21);
+        QVERIFY(!saved.first().toMap().contains("data"));
+        QCOMPARE(client.messages().first().toMap(), header);
+      }
       client.selectMessage({});
       QVERIFY(client.reading().isEmpty());
+      QVERIFY(client.receivedStore()->property("items").toList().isEmpty());
     }
-    QCOMPARE(requests.load(), 2);
-    verifySafeAudit(fixture, true, 2);
+    QCOMPARE(requests.load(), 3);
+    verifySafeAudit(fixture, true, 3);
     const auto transcript = fixture.transcript();
-    QCOMPARE(auditCount(transcript, "STRUCTURE"), 1);
-    QCOMPARE(auditCount(transcript, "PEEK"), 2);
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), 2);
+    QCOMPARE(auditCount(transcript, "PEEK"), 3);
+    QCOMPARE(auditCount(transcript, "PEEK 2"), 1);
   }
 
   void invalidEndpointAndBoundsNeverReachTheNetwork() {

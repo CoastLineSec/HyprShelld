@@ -12,8 +12,9 @@ Item {
     implicitWidth: 18
     implicitHeight: 18
     Accessible.ignored: true
-    // Rasterize at display size so software rendering respects scroll clipping.
-    layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+    // Software layers help with scroll clipping at 1x but crop the top of
+    // each glyph on scaled displays. Let Qt draw the paths directly there.
+    layer.enabled: GraphicsInfo.api === GraphicsInfo.Software && Screen.devicePixelRatio <= 1
 
     Shape {
         width: 24
@@ -37,6 +38,8 @@ Item {
                     case "archive": return "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14";
                     case "junk": return "M12 3L22 20H2Z M12 9V13 M12 16V16.5";
                     case "trash": return "M4 6H20 M9 6V3H15V6 M6 6L7 21H17L18 6 M10 10V17 M14 10V17";
+                    case "document": return "M5 2H14L19 7V22H5Z M14 2V7H19 M9 12H15 M9 16H13";
+                    case "image": return "M3 4H21V20H3Z M3 17L8 12L12 16L16 11L21 17 M10 9A1.5 1.5 0 1 1 7 9A1.5 1.5 0 1 1 10 9";
                     case "attachment": return "M20 10L10 20A5 5 0 0 1 3 13L13 3A3.5 3.5 0 0 1 18 8L8 18A2 2 0 0 1 5 15L14 6";
                     default: return "M2 5H9L12 8H22V19H2Z";
                     }

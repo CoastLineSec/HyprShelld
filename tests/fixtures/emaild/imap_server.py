@@ -3,8 +3,8 @@
 
 Only the read-only grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
-argument. Only the reader modes permit bounded PEEK of known display MIME
-parts. Mutations, full message requests and command floods are rejected.
+argument. Only the reader modes permit bounded PEEK of known MIME parts.
+Mutations, full message requests and command floods are rejected.
 """
 
 from __future__ import annotations
@@ -246,7 +246,29 @@ def send_fetch(stream, sequence: int, message: Message) -> None:
     stream.flush()
 
 
+def file_parts(mode: str) -> tuple[str, dict[str, bytes]]:
+    data = base64.b64encode(bytes(range(256)) * 768) + b"\r\n"
+    if mode == "body-files-limit":
+        data = base64.b64encode(b"x" * (10 * 1024 * 1024 + 1))
+    elif mode == "body-files-invalid":
+        data = b"!!!!"
+    quoted = b"A=ZZ" if mode == "body-files-bad-escape" else b"ABC=00=\r\n=FF\r\n"
+    first = ('("APPLICATION" "OCTET-STREAM" NIL NIL NIL '
+             f'"BASE64" {len(data)} NIL ("ATTACHMENT" '
+             '("FILENAME*0*" "utf-8\'\'Caf%C3%A9" "FILENAME*1" ".bin")))')
+    second = ('("APPLICATION" "OCTET-STREAM" ("NAME" "=?UTF-8?B?Q2Fmw6kuYmlu?=") '
+              f'NIL NIL "QUOTED-PRINTABLE" {len(quoted)} NIL NIL)')
+    empty = '("IMAGE" "PNG" ("NAME" "../secret") NIL NIL "BINARY" 0)'
+    large = '("IMAGE" "PNG" ("NAME" "big.png") NIL NIL "BINARY" 10485761)'
+    unsupported = '("IMAGE" "PNG" ("NAME" "other.png") NIL NIL "X-MISSING" 2)'
+    oversized = '("IMAGE" "PNG" ("NAME" "over.png") NIL NIL "BASE64" 99999999)'
+    return (f'(({first}{second} "MIXED"){empty}{large}{unsupported}{oversized}'
+            f'{empty * 5} "MIXED")', {"1.1": data, "1.2": quoted})
+
+
 def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
+    if mode.startswith("body-files"):
+        return file_parts(mode)
     markup = base64.b64encode((
         '<p><strong>Café</strong> notes</p>'
         '<script>void 0</script><img src="https://example.test/pixel">'
@@ -258,7 +280,8 @@ def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
     size = 9999999 if mode == "body-html-oversized" else len(markup)
     html = ('("TEXT" "HTML" ("CHARSET" "UTF-8") "<display>" NIL '
             f'"BASE64" {size} 1 NIL NIL NIL NIL)')
-    attachment = ('("TEXT" "PLAIN" NIL NIL NIL "7BIT" 22 1 NIL '
+    document = b"Attached text file.\r\n"
+    attachment = (f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(document)} 1 NIL '
                   '("ATTACHMENT" ("FILENAME" "private.txt")) NIL NIL)')
     if mode == "body-limit":
         body = b"x" * (512 * 1024 + 1)
@@ -266,6 +289,9 @@ def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
     if mode == "body-named":
         named = '("TEXT" "HTML" ("NAME" "saved.html") NIL NIL "7BIT" 10 1)'
         return f'({named}{attachment} "ALTERNATIVE" NIL NIL)', {}
+    if mode == "body-bad-display":
+        invalid = '("TEXT" "PLAIN" NIL NIL NIL "BASE64" 4 1)'
+        return f'({invalid}{attachment} "MIXED")', {"1": b"!!!!"}
     if mode == "body-related":
         resource = '("TEXT" "PLAIN" NIL "<asset>" NIL "7BIT" 12 1)'
         return (f'({resource}{html} "RELATED" ("START" "<display>") NIL)',
@@ -276,7 +302,7 @@ def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
                 f'"QUOTED-PRINTABLE" {len(body)} 3 NIL ("INLINE" NIL) NIL NIL)')
         return (f'(({html}{text} "ALTERNATIVE" ("BOUNDARY" "alt") NIL)'
                 f'{attachment} "MIXED" ("BOUNDARY" "mixed") NIL)',
-                {"1.2": body, "1.1": markup})
+                {"1.2": body, "1.1": markup, "2": document})
     if uid == 14:
         body = base64.b64encode("An update ✉".encode("utf-8")) + b"\r\n"
         return ('("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL '
@@ -339,6 +365,8 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 if request:
                     uid = int(request.group(1))
                     structure, allowed = display_parts(uid, mode)
+                    if mode == "body-files-renamed" and connection_number > 2:
+                        structure = structure.replace(".bin", ".dat")
                     sequence = next((i for i, item in enumerate(selected.messages, 1)
                                      if item.uid == uid), None)
                     if request.group(2) == "BODYSTRUCTURE":
@@ -357,14 +385,15 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                         if mode == "body-stall":
                             time.sleep(30)
                             return
-                        if mode == "body-wrong-uid" or (
+                        if mode in ("body-wrong-uid", "body-files-wrong-uid") or (
                                 mode == "body-html-wrong-uid" and section == "1.1"):
                             uid += 1
-                        if mode == "body-wrong-part":
+                        if mode in ("body-wrong-part", "body-files-wrong-part"):
                             section = "2"
-                        if mode == "body-short":
+                        if mode in ("body-short", "body-files-short"):
                             body = body[:-1]
-                        length = 100000000 if mode == "body-oversized" else len(body)
+                        length = (100000000 if mode in ("body-oversized", "body-files-oversized")
+                                  else len(body))
                         send_line(stream, f"* {sequence} FETCH (BODY[{section}]<0> {{{length}}}")
                         channel.sendall(body)
                         send_line(stream, f" UID {uid})")
@@ -543,14 +572,21 @@ def main() -> None:
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",
                  "body-short", "body-stall", "body-oversized", "body-limit",
-                 "body-named", "body-related", "body-html-invalid",
-                 "body-html-limit", "body-html-oversized", "body-html-wrong-uid"),
+                 "body-named", "body-bad-display", "body-related", "body-html-invalid",
+                 "body-html-limit", "body-html-oversized", "body-html-wrong-uid",
+                 "body-files", "body-files-starttls", "body-files-wrong-uid",
+                 "body-files-wrong-part", "body-files-short", "body-files-invalid",
+                 "body-files-limit", "body-files-oversized", "body-files-renamed",
+                 "body-files-bad-escape"),
     )
     parser.add_argument("openssl")
     arguments = parser.parse_args()
 
-    if arguments.mode.startswith("refresh") or arguments.mode == "body":
+    if arguments.mode.startswith("refresh"):
         COMMAND_LIMITS["AUTH"] = 2
+    if arguments.mode == "body" or arguments.mode.startswith("body-files"):
+        COMMAND_LIMITS.update(CONNECT=6, TLS=6, CAPABILITY=12, AUTH=3,
+                              LIST=9, STATUS=48, SELECT=6, STRUCTURE=3, PEEK=3)
     audit = Audit()
     with tempfile.TemporaryDirectory(prefix="hyprshelld-emaild-imap-") as temporary:
         certificate, key, digest = generate_certificate(
