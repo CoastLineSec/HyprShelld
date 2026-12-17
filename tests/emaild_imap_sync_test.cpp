@@ -136,7 +136,7 @@ int auditCount(const QString &transcript, const QString &event) {
   return count;
 }
 
-void verifySafeAudit(ImapServerFixture &fixture, bool expectFetch = true) {
+void verifySafeAudit(ImapServerFixture &fixture, bool expectFetch = true, int logins = 1) {
   const auto transcript = fixture.transcript();
   QVERIFY2(!transcript.contains(QStringLiteral("VIOLATION")),
            qPrintable(transcript));
@@ -144,11 +144,11 @@ void verifySafeAudit(ImapServerFixture &fixture, bool expectFetch = true) {
            qPrintable(transcript));
   QVERIFY2(!transcript.contains(QStringLiteral("person@example.test")),
            qPrintable(transcript));
-  QCOMPARE(auditCount(transcript, QStringLiteral("AUTH")), 1);
-  QVERIFY(auditCount(transcript, QStringLiteral("CAPABILITY")) <= 4);
-  QVERIFY(auditCount(transcript, QStringLiteral("LIST")) <= 3);
-  QVERIFY(auditCount(transcript, QStringLiteral("SELECT")) <= 2);
-  QVERIFY(auditCount(transcript, QStringLiteral("STATUS")) <= 16);
+  QCOMPARE(auditCount(transcript, QStringLiteral("AUTH")), logins);
+  QVERIFY(auditCount(transcript, QStringLiteral("CAPABILITY")) <= 4 * logins);
+  QVERIFY(auditCount(transcript, QStringLiteral("LIST")) <= 3 * logins);
+  QVERIFY(auditCount(transcript, QStringLiteral("SELECT")) <= 2 * logins);
+  QVERIFY(auditCount(transcript, QStringLiteral("STATUS")) <= 16 * logins);
   if (expectFetch)
     QCOMPARE(auditCount(transcript, QStringLiteral("UID_FETCH")), 1);
   else
@@ -338,6 +338,102 @@ private slots:
     }
   }
 
+  void plainReaderPeeksOnlyTheSelectedTextPart_data() {
+    QTest::addColumn<int>("uid");
+    QTest::addColumn<int>("state");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("section");
+    QTest::newRow("nested-quoted-printable") << 15 << int(BodyState::PlainText)
+        << QStringLiteral("Café notes\nA quiet morning.") << QStringLiteral("1.2");
+    QTest::newRow("base64-starttls") << 14 << int(BodyState::PlainText)
+        << QStringLiteral("An update ✉") << QStringLiteral("1");
+    QTest::newRow("html-with-plain-attachment") << 11 << int(BodyState::NoPlainText)
+        << QString{} << QString{};
+    QTest::newRow("oversized-part") << 7 << int(BodyState::TooLarge)
+        << QString{} << QString{};
+    QTest::newRow("empty-part") << 3 << int(BodyState::PlainText)
+        << QString{} << QString{};
+  }
+
+  void plainReaderPeeksOnlyTheSelectedTextPart() {
+    QFETCH(int, uid);
+    QFETCH(int, state);
+    QFETCH(QString, text);
+    QFETCH(QString, section);
+    const bool startTls = uid == 14;
+    ImapServerFixture fixture(startTls ? QStringLiteral("body-starttls") : QStringLiteral("body"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = quint64(uid)};
+    const auto endpoint = pinnedEndpoint(
+        fixture, startTls ? ImapTransportSecurity::StartTlsRequired
+                          : ImapTransportSecurity::ImplicitTls);
+    const auto output = CamelImapAdapter().sync(endpoint, QByteArray(password), request);
+    const auto transcript = fixture.transcript();
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(output.diagnosticCode + QLatin1Char('\n') + transcript));
+    QCOMPARE(output.body.state, BodyState(state));
+    QCOMPARE(output.body.plainText, text);
+    QVERIFY(output.messages.isEmpty());
+    QCOMPARE(auditCount(transcript, "UID_FETCH"), 0);
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), 1);
+    QCOMPARE(auditCount(transcript, "PEEK"), section.isEmpty() ? 0 : 1);
+    if (!section.isEmpty())
+      QVERIFY(transcript.contains("PEEK " + section));
+    verifySafeAudit(fixture, false);
+  }
+
+  void decodedBodyLimitRejectsTheWholePart() {
+    ImapServerFixture fixture(QStringLiteral("body-limit"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = 15, .rfcSize = 600000};
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password), request);
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QCOMPARE(output.body.state, BodyState::TooLarge);
+    QVERIFY(output.body.plainText.isEmpty());
+    QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 1);
+    verifySafeAudit(fixture, false);
+  }
+
+  void plainReaderRejectsStaleAndMalformedResponses_data() {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<int>("uid");
+    QTest::newRow("uid-validity") << QStringLiteral("uidvalidity-change") << 15;
+    QTest::newRow("missing-uid") << QStringLiteral("body") << 12;
+    for (const auto *mode : {"body-wrong-uid", "body-wrong-part", "body-short",
+                             "body-oversized", "body-stall"})
+      QTest::newRow(mode) << QString::fromLatin1(mode) << 15;
+  }
+
+  void plainReaderRejectsStaleAndMalformedResponses() {
+    QFETCH(QString, mode);
+    QFETCH(int, uid);
+    ImapServerFixture fixture(mode);
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    ImapPageRequest request;
+    request.expectedUidValidity = 777;
+    request.body = BodyRequest{.uid = quint64(uid)};
+    const auto output = CamelImapAdapter({mode == u"body-stall" ? 600 : 4000, 512}).sync(
+        pinnedEndpoint(fixture), QByteArray(password), request);
+    QVERIFY(output.status != ImapSyncStatus::Ready);
+    if (mode == u"body-stall")
+      QCOMPARE(output.status, ImapSyncStatus::TimedOut);
+    else if (mode == u"uidvalidity-change" || uid == 12)
+      QCOMPARE(output.status, ImapSyncStatus::FolderUnavailable);
+    else
+      QVERIFY(output.status != ImapSyncStatus::TimedOut);
+    QVERIFY(output.body.plainText.isEmpty());
+    QCOMPARE(output.body.state, BodyState::Unavailable);
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), mode == u"uidvalidity-change" ? 0 : 1);
+    QCOMPARE(auditCount(transcript, "PEEK"), uid == 12 || mode == u"uidvalidity-change" ? 0 : 1);
+    verifySafeAudit(fixture, false);
+  }
+
   void numericUidWindowNeverWidensAcrossGaps() {
     ImapServerFixture fixture(QStringLiteral("implicit"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
@@ -488,7 +584,7 @@ private slots:
   }
 
   void explicitRefreshReachesTheWindowThroughEmail1() {
-    ImapServerFixture fixture(QStringLiteral("implicit"));
+    ImapServerFixture fixture(QStringLiteral("body"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -545,6 +641,10 @@ private slots:
     QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
     QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
     for (bool cached : {false, true}) {
+      if (cached) {
+        storage.close();
+        QVERIFY(storage.open().ok());
+      }
       HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const QString &owner) {
         return owner == backend.baseService();
       });
@@ -552,7 +652,7 @@ private slots:
       QTRY_VERIFY(client.available());
       client.selectProfile(binding.profileId);
       QTRY_VERIFY(!client.busy());
-      QCOMPARE(requests.load(), cached ? 1 : 0);
+      QCOMPARE(requests.load(), cached ? 2 : 0);
       if (!cached) {
         QVERIFY(client.messages().isEmpty());
         client.synchronize(binding.profileId);
@@ -564,16 +664,39 @@ private slots:
       QTRY_COMPARE(client.messages().size(), 5);
       QCOMPARE(client.messages().first().toMap().value("subject").toString(),
                QStringLiteral("Newest bounded message"));
-      QVERIFY(!client.messages().first().toMap().contains("body"));
+      const auto header = client.messages().first().toMap();
+      QVERIFY(header.value("unread").toBool());
+      QVERIFY(!header.contains("body"));
+      QVERIFY(!header.contains("plainText"));
+      QCOMPARE(requests.load(), cached ? 2 : 1);
+      client.selectMessage(header.value("messageId").toString());
+      QTRY_COMPARE_WITH_TIMEOUT(client.reading().value("state").toString(),
+                                cached ? QStringLiteral("cached") : QStringLiteral("loaded"), 10000);
+      QCOMPARE(client.reading().value("plainText").toString(),
+               QStringLiteral("Café notes\nA quiet morning."));
+      QCOMPARE(client.messages().first().toMap(), header);
+      client.selectMessage({});
+      QVERIFY(client.reading().isEmpty());
     }
-    QCOMPARE(requests.load(), 1);
-    verifySafeAudit(fixture);
+    QCOMPARE(requests.load(), 2);
+    verifySafeAudit(fixture, true, 2);
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "STRUCTURE"), 1);
+    QCOMPARE(auditCount(transcript, "PEEK"), 1);
   }
 
   void invalidEndpointAndBoundsNeverReachTheNetwork() {
     ImapServerFixture fixture(QStringLiteral("implicit"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     auto endpoint = pinnedEndpoint(fixture);
+    ImapPageRequest request;
+    request.body = BodyRequest{.uid = 15};
+    QCOMPARE(CamelImapAdapter().sync(endpoint, QByteArray(password), request).status,
+             ImapSyncStatus::Invalid);
+    request.expectedUidValidity = 777;
+    request.body->uid = 0;
+    QCOMPARE(CamelImapAdapter().sync(endpoint, QByteArray(password), request).status,
+             ImapSyncStatus::Invalid);
     endpoint.host = QStringLiteral("localhost");
     QCOMPARE(CamelImapAdapter().sync(
                  endpoint, QByteArray(password),

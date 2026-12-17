@@ -21,11 +21,13 @@ inline constexpr uint maximumEmailMailboxPageSize = 200;
 struct EmailSyncOutcome final {
   QString state;
   QString errorCode;
+  QString plainText;
 };
 
 struct MailboxTarget final {
   QString id = QStringLiteral("inbox");
   bool older = false;
+  std::optional<MessageSource> read;
   friend bool operator==(const MailboxTarget &, const MailboxTarget &) = default;
 };
 
@@ -57,6 +59,10 @@ public slots:
   [[nodiscard]] QVariantMap GetUnifiedPage(
       const QString &role, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap ReadMessage(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong bindingGeneration, const QString &folderId,
+      const QString &messageId);
   [[nodiscard]] QVariantMap RequestFolderSync(
       const QString &requestId, const QString &profileId,
       const QString &bindingReceipt, qulonglong bindingGeneration,
@@ -117,6 +123,14 @@ private:
   [[nodiscard]] bool validRequestId(QStringView requestId) const;
   [[nodiscard]] bool admitMutation();
   [[nodiscard]] bool admitApplicationAccess();
+  [[nodiscard]] bool verifiedApplication(const QDBusConnection &bus,
+                                         const QString &sender) const;
+  void watchApplication();
+  struct ReadRequest;
+  void dispatchRead(const QString &profileId);
+  void completeRead(const std::shared_ptr<ReadRequest> &read,
+                    EmailSyncOutcome outcome);
+  void cancelReads(const QString &profileId = {}, const QString &owner = {});
   [[nodiscard]] bool admitConfigMutation();
   [[nodiscard]] bool authorizedCaller(QStringView wellKnownService) const;
   void fail(const QString &name, const QString &message);
@@ -143,6 +157,8 @@ private:
   QDBusServiceWatcher applicationWatcher_;
   QHash<QString, QString> foregroundOwners_;
   QHash<QString, QString> syncErrors_;
+  QHash<QString, std::shared_ptr<ReadRequest>> activeReads_;
+  QHash<QString, std::shared_ptr<ReadRequest>> queuedReads_;
 };
 
 } // namespace HyprShelld::Emaild

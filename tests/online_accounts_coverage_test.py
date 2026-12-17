@@ -114,7 +114,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("maximumFrameBytes", protocol)
         self.assertIn("challenge", protocol)
         email_xml = (ROOT / "src/emaild/org.hyprshelld.Email1.xml").read_text()
-        for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "SetInboxFolder"):
+        for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "ReadMessage", "SetInboxFolder"):
             with self.subTest(method=method):
                 self.assertIn(f'<method name="{method}">', email_xml)
 
@@ -134,9 +134,10 @@ class OnlineAccountsCoverage(unittest.TestCase):
         guide = (ROOT / "docs/online-accounts.md").read_text()
         self.assertIn("## What applications can use today", guide)
         self.assertIn(
-            "Emaild does not download message bodies or attachments or send mail.",
+            "Emaild loads plain text on demand",
             guide,
         )
+        self.assertIn("Sending and viewing server attachments are unavailable.", guide)
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"

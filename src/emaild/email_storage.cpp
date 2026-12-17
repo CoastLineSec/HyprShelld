@@ -1,4 +1,5 @@
 #include "email_storage.h"
+#include "camel_imap_adapter.h"
 #include "email_attachment.h"
 
 #include <QDir>
@@ -326,6 +327,7 @@ void rollback(sqlite3 *database) { static_cast<void>(execute(database, "ROLLBACK
          validImapTextList(message.recipients, maximumImapRecipientCount,
                            maximumImapAddress, false, false) &&
          validSingleLine(message.subject, maximumImapHeader) &&
+         validSingleLine(message.nativeId, 1024) &&
          (message.systemFlags & ~imapMessageFlagsMask) == 0 &&
          validImapTextList(message.keywords, maximumImapKeywordsPerMessage,
                            maximumImapKeyword, true, true);
@@ -924,13 +926,33 @@ UPDATE folders SET oldest_uid=COALESCE((SELECT MIN(imap_uid) FROM messages
 CREATE INDEX messages_page ON messages(binding_generation,folder_id,internal_date_utc_ms DESC,message_id);
 PRAGMA user_version=7;
 )SQL";
+  constexpr auto messageText = R"SQL(
+ALTER TABLE messages ADD COLUMN native_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE message_text (
+  message_id TEXT PRIMARY KEY REFERENCES messages(message_id) ON DELETE CASCADE,
+  plain_text TEXT NOT NULL CHECK(length(CAST(plain_text AS BLOB))<=524288)
+);
+CREATE TRIGGER limit_message_text AFTER INSERT ON message_text
+BEGIN
+  DELETE FROM message_text WHERE rowid IN
+    (SELECT rowid FROM message_text ORDER BY rowid DESC LIMIT -1 OFFSET 128);
+END;
+CREATE TRIGGER discard_changed_message_text AFTER UPDATE ON messages
+WHEN OLD.native_id<>NEW.native_id OR OLD.rfc_message_id<>NEW.rfc_message_id
+  OR OLD.rfc_size<>NEW.rfc_size OR OLD.binding_generation<>NEW.binding_generation
+BEGIN
+  DELETE FROM message_text WHERE message_id=OLD.message_id;
+END;
+PRAGMA user_version=8;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
                     (version >= 4 || execute(database, draftAttachments)) &&
                     (version >= 5 || execute(database, draftCreation)) &&
                     (version >= 6 || execute(database, imapMetadata)) &&
-                    execute(database, mailboxPages) && commit(database);
+                    (version >= 7 || execute(database, mailboxPages)) &&
+                    execute(database, messageText) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1419,6 +1441,7 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("provider_id"), QStringLiteral("local_alias")}) &&
          hasColumns(database, u"messages",
                     {QStringLiteral("message_id"),
+                     QStringLiteral("native_id"),
                      QStringLiteral("folder_id"),
                      QStringLiteral("binding_generation"),
                      QStringLiteral("imap_uid"),
@@ -1430,6 +1453,8 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("recipients"), QStringLiteral("subject"),
                      QStringLiteral("received_utc_ms"), QStringLiteral("junk_origin"),
                      QStringLiteral("notification_state")}) &&
+         hasColumns(database, u"message_text",
+                    {QStringLiteral("message_id"), QStringLiteral("plain_text")}) &&
          hasColumns(database, u"message_keywords",
                     {QStringLiteral("message_id"),
                      QStringLiteral("keyword")}) &&
@@ -1574,11 +1599,11 @@ public:
     return ProfileStorageHealth::Ready;
   }
 
-  [[nodiscard]] StorageResult openDraftProfile(const DraftScope &scope,
+  [[nodiscard]] StorageResult openBoundProfile(const ProfileScope &scope,
                                                 Database &database) const {
     if (!validUuid(scope.profileId) || !validUuid(scope.bindingReceipt) ||
         !scope.generation || scope.generation > std::numeric_limits<quint32>::max())
-      return {StorageError::InvalidValue, QStringLiteral("invalid-draft-scope")};
+      return {StorageError::InvalidValue, QStringLiteral("invalid-profile-scope")};
     const auto ready = ensureMutable();
     if (!ready.ok())
       return ready;
@@ -2275,7 +2300,7 @@ DraftListResult EmailStorage::listDrafts(const DraftScope &scope,
   if (!validSingleLine(search, 256))
     return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-search")}};
   Database database;
-  const auto opened = impl_->openDraftProfile(scope, database);
+  const auto opened = impl_->openBoundProfile(scope, database);
   if (!opened.ok())
     return {opened};
 
@@ -2327,7 +2352,7 @@ DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
   if (!validUuid(draftId))
     return {{StorageError::InvalidValue, QStringLiteral("invalid-draft-id")}};
   Database database;
-  const auto opened = impl_->openDraftProfile(scope, database);
+  const auto opened = impl_->openBoundProfile(scope, database);
   if (!opened.ok())
     return {opened};
   Statement row;
@@ -2398,7 +2423,7 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
   if (!validDraft(draft))
     return {{StorageError::InvalidValue, QStringLiteral("invalid-draft")}};
   Database database;
-  const auto opened = impl_->openDraftProfile(scope, database);
+  const auto opened = impl_->openBoundProfile(scope, database);
   if (!opened.ok())
     return {opened};
 
@@ -2512,7 +2537,7 @@ StorageResult EmailStorage::discardDrafts(
     ids.insert(item.draftId);
   }
   Database database;
-  const auto opened = impl_->openDraftProfile(scope, database);
+  const auto opened = impl_->openBoundProfile(scope, database);
   if (!opened.ok())
     return opened;
   Statement remove;
@@ -2919,7 +2944,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
         batch.highestModSequence < storedHighestModSequence)))
     return fail(StorageError::Conflict,
                 QStringLiteral("imap-sync-state-regression"));
-  if (result.uidValidityReset || batch.apiPage == ImapEnvelopeBatch::ApiPage::First) {
+  if (result.uidValidityReset) {
     Statement clearMessages;
     if (!clearMessages.prepare(
             database.get(),
@@ -2928,11 +2953,12 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
         !bindUnsigned(clearMessages.get(), 2, bindingGeneration) ||
         sqlite3_step(clearMessages.get()) != SQLITE_DONE)
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
-  } else if (completeRange) {
-    // A complete FETCH is authoritative only in this half-open UID interval.
-    // Keep older cached mail and preserve local IDs for surviving messages.
-    QByteArray sql = "DELETE FROM messages WHERE folder_id=? AND "
-                     "binding_generation=? AND imap_uid>=? AND imap_uid<?";
+  } else if (completeRange || batch.apiPage == ImapEnvelopeBatch::ApiPage::First) {
+    // Preserve cached text for surviving messages. Only the scanned UID
+    // range is authoritative for IMAP. An API refresh starts a new sequence.
+    QByteArray sql = "DELETE FROM messages WHERE folder_id=? AND binding_generation=?";
+    if (completeRange)
+      sql += " AND imap_uid>=? AND imap_uid<?";
     if (!messages.isEmpty()) {
       sql += " AND imap_uid NOT IN (?";
       sql += QByteArray(",?").repeated(messages.size() - 1);
@@ -2942,10 +2968,10 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
     if (!vanished.prepare(database.get(), sql.constData()) ||
         !bindText(vanished.get(), 1, batch.folderId) ||
         !bindUnsigned(vanished.get(), 2, bindingGeneration) ||
-        !bindUnsigned(vanished.get(), 3, batch.firstUid) ||
-        !bindUnsigned(vanished.get(), 4, batch.endUid))
+        (completeRange && (!bindUnsigned(vanished.get(), 3, batch.firstUid) ||
+                           !bindUnsigned(vanished.get(), 4, batch.endUid))))
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
-    int index = 5;
+    int index = completeRange ? 5 : 3;
     for (const auto &message : messages)
       if (!bindUnsigned(vanished.get(), index++, message.uid))
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
@@ -2995,15 +3021,15 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
               "INSERT INTO messages(message_id,provider_id,folder_id,thread_id,"
               "rfc_message_id,sender,recipients,subject,received_utc_ms,flags,"
               "junk_origin,notification_state,binding_generation,imap_uid,"
-              "mod_sequence,internal_date_utc_ms,rfc_size) "
-              "VALUES(?,?,?,?,?,?,?,?,?,?,'unclassified','none',?,?,?,?,?)"))
+              "mod_sequence,internal_date_utc_ms,rfc_size,native_id) "
+              "VALUES(?,?,?,?,?,?,?,?,?,?,'unclassified','none',?,?,?,?,?,?)"))
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     } else if (!upsert.prepare(
                    database.get(),
                    "UPDATE messages SET provider_id=?,folder_id=?,thread_id=?,"
                    "rfc_message_id=?,sender=?,recipients=?,subject=?,"
                    "received_utc_ms=?,flags=?,binding_generation=?,imap_uid=?,"
-                   "mod_sequence=?,internal_date_utc_ms=?,rfc_size=? WHERE "
+                   "mod_sequence=?,internal_date_utc_ms=?,rfc_size=?,native_id=? WHERE "
                    "message_id=?")) {
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     }
@@ -3029,6 +3055,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
         sqlite3_bind_int64(upsert.get(), parameter++,
                            message.internalDateUtcMs) == SQLITE_OK &&
         bindUnsigned(upsert.get(), parameter++, message.rfcSize) &&
+        bindText(upsert.get(), parameter++, message.nativeId) &&
         (storedMessageId.isEmpty() ||
          bindText(upsert.get(), parameter++, messageId)) &&
         sqlite3_step(upsert.get()) == SQLITE_DONE;
@@ -3263,6 +3290,87 @@ ImapFolderQueryResult EmailStorage::queryImapFolders(
     result.detail = sqliteDetail(database.get());
   }
   return result;
+}
+
+MessageReadResult EmailStorage::readMessage(
+    const ProfileScope &scope, QStringView folderId, QStringView messageId) const {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(folderId) || !validUuid(messageId))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-message")}};
+  Database database;
+  if (auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
+    return {opened};
+  Statement row;
+  if (!row.prepare(database.get(),
+          "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id,"
+          "t.plain_text FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
+          "AND m.binding_generation=f.binding_generation "
+          "LEFT JOIN message_text t ON m.message_id=t.message_id "
+          "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
+          "AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0") ||
+      !bindUnsigned(row.get(), 1, scope.generation) ||
+      !bindText(row.get(), 2, folderId) || !bindText(row.get(), 3, messageId))
+    return {{StorageError::StorageFailure, sqliteDetail(database.get())}};
+  const auto step = sqlite3_step(row.get());
+  if (step == SQLITE_DONE)
+    return {{StorageError::NotFound, QStringLiteral("message-not-found")}};
+  if (step != SQLITE_ROW)
+    return {{StorageError::StorageFailure, sqliteDetail(database.get())}};
+  MessageReadResult result;
+  result.source = {messageId.toString(), folderId.toString(),
+                   readTextColumn(row.get(), 0), readUnsignedColumn(row.get(), 1),
+                   readUnsignedColumn(row.get(), 2), readUnsignedColumn(row.get(), 3),
+                   readTextColumn(row.get(), 4)};
+  if (result.source.serverIdentity.isEmpty() ||
+      !validSingleLine(result.source.serverIdentity, maximumImapFolderIdentity) ||
+      !validSingleLine(result.source.nativeId, 1024) ||
+      result.source.rfcSize > maximumImapRfcSize)
+    return {{StorageError::StorageFailure, QStringLiteral("invalid-message-source")}};
+  if (sqlite3_column_type(row.get(), 5) == SQLITE_TEXT &&
+      sqlite3_column_bytes(row.get(), 5) <= maximumPlainBodyBytes) {
+    const auto text = readTextColumn(row.get(), 5);
+    if (validBoundedText(text, maximumPlainBodyBytes, true) &&
+        text.toUtf8().size() <= maximumPlainBodyBytes)
+      result.cachedText = text;
+  }
+  return result;
+}
+
+StorageResult EmailStorage::cacheMessageText(
+    const ProfileScope &scope, const MessageSource &source, QStringView text) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(source.folderId) || !validUuid(source.messageId) ||
+      !source.uid || !source.uidValidity ||
+      !validBoundedText(text, maximumPlainBodyBytes, true) ||
+      text.toString().toUtf8().size() > maximumPlainBodyBytes)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-message-text")};
+  Database database;
+  if (auto opened = impl_->openBoundProfile(scope, database); !opened.ok())
+    return opened;
+  // The server may have removed the folder or reused a UID during the fetch.
+  // Recheck the exact source in the same statement that writes the cache.
+  Statement save;
+  if (!save.prepare(database.get(),
+          "INSERT OR REPLACE INTO message_text(message_id,plain_text) "
+          "SELECT m.message_id,? FROM messages m JOIN folders f "
+          "ON m.folder_id=f.folder_id AND m.binding_generation=f.binding_generation "
+          "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
+          "AND f.server_name=? AND f.selectable=1 AND f.uid_validity=? "
+          "AND m.imap_uid=? AND m.rfc_size=? AND m.native_id=?") ||
+      !bindText(save.get(), 1, text) ||
+      !bindUnsigned(save.get(), 2, scope.generation) ||
+      !bindText(save.get(), 3, source.folderId) ||
+      !bindText(save.get(), 4, source.messageId) ||
+      !bindText(save.get(), 5, source.serverIdentity) ||
+      !bindUnsigned(save.get(), 6, source.uidValidity) ||
+      !bindUnsigned(save.get(), 7, source.uid) ||
+      !bindUnsigned(save.get(), 8, source.rfcSize) ||
+      !bindText(save.get(), 9, source.nativeId) ||
+      sqlite3_step(save.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, sqliteDetail(database.get())};
+  if (sqlite3_changes(database.get()) != 1)
+    return {StorageError::Conflict, QStringLiteral("message-changed")};
+  return {};
 }
 
 StorageResult EmailStorage::setInboxFolder(

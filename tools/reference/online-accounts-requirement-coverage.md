@@ -67,7 +67,7 @@ screen reader or physical-pointer session was used for this record.
 | Emaild access is a distinct versioned, receipt-qualified binding and is off by default for every pre-existing Email connection. Account authorization, Emaild lifecycle and background permission remain separate. | **Implemented** | [account store](../../src/accountsd/account_store.cpp), [Accounts service](../../src/accountsd/accounts_service.cpp), [Email bridge](../../src/accountsd/email_consumer_bridge.cpp), [store tests](../../tests/account_store_test.cpp), [service tests](../../tests/accounts_service_test.cpp), and [client tests](../../tests/accounts_client_test.cpp) |
 | Emaild pause/removal first stops leases, then requires exact quiescence and retirement acknowledgements. Unknown outcomes remain non-leasing and retryable; profiles with protected work are hidden as `off-retained`, never silently deleted. | **Implemented** | Two-phase, owner-loss, replay, retained-work and empty-removal cases in [service tests](../../tests/accounts_service_test.cpp), [bridge activation tests](../../tests/email_consumer_bridge_activation_test.cpp), and [Emaild storage tests](../../tests/emaild_storage_test.cpp) |
 | Emaild's credential lease is private, bounded, mutually peer-authenticated, generation-bound and zeroized. Public D-Bus, QML and durable account configuration remain secret-free. | **Implemented** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and wrong-UID/PID/unit/executable/receipt/generation/challenge/size/replay/race cases in [lease tests](../../tests/email_credential_lease_test.cpp) |
-| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. No message body or attachment is fetched and no mail is sent. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp). Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
+| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. Opening a message requests plain text separately. Remote content stays blocked and no mail is sent. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp). Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
 | Saving an account never enables Searchd cloud indexing or bulk download. | **Implemented negative contract** | No account-to-Search1 data path exists; user-facing boundary is documented in [Online Accounts](../../docs/online-accounts.md) |
 
 ## Connector records
@@ -155,10 +155,10 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed HTTPS endpoints, manual redirect policy, ephemeral IPv4 loopback callback, exact state/nonce/issuer/audience/JWKS checks |
 | Identity / scopes | Stable OIDC subject. Identity is exactly `openid email`; a service grant adds exactly Calendar, `gmail.modify`, or Drive scope. |
 | Renewal / reconnect | Refresh and token rotation are staged; reconnect and added services must return the same subject/issuer. |
-| Pause / removal | Enabled Emaild profiles use private Gmail access-token leases for manual folder and header refresh. Any enabled profile must pass the same two-phase pause/retirement barrier before the Email grant can disconnect. Files has no consumer; provider Calendar currently publishes no EDS source. |
+| Pause / removal | Enabled Emaild profiles use private Gmail access-token leases for manual refresh and on-demand reading. Any enabled profile must pass the same two-phase pause/retirement barrier before the Email grant can disconnect. Files has no consumer; provider Calendar currently publishes no EDS source. |
 | Automated evidence | `google-crypto`, `google-callback`, `google-provider`, and registered-service transaction cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no registration, consent review, account, MFA, or refresh cycle was exercised. |
-| Limits | No event or file consumer. Emaild requests one page of message IDs at a time and retrieves only metadata. |
+| Limits | No event or file consumer. Emaild requests one page of message IDs at a time and loads text for individually opened messages. |
 
 ### Microsoft identity and Graph Calendar, Mail, and Files grants
 
@@ -170,7 +170,7 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed global endpoints and loopback callback; exact state, tenant, issuer, audience, and JWKS validation |
 | Identity / scopes | Stable subject and verified tenant/client. Identity scopes plus exactly `Calendars.ReadWrite`, `Mail.ReadWrite` + `Mail.Send`, or `Files.ReadWrite`. |
 | Renewal / reconnect | Require the same tenant and subject. Files also requires a nonempty drive ID matching the saved ID, if present. An empty or changed drive leaves the previous grant intact. |
-| Pause / removal | Enabled Emaild profiles use private Graph Mail access-token leases for manual folder and header refresh. Email removal requires safe Emaild pause/retirement. No Calendar EDS or Files consumer exists. |
+| Pause / removal | Enabled Emaild profiles use private Graph Mail access-token leases for manual refresh and on-demand reading. Email removal requires safe Emaild pause/retirement. No Calendar EDS or Files consumer exists. |
 | Automated evidence | `microsoft-crypto`, `google-callback`, `microsoft-provider`, and Microsoft transaction cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no tenant policy, registration, consent, MFA, or refresh was exercised. |
 | Limits | Global Entra cloud only. Emaild validates continuations against the original Graph endpoint. No Calendar or Files consumer. |
@@ -185,10 +185,10 @@ and Custom/WebDAV roots.
 | Endpoint trust | Fixed HTTPS endpoints and loopback callback; one bounded, non-read-only personal account required |
 | Identity / scopes | Stable JMAP personal account ID. Identity uses Core only; Email requires exactly Core, Mail, and Submission scopes/capabilities. Separate DAV/password services are not inferred as the same identity. |
 | Renewal / reconnect | Durable `renewalPending` is written before the single-use refresh; an interrupted uncertain rotation requires reconnect. Identity must remain the same. |
-| Pause / removal | Enabled Emaild profiles use private JMAP access-token leases for manual folder and header refresh. Email removal requires safe Emaild pause/retirement. |
+| Pause / removal | Enabled Emaild profiles use private JMAP access-token leases for manual refresh and on-demand reading. Email removal requires safe Emaild pause/retirement. |
 | Automated evidence | `fastmail-provider`, Fastmail uncertainty/rotation cases in `accounts-service`, and shared CalDAV/mail/WebDAV suites |
 | Live evidence | **Pending authorized live check** — no project registration or account was used. |
-| Limits | No JMAP bodies or submission. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
+| Limits | Only selected plain-text bodies are read. Submission is disabled. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
 
 ### Dropbox Files
 
@@ -218,7 +218,7 @@ and Custom/WebDAV roots.
 | Pause / removal | Emaild may use the qualified local password-role lease only after explicit enablement. Pause/removal is receipt- and generation-bound; it never starts, stops, logs out, updates or deletes Bridge state. |
 | Automated evidence | `proton-bridge-companion`, production Camel loopback fixture, and Proton Mail lifecycle cases in `accounts-service` |
 | Live evidence | **Pending authorized live check** — no real Bridge installation/account was used. |
-| Limits | Emaild reads folder and header metadata only. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
+| Limits | Emaild reads folder and header metadata and selected plain-text parts. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
 
 ### Proton Drive CLI
 
@@ -329,8 +329,8 @@ EDS credential module. Google and Microsoft Calendar grants remain
 connection-only. Emaild receives a versioned, typed, non-secret profile with
 exact service identity and receipt. Its private lease carries an incoming
 password or a short-lived provider access token for user-requested folder
-and header refreshes. Reconciliation, component authority, two-phase pause,
-dirty/outbox retention and safe retirement are implemented. Body downloads,
+and header refreshes or selected message reads. Reconciliation, component authority, two-phase pause,
+dirty/outbox retention and safe retirement are implemented. Server attachment viewing,
 server changes and sending are deferred. Files stays
 consumer-off until it gains an equally qualified binding and engine. No generic
 secret-returning D-Bus method, generic HTTP proxy, raw rclone command or QML

@@ -26,6 +26,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY changed)
+    Q_PROPERTY(QVariantMap reading READ reading NOTIFY readingChanged)
     Q_PROPERTY(QString activeFolder READ activeFolder NOTIFY changed)
     Q_PROPERTY(bool hasNewer READ hasNewer NOTIFY changed)
     Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY changed)
@@ -48,6 +49,7 @@ public:
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
     [[nodiscard]] QVariantList folders() const { return folders_; }
     [[nodiscard]] QVariantList messages() const { return messages_; }
+    [[nodiscard]] QVariantMap reading() const { return reading_; }
     [[nodiscard]] QString activeFolder() const { return selectedFolderId_; }
     [[nodiscard]] bool hasNewer() const { return !pageHistory_.isEmpty(); }
     [[nodiscard]] bool hasOlder() const { return hasOlder_; }
@@ -75,6 +77,7 @@ public:
 
 signals:
     void changed();
+    void readingChanged();
     void saved();
     void saveFailed();
     void draftFinished(const QString &operation, const QString &scope,
@@ -95,6 +98,7 @@ private:
     bool verifyOwner();
     void clearMail();
     void clearSelection();
+    void clearReading();
     void clearPaging();
     void queueSync(const QString &profileId, bool older);
     void loadMailbox(QString folderId);
@@ -130,6 +134,14 @@ private:
     QVariantList profiles_;
     QVariantList folders_;
     QVariantList messages_;
+    struct MessageSource {
+        QString profile;
+        QString folder;
+        bool operator==(const MessageSource &) const = default;
+    };
+    QHash<QString, MessageSource> messageSources_;
+    QVariantMap reading_;
+    QDBusPendingCallWatcher *readCall_ = nullptr;
     QString selectedProfileId_;
     QString selectedFolderId_;
     quint64 mailboxSerial_ = 0;

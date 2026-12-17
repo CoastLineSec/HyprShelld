@@ -10,7 +10,7 @@ not become an event, message or file-content database.
 CalDAV calendar sharing and the explicit Emaild profile handoff are implemented.
 The Emaild engine can request an incoming password for IMAP or Bridge, or
 a provider access token for Gmail, Graph Mail or Fastmail JMAP. Only the verified Emaild application can
-request that refresh or read cached mailbox data. Files connections have
+request a refresh, open a message or read cached mailbox data. Files connections have
 no content consumer.
 
 ## Current handoff status
@@ -149,7 +149,7 @@ and stops new credential leases, then requires an exact generation-bound
 Email1 quiescence acknowledgement before rotating or finalizing the binding.
 Unavailable, malformed, unsafe or stale replies leave `pause-unconfirmed`, a
 durable non-leasing state that can be retried. Removal asks Emaild to retire the
-prepared profile. Empty profiles and disposable mailbox metadata can be removed. Profiles containing drafts, queued
+prepared profile. Empty profiles and disposable mailbox data can be removed. Profiles containing drafts, queued
 or unknown submissions, pending mutations, stored items or cache objects become
 hidden `off-retained` tombstones. Re-enabling reuses that profile and its local
 work. Accountsd never deletes retained Emaild data or claims provider Email
@@ -179,7 +179,10 @@ remain available for existing clients. SetInboxFolder changes only a local
 preference for a selectable custom folder. All Inboxes includes these folders
 alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
-There is no body or attachment fetch, outgoing submission or server mutation.
+ReadMessage returns the selected message's plain text in a private reply
+after verifying the caller and exact account binding. A cached text read
+requires no network or credential lease. Remote content, server attachment
+viewing, outgoing submission and server mutation remain disabled.
 
 ## Files boundary
 

@@ -177,6 +177,8 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
        binding.adapterKind != QStringLiteral("proton-mail-bridge")) ||
       (target.id != u"inbox" && target.id != u"sent" && target.id != u"trash" &&
        !EmailStorage::validOpaqueId(target.id)) ||
+      (target.read && (target.older || target.id != target.read->folderId ||
+                       !EmailStorage::validOpaqueId(target.read->messageId))) ||
       active_.contains(binding.profileId) ||
       active_.size() >= options_.maximumActiveProfiles)
     return false;
@@ -254,6 +256,14 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
 
   const auto apiEndpoint = EmailCredentialLease::mailApiEndpoint(binding.adapterKind);
   const bool native = !apiEndpoint.protocol.isEmpty();
+  if (target.read) {
+    const auto &source = *target.read;
+    const auto local = storage_.readMessage(
+        {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
+        source.folderId, source.messageId);
+    if (!local.ok() || local.source != source || (native && source.nativeId.isEmpty()))
+      return {QStringLiteral("needs-sync"), {}};
+  }
   const auto role = native ? QStringLiteral("api") : QStringLiteral("incoming");
   EmailCredentialLease::Request leaseRequest{
       .requestId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
@@ -291,6 +301,47 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       (!native && (!validMailEndpoint(endpoint) ||
         (binding.adapterKind == u"proton-mail-bridge") != !descriptor.certificateSha256.isEmpty())))
     return {QStringLiteral("degraded"), QStringLiteral("credential-authority-invalid")};
+
+  if (target.read) {
+    if (lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
+      return {QStringLiteral("unavailable"), QStringLiteral("credential-expired")};
+    const auto &source = *target.read;
+    ImapPageRequest page;
+    page.folderServerIdentity = source.serverIdentity;
+    page.expectedUidValidity = source.uidValidity;
+    page.body = BodyRequest{source.uid, source.rfcSize, source.nativeId};
+    auto result = native
+        ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
+        : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
+    if (cancelled(cancellable) || result.status == ImapSyncStatus::Cancelled)
+      return cancellationOutcome();
+    if (result.status == ImapSyncStatus::FolderUnavailable)
+      return {QStringLiteral("needs-sync"), {}};
+    if (result.status != ImapSyncStatus::Ready)
+      return {QStringLiteral("unavailable"), {}};
+    switch (result.body.state) {
+    case BodyState::PlainText: {
+      auto &text = result.body.plainText;
+      if (text.size() > maximumPlainBodyBytes || text.toUtf8().size() > maximumPlainBodyBytes)
+        return {QStringLiteral("too-large"), {}};
+      if (!text.isValidUtf16() || text.contains(QChar::Null))
+        return {QStringLiteral("unavailable"), {}};
+      text.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(u'\r', u'\n');
+      for (auto &character : text) {
+        if (character.category() == QChar::Other_Control &&
+            character != u'\n' && character != u'\t')
+          character = u' ';
+      }
+      return {QStringLiteral("loaded"), {}, std::move(text)};
+    }
+    case BodyState::NoPlainText:
+      return {QStringLiteral("no-plain-text"), {}};
+    case BodyState::TooLarge:
+      return {QStringLiteral("too-large"), {}};
+    case BodyState::Unavailable:
+      return {QStringLiteral("unavailable"), {}};
+    }
+  }
 
   // The first operation also discovers folders. Include every matching
   // mailbox once, even when multiple folders share a role or an account's
@@ -450,6 +501,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
         .subject = source.subject,
         .systemFlags = storageFlags(source.systemFlags),
         .keywords = std::move(keywords),
+        .nativeId = source.nativeId,
     });
   }
   const auto applied = storage_.applyImapSync(

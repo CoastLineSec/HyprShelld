@@ -86,6 +86,7 @@ struct ImapEnvelopeMetadata final {
   QString sender;
   QStringList recipients;
   QString subject;
+  QString nativeId;
 
   friend bool operator==(const ImapEnvelopeMetadata &,
                          const ImapEnvelopeMetadata &) = default;
@@ -94,6 +95,21 @@ struct ImapEnvelopeMetadata final {
 enum class ImapPageMode {
   Newest,
   StartingAtUid,
+};
+
+inline constexpr qsizetype maximumPlainBodyBytes = 512 * 1024;
+
+// Only Emaild resolves this reference from a stored header.
+struct BodyRequest final {
+  quint64 uid = 0;
+  quint64 rfcSize = 0;
+  QString nativeId;
+};
+
+enum class BodyState { Unavailable, PlainText, NoPlainText, TooLarge };
+struct BodyResult final {
+  BodyState state = BodyState::Unavailable;
+  QString plainText;
 };
 
 struct ImapPageRequest final {
@@ -105,6 +121,7 @@ struct ImapPageRequest final {
   QString role;
   QString pageToken;
   bool inventoryOnly = false;
+  std::optional<BodyRequest> body;
 };
 
 struct ImapSyncResult final {
@@ -120,6 +137,7 @@ struct ImapSyncResult final {
   QDateTime checkedUtc;
   quint64 firstFetchedUid = 0;
   QString nextPageToken;
+  BodyResult body;
 };
 
 class CamelImapAdapter final {

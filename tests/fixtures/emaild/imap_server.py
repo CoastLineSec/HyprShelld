@@ -3,8 +3,8 @@
 
 Only the read-only grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
-argument. Mutations, message bodies, unbounded UID FETCH ranges, and command
-floods are rejected as fixture violations.
+argument. Only the reader modes permit bounded PEEK of a known plain MIME
+part. Mutations, full message requests and command floods are rejected.
 """
 
 from __future__ import annotations
@@ -41,6 +41,8 @@ COMMAND_LIMITS = {
     "STATUS": 32,
     "SELECT": 4,
     "UID_FETCH": 4,
+    "STRUCTURE": 1,
+    "PEEK": 1,
     "NOOP": 4,
     "LOGOUT": 4,
 }
@@ -244,6 +246,27 @@ def send_fetch(stream, sequence: int, message: Message) -> None:
     stream.flush()
 
 
+def plain_part(uid: int) -> tuple[str, str, bytes]:
+    html = '("TEXT" "HTML" NIL NIL NIL "7BIT" 98 3 NIL NIL NIL NIL)'
+    attachment = ('("TEXT" "PLAIN" NIL NIL NIL "7BIT" 22 1 NIL '
+                  '("ATTACHMENT" ("FILENAME" "private.txt")) NIL NIL)')
+    if uid == 15:
+        body = b"Caf=E9 notes\r\nA quiet =\r\nmorning."
+        text = ('("TEXT" "PLAIN" ("CHARSET" "ISO-8859-1") NIL NIL '
+                f'"QUOTED-PRINTABLE" {len(body)} 3 NIL ("INLINE" NIL) NIL NIL)')
+        return (f'(({html}{text} "ALTERNATIVE" ("BOUNDARY" "alt") NIL)'
+                f'{attachment} "MIXED" ("BOUNDARY" "mixed") NIL)', "1.2", body)
+    if uid == 14:
+        body = base64.b64encode("An update ✉".encode("utf-8")) + b"\r\n"
+        return ('("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL '
+                f'"BASE64" {len(body)} 1 NIL NIL NIL NIL)', "1", body)
+    if uid == 11:
+        return f'({attachment}{html} "ALTERNATIVE" NIL NIL)', "", b""
+    if uid == 7:
+        return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 9999999 1)', "", b""
+    return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 0 0)', "", b""
+
+
 def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                       audit: Audit, mode: str, connection_number: int) -> None:
     implicit = "starttls" not in mode
@@ -287,6 +310,46 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                 audit.unsupported(command)
                 send_line(stream, f"{tag} BAD mutations and IDLE are disabled")
                 return
+            if (mode.startswith("body") and tls_active and authenticated and
+                    selected and selected.name == "INBOX" and command == "UID"):
+                request = re.fullmatch(
+                    r"FETCH (\d+) \(UID (BODYSTRUCTURE|BODY\.PEEK\[[0-9.]+\]<0\.\d+>)\)",
+                    argument)
+                if request:
+                    uid = int(request.group(1))
+                    structure, section, body = plain_part(uid)
+                    if mode == "body-limit":
+                        body = b"x" * (512 * 1024 + 1)
+                        structure = f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(body)} 1)'
+                        section = "1"
+                    sequence = next((i for i, item in enumerate(selected.messages, 1)
+                                     if item.uid == uid), None)
+                    if request.group(2) == "BODYSTRUCTURE":
+                        if not audit.record("STRUCTURE"):
+                            return
+                        if sequence:
+                            send_line(stream, f"* {sequence} FETCH (UID {uid} BODYSTRUCTURE {structure})")
+                    elif (not sequence or not section or
+                          request.group(2) != f"BODY.PEEK[{section}]<0.{len(body)}>" or
+                          not audit.record("PEEK", section)):
+                        audit.unsupported("BODY-SECTION")
+                        return
+                    else:
+                        if mode == "body-stall":
+                            time.sleep(30)
+                            return
+                        if mode == "body-wrong-uid":
+                            uid += 1
+                        if mode == "body-wrong-part":
+                            section = "2"
+                        if mode == "body-short":
+                            body = body[:-1]
+                        length = 100000000 if mode == "body-oversized" else len(body)
+                        send_line(stream, f"* {sequence} FETCH (BODY[{section}]<0> {{{length}}}")
+                        channel.sendall(body)
+                        send_line(stream, f" UID {uid})")
+                    send_line(stream, f"{tag} OK UID FETCH completed")
+                    continue
             if "BODY[" in line.upper() or "BODY.PEEK[" in line.upper():
                 audit.unsupported("BODY")
                 send_line(stream, f"{tag} BAD message bodies are disabled")
@@ -457,12 +520,14 @@ def main() -> None:
         "mode",
         choices=("implicit", "starttls", "fallback", "trusted-implicit",
                  "reject", "malformed", "stall", "uidvalidity-change",
-                 "refresh", "refresh-starttls", "rotate-before-login"),
+                 "refresh", "refresh-starttls", "rotate-before-login",
+                 "body", "body-starttls", "body-wrong-uid", "body-wrong-part",
+                 "body-short", "body-stall", "body-oversized", "body-limit"),
     )
     parser.add_argument("openssl")
     arguments = parser.parse_args()
 
-    if arguments.mode.startswith("refresh"):
+    if arguments.mode.startswith("refresh") or arguments.mode == "body":
         COMMAND_LIMITS["AUTH"] = 2
     audit = Audit()
     with tempfile.TemporaryDirectory(prefix="hyprshelld-emaild-imap-") as temporary:

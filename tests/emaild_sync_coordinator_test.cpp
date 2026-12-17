@@ -276,6 +276,15 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
         if (kind != profile.adapterKind || lease.role != u"api" ||
             lease.secret.bytes() != secretSentinel)
           return output;
+        if (request.body) {
+          if (request.folderServerIdentity != u"id-alias" ||
+              request.body->nativeId != u"opaque-3" || request.body->uid != 3 ||
+              request.expectedUidValidity != 1)
+            return output;
+          output.status = ImapSyncStatus::Ready;
+          output.body = {BodyState::PlainText, QStringLiteral("Literal <img>\r\nBody")};
+          return output;
+        }
         auto main = inbox();
         main.uidNext = 0;
         main.uidValidity = 1;
@@ -298,6 +307,8 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
         if (custom && request.pageToken.isEmpty())
           output.nextPageToken = QStringLiteral("page2");
         output.messages = {message(!custom ? 111 : request.pageToken == u"page2" ? 3 : 99)};
+        output.messages.first().nativeId =
+            QStringLiteral("opaque-%1").arg(output.messages.first().uid);
         return output;
       }}, {});
   const auto refresh = [&](const QString &id, bool older = false) {
@@ -335,6 +346,26 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QCOMPARE(saved.messages.size(), 2);
   QCOMPARE(saved.messages.last().uid, 3ULL);
   QVERIFY(!folders().last().canFetchOlder());
+  const auto source = storage.readMessage(
+      {profile.profileId, profile.bindingReceipt, profile.bindingGeneration},
+      aliasId, saved.messages.last().messageId);
+  QVERIFY(source.ok());
+  QCOMPARE(source.source.nativeId, QStringLiteral("opaque-3"));
+  std::optional<EmailSyncOutcome> body;
+  QVERIFY(worker.request(profile, [&](auto value) { body = value; },
+                         {aliasId, false, source.source}));
+  QTRY_VERIFY(body.has_value());
+  QCOMPARE(body->state, QStringLiteral("loaded"));
+  QCOMPARE(body->plainText, QStringLiteral("Literal <img>\nBody"));
+  auto stale = source.source;
+  stale.nativeId = QStringLiteral("opaque-wrong");
+  const int before = leases;
+  body.reset();
+  QVERIFY(worker.request(profile, [&](auto value) { body = value; },
+                         {aliasId, false, stale}));
+  QTRY_VERIFY(body.has_value());
+  QCOMPARE(body->state, QStringLiteral("needs-sync"));
+  QCOMPARE(leases, before);
   unavailable = true;
   refresh(aliasId);
   QCOMPARE(folders().size(), 1);

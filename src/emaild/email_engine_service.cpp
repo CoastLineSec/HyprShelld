@@ -6,6 +6,7 @@
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusError>
+#include <QDBusMessage>
 #include <QDBusReply>
 #include <QMetaType>
 #include <QPointer>
@@ -350,13 +351,36 @@ QVariantMap legacyPage(QVariantMap page) {
 
 } // namespace
 
+struct EmailEngineService::ReadRequest final {
+  QDBusConnection bus;
+  QDBusMessage call;
+  ProfileScope scope;
+  MessageSource source;
+  bool cancelled = false;
+
+  void reply(const QString &state, const QString &text = {}) const {
+    const QVariantMap body{
+        {QStringLiteral("version"), emailInterfaceVersion},
+        {QStringLiteral("profileId"), scope.profileId},
+        {QStringLiteral("folderId"), source.folderId},
+        {QStringLiteral("messageId"), source.messageId},
+        {QStringLiteral("state"), state},
+        {QStringLiteral("plainText"), text},
+    };
+    bus.send(call.createReply(QVariant(body)));
+  }
+};
+
 EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
                                        ApplicationPeerCheck verifyApplicationPeer)
     : QObject(parent), storage_(storage),
       verifyApplicationPeer_(std::move(verifyApplicationPeer)) {
   connect(&applicationWatcher_, &QDBusServiceWatcher::serviceOwnerChanged,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
-    if (!oldOwner.isEmpty() && syncCanceller_) {
+    if (oldOwner.isEmpty())
+      return;
+    cancelReads({}, oldOwner);
+    if (syncCanceller_) {
       for (const auto &profile : foregroundOwners_.keys(oldOwner))
         syncCanceller_(profile);
     }
@@ -366,6 +390,8 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
 void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (authorityAvailable_ == available)
     return;
+  if (!available)
+    cancelReads();
   if (!available && syncCanceller_)
     syncCanceller_(std::nullopt);
   authorityAvailable_ = available;
@@ -558,15 +584,143 @@ bool EmailEngineService::SetInboxFolder(
   return true;
 }
 
-QVariantMap EmailEngineService::RequestFolderSync(
-    const QString &requestId, const QString &profileId, const QString &bindingReceipt,
-    qulonglong bindingGeneration, const QString &target, bool older) {
+void EmailEngineService::watchApplication() {
   // Subscribe before checking ownership so an exit during admission cannot
   // leave a foreground-only job running without the application.
   if (calledFromDBus() && applicationWatcher_.watchedServices().isEmpty()) {
     applicationWatcher_.setConnection(connection());
     applicationWatcher_.addWatchedService(QStringLiteral("org.hyprshelld.EmailApp1"));
   }
+}
+
+QVariantMap EmailEngineService::ReadMessage(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &folderId, const QString &messageId) {
+  watchApplication();
+  if (!admitApplicationAccess())
+    return {};
+  if (!EmailStorage::validOpaqueId(profileId) || !EmailStorage::validOpaqueId(folderId) ||
+      !EmailStorage::validOpaqueId(messageId) ||
+      !EmailStorage::validBindingReceipt(bindingReceipt) || !bindingGeneration) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid message reference."));
+    return {};
+  }
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || binding->bindingReceipt != bindingReceipt ||
+      binding->bindingGeneration != bindingGeneration) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("The account is unavailable."));
+    return {};
+  }
+  const ProfileScope scope{profileId, bindingReceipt, bindingGeneration};
+  const auto local = storage_.readMessage(scope, folderId, messageId);
+  if (!local.ok()) {
+    fail(errorName(local.error), QStringLiteral("This message is no longer available."));
+    return {};
+  }
+  // Only the requesting window receives the response. Never put body text
+  // on a mailbox signal, in a list page or in the account snapshot.
+  auto read = std::make_shared<ReadRequest>(
+      ReadRequest{connection(), message(), scope, local.source});
+  setDelayedReply(true);
+  if (const auto older = queuedReads_.take(profileId))
+    older->reply(QStringLiteral("cancelled"));
+  if (const auto active = activeReads_.value(profileId)) {
+    active->cancelled = true;
+    if (syncCanceller_)
+      syncCanceller_(profileId);
+  }
+  if (local.cachedText) {
+    read->reply(QStringLiteral("cached"), *local.cachedText);
+  } else if (local.source.nativeId.isEmpty() &&
+             !EmailCredentialLease::mailApiEndpoint(binding->adapterKind).protocol.isEmpty()) {
+    // Older databases have a local hash but lack the provider's retrieval ID.
+    read->reply(QStringLiteral("needs-sync"));
+  } else {
+    queuedReads_.insert(profileId, read);
+    dispatchRead(profileId);
+  }
+  return {};
+}
+
+void EmailEngineService::dispatchRead(const QString &profileId) {
+  if (activeReads_.contains(profileId) || pendingSyncProfiles_.contains(profileId))
+    return;
+  const auto read = queuedReads_.take(profileId);
+  if (!read)
+    return;
+  const auto binding = profileBinding(profileId, true);
+  if (!authorityAvailable_ || !binding ||
+      binding->bindingReceipt != read->scope.bindingReceipt ||
+      binding->bindingGeneration != read->scope.generation ||
+      !verifiedApplication(read->bus, read->call.service())) {
+    read->reply(QStringLiteral("cancelled"));
+    return;
+  }
+  QPointer<EmailEngineService> guard(this);
+  activeReads_.insert(profileId, read);
+  if (!syncRequester_ ||
+      !syncRequester_(*binding, {read->source.folderId, false, read->source},
+                      [guard, read](EmailSyncOutcome outcome) mutable {
+        if (guard)
+          QMetaObject::invokeMethod(guard, [guard, read, outcome = std::move(outcome)]() mutable {
+            if (guard)
+              guard->completeRead(read, std::move(outcome));
+          }, Qt::QueuedConnection);
+      })) {
+    activeReads_.remove(profileId);
+    read->reply(QStringLiteral("busy"));
+  }
+}
+
+void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
+                                      EmailSyncOutcome outcome) {
+  const auto &profileId = read->scope.profileId;
+  if (activeReads_.value(profileId) != read)
+    return;
+  activeReads_.remove(profileId);
+  if (read->cancelled || !authorityAvailable_ ||
+      !verifiedApplication(read->bus, read->call.service())) {
+    read->reply(QStringLiteral("cancelled"));
+  } else if (outcome.state == u"loaded") {
+    const auto saved = storage_.cacheMessageText(read->scope, read->source, outcome.plainText);
+    if (saved.ok())
+      read->reply(QStringLiteral("loaded"), outcome.plainText);
+    else
+      read->reply(saved.error == StorageError::Conflict
+                      ? QStringLiteral("needs-sync") : QStringLiteral("unavailable"));
+  } else if (outcome.state == u"no-plain-text" || outcome.state == u"too-large" ||
+             outcome.state == u"needs-sync" || outcome.state == u"cancelled") {
+    read->reply(outcome.state);
+  } else {
+    read->reply(QStringLiteral("unavailable"));
+  }
+  dispatchRead(profileId);
+}
+
+void EmailEngineService::cancelReads(const QString &profileId, const QString &owner) {
+  const auto matches = [&](const auto &read) {
+    return (profileId.isEmpty() || read->scope.profileId == profileId) &&
+           (owner.isEmpty() || read->call.service() == owner);
+  };
+  for (const auto &read : std::as_const(activeReads_)) {
+    if (matches(read)) {
+      read->cancelled = true;
+      if (!owner.isEmpty() && syncCanceller_)
+        syncCanceller_(read->scope.profileId);
+    }
+  }
+  queuedReads_.removeIf([&](const auto &it) {
+    if (!matches(it.value()))
+      return false;
+    it.value()->reply(QStringLiteral("cancelled"));
+    return true;
+  });
+}
+
+QVariantMap EmailEngineService::RequestFolderSync(
+    const QString &requestId, const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &target, bool older) {
+  watchApplication();
   if (!admitApplicationAccess())
     return {};
   if (!validRequestId(requestId) ||
@@ -601,7 +755,7 @@ QVariantMap EmailEngineService::RequestFolderSync(
         {QStringLiteral("profileId"), profileId},
         {QStringLiteral("state"), QStringLiteral("already-running")},
     };
-  if (pendingSyncProfiles_.contains(profileId)) {
+  if (pendingSyncProfiles_.contains(profileId) || activeReads_.contains(profileId)) {
     fail(emailError(u"ProfileUnavailable"),
          QStringLiteral("The previous account connection is stopping."));
     return {};
@@ -867,6 +1021,8 @@ QVariantMap EmailEngineService::ReconcileProfile(
       previous->bindingReceipt != binding.bindingReceipt ||
       previous->bindingGeneration != binding.bindingGeneration ||
       binding.activationState != QStringLiteral("active");
+  if (previous && changed)
+    cancelReads(binding.profileId);
   if (previous && changed && syncCanceller_)
     syncCanceller_(binding.profileId);
   const auto result = storage_.reconcileProfile(binding);
@@ -903,6 +1059,7 @@ QVariantMap EmailEngineService::PrepareDisable(
          QStringLiteral("The disable request is invalid."));
     return {};
   }
+  cancelReads();
   if (syncCanceller_)
     syncCanceller_(std::nullopt);
   const auto result = storage_.prepareDisable(requestId, componentGeneration);
@@ -971,6 +1128,7 @@ QVariantMap EmailEngineService::PrepareProfilePause(
          QStringLiteral("The profile pause request is invalid."));
     return {};
   }
+  cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
   const auto result = storage_.prepareProfilePause(
@@ -1026,6 +1184,7 @@ QVariantMap EmailEngineService::RetireProfile(
          QStringLiteral("The profile retirement request is invalid."));
     return {};
   }
+  cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
   const auto result = storage_.retireProfile(
@@ -1078,18 +1237,20 @@ bool EmailEngineService::admitMutation() {
   return false;
 }
 
+bool EmailEngineService::verifiedApplication(const QDBusConnection &bus,
+                                              const QString &sender) const {
+  if (sender.isEmpty() || !bus.isConnected() || !bus.interface())
+    return false;
+  const auto owner = bus.interface()->serviceOwner(QStringLiteral("org.hyprshelld.EmailApp1"));
+  return owner.isValid() && owner.value() == sender &&
+      (verifyApplicationPeer_ ? verifyApplicationPeer_(sender) :
+       isSessionBusPeer(bus, sender, "hyprshelld-email.service", HYPRSHELLD_EMAIL_INSTALL_PATH));
+}
+
 bool EmailEngineService::admitApplicationAccess() {
   // The bus name alone can be acquired while the application is closed.
-  if (calledFromDBus() && authorizedCaller(u"org.hyprshelld.EmailApp1")) {
-    const auto owner = message().service();
-    const bool trusted =
-        verifyApplicationPeer_
-            ? verifyApplicationPeer_(owner)
-            : isSessionBusPeer(connection(), owner, "hyprshelld-email.service",
-                               HYPRSHELLD_EMAIL_INSTALL_PATH);
-    if (trusted)
-      return admitMutation();
-  }
+  if (calledFromDBus() && verifiedApplication(connection(), message().service()))
+    return admitMutation();
   fail(emailError(u"NotAuthorized"),
        QStringLiteral("Only the Emaild application may access mailbox data."));
   return false;
@@ -1234,6 +1395,7 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
   pendingSyncProfiles_.remove(binding.profileId);
   pendingTargets_.remove(binding.profileId);
   foregroundOwners_.remove(binding.profileId);
+  dispatchRead(binding.profileId);
   const auto current = profileBinding(binding.profileId, true);
   if (!authorityAvailable_)
     return;
