@@ -43,6 +43,13 @@ qt_add_dbus_adaptor(email_test_adaptor
 target_sources(hyprshelld-emaild-imap-sync-test PRIVATE ${email_test_adaptor})
 target_include_directories(hyprshelld-emaild-imap-sync-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-emaild-imap-sync-test PRIVATE hyprshelld-email-client Qt6::Gui)
+qt_add_dbus_adaptor(api_test_adaptor
+    "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
+    email_engine_service.h HyprShelld::Emaild::EmailEngineService
+    api_test_adaptor Email1Adaptor)
+target_sources(hyprshelld-emaild-api-mail-test PRIVATE ${api_test_adaptor})
+target_include_directories(hyprshelld-emaild-api-mail-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-emaild-api-mail-test PRIVATE hyprshelld-email-client Qt6::Gui)
 target_compile_definitions(hyprshelld-emaild-imap-sync-test PRIVATE
     HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
     HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"

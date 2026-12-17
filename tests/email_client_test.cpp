@@ -546,7 +546,7 @@ private slots:
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
         QCOMPARE(projected.size(), 10);
-        QVERIFY(projected.value("fastmailSending").toBool());
+        QCOMPARE(projected.value("sendingProvider").toString(), QStringLiteral("Fastmail"));
         QCOMPARE(projected.value("identityState").toString(), "unknown");
         QVERIFY(projected.value("syncEligible").toBool());
         QVERIFY(!projected.value("unified").toBool());
@@ -1241,7 +1241,11 @@ private slots:
         EmailClient client(draftBus(), nullptr, testEngine);
         client.start();
         QTRY_COMPARE(client.messages().size(), 1);
-        QCOMPARE(client.profiles().size(), 8);
+        const auto projected = client.profiles();
+        QCOMPARE(projected.size(), 8);
+        const QStringList providers{"", "", "", "", "", "Fastmail", "Gmail", ""};
+        for (int index = 0; index < providers.size(); ++index)
+            QCOMPARE(projected.at(index).toMap().value("sendingProvider").toString(), providers.at(index));
         QCOMPARE(runtime.roles.last(), QStringLiteral("inbox"));
         client.selectProfile("unified-sent");
         QTRY_COMPARE(client.activeFolder(), QStringLiteral("unified-sent"));
@@ -1709,9 +1713,23 @@ private slots:
         QVERIFY(!done.first()[3].toString().contains("private"));
     }
 
-    void fastmailSubmissionNeedsExplicitConfirmationAndBoundResults()
+    void submissionNeedsExplicitConfirmationAndBoundResults_data()
     {
-        FakeEmailRuntime runtime;
+        QTest::addColumn<QString>("adapter");
+        QTest::addColumn<QString>("provider");
+        QTest::newRow("fastmail") << QStringLiteral("fastmail-jmap-mail") << QStringLiteral("Fastmail");
+        QTest::newRow("gmail") << QStringLiteral("gmail-api") << QStringLiteral("Gmail");
+    }
+
+    void submissionNeedsExplicitConfirmationAndBoundResults()
+    {
+        QFETCH(QString, adapter);
+        QFETCH(QString, provider);
+        auto account = profile();
+        account["adapterKind"] = adapter;
+        auto accounts = snapshot();
+        accounts["profiles"] = QVariantList{account};
+        FakeEmailRuntime runtime(accounts);
         QVERIFY(runtime.start());
         EmailClient client(draftBus(), nullptr, testEngine);
         QSignalSpy done(&client, &EmailClient::draftFinished);
@@ -1720,6 +1738,7 @@ private slots:
         const auto scope = client.profiles().first().toMap().value("draftScope").toString();
         const auto key = client.newDraftId();
         const auto token = client.newDraftId();
+        QCOMPARE(client.profiles().first().toMap().value("sendingProvider").toString(), provider);
         const QVariantMap action{{"outboxId", key}};
         const QVariantMap send{{"outboxId", key}, {"confirmation", token}};
         const auto request = [&](const QString &op, const QVariantMap &values, bool success) {
@@ -1732,6 +1751,7 @@ private slots:
                 QVERIFY(!done.first().at(3).toString().contains("blind"));
             }
         };
+        request("sendOutbox", {{"outboxId", key}, {"confirmation", token}, {"bcc", "blind@example.test"}}, false);
         request("sendOutbox", action, false);
         request("sendOutbox", {{"outboxId", key}, {"confirmation", "invalid"}}, false);
         request("reviewOutbox", send, false);
@@ -1816,7 +1836,7 @@ private slots:
         QVERIFY(runtime.submissions.isEmpty());
 
         runtime.replaceSnapshot(snapshot(8));
-        QTRY_VERIFY(client.profiles().first().toMap().value("fastmailSending").toBool());
+        QTRY_COMPARE(client.profiles().first().toMap().value("sendingProvider").toString(), QStringLiteral("Fastmail"));
         runtime.delaySave = true;
         client.requestDraft("sendOutbox", scope, send);
         QTRY_COMPARE(runtime.submissions.size(), 1);
@@ -1824,6 +1844,7 @@ private slots:
         QTRY_COMPARE(done.size(), 2);
         QVERIFY(done.last()[3].toString().contains("Outbox"));
         QVERIFY(!client.available());
+        QVERIFY(client.profiles().first().toMap().value("sendingProvider").toString().isEmpty());
         const QVariantMap reply{{"outboxId", key}, {"state", "complete"}};
         QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(reply))));
         emit runtime.AuthorityChanged(true);

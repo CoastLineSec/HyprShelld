@@ -3,6 +3,7 @@
 #include "email_identity.h"
 #include "email_mime.h"
 #include "email_recipients.h"
+#include "email_thread.h"
 #include "reply_headers.h"
 
 #include <QCryptographicHash>
@@ -214,6 +215,11 @@ public:
         cancel_(cancel), limit_(std::min<int>(request.maximumMessages, 50)) {}
 
   ImapSyncResult run(const QString &kind, const QString &account);
+  GmailResult submitGmail(const OutboundMessage &message,
+                          const QString &identityId,
+                          const std::function<bool()> &checkpoint);
+  GmailResult checkGmail(const QString &emailId, const QString &messageId,
+                         const QString &sender);
   FastmailResult submit(const QString &account, const OutboundMessage &message,
                         const QString &identityId,
                         const std::function<bool(const QString &)> &checkpoint);
@@ -244,7 +250,8 @@ private:
                                     qsizetype expected);
   std::optional<QByteArray> transfer(const QUrl &url, const QByteArray &body,
                                      bool *missing, bool graphText,
-                                     Payload payload);
+                                     Payload payload,
+                                     ApiMailAdapter::Response *error = nullptr);
   QJsonObject fetch(const QUrl &url, const QByteArray &body = {},
                     bool *missing = nullptr, bool graphText = false,
                     Payload payload = Payload::Metadata);
@@ -252,6 +259,16 @@ private:
   bool appendMessage(const QString &id, ImapEnvelopeMetadata message);
   bool select();
   bool gmail();
+  struct GmailMatch {
+    QString id;
+    QString thread;
+    QString subject;
+    QString from;
+  };
+  // A failed lookup is transient. A successful lookup can also have no
+  // unique match, in which case no provider thread or Sent id is inferred.
+  std::optional<GmailMatch> gmailMatch(const QString &messageId,
+                                       const QString &knownId, bool sent);
   bool gmailPart(const QJsonObject &part, const QString &messageUrl, int depth,
                  bool readText, bool resource = false);
   bool graph();
@@ -276,7 +293,8 @@ private:
   QJsonValue submissions(const QString &account, const QString &emailId);
   bool fastmailBody(const QUrl &url, const QString &account,
                     const QJsonObject &session);
-  void discoverIdentities(const QString &kind, const QString &account);
+  void discoverIdentities(const QString &kind, const QString &account,
+                          QStringView submittingAs = {});
   struct SubmissionResponse {
     QJsonObject update;
     QString methodError;
@@ -445,7 +463,8 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
 std::optional<QByteArray> Operation::transfer(const QUrl &url,
                                               const QByteArray &body,
                                               bool *missing, bool graphText,
-                                              Payload payload) {
+                                              Payload payload,
+                                              ApiMailAdapter::Response *error) {
   if (cancelled() || deadline_.hasExpired())
     return {};
   if (!url.isValid() || url.scheme() != u"https" || url.hasFragment() ||
@@ -469,7 +488,10 @@ std::optional<QByteArray> Operation::transfer(const QUrl &url,
     request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
     request.setHeader(QNetworkRequest::ContentLengthHeader, qint64(body.size()));
   }
-  request.setTransferTimeout(payload == Payload::Upload ? 30000 : 10000);
+  const bool upload =
+      payload == Payload::Upload ||
+      (payload == Payload::Mutation && host_ == u"gmail.googleapis.com");
+  request.setTransferTimeout(upload ? 30000 : 10000);
   request.setRawHeader("Accept", payload == Payload::BinaryFile
                                      ? "application/octet-stream"
                                      : "application/json");
@@ -508,6 +530,8 @@ std::optional<QByteArray> Operation::transfer(const QUrl &url,
       failure_ = Status::Offline;
     else if (response.status)
       failure_ = Status::ProtocolError;
+    if (error && response.body.size() <= maximum)
+      *error = std::move(response);
     return {};
   }
   if (response.body.size() > maximum) {
@@ -637,9 +661,10 @@ bool Operation::gmail() {
     return true;
 
   const auto &folder = *result_.selectedFolder;
+  const int pageSize = limit_ - (request_.sentEmailId.isEmpty() ? 0 : 1);
   auto listUrl =
       QString::fromLatin1(gmailBase) + u"messages?maxResults=" +
-      QString::number(limit_) + u"&labelIds=" +
+      QString::number(pageSize) + u"&labelIds=" +
       QString::fromLatin1(QUrl::toPercentEncoding(folder.serverIdentity));
   if (folder.specialUse == Role::Junk || folder.specialUse == Role::Trash)
     listUrl += u"&includeSpamTrash=true";
@@ -651,11 +676,16 @@ bool Operation::gmail() {
       !(page[u"messages"].isUndefined() &&
         page[u"resultSizeEstimate"].toInteger(-1) == 0))
     return false;
-  const auto ids = page[u"messages"].toArray();
-  if (ids.size() > limit_ || (!page[u"nextPageToken"].isUndefined() &&
-                              !page[u"nextPageToken"].isString()))
+  auto ids = page[u"messages"].toArray();
+  if (ids.size() > pageSize || (!page[u"nextPageToken"].isUndefined() &&
+                                !page[u"nextPageToken"].isString()))
     return false;
   result_.nextPageToken = page[u"nextPageToken"].toString();
+  if (!request_.sentEmailId.isEmpty() &&
+      std::ranges::none_of(ids, [&](const QJsonValue &entry) {
+        return entry[u"id"] == request_.sentEmailId;
+      }))
+    ids.append(QJsonObject{{"id", request_.sentEmailId}});
   for (const auto &entry : ids) {
     const auto id = entry[u"id"].toString();
     if (!identifier(id) || id == u"." || id == u"..")
@@ -1492,12 +1522,194 @@ bool usableIdentity(const QJsonObject &item, bool gmail) {
   return true;
 }
 
-bool jmapId(QStringView value) {
+bool apiId(QStringView value) {
   return !value.isEmpty() && value.size() <= 255 &&
          std::ranges::all_of(value, [](QChar c) {
            return c == u'-' || c == u'_' ||
                   (c.unicode() < 128 && c.isLetterOrNumber());
          });
+}
+
+// Gmail accepts a native thread id only alongside matching reply headers and
+// subject. Resolve the parent in the sending account. An imported Message-ID
+// must never become a caller-supplied Gmail id or an arbitrary search query.
+std::optional<Operation::GmailMatch>
+Operation::gmailMatch(const QString &messageId, const QString &knownId,
+                      bool sent) {
+  static const QRegularExpression searchable(
+      uR"(\A<[a-zA-Z0-9_.+=%-]+@[a-zA-Z0-9_.-]+>\z)"_s);
+  if (!EmailThread::validId(messageId))
+    return GmailMatch{};
+  const auto messages = QString::fromLatin1(gmailBase) + u"messages";
+  QString id = knownId;
+  QString listedThread;
+  if (id.isEmpty()) {
+    if (!searchable.match(messageId).hasMatch())
+      return GmailMatch{};
+    auto url = messages + u"?maxResults=2&q=" +
+               QString::fromLatin1(
+                   QUrl::toPercentEncoding(u"rfc822msgid:"_s + messageId));
+    if (sent)
+      url += u"&labelIds=SENT";
+    const auto page = fetch(QUrl(url));
+    if (page.isEmpty() || page.contains(u"error"_s))
+      return std::nullopt;
+    const auto matches = page[u"messages"].toArray();
+    if (matches.size() != 1 || page.contains(u"nextPageToken"_s))
+      return GmailMatch{};
+    id = matches.first()[u"id"].toString();
+    listedThread = matches.first()[u"threadId"].toString();
+  }
+  if (!apiId(id))
+    return GmailMatch{};
+
+  const auto url =
+      messages + u'/' + id +
+      u"?format=metadata&fields=id,threadId,labelIds,payload/headers"
+      "&metadataHeaders=Message-ID&metadataHeaders=" +
+      (sent ? u"From"_s : u"Subject"_s);
+  bool missing = false;
+  const auto item = fetch(QUrl(url), {}, &missing);
+  if (missing)
+    return GmailMatch{};
+  if (item.isEmpty() || item.contains(u"error"_s))
+    return std::nullopt;
+  const auto labels = item[u"labelIds"].toArray();
+  const auto thread = item[u"threadId"].toString();
+  const auto headers = item[u"payload"][u"headers"].toArray();
+  if (item[u"id"] != id || labels.contains("DRAFT") ||
+      (sent && !labels.contains("SENT")) ||
+      (!listedThread.isEmpty() && listedThread != thread) ||
+      headers.size() > 256)
+    return GmailMatch{};
+
+  ImapEnvelopeMetadata metadata;
+  HeaderParsing::MimeHeaders parser{metadata, {}};
+  QSet<QString> fields;
+  for (const auto &entry : headers) {
+    const auto name = entry[u"name"].toString().toLower();
+    if (name != u"message-id" && name != (sent ? u"from" : u"subject"))
+      continue;
+    if (fields.contains(name) || !entry[u"value"].isString() ||
+        !parser.add(name, entry[u"value"].toString()))
+      return GmailMatch{};
+    fields.insert(name);
+  }
+  if (metadata.rfcMessageId != messageId || fields.size() != 2)
+    return GmailMatch{};
+  return GmailMatch{id, thread, metadata.subject, metadata.sender};
+}
+
+QString conversationSubject(QString value) {
+  static const QRegularExpression prefix(
+      uR"(\A(?:re\s*:\s*)+)"_s, QRegularExpression::CaseInsensitiveOption);
+  return value.trimmed().remove(prefix).trimmed();
+}
+
+// Only an explicit refusal permits another attempt. In particular a 5xx or a
+// timeout after POST might follow acceptance, even when no id was returned.
+SubmissionOutcome gmailRefusal(const ApiMailAdapter::Response &error) {
+  switch (error.status) {
+  case 401:
+  case 429:
+    return SubmissionOutcome::TemporaryFailure;
+  case 403: {
+    const auto reason = QJsonDocument::fromJson(error.body)
+                            .object()[u"error"][u"errors"][0][u"reason"]
+                            .toString();
+    if (reason == u"dailyLimitExceeded" || reason == u"userRateLimitExceeded" ||
+        reason == u"rateLimitExceeded")
+      return SubmissionOutcome::TemporaryFailure;
+    return SubmissionOutcome::Rejected;
+  }
+  case 400:
+  case 404:
+  case 413:
+  case 422:
+    return SubmissionOutcome::Rejected;
+  default:
+    return SubmissionOutcome::Unknown;
+  }
+}
+
+GmailResult Operation::submitGmail(const OutboundMessage &message,
+                                   const QString &identityId,
+                                   const std::function<bool()> &checkpoint) {
+  const GmailResult rejected{SubmissionOutcome::Rejected, {}};
+  const GmailResult temporary{SubmissionOutcome::TemporaryFailure, {}};
+  if (!checkpoint || !EmailCredentialLease::validApiAccessToken(token_))
+    return rejected;
+  const auto sender = EmailIdentity::make(u"gmail", message.sender);
+  if (!sender || sender->id != identityId)
+    return rejected;
+  const auto mime = gmailSubmissionMime(message);
+  if (!mime)
+    return rejected;
+
+  host_ = EmailCredentialLease::mailApiEndpoint(u"gmail-api"_s).host;
+  deadline_ = QDeadlineTimer(60000);
+  discoverIdentities(u"gmail-api"_s, {}, message.sender);
+  if (!result_.identities)
+    return temporary;
+  if (!std::ranges::any_of(
+          *result_.identities, [&](const SendingIdentity &entry) {
+            return entry.id == identityId &&
+                   entry.address.compare(message.sender, Qt::CaseInsensitive) ==
+                       0;
+          }))
+    return rejected;
+
+  QJsonObject resource;
+  QString parentId;
+  if (!message.inReplyTo.isEmpty()) {
+    const auto parent = gmailMatch(message.inReplyTo, {}, false);
+    if (!parent)
+      return temporary;
+    parentId = parent->id;
+    if (apiId(parent->thread) && conversationSubject(parent->subject) ==
+                                     conversationSubject(message.subject))
+      resource.insert(u"threadId"_s, parent->thread);
+  }
+  resource.insert(u"raw"_s, QString::fromLatin1(mime->toBase64(
+                                QByteArray::Base64UrlEncoding |
+                                QByteArray::OmitTrailingEquals)));
+  const auto payload = QJsonDocument(resource).toJson(QJsonDocument::Compact);
+  if (cancelled() || deadline_.hasExpired() || !checkpoint())
+    return temporary;
+  ApiMailAdapter::Response error;
+  const auto response =
+      transfer(QUrl(QString::fromLatin1(gmailBase) + u"messages/send"), payload,
+               nullptr, false, Payload::Mutation, &error);
+  if (!response)
+    return {gmailRefusal(error), {}};
+
+  const auto sent = QJsonDocument::fromJson(*response).object();
+  const auto id = sent[u"id"].toString();
+  const auto thread = sent[u"threadId"];
+  if (!apiId(id) || id == parentId || sent.contains(u"error"_s) ||
+      (!thread.isUndefined() &&
+       (!apiId(thread.toString()) || (resource.contains(u"threadId"_s) &&
+                                      thread != resource[u"threadId"]))) ||
+      (sent.contains(u"labelIds"_s) &&
+       (!sent[u"labelIds"].toArray().contains("SENT") ||
+        sent[u"labelIds"].toArray().contains("DRAFT"))))
+    return {};
+  return {SubmissionOutcome::Accepted, id};
+}
+
+GmailResult Operation::checkGmail(const QString &emailId,
+                                  const QString &messageId,
+                                  const QString &sender) {
+  if (!EmailCredentialLease::validApiAccessToken(token_) ||
+      !EmailIdentity::validAddress(sender))
+    return {};
+  host_ = EmailCredentialLease::mailApiEndpoint(u"gmail-api"_s).host;
+  const auto sent = gmailMatch(messageId, emailId, true);
+  if (!sent || sent->id.isEmpty() ||
+      EmailRecipients::mailbox(sent->from)
+              .address.compare(sender, Qt::CaseInsensitive) != 0)
+    return {};
+  return {SubmissionOutcome::Accepted, sent->id};
 }
 
 bool listComplete(const QJsonObject &value, qsizetype limit) {
@@ -1510,7 +1722,7 @@ bool Operation::openSubmission(const QString &account, QJsonObject &session,
   host_ = EmailCredentialLease::mailApiEndpoint(u"fastmail-jmap-mail"_s).host;
   deadline_ = QDeadlineTimer(60000);
   QUrl url;
-  if (!EmailCredentialLease::validApiAccessToken(token_) || !jmapId(account) ||
+  if (!EmailCredentialLease::validApiAccessToken(token_) || !apiId(account) ||
       !openFastmail(account, session, url) || submissionUrl_.isEmpty())
     return false;
   const auto folders =
@@ -1522,7 +1734,7 @@ bool Operation::openSubmission(const QString &account, QJsonObject &session,
   QSet<QString> ids;
   for (const auto &item : folders[u"list"].toArray()) {
     const auto id = item[u"id"].toString();
-    if (!jmapId(id) || ids.contains(id))
+    if (!apiId(id) || ids.contains(id))
       return false;
     ids.insert(id);
     const auto role = item[u"role"].toString();
@@ -1632,7 +1844,7 @@ Operation::submit(const QString &account, const OutboundMessage &message,
   QSet<QString> ids;
   for (const auto &row : identities[u"list"].toArray()) {
     const auto id = row[u"id"].toString();
-    if (!jmapId(id) || ids.contains(id))
+    if (!apiId(id) || ids.contains(id))
       return rejected;
     ids.insert(id);
     const auto entry = EmailIdentity::make(id, row[u"email"].toString());
@@ -1649,7 +1861,7 @@ Operation::submit(const QString &account, const OutboundMessage &message,
   const auto uploaded =
       fetch(target, message.mime, nullptr, false, Payload::Upload);
   const auto blob = uploaded[u"blobId"].toString();
-  if (uploaded[u"accountId"] != account || !jmapId(blob) ||
+  if (uploaded[u"accountId"] != account || !apiId(blob) ||
       uploaded[u"type"] != u"message/rfc822"_s ||
       uploaded[u"size"].toInteger(-1) != message.mime.size())
     return temporary;
@@ -1665,14 +1877,14 @@ Operation::submit(const QString &account, const OutboundMessage &message,
   QString emailId;
   if (created.isObject() && error.isUndefined()) {
     emailId = created[u"id"].toString();
-    if (!jmapId(emailId) || created[u"blobId"] != blob ||
+    if (!apiId(emailId) || created[u"blobId"] != blob ||
         created[u"size"].toInteger(-1) != message.mime.size())
       return rejected;
   } else if (created.isUndefined() && error[u"type"] == u"alreadyExists"_s) {
     // After a rejected send the original draft may still exist. Message-ID
     // alone is insufficient: an edited draft could share that header.
     emailId = error[u"existingId"].toString();
-    if (!jmapId(emailId))
+    if (!apiId(emailId))
       return rejected;
     const auto existing = findEmail(account, emailId, message.messageId);
     if (existing[u"blobId"] != blob ||
@@ -1714,7 +1926,7 @@ Operation::submit(const QString &account, const OutboundMessage &message,
   const auto &update = receipt.update;
   const auto success = response[u"created"][u"send"];
   const auto failure = response[u"notCreated"][u"send"];
-  if (success.isObject() && jmapId(success[u"id"].toString()) &&
+  if (success.isObject() && apiId(success[u"id"].toString()) &&
       failure.isUndefined() &&
       (success[u"emailId"].isUndefined() || success[u"emailId"] == emailId))
     return {SubmissionOutcome::Accepted, updatedEmail(update, emailId),
@@ -1742,7 +1954,7 @@ FastmailResult Operation::check(const QString &account, const QString &emailId,
                                 const QString &messageId) {
   Filing filing;
   QJsonObject session;
-  if (!jmapId(emailId) || !messageId.startsWith(u'<') ||
+  if (!apiId(emailId) || !messageId.startsWith(u'<') ||
       !messageId.endsWith(u'>') || !openSubmission(account, session, filing))
     return {};
   QString emailState;
@@ -1758,7 +1970,7 @@ FastmailResult Operation::check(const QString &account, const QString &emailId,
   if (matches == QJsonArray{} && filed)
     return {SubmissionOutcome::Accepted, true, false, true};
   const auto ids = matches.toArray();
-  if (ids.size() != 1 || !jmapId(ids.at(0).toString()))
+  if (ids.size() != 1 || !apiId(ids.at(0).toString()))
     return {};
   const auto records =
       jmap(submissionUrl_, account, u"EmailSubmission/get"_s,
@@ -1788,15 +2000,18 @@ FastmailResult Operation::check(const QString &account, const QString &emailId,
   return result;
 }
 
-void Operation::discoverIdentities(const QString &kind,
-                                   const QString &account) {
+void Operation::discoverIdentities(const QString &kind, const QString &account,
+                                   QStringView submittingAs) {
   const bool gmail = kind == u"gmail-api";
   QJsonValue rows;
   if (gmail) {
     const QUrl url(QString::fromLatin1(gmailBase) +
                    u"settings/sendAs?fields=sendAs(sendAsEmail,displayName,"
                    "isPrimary,isDefault,verificationStatus)");
-    rows = fetch(url)[u"sendAs"];
+    const auto response = fetch(url);
+    if (response.contains(u"error"_s))
+      return;
+    rows = response[u"sendAs"];
   } else if (!submissionUrl_.isEmpty()) {
     const auto response =
         jmap(submissionUrl_, account, u"Identity/get"_s,
@@ -1812,8 +2027,18 @@ void Operation::discoverIdentities(const QString &kind,
   QList<SendingIdentity> entries;
   QSet<QString> jmapIds;
   QString preferred, primary;
+  bool sawSender = false;
   for (const auto &row : rows.toArray()) {
     const auto item = row.toObject();
+    // Discovery can coalesce duplicates for display. A send requires one
+    // unambiguous provider row, including any revoked or pending entries.
+    if (!submittingAs.isEmpty() &&
+        item[u"sendAsEmail"].toString().compare(submittingAs,
+                                                Qt::CaseInsensitive) == 0) {
+      if (sawSender)
+        return;
+      sawSender = true;
+    }
     if (!usableIdentity(item, gmail))
       continue;
     const auto providerId = gmail ? u"gmail"_s : item[u"id"].toString();
@@ -1872,10 +2097,10 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   const bool valid =
       !host_.isEmpty() && limit_ > 0 && request_.maximumMessages <= 200 &&
       (request_.sentEmailId.isEmpty() ||
-       (kind == u"fastmail-jmap-mail" && request_.role == u"sent" &&
+       (supportsSubmission(kind) && request_.role == u"sent" &&
         !request_.inventoryOnly && !request_.body &&
         request_.pageToken.isEmpty() && limit_ > 1 &&
-        jmapId(request_.sentEmailId))) &&
+        apiId(request_.sentEmailId))) &&
       (!request_.body ||
        (!request_.inventoryOnly && request_.role.isEmpty() &&
         request_.pageToken.isEmpty() && pathId(request_.body->nativeId) &&
@@ -1949,6 +2174,21 @@ ImapSyncResult ApiMailAdapter::sync(const QString &kind,
                                     const QString &accountId) const {
   return Operation(transport_, accessToken, request, cancel)
       .run(kind, accountId);
+}
+
+GmailResult ApiMailAdapter::submitGmail(
+    const QByteArray &accessToken, const OutboundMessage &message,
+    const QString &identityId, const std::function<bool()> &checkpoint,
+    GCancellable *cancel) const {
+  return Operation(transport_, accessToken, {}, cancel)
+      .submitGmail(message, identityId, checkpoint);
+}
+
+GmailResult ApiMailAdapter::checkGmail(
+    const QByteArray &accessToken, const QString &emailId,
+    const QString &messageId, const QString &sender, GCancellable *cancel) const {
+  return Operation(transport_, accessToken, {}, cancel)
+      .checkGmail(emailId, messageId, sender);
 }
 
 FastmailResult ApiMailAdapter::submitFastmail(

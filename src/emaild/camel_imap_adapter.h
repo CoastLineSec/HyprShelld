@@ -135,7 +135,7 @@ struct ImapPageRequest final {
   bool inventoryOnly = false;
   std::optional<BodyRequest> body;
   bool discoverIdentities = false;
-  // Include an older JMAP message when reconciling the Sent mailbox.
+  // Include an older message when reconciling the Sent mailbox.
   QString sentEmailId;
 };
 

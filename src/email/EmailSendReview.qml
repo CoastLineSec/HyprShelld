@@ -11,6 +11,7 @@ ShellAppDialog {
     required property string account
     required property bool queuing
     property bool finalSend: false
+    property string sendingProvider: ""
     property var draft: ({})
     readonly property string body: draft.plainBody || ""
     readonly property var files: Array.from(draft.attachments || [])
@@ -25,7 +26,7 @@ ShellAppDialog {
     modal: true
     focus: true
     closePolicy: queuing ? Popup.NoAutoClose : Popup.CloseOnEscape
-    title: finalSend ? qsTr("Send with Fastmail?") : qsTr("Review message")
+    title: finalSend ? qsTr("Send with %1?").arg(sendingProvider) : qsTr("Review message")
     onOpened: back.forceActiveFocus(Qt.TabFocusReason)
     onClosed: draft = ({})
 
@@ -100,6 +101,12 @@ ShellAppDialog {
                     objectName: "emailReviewBcc"
                     label: qsTr("Bcc")
                     value: root.draft.bcc || ""
+                }
+                Detail {
+                    objectName: "emailReviewGmailBcc"
+                    visible: root.finalSend && root.sendingProvider === "Gmail" && !!root.draft.bcc?.trim()
+                    text: qsTr("Gmail may keep Bcc addresses in your Sent copy.")
+                    color: ShellTheme.onSurfaceMuted
                 }
 
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }

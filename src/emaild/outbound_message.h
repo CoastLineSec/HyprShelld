@@ -10,18 +10,30 @@ namespace HyprShelld::Emaild {
 
 struct LocalDraft;
 
-// Keep the envelope private to the engine. Blind recipients are envelope
-// destinations only and must not be reconstructed from message headers.
+[[nodiscard]] inline bool supportsSubmission(QStringView adapter) {
+  return adapter == u"fastmail-jmap-mail" || adapter == u"gmail-api";
+}
+
+// Keep the envelope private to the engine. The canonical MIME omits Bcc.
+// Addresses are stored in To, Cc, Bcc order, without display names.
 struct OutboundMessage final {
   QString sender;
   QStringList recipients;
   QByteArray mime;
   QString messageId;
   bool requiresSmtpUtf8 = false;
+  qsizetype blindCount = 0;
+  QString inReplyTo;
+  QString references;
+  QString subject;
 };
 
 [[nodiscard]] std::optional<OutboundMessage>
 prepareMessage(const LocalDraft &draft, QStringView outboxId, qint64 createdUtcMs);
+
+// For the authenticated Gmail request only. Never cache or export this copy.
+[[nodiscard]] std::optional<QByteArray>
+gmailSubmissionMime(const OutboundMessage &message);
 
 enum class SubmissionOutcome { Accepted, TemporaryFailure, Rejected, Unknown };
 enum class SubmissionPhase { BeforeData, AwaitingAcceptance };

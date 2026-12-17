@@ -11,8 +11,19 @@ def verify(scenario, wire):
     assert b"\r" not in wire.replace(b"\r\n", b"")
     assert b"\n" not in wire.replace(b"\r\n", b"")
     assert all(len(line) <= 998 for line in wire.split(b"\r\n"))
-    assert b"blind@example.test" not in wire and b"second@example.test" not in wire
     msg = BytesParser(policy=policy.default.clone(raise_on_defect=True)).parsebytes(wire)
+    if scenario.startswith("gmail-"):
+        scenario = scenario.removeprefix("gmail-")
+        expected = ["blind@example.test"]
+        if scenario == "blind":
+            expected.append("second@example.test")
+        assert len(msg.get_all("Bcc", [])) == 1 and not msg["Bcc"].defects
+        assert [a.addr_spec for a in msg["Bcc"].addresses] == expected
+        for address in expected:
+            assert wire.count(address.encode()) == 1
+        del msg["Bcc"]
+    else:
+        assert b"blind@example.test" not in wire and b"second@example.test" not in wire
     for part in msg.walk():
         for name, header in part.items():
             assert not header.defects

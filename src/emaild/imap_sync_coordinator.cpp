@@ -1,4 +1,5 @@
 #include "imap_sync_coordinator.h"
+#include "email_recipients.h"
 
 #include <QDeadlineTimer>
 
@@ -135,7 +136,7 @@ namespace {
         return ApiMailAdapter().sync(adapter, lease.secret.bytes(), page, cancel,
                                      lease.loginName);
       },
-      .fastmail = ApiMailAdapter{},
+      .submissionAdapter = ApiMailAdapter{},
   };
 }
 
@@ -182,7 +183,7 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
       (!target.attachmentId.isEmpty() &&
        (!target.read || !EmailStorage::validOpaqueId(target.attachmentId))) ||
       (target.submission &&
-       (binding.adapterKind != u"fastmail-jmap-mail" || !runtime_.fastmail ||
+       (!supportsSubmission(binding.adapterKind) || !runtime_.submissionAdapter ||
         target.id != u"sent" || target.read || target.older ||
         !EmailStorage::validOpaqueId(target.submission->outboxId))) ||
       active_.contains(binding.profileId) ||
@@ -277,12 +278,12 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   }
   SubmissionResult recovery;
   if (target.submission && target.submission->action == OutboxOperation::Action::Check) {
-    recovery = storage_.recoverFastmail(
+    recovery = storage_.recoverSubmission(
         {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
         target.submission->outboxId);
     if (!recovery.ok())
       return storageFailure(recovery, cancellable);
-    if (recovery.emailId.isEmpty()) {
+    if (!recovery.checkpointed) {
       // An interrupted preparation never reached the submission checkpoint.
       // Recover locally even while the provider is unavailable.
       EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
@@ -496,52 +497,77 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
       return storageFailure(attempt, cancel);
   }
   EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
-  const auto &adapter = *runtime_.fastmail;
-  FastmailResult remote;
-  if (sending) {
-    const auto checkpoint = [&](const QString &emailId) {
-      if (!usable() ||
-          !storage_.checkpointFastmail(scope, id, attempt.attemptId, emailId).ok())
-        return false;
-      attempt.emailId = emailId;
-      return true;
-    };
-    remote = adapter.submitFastmail(lease.secret.bytes(), lease.loginName,
-                                    attempt.message, attempt.identityId, checkpoint, cancel);
+  const auto &adapter = *runtime_.submissionAdapter;
+  const bool gmail = binding.adapterKind == u"gmail-api";
+  const auto checkpoint = [&](const QString &emailId) {
+    if (!usable() ||
+        !storage_.checkpointSubmission(scope, id, attempt.attemptId, emailId).ok())
+      return false;
+    attempt.emailId = emailId;
+    return true;
+  };
+
+  SubmissionOutcome outcome = SubmissionOutcome::Unknown;
+  bool syncSent = false;
+  bool failed = attempt.deliveryFailed;
+  if (gmail) {
+    // Google assigns the provider ID on acceptance. The local checkpoint
+    // must already be durable before the first byte of messages.send.
+    const auto response = sending
+        ? adapter.submitGmail(lease.secret.bytes(), attempt.message, attempt.identityId,
+                              [&] { return checkpoint({}); }, cancel)
+        : adapter.checkGmail(lease.secret.bytes(), attempt.emailId,
+                             attempt.message.messageId, attempt.message.sender, cancel);
+    outcome = response.outcome;
+    if (outcome == SubmissionOutcome::Accepted) {
+      if (response.emailId.isEmpty() ||
+          (!attempt.emailId.isEmpty() && response.emailId != attempt.emailId))
+        outcome = SubmissionOutcome::Unknown;
+      else {
+        attempt.emailId = response.emailId;
+        syncSent = true;
+      }
+    }
   } else {
-    remote = adapter.checkFastmail(lease.secret.bytes(), lease.loginName,
-                                   attempt.emailId, attempt.message.messageId, cancel);
+    const auto response = sending
+        ? adapter.submitFastmail(lease.secret.bytes(), lease.loginName, attempt.message,
+                                 attempt.identityId, checkpoint, cancel)
+        : adapter.checkFastmail(lease.secret.bytes(), lease.loginName,
+                                attempt.emailId, attempt.message.messageId, cancel);
     // Manually moving a draft into Sent is not proof it was submitted.
-    if (remote.filingOnly && !attempt.accepted)
-      remote = {};
+    if (!response.filingOnly || attempt.accepted) {
+      outcome = response.outcome;
+      syncSent = response.filed;
+      failed |= response.deliveryFailed;
+    }
   }
 
   // Persist the provider decision even if the window closed mid-request.
   // An unavailable account, failed write or interrupted check never unlocks
   // an already submitted message.
-  const bool failed = attempt.deliveryFailed || remote.deliveryFailed;
-  if (sending || (remote.outcome == SubmissionOutcome::Accepted &&
-                  (!attempt.accepted || (remote.deliveryFailed && !attempt.deliveryFailed)))) {
-    const auto saved = storage_.finishSubmission(scope, id, attempt.attemptId,
-                                                remote.outcome, failed);
+  const bool accepted = outcome == SubmissionOutcome::Accepted;
+  if (sending || (accepted && (!attempt.accepted || failed != attempt.deliveryFailed))) {
+    const auto saved = storage_.finishSubmission(
+        scope, id, attempt.attemptId, outcome, failed,
+        gmail && accepted ? QStringView(attempt.emailId) : QStringView{});
     if (!saved.ok())
       return storageFailure(saved, cancel);
   }
   if (failed)
     result.submissionState = QStringLiteral("delivery-failed");
-  else if (attempt.accepted || remote.outcome == SubmissionOutcome::Accepted)
+  else if (attempt.accepted || accepted)
     result.submissionState = QStringLiteral("accepted");
-  else if (sending && remote.outcome == SubmissionOutcome::TemporaryFailure)
+  else if (sending && outcome == SubmissionOutcome::TemporaryFailure)
     result.submissionState = QStringLiteral("retryable");
-  else if (sending && remote.outcome == SubmissionOutcome::Rejected)
+  else if (sending && outcome == SubmissionOutcome::Rejected)
     result.submissionState = QStringLiteral("user-action");
   else
     result.submissionState = QStringLiteral("unknown");
 
-  if (remote.outcome != SubmissionOutcome::Accepted || !remote.filed || !usable())
+  if (!accepted || !syncSent || !usable())
     return result;
 
-  // Confirm the precise imported copy in the account's real Sent mailbox
+  // Confirm the precise submitted copy in the account's real Sent mailbox
   // before removing local recovery data. A refresh failure is not a send failure.
   ImapPageRequest page;
   page.role = QStringLiteral("sent");
@@ -552,6 +578,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   const auto &messageId = attempt.message.messageId;
   if (sent.status != ImapSyncStatus::Ready || !usable() ||
       !std::ranges::any_of(sent.messages, [&](const ImapEnvelopeMetadata &item) {
+        if (gmail && EmailRecipients::mailbox(item.sender).address.compare(
+                         attempt.message.sender, Qt::CaseInsensitive) != 0)
+          return false;
         return item.nativeId == attempt.emailId && !(item.systemFlags & ImapMessageDraft) &&
                (item.rfcMessageId == messageId ||
                 item.rfcMessageId == QStringView(messageId).sliced(1, messageId.size() - 2));
@@ -559,7 +588,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
     return result;
   const auto synced = savePage(binding, page, sent, {}, true, cancel);
   if (!failed && synced.state == u"metadata-ready" && !cancelled(cancel) &&
-      storage_.completeFastmail(scope, id, attempt.attemptId).ok())
+      storage_.completeSubmission(scope, id, attempt.attemptId).ok())
     result.submissionState = QStringLiteral("complete");
   return result;
 }

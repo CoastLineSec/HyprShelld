@@ -1,5 +1,8 @@
 #include <gio/gio.h>
 
+#include "email/email_client.h"
+#include "api_test_adaptor.h"
+#include <QSignalSpy>
 #include "emaild/api_mail_adapter.h"
 #include "emaild/imap_sync_coordinator.h"
 #include <QDBusArgument>
@@ -438,6 +441,146 @@ struct Fixture {
   }
 };
 
+struct GmailFixture {
+  Fixture profile;
+  LocalDraft draft;
+  OutboundMessage message;
+  QString identityId;
+  Reply response = json({{"id", "remote"}, {"labelIds", QJsonArray{"SENT"}}});
+  QString fault;
+  QStringList calls;
+  QJsonObject posted;
+  int pageSize = 0;
+
+  explicit GmailFixture(QString subject = u"Re: Workshop"_s,
+                        QString parent = u"<parent+id@example.test>"_s) {
+    profile.identities = {
+        QJsonObject{{"sendAsEmail", "me@example.test"}, {"isPrimary", true}},
+        QJsonObject{{"sendAsEmail", "work@example.test"},
+                    {"verificationStatus", "accepted"}}};
+    draft.to = "to@example.test";
+    draft.bcc = "hidden@example.test";
+    draft.subject = subject;
+    draft.plainBody = "Hello";
+    draft.inReplyTo = parent;
+    draft.references = parent;
+    draft.identityAddress = "work@example.test";
+    message = prepareMessage(draft,
+                             QUuid::createUuid().toString(QUuid::WithoutBraces),
+                             1700000000000)
+                  .value();
+    identityId = HyprShelld::EmailIdentity::make(u"gmail", message.sender)->id;
+  }
+
+  Reply respond(const QNetworkRequest &request, const QByteArray &body) {
+    auto &valid = profile.validRequests;
+    const auto url = request.url();
+    const auto path = url.path();
+    const QUrlQuery query(url);
+    valid &= url.scheme() == u"https" &&
+             url.authority() == u"gmail.googleapis.com" && !url.hasFragment() &&
+             path.startsWith(u"/gmail/v1/users/me/") &&
+             request.attribute(QNetworkRequest::RedirectPolicyAttribute) ==
+                 QNetworkRequest::ManualRedirectPolicy &&
+             request.rawHeader("Authorization") == "Bearer " + token &&
+             !url.toEncoded().contains(token) &&
+             !url.toEncoded().contains("hidden") &&
+             !url.toEncoded().contains("Bcc");
+    if (path.endsWith(u"/messages/send")) {
+      calls.append("send");
+      valid &=
+          !url.hasQuery() && !body.isEmpty() &&
+          request.rawHeader("Content-Type") == "application/json" &&
+          request.header(QNetworkRequest::ContentLengthHeader).toLongLong() ==
+              body.size() &&
+          request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute)
+              .toBool();
+      posted = QJsonDocument::fromJson(body).object();
+      const auto mime = QByteArray::fromBase64(posted["raw"].toString().toLatin1(),
+                                               QByteArray::Base64UrlEncoding);
+      message.messageId = QString::fromLatin1(mime.split('\n').value(1).mid(12).trimmed());
+      valid &= message.messageId.startsWith(u'<') && message.messageId.endsWith(u"@example.test>");
+      return response;
+    }
+    valid &= body.isEmpty();
+    if (path.endsWith(u"/messages") && query.hasQueryItem("q")) {
+      const bool sent = query.hasQueryItem("labelIds");
+      calls.append(sent ? "findSent" : "findParent");
+      valid &=
+          query.queryItemValue("maxResults") == "2" &&
+          (!sent || query.queryItemValue("labelIds") == "SENT") &&
+          query.queryItemValue("q", QUrl::FullyDecoded) ==
+              u"rfc822msgid:" + (sent ? message.messageId : draft.inReplyTo);
+      if (fault == "offline")
+        return {503, {}};
+      if (fault == "absent")
+        return json({{"resultSizeEstimate", 0}});
+      const QJsonObject row{{"id", sent ? "remote" : "parent"},
+                            {"threadId", "discussion"}};
+      if (fault == "several")
+        return json({{"messages", QJsonArray{row, row}}});
+      if (fault == "more")
+        return json({{"messages", QJsonArray{row}}, {"nextPageToken", "more"}});
+      return json({{"messages", QJsonArray{row}}});
+    }
+    if (path.endsWith(u"/messages/parent") ||
+        path.endsWith(u"/messages/remote")) {
+      const bool sent = path.endsWith(u"/remote");
+      calls.append(sent ? "sent" : "parent");
+      const auto fields = query.allQueryItemValues("metadataHeaders");
+      valid &= query.queryItemValue("format") == "metadata" &&
+               !query.queryItemValue("fields").contains("body") &&
+               (fields.size() > 2 ||
+                fields == QStringList{"Message-ID", sent ? "From" : "Subject"});
+      const auto id = sent ? message.messageId : draft.inReplyTo;
+      QJsonArray headers{
+          QJsonObject{
+              {"name", "Message-ID"},
+              {"value", fault == "mismatch" ? u"<else@example.test>"_s : id}},
+          QJsonObject{{"name", "Subject"},
+                      {"value", "=?UTF-8?Q?RE=3A_Workshop?="}},
+          QJsonObject{{"name", "From"},
+                      {"value", fault == "sender"
+                                    ? "other@example.test"
+                                    : "Studio <work@example.test>"}},
+          QJsonObject{{"name", "To"}, {"value", draft.to}},
+          QJsonObject{{"name", "Bcc"}, {"value", draft.bcc}}};
+      if (fault == "duplicate")
+        headers.append(headers.first());
+      QJsonArray labels{sent && fault != "wrongFolder" ? "SENT" : "INBOX"};
+      if (fault == "draft")
+        labels.append("DRAFT");
+      return json({{"id", sent ? "remote" : "parent"},
+                   {"threadId", fault == "thread" ? "other" : "discussion"},
+                   {"labelIds", labels},
+                   {"sizeEstimate", 456},
+                   {"internalDate", "1700000000000"},
+                   {"payload", QJsonObject{{"headers", headers}}}});
+    }
+    if (path.endsWith(u"/messages"))
+      pageSize = query.queryItemValue("maxResults").toInt();
+    calls.append(url.fileName());
+    return profile.google(url);
+  }
+
+  ApiMailAdapter adapter() {
+    return ApiMailAdapter([this](const auto &request, const auto &body) {
+      return respond(request, body);
+    });
+  }
+
+  GmailResult submit() {
+    return adapter().submitGmail(token, message, identityId, [this] {
+      calls.append("checkpoint");
+      return fault != "checkpoint";
+    });
+  }
+
+  GmailResult check(const QString &id = {}) {
+    return adapter().checkGmail(token, id, message.messageId, message.sender);
+  }
+};
+
 struct FastmailFixture {
   OutboundMessage message{
       u"work@example.test"_s,
@@ -673,6 +816,175 @@ struct FastmailFixture {
 class ApiMailTest final : public QObject {
   Q_OBJECT
 private slots:
+  void confirmedGmailSend_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::addColumn<QString>("state");
+    QTest::newRow("confirmed") << QString{} << u"complete"_s;
+    QTest::newRow("alias-revoked") << u"revoked"_s << u"user-action"_s;
+    QTest::newRow("quota") << u"quota"_s << u"retryable"_s;
+    QTest::newRow("lost-reply") << u"lost"_s << u"unknown"_s;
+    QTest::newRow("wrong-sender") << u"sender"_s << u"accepted"_s;
+    QTest::newRow("delayed-filing") << u"wrongFolder"_s << u"accepted"_s;
+  }
+
+  void confirmedGmailSend() {
+    QFETCH(QString, fault);
+    QFETCH(QString, state);
+    namespace Lease = HyprShelld::EmailCredentialLease;
+    const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    EmailStorage storage(temporary.filePath(u"mail"_s));
+    const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
+        .serviceConnectionId = uuid(), .providerId = u"google"_s,
+        .displayName = u"Test"_s, .adapterKind = gmail, .bindingReceipt = uuid(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    GmailFixture fixture;
+    fixture.fault = fault;
+    if (fault == u"lost")
+      fixture.response = {0, {}};
+    if (fault == u"quota")
+      fixture.response = {429, {}};
+    auto &draft = fixture.draft;
+    draft.draftId = uuid();
+    draft.identitySpecified = true;
+    draft.identityId = fixture.identityId;
+    draft.attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}};
+    const auto sender = HyprShelld::EmailIdentity::make(u"gmail", draft.identityAddress);
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(!key.isEmpty());
+
+    auto engine = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    const auto disconnectBuses = qScopeGuard([&] {
+      app.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+      engine.unregisterService(QString::fromLatin1(emailBusName));
+      QDBusConnection::disconnectFromBus(engine.name());
+      QDBusConnection::disconnectFromBus(app.name());
+    });
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
+    QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
+    const auto lease = [](Lease::Request request, int) {
+      EmailCredentialLeaseResult grant;
+      grant.granted = request.role == u"api";
+      grant.requestId = request.requestId;
+      grant.profileId = request.profileId;
+      grant.role = request.role;
+      grant.bindingGeneration = request.bindingGeneration;
+      grant.bindingReceipt = request.bindingReceipt;
+      grant.endpoint = Lease::mailApiEndpoint(gmail);
+      grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, grant.role);
+      grant.loginName = u"1234567890"_s;
+      grant.secret = SecureLeaseBytes(token);
+      grant.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
+      return grant;
+    };
+    const auto run = [&](bool recovery) {
+      ImapSyncCoordinator worker(storage, {
+          .acquireLease = lease,
+          .apiSync = [&](const QString &kind, const EmailCredentialLeaseResult &grant,
+                         const ImapPageRequest &page, GCancellable *cancel) {
+            return fixture.adapter().sync(kind, grant.secret.bytes(), page, cancel, grant.loginName);
+          },
+          .submissionAdapter = fixture.adapter()}, {});
+      EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+        return owner == app.baseService();
+      });
+      service.setSyncRuntime([&](auto binding, auto target, auto done) {
+        return worker.request(binding, std::move(done), target);
+      }, [&](auto id) { worker.cancel(id); });
+      Email1Adaptor adaptor(&service);
+      const auto path = QString::fromLatin1(emailObjectPath);
+      QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAdaptors));
+      const auto unregister = qScopeGuard([&] { engine.unregisterObject(path); });
+      HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const QString &owner) {
+        return owner == engine.baseService();
+      });
+      client.start();
+      QTRY_VERIFY(client.available());
+      client.selectProfile(profile.profileId);
+      QTRY_VERIFY(!client.busy());
+      const auto account = client.profiles().first().toMap();
+      QCOMPARE(account["sendingProvider"].toString(), "Gmail");
+      const auto handle = account["draftScope"].toString();
+      QSignalSpy replies(&client, &HyprShelld::EmailClient::draftFinished);
+      QVariantMap result;
+      const auto call = [&](const QString &op, const QVariantMap &values, bool success = true) {
+        QTRY_VERIFY(!client.busy());
+        client.requestDraft(op, handle, values);
+        QTRY_COMPARE(replies.size(), 1);
+        const auto reply = replies.takeFirst();
+        const auto error = reply.at(3).toString();
+        QVERIFY2(error.isEmpty() == success, qPrintable(op + u" " + error));
+        result = reply.at(2).toMap();
+      };
+      const QVariantMap action{{"outboxId", key}};
+      call("outbox", {{"offset", 0}});
+      const auto rows = result["items"].toList();
+      QCOMPARE(rows.size(), 1);
+      const auto entry = rows.first().toMap();
+      QVERIFY(!entry.contains("bcc"));
+      QCOMPARE(entry["canCheck"].toBool(), recovery);
+      QCOMPARE(entry["canSend"].toBool(), !recovery);
+      if (recovery) {
+        call("reviewOutbox", action, false);
+        call("retryOutbox", action, false);
+        if (fault == u"lost") {
+          fixture.fault = "absent";
+          call("checkSubmission", action);
+          QCOMPARE(result["state"].toString(), "unknown");
+          QVERIFY(!storage.retryOutbox(scope, key).ok());
+        }
+        fixture.fault.clear();
+        call("checkSubmission", action);
+        QCOMPARE(result["state"].toString(), "complete");
+      } else {
+        call("reviewOutbox", action);
+        QCOMPARE(result["identityAddress"].toString(), sender->address);
+        QCOMPARE(result["bcc"].toString(), draft.bcc);
+        QCOMPARE(result["attachmentCount"].toUInt(), 1U);
+        const QVariantMap send{{"outboxId", key}, {"confirmation", result["confirmation"]}};
+        QVERIFY(fixture.calls.isEmpty());
+        if (fault == u"revoked")
+          fixture.profile.identities.removeLast();
+        call("sendOutbox", send);
+        QCOMPARE(result["state"].toString(), state);
+        call("sendOutbox", send, false);
+      }
+    };
+    run(false);
+    if (QTest::currentTestFailed())
+      return;
+    if (state == u"accepted" || state == u"unknown") {
+      storage.close();
+      QVERIFY(storage.open().ok());
+      run(true);
+      if (QTest::currentTestFailed())
+        return;
+    }
+    QVERIFY(fixture.profile.validRequests);
+    QCOMPARE(fixture.calls.count("send"), fault == u"revoked" ? 0 : 1);
+    if (fault == u"revoked" || fault == u"quota") {
+      QCOMPARE(storage.listOutbox(scope, 0).entries.size(), 1);
+      return;
+    }
+    QCOMPARE(fixture.posted["threadId"].toString(), "discussion");
+    QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
+    const auto sent = storage.queryImapMessages(scope.profileId, scope.bindingReceipt,
+                                                1, {}, 50, 0, {}, u"sent", true);
+    QCOMPARE(sent.messages.size(), 1);
+    const auto &item = sent.messages.first();
+    QVERIFY(!item.recipients.contains(draft.bcc));
+    const auto stored = storage.readMessage(scope, item.sourceFolderId, item.messageId);
+    QVERIFY(stored.ok());
+    QCOMPARE(stored.source.nativeId, "remote");
+  }
+
   void confirmedFastmailSend_data() {
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");
@@ -762,7 +1074,7 @@ private slots:
                          const ImapPageRequest &page, GCancellable *cancel) {
             return fixture.adapter().sync(kind, grant.secret.bytes(), page, cancel, grant.loginName);
           },
-          .fastmail = fixture.adapter()}, {});
+          .submissionAdapter = fixture.adapter()}, {});
       EmailEngineService service(storage, nullptr, [&](const QString &owner) {
         return owner == app.baseService();
       });
@@ -969,6 +1281,169 @@ private slots:
     request.role = "inbox";
     QCOMPARE(adapter.sync(fastmail, token, request, nullptr, account).status,
              Status::Invalid);
+  }
+
+  void gmailSubmitsOnlyTheVerifiedAliasAndExactParent() {
+    GmailFixture fixture;
+    const auto result = fixture.submit();
+    QCOMPARE(result.outcome, SubmissionOutcome::Accepted);
+    QCOMPARE(result.emailId, "remote");
+    QVERIFY(fixture.profile.validRequests);
+    QCOMPARE(fixture.calls, QStringList({"sendAs", "findParent", "parent",
+                                         "checkpoint", "send"}));
+    QCOMPARE(fixture.posted.size(), 2);
+    QCOMPARE(fixture.posted["threadId"].toString(), "discussion");
+    const auto raw = fixture.posted["raw"].toString().toLatin1();
+    const auto mime =
+        QByteArray::fromBase64(raw, QByteArray::Base64UrlEncoding);
+    QCOMPARE(mime, gmailSubmissionMime(fixture.message).value());
+    QVERIFY(mime.contains("\r\nFrom: work@example.test\r\n"));
+    QVERIFY(mime.contains("\r\nBcc: hidden@example.test\r\n"));
+    QVERIFY(mime.contains("\r\nIn-Reply-To: <parent+id@example.test>\r\n"));
+    QVERIFY(mime.contains("\r\nReferences: <parent+id@example.test>\r\n"));
+    QVERIFY(!fixture.message.mime.contains("hidden@example.test"));
+    QVERIFY(!raw.contains('/') && !raw.contains('+') && !raw.contains('='));
+  }
+
+  void gmailDoesNotGuessAConversation() {
+    for (const auto &fault : {"mismatch", "duplicate", "thread", "several",
+                              "more", "absent", "draft", "subject"}) {
+      GmailFixture fixture(QString::fromLatin1(fault) == "subject"
+                               ? u"Re: New topic"_s
+                               : u"Re: Workshop"_s);
+      fixture.fault = fault;
+      QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Accepted);
+      QVERIFY(!fixture.posted.contains("threadId"));
+      QVERIFY(fixture.profile.validRequests);
+      QCOMPARE(fixture.calls.count("send"), 1);
+    }
+    for (const auto &parent : {QString{}, u"<unsafe&query@example.test>"_s}) {
+      GmailFixture fixture(u"Fwd: Workshop"_s, parent);
+      QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Accepted);
+      QCOMPARE(fixture.calls, QStringList({"sendAs", "checkpoint", "send"}));
+      QVERIFY(!fixture.posted.contains("threadId"));
+    }
+  }
+
+  void gmailPreflightFailureNeverSubmits() {
+    GmailFixture conflict;
+    conflict.profile.identities.append(
+        QJsonObject{{"sendAsEmail", "WORK@example.test"},
+                    {"verificationStatus", "pending"}});
+    QCOMPARE(conflict.submit().outcome, SubmissionOutcome::TemporaryFailure);
+    QCOMPARE(conflict.calls, QStringList{"sendAs"});
+
+    GmailFixture fixture;
+    fixture.profile.identities[1] =
+        QJsonObject{{"sendAsEmail", fixture.message.sender},
+                    {"verificationStatus", "pending"}};
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Rejected);
+    fixture.profile.identities.removeLast();
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Rejected);
+    fixture.profile.identityStatus = 401;
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::TemporaryFailure);
+    fixture.identityId =
+        HyprShelld::EmailIdentity::make(u"gmail", u"me@example.test"_s)->id;
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Rejected);
+    QCOMPARE(fixture.calls, QStringList({"sendAs", "sendAs", "sendAs"}));
+    QVERIFY(fixture.profile.validRequests);
+    GmailFixture reply;
+    reply.fault = "offline";
+    QCOMPARE(reply.submit().outcome, SubmissionOutcome::TemporaryFailure);
+    QVERIFY(!reply.calls.contains("checkpoint"));
+    reply.fault = "checkpoint";
+    QCOMPARE(reply.submit().outcome, SubmissionOutcome::TemporaryFailure);
+    QCOMPARE(reply.calls.count("checkpoint"), 1);
+    QVERIFY(!reply.calls.contains("send"));
+  }
+
+  void gmailResponseNeverTriggersASecondPost() {
+    using Outcome = SubmissionOutcome;
+    const QList<std::pair<Reply, Outcome>> responses{
+        {{400, {}}, Outcome::Rejected},
+        {{401, {}}, Outcome::TemporaryFailure},
+        {{403, {}}, Outcome::Rejected},
+        {{403, R"({"error":{"errors":[{"reason":"userRateLimitExceeded"}]}})"},
+         Outcome::TemporaryFailure},
+        {{429, {}}, Outcome::TemporaryFailure},
+        {{0, {}}, Outcome::Unknown},
+        {{307, {}}, Outcome::Unknown},
+        {{408, {}}, Outcome::Unknown},
+        {{503, {}}, Outcome::Unknown},
+        {{200, "malformed"}, Outcome::Unknown},
+        {json({{"id", "../bad"}}), Outcome::Unknown},
+        {json({{"id", "remote"}, {"error", "bad"}}), Outcome::Unknown},
+        {json({{"id", "remote"}, {"labelIds", QJsonArray{"DRAFT"}}}),
+         Outcome::Unknown}};
+    for (const auto &[reply, expected] : responses) {
+      GmailFixture fixture(u"Workshop"_s, {});
+      fixture.response = reply;
+      const auto result = fixture.submit();
+      QCOMPARE(result.outcome, expected);
+      QVERIFY(result.emailId.isEmpty());
+      QCOMPARE(fixture.calls, QStringList({"sendAs", "checkpoint", "send"}));
+      QVERIFY(fixture.profile.validRequests);
+    }
+  }
+
+  void gmailAmbiguousReplyAcknowledgementNeedsVerification() {
+    for (const auto &response :
+         {json({{"id", "parent"}}),
+          json({{"id", "remote"}, {"threadId", "different"}})}) {
+      GmailFixture fixture;
+      fixture.response = response;
+      QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Unknown);
+      QCOMPARE(fixture.calls.count("send"), 1);
+      QCOMPARE(fixture.check().outcome, SubmissionOutcome::Accepted);
+      QCOMPARE(fixture.calls.count("send"), 1);
+    }
+  }
+
+  void gmailRecoveryRequiresAnExactSentCopy() {
+    GmailFixture fixture;
+    fixture.response = {};
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Unknown);
+    for (const auto &fault :
+         {"absent", "offline", "several", "more", "duplicate", "thread",
+          "mismatch", "sender", "wrongFolder", "draft"}) {
+      fixture.fault = fault;
+      QCOMPARE(fixture.check().outcome, SubmissionOutcome::Unknown);
+    }
+    fixture.fault.clear();
+    const auto found = fixture.check();
+    QCOMPARE(found.outcome, SubmissionOutcome::Accepted);
+    QCOMPARE(found.emailId, "remote");
+    QCOMPARE(fixture.calls.count("send"), 1);
+    QCOMPARE(fixture.calls.count("checkpoint"), 1);
+    fixture.calls.clear();
+    QCOMPARE(fixture.check("../bad").outcome, SubmissionOutcome::Unknown);
+    QCOMPARE(fixture.check(found.emailId).outcome, SubmissionOutcome::Accepted);
+    QCOMPARE(fixture.calls, QStringList{"sent"});
+    QVERIFY(fixture.profile.validRequests);
+  }
+
+  void gmailTargetsAnOlderSentMessageWithoutChangingThePageToken() {
+    GmailFixture fixture;
+    const auto adapter = fixture.adapter();
+    ImapPageRequest request;
+    request.role = "sent";
+    request.maximumMessages = 2;
+    request.sentEmailId = "remote";
+    const auto page = adapter.sync(gmail, token, request);
+    QCOMPARE(page.status, Status::Ready);
+    QCOMPARE(page.nextPageToken, "abc+/=");
+    QCOMPARE(fixture.pageSize, 1);
+    QCOMPARE(page.messages.size(), 1);
+    const auto &sent = page.messages.first();
+    QCOMPARE(sent.nativeId, request.sentEmailId);
+    QCOMPARE(sent.rfcMessageId, fixture.message.messageId);
+    QCOMPARE(sent.recipients, QStringList{fixture.draft.to});
+    QVERIFY(fixture.profile.validRequests);
+    request.pageToken = page.nextPageToken;
+    QCOMPARE(adapter.sync(gmail, token, request).status, Status::Invalid);
+    request.pageToken.clear();
+    request.role = "inbox";
+    QCOMPARE(adapter.sync(gmail, token, request).status, Status::Invalid);
   }
 
   void gmailListsOnlyPrimaryAndVerifiedSenders() {

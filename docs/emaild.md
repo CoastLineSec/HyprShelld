@@ -120,7 +120,7 @@ descriptions can appear in place of pictures.
 Emaild accepts up to 512 KiB of UTF-8 text per version of the body. If the
 formatted version exceeds the limit, the reader can still show a usable
 plain-text alternative. If neither version is readable, the header stays
-available along with any attachments Emaild could identify. For sending, see [Send with Fastmail](#send-with-fastmail).
+available along with any attachments Emaild could identify. See [Send with Gmail or Fastmail](#send-with-gmail-or-fastmail).
 
 Emaild keeps up to 128 downloaded messages per profile in its private local
 database. Each copy includes plain text, any filtered formatting and a list
@@ -272,8 +272,8 @@ recipients, subject, plain text and attached copies. A reply keeps the
 original conversation identifiers when available. Forwarding starts a new
 conversation.
 
-Emaild keeps the delivery recipient list separate. Bcc addresses belong
-only to that list. A Bcc-only message shows **undisclosed-recipients**
+Emaild keeps Bcc addresses in a separate delivery list during preparation.
+A Bcc-only message shows **undisclosed-recipients**
 in To. Check the message text, quoted material and files for addresses
 you may have included yourself.
 
@@ -285,13 +285,14 @@ To prepare one, choose **Return to drafts**, review it and move it back
 to the Outbox. Accounts without a verified sender can still use the local
 queue. Emaild never guesses a From address from an account label.
 
-## Send with Fastmail
+## Send with Gmail or Fastmail
 
-Sending requires [Fastmail browser sign-in](online-accounts.md#fastmail-browser-account-sign-in)
-and **Connect Email** in Online Accounts. Your build must include a Fastmail
-client registration. Enable this account in Emaild and sync its Inbox to load
-your From addresses. Fastmail app passwords use IMAP. That connection and
-other providers keep the Outbox local.
+Use [Google sign-in](online-accounts.md#add-a-google-account) for Gmail or
+[Fastmail browser sign-in](online-accounts.md#fastmail-browser-account-sign-in)
+for JMAP. Your build needs a client registration for the provider. Choose
+**Connect Email** in Online Accounts, enable the account in Emaild and sync
+its Inbox to load your From addresses. Other connections, including Fastmail
+IMAP with an app password, keep the Outbox local.
 
 1. [Review and queue the message](#review-and-queue-a-message). In that
    account's **Outbox**, choose **Review & send…**.
@@ -301,16 +302,41 @@ other providers keep the Outbox local.
 3. Choose **Send now** to send that message once. A review expires after two
    minutes. If it expires, open **Review & send…** again.
 
-Emaild checks the selected alias with Fastmail again before uploading the
-message. It uses the account's Drafts folder to prepare the submission,
+Emaild checks the selected From address again before sending. If an alias
+was removed or lost verification, sync the Inbox, return the message to
+drafts and choose an available address.
+
+### Send with Gmail
+
+Emaild looks for the original message in the sending account. When a single
+parent matches the reply headers and subject, Emaild uses that Gmail
+conversation. Otherwise Gmail chooses how to group the message. Changing
+the subject can start a new conversation.
+
+[Gmail sends to recipients in the message headers](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send).
+Emaild adds the Bcc addresses to a private copy for this upload. Gmail may
+retain them in your own Sent copy. The Outbox list, synced message summaries
+and draft exports omit Bcc. The encoded message, including attachments and
+the private header, must fit within 35 MiB.
+
+If the connection breaks after you confirm, choose **Check status**.
+Emaild looks in Sent for the matching message and sender. If Gmail has
+yet to index the message, check again later. Emaild keeps the local copy
+and blocks resending while the result is uncertain.
+
+### Send with Fastmail
+
+Emaild uses the account's Drafts folder to prepare the submission,
 including attached copies. Blind recipients are supplied separately to Fastmail.
 The message in Sent omits Bcc. If a send fails after upload, a copy can remain
 in Fastmail's Drafts folder. Check the Outbox before sending from another app.
 
-After Fastmail accepts the message, Emaild syncs the matching copy into
-**Sent** and **All Sent** and clears the local Outbox entry. Acceptance means
-Fastmail took responsibility for the message. A recipient's server may still
-reject it later. Check your Inbox for delivery notices.
+### After sending
+
+Once Emaild syncs the exact accepted copy into **Sent** and **All Sent**,
+it clears the local Outbox entry. Acceptance means the provider took
+responsibility for sending. A recipient's server may still reject the message
+later. Check your Inbox for delivery notices.
 
 Opening Emaild, syncing folders, rechecking a message and restarting the
 computer never send queued mail. Closing the window after **Send now** cannot
@@ -326,10 +352,10 @@ reply information and attached files.
 
 | Status | What to do |
 | --- | --- |
-| **Pending** | Use **Review & send…** for eligible Fastmail messages. **Recheck**, where shown, validates a local entry without sending it. |
+| **Pending** | Use **Review & send…** for eligible Gmail and Fastmail messages. **Recheck**, where shown, validates a local entry without sending it. |
 | **Retry available** | If needed, sync the Inbox to refresh From addresses. **Retry** checks the entry again. Sending still requires a new confirmation. |
 | **Needs attention** | Follow the message beside the entry. If the sender has been removed, return to drafts and choose a new From address. If account access changed, review the draft again before queueing. |
-| **Accepted** | Fastmail accepted the message. Choose **Check status** to sync its Sent copy without sending again. |
+| **Accepted** | The provider accepted the message. Choose **Check status** to sync its Sent copy without sending again. |
 | **Delivery issue** | Fastmail reported a cancellation or a delivery failure. Some recipients may have received the message. Check Fastmail before composing another copy. |
 | **Status unknown** | Choose **Check status** when available. Emaild checks for a submission and can finish filing a confirmed message in Sent. An interruption before submission allows a fresh review. If the outcome stays uncertain, retry and cancellation remain blocked to avoid duplicates. |
 

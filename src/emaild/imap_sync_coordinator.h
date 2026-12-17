@@ -28,7 +28,7 @@ public:
     AdapterSync sync;
     std::function<ImapSyncResult(const QString &, const EmailCredentialLeaseResult &,
                                  const ImapPageRequest &, GCancellable *)> apiSync;
-    std::optional<ApiMailAdapter> fastmail;
+    std::optional<ApiMailAdapter> submissionAdapter;
   };
 
   struct Options final {
