@@ -23,6 +23,12 @@ struct EmailSyncOutcome final {
   QString errorCode;
 };
 
+struct MailboxTarget final {
+  QString id = QStringLiteral("inbox");
+  bool older = false;
+  friend bool operator==(const MailboxTarget &, const MailboxTarget &) = default;
+};
+
 class EmailEngineService final : public QObject, protected QDBusContext {
   Q_OBJECT
   Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Email1")
@@ -30,7 +36,7 @@ class EmailEngineService final : public QObject, protected QDBusContext {
 public:
   using SyncCompletion = std::function<void(EmailSyncOutcome)>;
   using SyncRequester =
-      std::function<bool(EmailProfileBinding, SyncCompletion)>;
+      std::function<bool(EmailProfileBinding, MailboxTarget, SyncCompletion)>;
   using SyncCanceller = std::function<void(std::optional<QString>)>;
 
   using ApplicationPeerCheck = std::function<bool(const QString &)>;
@@ -45,6 +51,19 @@ public slots:
   [[nodiscard]] QVariantMap GetMailbox(const QString &profileId,
                                        const QString &folderId, uint limit);
   [[nodiscard]] QVariantMap GetUnifiedInbox(uint limit);
+  [[nodiscard]] QVariantMap GetMailboxPage(
+      const QString &profileId, const QString &folderId, qlonglong beforeUtcMs,
+      const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap GetUnifiedPage(
+      const QString &role, qlonglong beforeUtcMs,
+      const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap RequestFolderSync(
+      const QString &requestId, const QString &profileId,
+      const QString &bindingReceipt, qulonglong bindingGeneration,
+      const QString &target, bool older);
+  [[nodiscard]] bool SetInboxFolder(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong bindingGeneration, const QString &folderId, bool included);
   [[nodiscard]] QVariantMap RequestSync(const QString &requestId,
                                         const QString &profileId,
                                         const QString &bindingReceipt,
@@ -109,7 +128,7 @@ private:
   profileBinding(QStringView profileId, bool requireActive) const;
   [[nodiscard]] QVariantMap projectMailbox(
       const EmailProfileBinding &binding, QStringView requestedFolderId,
-      uint limit);
+      uint limit, qint64 beforeUtcMs, QStringView beforeMessageId);
   void completeSync(const EmailProfileBinding &binding,
                     EmailSyncOutcome outcome);
   [[nodiscard]] bool syncing(const EmailProfileBinding &binding) const;
@@ -120,6 +139,7 @@ private:
   SyncRequester syncRequester_;
   SyncCanceller syncCanceller_;
   QHash<QString, QPair<QString, quint64>> pendingSyncProfiles_;
+  QHash<QString, MailboxTarget> pendingTargets_;
   QDBusServiceWatcher applicationWatcher_;
   QHash<QString, QString> foregroundOwners_;
   QHash<QString, QString> syncErrors_;

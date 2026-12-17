@@ -18,6 +18,41 @@
       <arg name="mailbox" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="GetMailboxPage">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="beforeUtcMs" type="x" direction="in"/>
+      <arg name="beforeMessageId" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="mailbox" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="GetUnifiedPage">
+      <arg name="role" type="s" direction="in"/>
+      <arg name="beforeUtcMs" type="x" direction="in"/>
+      <arg name="beforeMessageId" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="mailbox" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="RequestFolderSync">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="target" type="s" direction="in"/>
+      <arg name="older" type="b" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetInboxFolder">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="included" type="b" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
     <method name="RequestSync">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="profileId" type="s" direction="in"/>

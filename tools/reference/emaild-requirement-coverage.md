@@ -2,7 +2,7 @@
 
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
-IMAP folder and Inbox header synchronization. A row
+folder and header synchronization across enabled accounts. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -21,13 +21,13 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 6 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 7 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
 ## Automated qualification
 
-Run `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-mailbox-service`,
+Run `emaild-api-mail`, `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-mailbox-service`,
 `email-credential-lease`, `emaild-storage`, `email-client` and `qml-email-basic`
 for the mailbox path. The [loopback server](../../tests/fixtures/emaild/imap_server.py)
 uses temporary certificates and synthetic messages. It rejects mutations,
@@ -35,6 +35,15 @@ body requests and unbounded fetches. The end-to-end test exercises the
 Email1 adaptor, client, worker, encrypted IMAP session and persistent cache.
 It substitutes a synthetic lease and test peer identity. Separate tests
 exercise lease admission, cancellation and account replacement.
+
+The [API fixtures](../../tests/emaild_api_mail_test.cpp) cover label and
+folder discovery, visible recipients, provider pagination, bounds and invalid
+continuations. The [mailbox service tests](../../tests/emaild_mailbox_service_test.cpp)
+exercise combined views, per-account alias choices and tied timestamps. The
+storage suite migrates a version 6 mailbox with 2,048 equal-date headers and
+pages through the result. A stable provider ID can identify one message under
+several labels in a single account. IMAP UIDs are local to a mailbox. No
+deduplication crosses accounts.
 
 The 2026-09-28 source qualification used a clean configure and complete build.
 On the pre-schema-correction tree, the complete 233-target run passed 232 tests;
@@ -83,8 +92,8 @@ mutation rejection, and exact request binding for denial replies.
 | Removing Emaild access cannot leave a visible ghost profile or silently delete dirty drafts, queued outbox work or unknown submissions; completed-retirement replay receipts remain bounded across long-term account churn. | **Implemented** | [consumer bridge](../../src/accountsd/email_consumer_bridge.cpp), [engine retirement](../../src/emaild/email_engine_service.cpp), and removal/retention/churn tests |
 | Public D-Bus, QML, configuration, registry data and Emaild durable storage contain no credential material. | **Implemented** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and secret-sentinel service/storage/client tests |
 | Emaild process arguments, environment and logging paths neither accept nor emit credential material. | **Implemented; source-audited** | Emaild entrypoints and error/reporting paths accept only non-secret identifiers; installed process inspection remains a manual gate. |
-| Password credentials cross only a mode-0600 private socket after a fresh challenge, bounded frame validation, exact request/receipt/generation admission, peer UID/PID/executable/unit/cgroup/invocation checks and replay rejection. Grants and denials are bound to the in-flight request. | **Implemented prototype** | [private protocol](../../src/email_credential_lease_protocol.h), [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and synthetic credential-lease tests; root-owned installed peer evidence remains unqualified. |
-| Refresh tokens leave accountsd or are substituted for a short-lived provider access token. | **Intentionally unsupported** | Native API token minting belongs to each accepted provider adapter. The foundation lease server denies an API lease rather than exposing a refresh credential. |
+| Incoming and outgoing passwords and API access tokens cross only a mode-0600 private socket after a fresh challenge, bounded frame validation, exact request/receipt/generation admission, peer UID/PID/executable/unit/cgroup/invocation checks and replay rejection. Grants and denials are bound to the in-flight request. | **Implemented prototype** | [private protocol](../../src/email_credential_lease_protocol.h), [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and synthetic credential-lease tests; root-owned installed peer evidence remains unqualified. |
+| Refresh tokens leave accountsd or are substituted for a short-lived provider access token. | **Intentionally unsupported** | Accountsd refreshes and rotates credentials. The private API lease contains only the current provider access token and binding metadata. The local lease lasts at most five minutes and cannot extend provider expiry. |
 
 ## Storage and local state
 
@@ -95,7 +104,7 @@ mutation rejection, and exact request binding for denial replies.
 | Drafts are scoped to one active profile, receipt and generation. Summary pages omit the body, Cc and Bcc. Saves and confirmed discards check the exact revision and cannot modify a queued draft. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp), [Email1 methods](../../src/emaild/org.hyprshelld.Email1.xml), storage, authorization and client tests. The application and engine verify the peer's service and executable. Installed identity checks still require live qualification. |
 | Catalog/profile migration, WAL recovery and restart preserve a valid last state or fail closed. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and migration/crash/recovery storage tests |
 | Disable, pause and profile retirement preserve dirty drafts, queued outbox work, unknown submission outcomes and pending local mutations. | **Implemented** | [storage barriers](../../src/emaild/email_storage.cpp) and storage/lifecycle tests |
-| Folder inventory, Inbox headers, flags and cursor commit together under the current account binding. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) and [tests](../../tests/emaild_storage_test.cpp) cover migration, restart, rollback, UID validity changes, removal and stale bindings. No message bodies or full-text index are populated. |
+| Folder inventory, selected headers, flags and cursor commit together under the current account binding. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) and [tests](../../tests/emaild_storage_test.cpp) cover migration, restart, rollback, UID validity changes, removal and stale bindings. No message bodies or full-text index are populated. |
 
 ## Visible application
 
@@ -113,18 +122,25 @@ mutation rejection, and exact request binding for denial replies.
 | To, Cc and Bcc support editable recipient chips, pasted lists, format checks and cross-field duplicate warnings. The existing text fields retain partial edits and continue to exclude Cc and Bcc from draft summaries. | **Implemented** | [Recipient field](../../src/email/EmailRecipientField.qml), [address parsing](../../src/email/EmailRecipients.js), `qml-email-recipients-basic`, `qml-email-basic` and `email-drafts` |
 | Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
 | Local attachments support individual and batch saves, numbered copies and explicit overwrite decisions. The preview renders one PDF page at a time. Keyboard controls cover attachment selection, page navigation, saving, cancellation and removal. | **Implemented** | [Destination checks](../../src/email/attachment_export.cpp), [PDF rendering](../../src/email/attachment_pdf.cpp), [preview](../../src/email/EmailAttachmentViewer.qml), `email-attachment-export`, `email-attachment-pdf`, `email-drafts` and `qml-email-basic` |
-| Manual refresh, folder inventory, per-account and Unified Inbox headers, and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
+| Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent, All Trash and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
 | Provider message bodies, remote images, attachments, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader shows headers and status only. |
 
 ## Adapter operation matrix
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded Inbox headers with implicit TLS or mandatory STARTTLS. No SMTP or server edits. |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. No SMTP or server edits. |
 | Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
-| Gmail API | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no history, labels, messages, drafts or send |
-| Microsoft Graph Mail | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no delta, folders, messages, drafts or send |
-| Fastmail JMAP Mail | **Implemented** typed binding | **Deferred safely**: no JMAP access-token/password adapter consumes a lease yet | **Deferred**: no state sync, mailboxes, messages, drafts or send |
+| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, paged message IDs and metadata headers |
+| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged message properties |
+| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get properties |
+
+Fresh API requests replace the selected folder's cached header pages on success.
+Older pages append to that sequence. IMAP refreshes reconcile a bounded UID
+window and track the oldest scanned UID separately. No adapter subscribes to
+server changes. An IMAP rename without stable identity can appear as a new
+folder. The user may need to include it again. Fastmail sessions must use the
+supported API host.
 
 ## Acceptance boundary
 

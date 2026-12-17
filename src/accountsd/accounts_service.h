@@ -2,6 +2,7 @@
 
 #include "account_store.h"
 #include "credential_vault.h"
+#include "email_credential_lease_server.h"
 #include "icloud_drive_adapter.h"
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -57,6 +58,8 @@ public:
     // contains no credential bytes; the lease resolver separately reads the
     // exact authorized generation from Secret Service.
     Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const;
+    bool requestEmailApiLease(const EmailCredentialLease::Request &request,
+                              Accounts::EmailApiLeaseCompletion completed);
 
 public slots:
     QString GetSnapshot() const;

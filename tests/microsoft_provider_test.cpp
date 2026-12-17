@@ -341,6 +341,9 @@ private slots:
     const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
     QCOMPARE(result.credential.refreshToken, QByteArray("rotated-service-refresh"));
     QCOMPARE(result.credential.issuer, issuer());
+    QCOMPARE(result.mailAccessToken, QByteArray("synthetic-access"));
+    QVERIFY(result.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(result.credential).contains("synthetic-access"));
     QCOMPARE(result.details.authorizedOperations, (QStringList{QStringLiteral("read"),
         QStringLiteral("send"), QStringLiteral("write")}));
   }

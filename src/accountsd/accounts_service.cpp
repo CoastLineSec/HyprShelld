@@ -710,6 +710,8 @@ struct AccountsService::Operation {
     QList<CredentialReference> replacedReferences;
     QList<CredentialReference> readReferences;
     QList<Credential> serviceCredentials;
+    EmailCredentialLease::Granted apiLease;
+    EmailApiLeaseCompletion apiLeaseCompleted;
     bool staged = false;
     bool committed = false;
     bool cancelled = false;
@@ -721,6 +723,7 @@ struct AccountsService::Operation {
     bool mailShared = false;
     bool icloudRetainPrimaryPassword = false;
     ~Operation() {
+        EmailCredentialLease::clearGranted(apiLease);
         calendarCredential.password.fill('\0');
         filesCredential.password.fill('\0');
         filesCredential.sessionState.fill('\0');
@@ -921,6 +924,23 @@ AccountSnapshot AccountsService::emailCredentialLeaseSnapshot() const
     return storeReady_ ? saved_ : AccountSnapshot{};
 }
 
+bool AccountsService::requestEmailApiLease(const EmailCredentialLease::Request &request,
+                                            EmailApiLeaseCompletion completed)
+{
+    if (!completed || !storeReady_ || operation_ || queuedRemoval_)
+        return false;
+    QString accountId;
+    auto lease = prepareEmailApiLease(saved_, request, &accountId);
+    if (!lease || !checkRegisteredService(request.requestId, accountId, QStringLiteral("email")))
+        return false;
+    // checkRegisteredService schedules the first vault operation on the next
+    // event turn. Keep the same serialized renewal and crash recovery path as
+    // Settings, with a private completion and no interactive keyring prompts.
+    operation_->apiLease = std::move(*lease);
+    operation_->apiLeaseCompleted = std::move(completed);
+    return true;
+}
+
 QString AccountsService::caller() const { return calledFromDBus() ? message().service() : QStringLiteral("local"); }
 bool AccountsService::reject(const QString &name, const QString &text) {
     if (calledFromDBus()) sendErrorReply(interface + ".Error." + name, text);
@@ -950,8 +970,11 @@ bool AccountsService::save(AccountSnapshot candidate) {
     // A failed startup rotation remains fail closed for this process. An
     // unrelated later save must not revive the bridge with stale tokens.
     if (calendarBridge_ && sharingReady_) calendarBridge_->update(saved_);
+    // An API renewal only rotates the private vault reference. Emaild is
+    // already waiting for that lease and its consumer binding is unchanged.
     if (emailConsumerBridge_
-        && (!operation_ || operation_->kind != QStringLiteral("email-consumer-state")))
+        && (!operation_ || (!operation_->apiLeaseCompleted
+            && operation_->kind != QStringLiteral("email-consumer-state"))))
         QTimer::singleShot(0, this, &AccountsService::replayEmailConsumerBindings);
     return true;
 }
@@ -1654,9 +1677,10 @@ void AccountsService::writeServiceCredential(qsizetype index) {
     if (index >= operation_->serviceCredentials.size()) { abandonServiceCandidate("storage-error"); return; }
     const auto reference = operation_->stagedReferences.at(index);
     auto credential = operation_->serviceCredentials.at(index);
-    vaultWork([reference, credential = std::move(credential)](
+    vaultWork([reference, credential = std::move(credential),
+               allowPrompt = !operation_->apiLeaseCompleted](
                   CredentialVault &vault, GCancellable *cancel) mutable {
-        const auto status = vault.write(reference, credential, true, cancel);
+        const auto status = vault.write(reference, credential, allowPrompt, cancel);
         credential.password.fill('\0');
         credential.refreshToken.fill('\0');
         credential.dpopKey.fill('\0');
@@ -3137,14 +3161,15 @@ bool AccountsService::checkRegisteredService(const QString &id, const QString &a
     const auto generation = operation_->generation;
     QTimer::singleShot(0, this, [this, generation] {
         if (!operation_ || operation_->generation != generation) return;
-        cleanReferences(operation_->accountId, true, [this](QString error) {
+        cleanReferences(operation_->accountId, !operation_->apiLeaseCompleted, [this](QString error) {
             if (operation_->cancelled || operation_->timedOut) {
                 finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
             }
             if (!error.isEmpty()) { finish(error); return; }
             const auto reference = operation_->readReferences.constFirst();
-            vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
-                return vault.read(reference, true, cancel);
+            vaultWork([reference, allowPrompt = !operation_->apiLeaseCompleted](
+                          CredentialVault &vault, GCancellable *cancel) {
+                return vault.read(reference, allowPrompt, cancel);
             }, [this](VaultResult value) {
                 if (operation_->cancelled || operation_->timedOut) {
                     finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
@@ -3542,7 +3567,23 @@ void AccountsService::finish(const QString &code) {
     sharingDeadline_.stop();
     const auto finished = std::move(operation_);
     publish();
-    emit operationCompleted(finished->owner, finished->id, code, finished->accountId);
+    if (finished->apiLeaseCompleted) {
+        EmailCredentialLeaseResolution result;
+        result.lease.requestId = finished->id;
+        if (code.isEmpty() && finished->committed && storeReady_
+            && emailCredentialLeaseStillAuthorized(saved_, finished->apiLease)) {
+            result.granted = true;
+            result.lease = std::move(finished->apiLease);
+        } else {
+            result.errorCode = (code == QStringLiteral("vault-locked")
+                || code == QStringLiteral("vault-unavailable")
+                || code == QStringLiteral("credentials-missing"))
+                ? code : QStringLiteral("api-lease-unavailable");
+        }
+        finished->apiLeaseCompleted(std::move(result));
+    } else {
+        emit operationCompleted(finished->owner, finished->id, code, finished->accountId);
+    }
     if (queuedRemoval_) {
         operation_ = std::move(queuedRemoval_);
         publish();
@@ -3688,6 +3729,49 @@ void AccountsService::registeredServiceAuthorized(const RegisteredServiceAuthori
     auto *previousConnection = kind == QStringLiteral("calendar") ? findCalendarConnection(candidate, accountId)
         : kind == QStringLiteral("email") ? findEmailConnection(candidate, accountId)
         : findFilesConnection(candidate, accountId);
+    if (kind == QStringLiteral("email") && operation_->kind == QStringLiteral("check-service")
+        && previousConnection && previousConnection->registered) {
+        auto *grant = previousConnection->grantIds.size() == 1
+            ? findGrant(candidate, previousConnection->grantIds.first()) : nullptr;
+        if (!grant || grant->grantedScopes != authorization.grantedScopes
+            || grant->credential != operation_->readReferences.constFirst()
+            || previousConnection->adapter != authorization.adapter
+            || (providerId == QStringLiteral("fastmail")
+                && authorization.details.resourceId != authorization.identity)
+            || (providerId == QStringLiteral("google")
+                && authorization.details.resourceId != previousConnection->registered->resourceId)) {
+            providerFailed(QStringLiteral("identity-mismatch"));
+            return;
+        }
+        // Renewal replaces only the vault reference. Keeping the same grant
+        // and consumer receipt lets the original request commit its results.
+        // A new sign-in or a changed connection still invalidates the receipt.
+        const CredentialReference reference{accountId, uuid()};
+        operation_->replacedReferences = {grant->credential};
+        grant->credential = reference;
+        grant->renewalPending = false;
+        previousConnection->registered = authorization.details;
+        previousConnection->lastCheckedUtc = QDateTime::currentDateTimeUtc();
+        if (auto *binding = findEmailConsumerBinding(candidate, accountId))
+            binding->credentialGenerations = {reference.generation};
+        if (!validAccountSnapshot(candidate)) { finish("invalid-response"); return; }
+        if (operation_->apiLeaseCompleted) {
+            auto &lease = operation_->apiLease;
+            lease.credentialGeneration = reference.generation;
+            const auto now = QDateTime::currentMSecsSinceEpoch();
+            lease.expiresAtUnixMs = qMin(authorization.mailAccessExpiresAtUnixMs,
+                                         now + EmailCredentialLease::maximumApiLifetimeMs);
+            // Persist even an already-expired response's rotated refresh
+            // credential. Only the final, unexpired bearer can be released.
+            if (authorization.mailAccessToken != authorization.credential.refreshToken)
+                lease.secret = authorization.mailAccessToken;
+        }
+        operation_->candidateSnapshot = std::move(candidate);
+        operation_->stagedReferences = {reference};
+        operation_->serviceCredentials = {authorization.credential};
+        stageServiceCandidate();
+        return;
+    }
     if (previousConnection && previousConnection->calendar) {
         providerFailed("invalid-request"); return;
     }

@@ -26,6 +26,8 @@ public:
   struct Runtime final {
     LeaseAcquire acquireLease;
     AdapterSync sync;
+    std::function<ImapSyncResult(const QString &, const EmailCredentialLeaseResult &,
+                                 const ImapPageRequest &, GCancellable *)> apiSync;
   };
 
   struct Options final {
@@ -49,12 +51,17 @@ public:
   // Main-thread admission only. Each profile has at most one queued or active
   // job. Completion is delivered on this object's thread.
   [[nodiscard]] bool request(EmailProfileBinding binding,
-                             Completion completion);
+                             Completion completion, MailboxTarget target = {});
   void cancel(std::optional<QString> profileId = std::nullopt);
 
 private:
   [[nodiscard]] EmailSyncOutcome runSync(
-      const EmailProfileBinding &binding, GCancellable *cancellable) const;
+      const EmailProfileBinding &binding, const MailboxTarget &target,
+      GCancellable *cancellable) const;
+  [[nodiscard]] EmailSyncOutcome savePage(
+      const EmailProfileBinding &binding, const ImapPageRequest &request,
+      const ImapSyncResult &result, const QString &forwardCursor,
+      bool native, GCancellable *cancellable) const;
 
   EmailStorage &storage_;
   Runtime runtime_;

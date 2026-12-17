@@ -1,4 +1,7 @@
 #include "imap_sync_coordinator.h"
+#include "api_mail_adapter.h"
+
+#include <QDeadlineTimer>
 
 #include <QMetaObject>
 #include <QPointer>
@@ -128,6 +131,11 @@ namespace {
         return adapter->sync(endpoint, std::move(secret), request,
                              cancellable);
       },
+      .apiSync = [](const QString &adapter, const EmailCredentialLeaseResult &lease,
+                    const ImapPageRequest &page, GCancellable *cancel) {
+        return ApiMailAdapter().sync(adapter, lease.secret.bytes(), page, cancel,
+                                     lease.loginName);
+      },
   };
 }
 
@@ -159,12 +167,16 @@ ImapSyncCoordinator::~ImapSyncCoordinator() {
 }
 
 bool ImapSyncCoordinator::request(EmailProfileBinding binding,
-                                  Completion completion) {
+                                  Completion completion, MailboxTarget target) {
   Q_ASSERT(thread() == QThread::currentThread());
-  if (stopping_ || !runtime_.acquireLease || !runtime_.sync || !completion ||
+  const bool native = !EmailCredentialLease::mailApiEndpoint(binding.adapterKind).protocol.isEmpty();
+  if (stopping_ || !runtime_.acquireLease || !completion ||
+      (native ? !runtime_.apiSync : !runtime_.sync) ||
       binding.activationState != QStringLiteral("active") ||
-      (binding.adapterKind != QStringLiteral("imap-smtp") &&
+      (!native && binding.adapterKind != QStringLiteral("imap-smtp") &&
        binding.adapterKind != QStringLiteral("proton-mail-bridge")) ||
+      (target.id != u"inbox" && target.id != u"sent" && target.id != u"trash" &&
+       !EmailStorage::validOpaqueId(target.id)) ||
       active_.contains(binding.profileId) ||
       active_.size() >= options_.maximumActiveProfiles)
     return false;
@@ -179,8 +191,8 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
   QPointer<ImapSyncCoordinator> guarded(this);
   workers_.start(QRunnable::create(
       [this, guarded, binding = std::move(binding), profileId, cancellation,
-       completion = std::move(completion)]() mutable {
-        auto outcome = runSync(binding, cancellation.data());
+       target = std::move(target), completion = std::move(completion)]() mutable {
+        auto outcome = runSync(binding, target, cancellation.data());
         if (!guarded)
           return;
         QMetaObject::invokeMethod(
@@ -214,31 +226,52 @@ void ImapSyncCoordinator::cancel(std::optional<QString> profileId) {
 }
 
 EmailSyncOutcome ImapSyncCoordinator::runSync(
-    const EmailProfileBinding &binding, GCancellable *cancellable) const {
+    const EmailProfileBinding &binding, const MailboxTarget &target,
+    GCancellable *cancellable) const {
   if (cancelled(cancellable))
     return cancellationOutcome();
 
+  const bool group = !EmailStorage::validOpaqueId(target.id);
+  const auto readFolders = [&] {
+    return storage_.queryImapFolders(binding.profileId, binding.bindingReceipt,
+                                     binding.bindingGeneration);
+  };
+  auto inventory = readFolders();
+  if (!inventory.ok())
+    return storageFailure(inventory, cancellable);
+  const auto selected = [&](const ImapFolderSnapshot &folder) {
+    return (group ? folder.matchesRole(target.id)
+                  : folder.folder.selectable && folder.folder.folderId == target.id) &&
+           (!target.older || folder.canFetchOlder());
+  };
+  if (std::none_of(inventory.folders.cbegin(), inventory.folders.cend(), selected)) {
+    // A combined older-page request may have no work for this account.
+    if (target.older)
+      return {QStringLiteral("metadata-ready"), {}};
+    if (!group)
+      return {QStringLiteral("degraded"), QStringLiteral("folder-unavailable")};
+  }
+
+  const auto apiEndpoint = EmailCredentialLease::mailApiEndpoint(binding.adapterKind);
+  const bool native = !apiEndpoint.protocol.isEmpty();
+  const auto role = native ? QStringLiteral("api") : QStringLiteral("incoming");
   EmailCredentialLease::Request leaseRequest{
-      .requestId =
-          QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
+      .requestId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
       .profileId = binding.profileId,
-      .role = QStringLiteral("incoming"),
+      .role = role,
       .bindingReceipt = binding.bindingReceipt,
       .bindingGeneration = binding.bindingGeneration,
       .challenge = randomChallenge(),
   };
-  auto lease =
-      runtime_.acquireLease(std::move(leaseRequest), options_.leaseTimeoutMs);
+  auto lease = runtime_.acquireLease(std::move(leaseRequest),
+                                     native ? 45000 : options_.leaseTimeoutMs);
   if (cancelled(cancellable))
     return cancellationOutcome();
-  if (!lease.granted) {
-    const auto code = lease.errorCode.isEmpty()
-                          ? QStringLiteral("credential-unavailable")
-                          : lease.errorCode;
-    return {QStringLiteral("degraded"), code};
-  }
+  if (!lease.granted)
+    return {QStringLiteral("degraded"), lease.errorCode.isEmpty()
+            ? QStringLiteral("credential-unavailable") : lease.errorCode};
 
-  const auto descriptor = lease.endpoint;
+  const auto &descriptor = lease.endpoint;
   MailEndpoint endpoint{
       .protocol = descriptor.protocol,
       .host = descriptor.host,
@@ -249,57 +282,92 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       .loginName = lease.loginName,
       .certificateSha256 = descriptor.certificateSha256,
   };
-  if (!validMailEndpoint(endpoint) ||
-      lease.profileId != binding.profileId || lease.role != QStringLiteral("incoming") ||
+  if (lease.profileId != binding.profileId || lease.role != role ||
       lease.bindingReceipt != binding.bindingReceipt ||
       lease.bindingGeneration != binding.bindingGeneration ||
-      lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch() ||
-      (binding.adapterKind == QStringLiteral("proton-mail-bridge")) !=
-          !descriptor.certificateSha256.isEmpty() ||
-      lease.audience != EmailCredentialLease::canonicalEndpointAuthority(descriptor, lease.role))
-    return {QStringLiteral("degraded"),
-            QStringLiteral("credential-authority-invalid")};
+      lease.audience != EmailCredentialLease::canonicalEndpointAuthority(descriptor, role) ||
+      (native && (descriptor != apiEndpoint || lease.loginName.isEmpty() ||
+                  !EmailCredentialLease::validApiAccessToken(lease.secret.bytes()))) ||
+      (!native && (!validMailEndpoint(endpoint) ||
+        (binding.adapterKind == u"proton-mail-bridge") != !descriptor.certificateSha256.isEmpty())))
+    return {QStringLiteral("degraded"), QStringLiteral("credential-authority-invalid")};
 
-  ImapPageRequest page;
-  page.maximumMessages = options_.pageSize;
-  const auto previous = storage_.queryImapFolders(
-      binding.profileId, binding.bindingReceipt, binding.bindingGeneration);
-  if (previous.ok()) {
-    const auto inbox = std::find_if(
-        previous.folders.cbegin(), previous.folders.cend(),
-        [](const ImapFolderSnapshot &folder) {
-          return folder.folder.selectable &&
-                 folder.folder.specialUse == QStringLiteral("inbox");
+  // The first operation also discovers folders. Include every matching
+  // mailbox once, even when multiple folders share a role or an account's
+  // alias rules route mail to an explicitly included user folder.
+  const QDeadlineTimer deadline(60000);
+  QSet<QString> visited;
+  while (true) {
+    if (cancelled(cancellable))
+      return cancellationOutcome();
+    auto it = std::find_if(inventory.folders.cbegin(), inventory.folders.cend(),
+        [&](const auto &entry) {
+          return selected(entry) && !visited.contains(entry.folder.folderId);
         });
-    if (inbox != previous.folders.cend()) {
-      page.folderServerIdentity = inbox->folder.serverIdentity;
-      if (const auto cursor = parseCursor(inbox->syncCursor)) {
+    if (it == inventory.folders.cend() && !visited.isEmpty())
+      break;
+    if (deadline.hasExpired() || visited.size() >= maximumImapFolders)
+      return {QStringLiteral("degraded"), QStringLiteral("timed-out")};
+    if (lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
+      return {QStringLiteral("degraded"), QStringLiteral("credential-expired")};
+
+    ImapPageRequest page;
+    page.maximumMessages = options_.pageSize;
+    QString forward;
+    if (it == inventory.folders.cend()) {
+      page.role = target.id;
+    } else {
+      visited.insert(it->folder.folderId);
+      page.folderServerIdentity = it->folder.serverIdentity;
+      page.expectedUidValidity = it->folder.uidValidity;
+      if (native) {
+        if (target.older)
+          page.pageToken = it->syncCursor.mid(4);
+      } else if (target.older) {
+        const auto width = std::min<quint64>(options_.pageSize, it->oldestUid - 1);
+        page.mode = ImapPageMode::StartingAtUid;
+        page.firstUid = it->oldestUid - width;
+        page.maximumMessages = static_cast<quint16>(width);
+        forward = it->syncCursor;
+      } else if (const auto cursor = parseCursor(it->syncCursor)) {
         page.mode = ImapPageMode::StartingAtUid;
         page.firstUid = *cursor;
-        page.expectedUidValidity = inbox->folder.uidValidity;
-      } else {
-        page.mode = ImapPageMode::Newest;
       }
     }
-  } else {
-    return storageFailure(previous, cancellable);
+    const auto result = native
+        ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
+        : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
+    if (cancelled(cancellable) || result.status == ImapSyncStatus::Cancelled)
+      return cancellationOutcome();
+    // Even a missing target can return a new inventory. Continue a group
+    // after a removed folder, but stop if discovery found no matching role.
+    const auto saved = savePage(binding, page, result, forward, native, cancellable);
+    if (saved.state != u"metadata-ready" || !group ||
+        (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
+      return saved;
+    if (result.selectedFolder)
+      visited.insert(folderId(binding.profileId, result.selectedFolder->serverIdentity));
+    inventory = readFolders();
+    if (!inventory.ok())
+      return storageFailure(inventory, cancellable);
   }
+  return {QStringLiteral("metadata-ready"), {}};
+}
 
-  if (cancelled(cancellable))
-    return cancellationOutcome();
-  auto result = runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
-  lease.secret.clear();
-  endpoint.certificateSha256.fill('\0');
-  if (cancelled(cancellable) || result.status == ImapSyncStatus::Cancelled)
-    return cancellationOutcome();
-  if (result.status != ImapSyncStatus::Ready)
-    return {QStringLiteral("degraded"),
-            result.diagnosticCode.isEmpty()
-                ? imapSyncStatusCode(result.status)
-                : result.diagnosticCode};
-  if (!result.selectedFolder || result.selectedFolder->uidValidity == 0)
-    return {QStringLiteral("degraded"),
-            QStringLiteral("imap-selected-folder-missing")};
+EmailSyncOutcome ImapSyncCoordinator::savePage(
+    const EmailProfileBinding &binding, const ImapPageRequest &request,
+    const ImapSyncResult &result, const QString &forwardCursor,
+    bool native, GCancellable *cancellable) const {
+  const bool missing = result.status == ImapSyncStatus::FolderUnavailable;
+  if (!missing && result.status != ImapSyncStatus::Ready)
+    return {QStringLiteral("degraded"), imapSyncStatusCode(result.status)};
+  if (result.folders.isEmpty() || (!missing &&
+      (!result.selectedFolder || result.selectedFolder->uidValidity == 0 ||
+       result.messages.size() > request.maximumMessages ||
+       (request.role.isEmpty()
+            ? request.folderServerIdentity != result.selectedFolder->serverIdentity
+            : request.role != specialUse(result.selectedFolder->specialUse)))))
+    return {QStringLiteral("degraded"), QStringLiteral("imap-selected-folder-missing")};
 
   QVector<ImapFolderInventoryEntry> folders;
   folders.reserve(result.folders.size());
@@ -317,7 +385,15 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         .highestModSequence = source.highestModSequence,
         .totalMessages = source.totalMessages,
         .unreadMessages = source.unreadMessages,
+        .displayPath = native ? source.displayName : source.serverIdentity,
     });
+  }
+  if (missing) {
+    const auto saved = storage_.replaceImapFolderInventory(
+        binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
+        folders, [cancellable] { return cancelled(cancellable); });
+    return saved.ok() ? EmailSyncOutcome{QStringLiteral("metadata-ready"), {}}
+                      : storageFailure(saved, cancellable);
   }
   const auto selectedId =
       folderId(binding.profileId, result.selectedFolder->serverIdentity);
@@ -333,10 +409,16 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       .uidValidity = result.selectedFolder->uidValidity,
       .uidNext = result.selectedFolder->uidNext,
       .highestModSequence = result.selectedFolder->highestModSequence,
-      .cursor = QString::number(result.nextFirstUid),
+      .cursor = native ? QStringLiteral("api:") + result.nextPageToken
+                : !forwardCursor.isEmpty() &&
+                  request.expectedUidValidity == result.selectedFolder->uidValidity
+                    ? forwardCursor : QString::number(result.nextFirstUid),
       .messages = {},
       .firstUid = result.firstFetchedUid,
       .endUid = result.nextFirstUid,
+      .apiPage = !native ? ImapEnvelopeBatch::ApiPage::None
+                 : request.pageToken.isEmpty() ? ImapEnvelopeBatch::ApiPage::First
+                                               : ImapEnvelopeBatch::ApiPage::Older,
   };
   batch.messages.reserve(result.messages.size());
   for (const auto &source : result.messages) {

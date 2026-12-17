@@ -33,16 +33,11 @@ ShellSectionBackground {
             Layout.minimumHeight: 32
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Accounts")
+                text: qsTr("Mailboxes")
                 color: ShellTheme.onSurface
                 font.pixelSize: ControlMetrics.precise ? 17 : 20
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
-            }
-            Label {
-                text: root.profiles.filter(profile => !profile.unified).length
-                color: ShellTheme.onSurfaceMuted
-                font.pixelSize: 12
             }
         }
 
@@ -59,8 +54,71 @@ ShellSectionBackground {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: ControlMetrics.panelGap
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    visible: combined.count > 0
+                    Repeater {
+                        id: combined
+                        model: root.profiles.filter(profile => profile.unified)
+                        ShellItemDelegate {
+                            id: master
+                            required property var modelData
+                            readonly property bool selected: root.selectedProfileId === modelData.profileId
+                            objectName: "emailProfile-" + modelData.profileId
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: ControlMetrics.precise ? 36 : 40
+                            horizontalPadding: 10
+                            enabled: !root.lifecycleBlocked
+                            Accessible.name: modelData.accountName
+                            Accessible.selected: selected
+                            onClicked: root.profileSelected(modelData.profileId)
+                            background: EmailHighlight {
+                                selected: master.selected
+                                hovered: master.hovered
+                                pressed: master.down
+                                focused: master.visualFocus
+                            }
+                            contentItem: RowLayout {
+                                spacing: 10
+                                EmailIcon {
+                                    name: master.modelData.role || "inbox"
+                                    color: ShellTheme.accentText
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: master.modelData.accountName
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    font.weight: master.selected ? Font.DemiBold : Font.Medium
+                                    color: ShellTheme.onSurface
+                                }
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    visible: combined.count > 0
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Accounts")
+                        font.weight: Font.DemiBold
+                        color: ShellTheme.onSurfaceMuted
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        text: accounts.count
+                        color: ShellTheme.onSurfaceMuted
+                        font.pixelSize: 12
+                    }
+                }
                 Repeater {
-                    model: root.profiles
+                    id: accounts
+                    model: root.profiles.filter(profile => !profile.unified)
                     ColumnLayout {
                         id: group
                         required property var modelData
@@ -68,7 +126,7 @@ ShellSectionBackground {
                         readonly property string name: modelData.accountName || qsTr("Mail account")
                         readonly property string detail: modelData.identity || modelData.statusText || ""
                         readonly property var entries: {
-                            if (!selected || modelData.unified)
+                            if (!selected)
                                 return [];
                             const folders = root.folders.filter(folder => folder.profileId === modelData.profileId);
                             const inbox = folders.findIndex(folder => folder.role === "inbox");
@@ -168,8 +226,9 @@ ShellSectionBackground {
                                     implicitHeight: ControlMetrics.precise ? 36 : 40
                                     enabled: !root.lifecycleBlocked && modelData.selectable !== false
                                     horizontalPadding: 10
-                                    Accessible.name: showUnread ? qsTr("%1 · %2 unread").arg(modelData.name).arg(modelData.unread)
-                                        : modelData.name
+                                    Accessible.name: [modelData.name, modelData.includedInInbox && modelData.canIncludeInInbox
+                                        ? qsTr("Included in All Inboxes") : "", showUnread ? qsTr("%1 unread").arg(modelData.unread)
+                                        : ""].filter(Boolean).join(" · ")
                                     Accessible.selected: selected
                                     onClicked: {
                                         if (modelData.local)
@@ -186,7 +245,7 @@ ShellSectionBackground {
                                     contentItem: RowLayout {
                                         spacing: 10
                                         EmailIcon {
-                                            name: folderButton.modelData.role || "folder"
+                                            name: folderButton.modelData.includedInInbox ? "inbox" : folderButton.modelData.role || "folder"
                                             color: folderButton.selected ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
                                         }
                                         Label {

@@ -29,6 +29,7 @@ enum class ImapSyncStatus {
   TimedOut,
   Cancelled,
   BoundsExceeded,
+  FolderUnavailable,
 };
 
 [[nodiscard]] QString imapSyncStatusCode(ImapSyncStatus status);
@@ -101,6 +102,9 @@ struct ImapPageRequest final {
   quint64 firstUid = 1;
   quint16 maximumMessages = 50;
   quint64 expectedUidValidity = 0;
+  QString role;
+  QString pageToken;
+  bool inventoryOnly = false;
 };
 
 struct ImapSyncResult final {
@@ -115,6 +119,7 @@ struct ImapSyncResult final {
   bool pageComplete = false;
   QDateTime checkedUtc;
   quint64 firstFetchedUid = 0;
+  QString nextPageToken;
 };
 
 class CamelImapAdapter final {

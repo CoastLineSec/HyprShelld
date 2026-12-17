@@ -119,6 +119,8 @@ class EmaildMailboxServiceTest final : public QObject {
     const auto reply = watcher.reply();
     if (reply.type() == QDBusMessage::ErrorMessage)
       return {{QStringLiteral("error"), reply.errorName()}};
+    if (method == u"SetInboxFolder")
+      return {{QStringLiteral("accepted"), reply.arguments().value(0)}};
     auto value = qdbus_cast<QVariantMap>(reply.arguments().value(0));
     for (const auto &name : {QStringLiteral("folders"), QStringLiteral("messages")}) {
       if (!value.contains(name))
@@ -144,6 +146,7 @@ private slots:
   void cleanup() { engine.unregisterObject(emailObjectPath); }
   void projectsBoundedMetadataWithoutAuthorityIdentifiers();
   void mergesUnifiedInboxDeterministically();
+  void unifiedMailboxesPreserveAliasesAcrossProviders();
   void synchronizationIsBoundedAndLifecycleCancellable();
   void replacingAccountDuringRefreshDoesNotInheritOldWork();
   void foregroundOnlySyncStopsWithApplication();
@@ -245,6 +248,109 @@ void EmaildMailboxServiceTest::mergesUnifiedInboxDeterministically() {
            firstMessage);
 }
 
+void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  auto fastmail = binding(QStringLiteral("Fastmail"));
+  fastmail.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  auto gmail = binding(QStringLiteral("Gmail"));
+  gmail.adapterKind = QStringLiteral("gmail-api");
+  const auto icloud = binding(QStringLiteral("iCloud"));
+  const auto aliasId = id();
+  const auto fixed = [](const ImapFolderInventoryEntry &box, const QString &role,
+                        const QString &path) {
+    auto value = box;
+    value.specialUse = role;
+    value.serverIdentity = id();
+    value.displayPath = path;
+    return value;
+  };
+  for (const auto &profile : {fastmail, gmail, icloud}) {
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVector<ImapFolderInventoryEntry> inventory{
+        fixed(inbox(id()), "inbox", "Inbox"), fixed(inbox(id()), "sent", "Sent"),
+        fixed(inbox(id()), "trash", "Trash"), fixed(inbox(id()), "archive", "Archive")};
+    if (profile.profileId == fastmail.profileId)
+      inventory.append(fixed(inbox(aliasId), "none", "Orders/shop@example.test"));
+    for (const auto &folder : inventory) {
+      // The same provider ID can appear under two labels. The same number
+      // in another account must still produce a separate header.
+      auto first = envelope(id(), 1, 3000);
+      first.recipients = QStringList{QStringLiteral("sales@example.test")};
+      ImapEnvelopeBatch batch{
+          .folderId = folder.folderId, .uidValidity = 41, .uidNext = 3,
+          .highestModSequence = 100, .cursor = QStringLiteral("3"),
+          .messages = {first}, .firstUid = 1, .endUid = 3};
+      if (folder.folderId == aliasId) {
+        batch.cursor = QStringLiteral("api:opaque-page");
+        auto routed = envelope(id(), 2, 4000);
+        routed.recipients = QStringList{QStringLiteral("shop@example.test")};
+        batch.messages.append(routed);
+      }
+      const auto result = storage.applyImapSync(profile.profileId, profile.bindingReceipt,
+                                                profile.bindingGeneration, inventory, batch);
+      QVERIFY2(result.ok(), qPrintable(result.detail));
+    }
+  }
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const auto unified = [&](const QString &role) {
+    return call("GetUnifiedPage", {role, 0LL, QString{}, 50u}).value("messages").toList();
+  };
+  for (const auto &role : {"inbox", "sent", "trash"}) {
+    const auto messages = unified(role);
+    QCOMPARE(messages.size(), 3);
+    QSet<QString> names;
+    for (const auto &row : messages) {
+      const auto fields = row.toMap();
+      names.insert(fields.value("accountName").toString());
+      QCOMPARE(fields.value("folderName").toString().toLower(), QString::fromLatin1(role));
+    }
+    QCOMPARE(names.size(), 3);
+  }
+  const auto set = [&](quint64 generation, bool enabled) {
+    return call("SetInboxFolder", {fastmail.profileId, fastmail.bindingReceipt,
+                                   generation, aliasId, enabled});
+  };
+  QVERIFY(set(8, true).contains("error"));
+  QVERIFY(set(7, true).value("accepted").toBool());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto rows = unified("inbox");
+  QCOMPARE(rows.size(), 4);
+  const auto newest = rows.first().toMap();
+  QCOMPARE(newest.value("accountName").toString(), QStringLiteral("Fastmail"));
+  QCOMPARE(newest.value("folderName").toString(), QStringLiteral("Orders/shop@example.test"));
+  QCOMPARE(newest.value("recipients").toString(), QStringLiteral("shop@example.test"));
+  const auto first = call("GetUnifiedPage", {QStringLiteral("inbox"), 0LL, QString{}, 2u});
+  QVERIFY(first.value("hasMore").toBool());
+  QVERIFY(first.value("canFetchOlder").toBool());
+  const auto older = qdbus_cast<QVariantMap>(first.value("olderProfiles"));
+  QCOMPARE(older.size(), 1);
+  QCOMPARE(older.value(fastmail.profileId).toLongLong(), 3000LL);
+  const auto last = first.value("messages").toList().last().toMap();
+  const auto second = call("GetUnifiedPage", {QStringLiteral("inbox"),
+      last.value("receivedAtUtcMs"), last.value("messageId"), 2u});
+  QCOMPARE(first.value("messages").toList() + second.value("messages").toList(), rows);
+  QVERIFY(!second.value("hasMore").toBool());
+  const auto folder = call("GetMailboxPage", {fastmail.profileId, aliasId, 0LL, QString{}, 1u});
+  QVERIFY(folder.value("hasMore").toBool());
+  QCOMPARE(folder.value("messages").toList().first().toMap().value("recipients"),
+           newest.value("recipients"));
+  QVERIFY(set(7, false).value("accepted").toBool());
+  QVERIFY(!call("GetUnifiedPage", {QStringLiteral("inbox"), 0LL, QString{}, 2u})
+               .value("canFetchOlder").toBool());
+  QCOMPARE(unified("inbox").size(), 3);
+  QCOMPARE(unified("sent").size(), 3);
+  QCOMPARE(unified("trash").size(), 3);
+  QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
+              .contains("error"));
+}
+
 void EmaildMailboxServiceTest::synchronizationIsBoundedAndLifecycleCancellable() {
   QTemporaryDir temporary;
   QVERIFY(temporary.isValid());
@@ -262,7 +368,7 @@ void EmaildMailboxServiceTest::synchronizationIsBoundedAndLifecycleCancellable()
   bool admittedWrongProfile = false;
   QVector<std::optional<QString>> cancellations;
   service.setSyncRuntime(
-      [&](EmailProfileBinding admitted,
+      [&](EmailProfileBinding admitted, MailboxTarget,
           EmailEngineService::SyncCompletion done) {
         admittedWrongProfile = admitted.profileId != profile.profileId;
         completion = std::move(done);
@@ -312,7 +418,7 @@ void EmaildMailboxServiceTest::replacingAccountDuringRefreshDoesNotInheritOldWor
   });
   QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
   EmailEngineService::SyncCompletion finish;
-  service.setSyncRuntime([&](auto, auto done) {
+  service.setSyncRuntime([&](auto, auto, auto done) {
     finish = std::move(done);
     return true;
   }, [](auto) {});
@@ -351,7 +457,7 @@ void EmaildMailboxServiceTest::foregroundOnlySyncStopsWithApplication() {
   });
   QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
   QStringList stopped;
-  service.setSyncRuntime([](auto, auto) { return true; },
+  service.setSyncRuntime([](auto, auto, auto) { return true; },
                          [&](auto id) { stopped.append(id.value_or(QString{})); });
   QCOMPARE(requestSync(profile).value("state").toString(), QStringLiteral("queued"));
   QCOMPARE(requestSync(background).value("state").toString(), QStringLiteral("queued"));

@@ -4,6 +4,7 @@
 #include "oauth_provider_utils.h"
 #include "component/strict_json.h"
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -184,6 +185,7 @@ void FastmailProvider::cancel() {
   expectedIdentity_.clear();
   redirect_.clear();
   refresh_ = false;
+  accessExpiresAtUnixMs_ = 0;
   service_ = false;
 }
 
@@ -277,6 +279,11 @@ void FastmailProvider::acceptTokens(const QJsonObject &object) {
     fail(QStringLiteral("insufficient-scope")); return;
   }
   accessToken_ = access.toString().toLatin1();
+  if (accessToken_ == credential_.refreshToken || accessToken_ == refresh.toString().toLatin1()) {
+    fail(QStringLiteral("invalid-response"));
+    return;
+  }
+  accessExpiresAtUnixMs_ = QDateTime::currentMSecsSinceEpoch() + expires.toInteger() * 1000;
   clear(credential_.refreshToken);
   credential_.refreshToken = refresh.toString().toLatin1();
   clear(code_); clear(verifier_); clear(body_);
@@ -330,8 +337,13 @@ void FastmailProvider::acceptSession(const QJsonObject &object) {
     result.details.resourceId = identity;
     result.details.displayName = label;
     result.details.authorizedOperations = {QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")};
+    if (refresh_) {
+      result.mailAccessToken = std::move(accessToken_);
+      result.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
+    }
     cancel();
     emit serviceAuthorized(result);
+    clear(result.mailAccessToken);
     clear(result.credential.refreshToken);
     return;
   }

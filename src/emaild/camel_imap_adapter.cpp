@@ -662,9 +662,16 @@ ImapSpecialUse specialUse(CamelFolderInfoFlags flags,
   }
   if ((flags & CAMEL_FOLDER_FLAGGED) != 0)
     return ImapSpecialUse::Flagged;
-  return identity.compare(QStringLiteral("INBOX"), Qt::CaseInsensitive) == 0
-             ? ImapSpecialUse::Inbox
-             : ImapSpecialUse::None;
+  // Servers without SPECIAL-USE sometimes expose these conventional
+  // top-level names. Never infer roles from an arbitrary nested path.
+  const auto name = identity.toCaseFolded();
+  if (name == u"inbox")
+    return ImapSpecialUse::Inbox;
+  if (name == u"sent" || name == u"sent items" || name == u"sent messages")
+    return ImapSpecialUse::Sent;
+  if (name == u"trash" || name == u"deleted items" || name == u"deleted messages")
+    return ImapSpecialUse::Trash;
+  return ImapSpecialUse::None;
 }
 
 void flattenFolderInfo(CamelFolderInfo *node,
@@ -1065,9 +1072,10 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     if (identities.contains(identityKey))
       return result(ImapSyncStatus::MalformedResponse);
     identities.insert(identityKey);
-    if (folder.selectable &&
-        requestedFolderMatches(request.folderServerIdentity,
-                               folder.serverIdentity, *path)) {
+    const bool matches = request.role.isEmpty()
+        ? requestedFolderMatches(request.folderServerIdentity, folder.serverIdentity, *path)
+        : selectedIndex < 0 && imapSpecialUseCode(folder.specialUse) == request.role;
+    if (folder.selectable && !request.inventoryOnly && matches) {
       if (selectedIndex >= 0)
         return result(ImapSyncStatus::MalformedResponse);
       selectedFolderPath = *path;
@@ -1076,8 +1084,15 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     folders.append(std::move(folder));
   }
 
-  if (selectedIndex < 0)
-    return result(ImapSyncStatus::ProtocolError);
+  if (selectedIndex < 0) {
+    if (folders.isEmpty())
+      return result(ImapSyncStatus::ProtocolError);
+    auto inventory = result(request.inventoryOnly ? ImapSyncStatus::Ready
+                                                 : ImapSyncStatus::FolderUnavailable);
+    inventory.authenticationMechanism = QString::fromLatin1(mechanism);
+    inventory.folders = std::move(folders);
+    return inventory;
+  }
 
   rawError = nullptr;
   GObjectPointer<CamelFolder> selectedCamelFolder(
@@ -1254,6 +1269,8 @@ QString imapSyncStatusCode(ImapSyncStatus status) {
     return QStringLiteral("cancelled");
   case ImapSyncStatus::BoundsExceeded:
     return QStringLiteral("bounds-exceeded");
+  case ImapSyncStatus::FolderUnavailable:
+    return QStringLiteral("folder-unavailable");
   }
   return QStringLiteral("protocol-error");
 }
@@ -1342,7 +1359,8 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
     output = result(ImapSyncStatus::TimedOut);
   else if (cancel && g_cancellable_is_cancelled(cancel))
     output = result(ImapSyncStatus::Cancelled);
-  else if (output.status == ImapSyncStatus::Ready) {
+  else if (output.status == ImapSyncStatus::Ready ||
+           output.status == ImapSyncStatus::FolderUnavailable) {
     static const QStringList mechanisms{
         QStringLiteral("PLAIN"), QStringLiteral("LOGIN"),
         QStringLiteral("PASSWORD")};

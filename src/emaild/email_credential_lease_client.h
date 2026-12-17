@@ -89,7 +89,7 @@ struct EmailCredentialLeaseResult {
     EmailCredentialLeaseResult &operator=(EmailCredentialLeaseResult &&) noexcept = default;
 };
 
-// Dormant until a provider adapter requests a role. It performs one blocking,
+// Each manual refresh requests a role. This performs one blocking,
 // bounded exchange and therefore belongs on an Emaild worker, never the UI or
 // D-Bus service thread.
 class EmailCredentialLeaseClient final {

@@ -341,6 +341,9 @@ private slots:
     const auto result = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.front().front());
     QCOMPARE(result.credential.refreshToken, QByteArray("rotated-service-refresh"));
     QCOMPARE(result.details.resourceId, email);
+    QCOMPARE(result.mailAccessToken, QByteArray("synthetic-access"));
+    QVERIFY(result.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(result.credential).contains("synthetic-access"));
     GoogleProvider unavailable(&network, {});
     QSignalSpy failed(&unavailable, &GoogleProvider::failed);
     unavailable.beginService(QStringLiteral("calendar"), subject, QStringLiteral("https://accounts.google.com"));

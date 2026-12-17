@@ -133,6 +133,8 @@ class EmaildSyncCoordinatorTest final : public QObject {
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
   void resumesFromThePersistedNumericCursor();
+  void olderPagesDoNotRewindTheForwardCursor();
+  void nativeAliasFoldersRefreshTogetherAndSurviveRestart();
   void staleBindingCannotCommitWorkerResults();
 };
 
@@ -202,6 +204,141 @@ void EmaildSyncCoordinatorTest::
   QCOMPARE(messages.messages.front().uid, quint64(15));
   QCOMPARE(messages.messages.front().subject, QStringLiteral("Message 15"));
   QVERIFY(!storedBytes(root).contains(secretSentinel));
+}
+
+void EmaildSyncCoordinatorTest::olderPagesDoNotRewindTheForwardCursor() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVector<ImapPageRequest> calls;
+  ImapSyncCoordinator worker(storage, {
+      .acquireLease = [](auto request, int) { return leaseFor(request); },
+      .sync = [&](const auto &, auto, const ImapPageRequest &request, auto *) {
+        calls.append(request);
+        auto output = page(115, 116);
+        output.firstFetchedUid = 66;
+        if (calls.size() == 2 || calls.size() == 3) {
+          // An entirely empty UID interval must still advance the scan.
+          output.firstFetchedUid = request.firstUid;
+          output.nextFirstUid = request.firstUid + request.maximumMessages;
+          output.messages.clear();
+          if (calls.size() == 3)
+            output.messages.append(message(3));
+        }
+        return output;
+      }}, {});
+  for (const bool older : {false, true, true, false}) {
+    std::optional<EmailSyncOutcome> result;
+    QVERIFY(worker.request(profile, [&](auto value) { result = value; },
+                           {QStringLiteral("inbox"), older}));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  }
+  QCOMPARE(calls.size(), 4);
+  QCOMPARE(calls[1].firstUid, 16ULL);
+  QCOMPARE(calls[2].firstUid, 1ULL);
+  QCOMPARE(calls[2].maximumMessages, quint16(15));
+  QCOMPARE(calls[3].firstUid, 116ULL);
+  const auto inventory = storage.queryImapFolders(
+      profile.profileId, profile.bindingReceipt, profile.bindingGeneration);
+  QCOMPARE(inventory.folders.size(), 1);
+  const auto &folder = inventory.folders.first();
+  QCOMPARE(folder.oldestUid, 1ULL);
+  QVERIFY(!folder.canFetchOlder());
+  QCOMPARE(storage.queryImapMessages(profile.profileId, profile.bindingReceipt,
+      profile.bindingGeneration, folder.folder.folderId, 100).messages.size(), 2);
+}
+
+void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveRestart() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  int leases = 0;
+  QStringList fetched;
+  bool unavailable = false;
+  bool renamed = false;
+  ImapSyncCoordinator worker(storage, {
+      .acquireLease = [&](auto request, int) {
+        ++leases;
+        auto value = leaseFor(request);
+        value.endpoint = EmailCredentialLease::mailApiEndpoint(profile.adapterKind);
+        value.audience = EmailCredentialLease::canonicalEndpointAuthority(value.endpoint, request.role);
+        return value;
+      },
+      .apiSync = [&](const QString &kind, const EmailCredentialLeaseResult &lease,
+                     const ImapPageRequest &request, auto *) {
+        ImapSyncResult output;
+        if (kind != profile.adapterKind || lease.role != u"api" ||
+            lease.secret.bytes() != secretSentinel)
+          return output;
+        auto main = inbox();
+        main.uidNext = 0;
+        main.uidValidity = 1;
+        main.serverIdentity = QStringLiteral("id-personal");
+        auto alias = main;
+        alias.serverIdentity = QStringLiteral("id-alias");
+        alias.specialUse = ImapSpecialUse::None;
+        alias.displayName = renamed ? QStringLiteral("Sales/Orders") : QStringLiteral("Shop");
+        output.folders = {main};
+        if (!unavailable)
+          output.folders.append(alias);
+        const bool custom = request.folderServerIdentity == alias.serverIdentity;
+        if (custom && unavailable) {
+          output.status = ImapSyncStatus::FolderUnavailable;
+          return output;
+        }
+        output.selectedFolder = custom ? alias : main;
+        fetched.append(output.selectedFolder->serverIdentity);
+        output.status = ImapSyncStatus::Ready;
+        if (custom && request.pageToken.isEmpty())
+          output.nextPageToken = QStringLiteral("page2");
+        output.messages = {message(!custom ? 111 : request.pageToken == u"page2" ? 3 : 99)};
+        return output;
+      }}, {});
+  const auto refresh = [&](const QString &id, bool older = false) {
+    std::optional<EmailSyncOutcome> result;
+    QVERIFY(worker.request(profile, [&](auto value) { result = value; }, {id, older}));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  };
+  const auto folders = [&] {
+    return storage.queryImapFolders(profile.profileId, profile.bindingReceipt,
+                                    profile.bindingGeneration).folders;
+  };
+  refresh("inbox");
+  const auto first = folders();
+  QCOMPARE(first.size(), 2);
+  const auto aliasId = first.last().folder.folderId;
+  QVERIFY(storage.setInboxFolder(profile.profileId, profile.bindingReceipt,
+      profile.bindingGeneration, aliasId, true).ok());
+  renamed = true;
+  refresh("inbox");
+  QCOMPARE(leases, 2);
+  QCOMPARE(fetched, QStringList({"id-personal", "id-personal", "id-alias"}));
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto restored = folders();
+  QCOMPARE(restored.size(), 2);
+  QCOMPARE(restored.last().folder.displayPath, QStringLiteral("Sales/Orders"));
+  QVERIFY(restored.last().includedInInbox);
+  QVERIFY(restored.last().canFetchOlder());
+  refresh("inbox", true);
+  QCOMPARE(fetched.size(), 4);
+  QCOMPARE(fetched.last(), QStringLiteral("id-alias"));
+  const auto saved = storage.queryImapMessages(
+      profile.profileId, profile.bindingReceipt, profile.bindingGeneration, aliasId, 10);
+  QCOMPARE(saved.messages.size(), 2);
+  QCOMPARE(saved.messages.last().uid, 3ULL);
+  QVERIFY(!folders().last().canFetchOlder());
+  unavailable = true;
+  refresh(aliasId);
+  QCOMPARE(folders().size(), 1);
+  QVERIFY(!storedBytes(storage.rootPath()).contains(secretSentinel));
 }
 
 void EmaildSyncCoordinatorTest::resumesFromThePersistedNumericCursor() {

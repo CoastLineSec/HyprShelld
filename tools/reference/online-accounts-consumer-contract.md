@@ -8,8 +8,8 @@ Accountsd owns account metadata, grants, credential renewal and removal; it does
 not become an event, message or file-content database.
 
 CalDAV calendar sharing and the explicit Emaild profile handoff are implemented.
-The Emaild engine can request an incoming credential for an explicit IMAP
-or Proton Mail Bridge refresh. Only the verified Emaild application can
+The Emaild engine can request an incoming password for IMAP or Bridge, or
+a provider access token for Gmail, Graph Mail or Fastmail JMAP. Only the verified Emaild application can
 request that refresh or read cached mailbox data. Files connections have
 no content consumer.
 
@@ -19,7 +19,7 @@ no content consumer.
 | --- | --- | --- |
 | CalDAV Calendar | Accountsd publishes exact managed Evolution Data Server (EDS) source descriptors after explicit sharing. Calendard reads those sources through EDS. The bar agenda can read an explicitly selected subset. | Implemented when the qualified managed-calendar backend is present. |
 | Google or Microsoft provider-API Calendar | The authorization and bounded calendar-root metadata are retained. No EDS source or event engine is published. | Off; unavailable to Calendard. |
-| Email | After an explicit user action, Accountsd publishes an exact non-secret profile binding to Emaild and records foreground-only or background policy. | Off by default. Manual IMAP folder inventory and Inbox headers are available after enablement. |
+| Email | After an explicit user action, Accountsd publishes an exact non-secret profile binding to Emaild and records foreground-only or background policy. | Off by default. Folder discovery and header sync require an explicit refresh after enablement. |
 | Files | Accountsd can validate and retain supported WebDAV, provider-API, official-companion or experimental connections. | Off; no listing, transfer, mount, offline copy or indexer. |
 
 An authorized and successfully validated connection is therefore only **ready
@@ -149,7 +149,7 @@ and stops new credential leases, then requires an exact generation-bound
 Email1 quiescence acknowledgement before rotating or finalizing the binding.
 Unavailable, malformed, unsafe or stale replies leave `pause-unconfirmed`, a
 durable non-leasing state that can be retried. Removal asks Emaild to retire the
-prepared profile. Empty profiles and disposable IMAP metadata can be removed. Profiles containing drafts, queued
+prepared profile. Empty profiles and disposable mailbox metadata can be removed. Profiles containing drafts, queued
 or unknown submissions, pending mutations, stored items or cache objects become
 hidden `off-retained` tombstones. Re-enabling reuses that profile and its local
 work. Accountsd never deletes retained Emaild data or claims provider Email
@@ -164,15 +164,20 @@ read and again before granting. The Emaild client independently authenticates
 the current Accounts1 owner on both sides of the response. Wrong identity,
 owner replacement, stale binding, replay, oversize input or concurrent pause is
 denied. Public D-Bus, QML, logs, arguments, environment, configuration and the
-account registry never carry lease bytes. Native provider API roles remain
-fail closed. The lease binds the protocol, host, port, transport security and any required Bridge certificate pin to the role.
+account registry never carry lease bytes. Accountsd handles native
+provider renewal and never lends the refresh token. The API role binds the
+access token to the provider and account. It has a local lifetime of at most
+five minutes, subject to provider expiry. The incoming role binds protocol,
+host, port, transport security and any required Bridge certificate pin.
 
-Email1 accepts a manual RequestSync from the current verified EmailApp1
-owner for an active matching receipt and generation. A foreground-only job
-is cancelled when that owner goes away. A worker authenticates to the exact
-incoming endpoint and retrieves folder metadata and a bounded window of
-Inbox headers. Folder inventory, headers, flags and the cursor commit
-together. The client reads that cache through GetMailbox and GetUnifiedInbox.
+Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
+owner for an active matching receipt and generation. Foreground work stops
+when that owner goes away. The worker commits inventory, selected folder
+headers, flags and cursor together for each successful page. GetMailboxPage
+and GetUnifiedPage return bounded local pages. GetMailbox and GetUnifiedInbox
+remain available for existing clients. SetInboxFolder changes only a local
+preference for a selectable custom folder. All Inboxes includes these folders
+alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
 There is no body or attachment fetch, outgoing submission or server mutation.
 

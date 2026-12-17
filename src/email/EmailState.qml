@@ -92,7 +92,9 @@ ShellScrollView {
                         : !root.ready ? root.notice || qsTr("Reload status to check the local email service.")
                         : root.hasProfile ? root.notice || (root.profile.syncing ? ""
                             : root.profile.syncEligible
-                            ? qsTr("Choose Sync inbox to load the folder list and the latest inbox headers.")
+                            ? root.profile.unified
+                                ? qsTr("Choose Sync all to check this mailbox across your accounts.")
+                                : qsTr("Choose Sync inbox to load your folders and the latest Inbox headers.")
                             : qsTr("There are no downloaded messages for this account."))
                         : root.notice || qsTr("Connect Email in Online Accounts, then choose Enable in Emaild for the account you want to use."))
                     textFormat: Text.PlainText
@@ -107,7 +109,7 @@ ShellScrollView {
                     visible: root.setup || root.hasProfile || (!root.ready && !root.waiting && !!root.errorMessage)
                     text: !root.ready ? qsTr("Choose Reload status to try again.")
                         : root.hasProfile ? qsTr("Manage access and background permissions in Online Accounts.")
-                        : qsTr("Write local drafts and sync inbox headers for IMAP and Proton Mail Bridge. Sending is unavailable.")
+                        : qsTr("Write local drafts and sync message headers across accounts. Sending is unavailable.")
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap

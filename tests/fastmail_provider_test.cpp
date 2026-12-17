@@ -162,6 +162,16 @@ private slots:
     QCOMPARE(result.details.authorizedOperations,
              (QStringList{QStringLiteral("read"), QStringLiteral("send"), QStringLiteral("write")}));
     QCOMPARE(result.credential.refreshToken, QByteArray("synthetic-new-refresh"));
+    QVERIFY(result.mailAccessToken.isEmpty());
+    auto scoped = account();
+    scoped.grantedScopes = result.grantedScopes;
+    network.responses.enqueue({200, json(token)}); network.responses.enqueue({200, json(data)});
+    provider.checkService(scoped, credential(), QStringLiteral("email"));
+    QTRY_COMPARE(authorized.size(), 2);
+    const auto refreshed = qvariant_cast<Accounts::RegisteredServiceAuthorization>(authorized.last().front());
+    QCOMPARE(refreshed.mailAccessToken, QByteArray("synthetic-access"));
+    QVERIFY(refreshed.mailAccessExpiresAtUnixMs > QDateTime::currentMSecsSinceEpoch());
+    QVERIFY(!Accounts::serializeCredential(refreshed.credential).contains("synthetic-access"));
   }
 
   void emailAuthorizationRejectsPartialCapabilityAndWrongIdentity() {

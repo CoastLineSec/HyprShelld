@@ -10,6 +10,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 class QDBusPendingCallWatcher;
 
@@ -25,6 +26,10 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY changed)
+    Q_PROPERTY(QString activeFolder READ activeFolder NOTIFY changed)
+    Q_PROPERTY(bool hasNewer READ hasNewer NOTIFY changed)
+    Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY changed)
+    Q_PROPERTY(bool canFetchOlder READ canFetchOlder NOTIFY changed)
     Q_PROPERTY(QObject *messagePreview READ messagePreview CONSTANT)
     Q_PROPERTY(QObject *attachmentStore READ attachmentStore CONSTANT)
     Q_PROPERTY(QString density READ density NOTIFY changed)
@@ -37,12 +42,16 @@ public:
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
-    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_ || mailboxLoading_; }
+    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_; }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
     [[nodiscard]] QVariantList folders() const { return folders_; }
     [[nodiscard]] QVariantList messages() const { return messages_; }
+    [[nodiscard]] QString activeFolder() const { return selectedFolderId_; }
+    [[nodiscard]] bool hasNewer() const { return !pageHistory_.isEmpty(); }
+    [[nodiscard]] bool hasOlder() const { return hasOlder_; }
+    [[nodiscard]] bool canFetchOlder() const { return canFetchOlder_; }
     [[nodiscard]] QObject *messagePreview() { return &preview_; }
     [[nodiscard]] QObject *attachmentStore() { return &attachments_; }
     [[nodiscard]] QString density() const;
@@ -59,6 +68,9 @@ public:
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
     Q_INVOKABLE void selectMessage(const QString &messageId);
     Q_INVOKABLE void synchronize(const QString &profileId);
+    Q_INVOKABLE void newerMessages();
+    Q_INVOKABLE void olderMessages();
+    Q_INVOKABLE void setInboxFolder(const QString &profileId, const QString &folderId, bool included);
     Q_INVOKABLE void openOnlineAccounts();
 
 signals:
@@ -83,6 +95,8 @@ private:
     bool verifyOwner();
     void clearMail();
     void clearSelection();
+    void clearPaging();
+    void queueSync(const QString &profileId, bool older);
     void loadMailbox(QString folderId);
     bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder);
     void dispatchSync();
@@ -123,9 +137,26 @@ private:
     QString mailboxError_;
     QString mailboxNotice_;
     QHash<QString, QString> mailboxScopes_;
+    QHash<QString, QString> lastFolders_;
+    struct PageKey {
+        qlonglong date = 0;
+        QString id;
+    };
+    [[nodiscard]] PageKey lastPageKey() const;
+    QList<PageKey> pageHistory_;
+    bool hasOlder_ = false;
+    bool canFetchOlder_ = false;
+    QVariantMap olderProfiles_;
+    std::optional<PageKey> awaitingOlder_;
+    bool settingInbox_ = false;
     QHash<QString, QString> syncStates_;
     QHash<QString, QString> syncRequests_;
-    QStringList syncQueue_;
+    struct SyncIntent {
+        QString profile;
+        QString target;
+        bool older;
+    };
+    QList<SyncIntent> syncQueue_;
 };
 
 } // namespace HyprShelld
