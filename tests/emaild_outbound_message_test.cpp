@@ -80,6 +80,13 @@ private slots:
         QVERIFY(message->mime.contains(message->messageId.toLatin1()));
         for (const auto &privateId : {id, draft.draftId, draft.identityId, draft.attachments->first().id})
             QVERIFY(!message->mime.contains(privateId.toLatin1()));
+        QCOMPARE(message->inReplyTo, draft.inReplyTo);
+        QCOMPARE(message->references, draft.references);
+        QCOMPARE(message->subject, draft.subject);
+        QCOMPARE(message->blindCount, 1);
+        const auto gmail = gmailSubmissionMime(*message);
+        QVERIFY(gmail);
+        reopen(u"gmail-reply"_s, *gmail);
         reopen(u"reply"_s, message->mime);
 
         // Rebuilding the same queue entry must not change its date, message
@@ -103,6 +110,10 @@ private slots:
         QVERIFY(blind);
         const QStringList recipients{"blind@example.test", "second@example.test"};
         QCOMPARE(blind->recipients, recipients);
+        QCOMPARE(blind->blindCount, 2);
+        const auto gmail = gmailSubmissionMime(*blind);
+        QVERIFY(gmail);
+        reopen(u"gmail-blind"_s, *gmail);
         reopen(u"blind"_s, blind->mime);
 
         // Even when no visible header needs UTF-8, the envelope can require it.
@@ -124,6 +135,49 @@ private slots:
         QVERIFY(prepareMessage(draft, uuid(), queuedAt));
         draft.bcc.prepend(u'é');
         QVERIFY(!prepareMessage(draft, uuid(), queuedAt));
+    }
+
+    void gmailCopyKeepsTheEnvelopePrivate()
+    {
+        auto draft = savedDraft();
+        draft.bcc.clear();
+        auto message = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(message);
+        const auto plain = gmailSubmissionMime(*message);
+        QVERIFY(plain && *plain == message->mime);
+
+        draft.bcc = u"\"Name, hidden\" <blind@example.test>, \"with,comma\"@example.test"_s;
+        message = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(message);
+        const auto upload = gmailSubmissionMime(*message);
+        QVERIFY(upload && upload->contains("\r\nBcc: blind@example.test,\r\n \"with,comma\"@example.test\r\n"));
+        QVERIFY(!upload->contains("Name, hidden"));
+        QVERIFY(!message->mime.contains("blind@example.test"));
+        QVERIFY(!message->mime.contains("with,comma"));
+
+        auto bad = *message;
+        bad.blindCount = 4;
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad.blindCount = -1;
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.recipients.last() = u"blind@example.test\r\nTo: outsider@example.test"_s;
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.mime.prepend("bCC: unexpected@example.test\r\n");
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.sender = u"another@example.test"_s;
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.messageId = u"<other@example.test>"_s;
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.mime.prepend("From: somebody@example.test\r\n");
+        QVERIFY(!gmailSubmissionMime(bad));
+        bad = *message;
+        bad.mime.resize(35 * 1024 * 1024, 'a');
+        QVERIFY(!gmailSubmissionMime(bad)); // Include the private header in the size limit.
     }
 
     void rejectsUnsafeAndIncompleteHeaders()

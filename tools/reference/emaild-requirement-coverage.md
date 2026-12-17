@@ -3,7 +3,7 @@
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
 folder and header synchronization, formatted reading, offline copies and
-received attachment downloads, Outbox recovery, message preparation and Fastmail submission. A row
+received attachment downloads, Outbox recovery, message preparation and Gmail and Fastmail submission. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -22,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 15 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 16 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -75,7 +75,7 @@ and [outbound preparation](../../src/emaild/outbound_message.cpp). Only the
 engine resolves a concrete From address for delivery. It generates the date,
 Message-ID and multipart boundary from the original queue timestamp and
 opaque queue identity. It records whether envelope addresses require SMTPUTF8.
-Blind recipients stay in the private envelope. Reply headers follow
+Canonical MIME omits blind recipients. Reply headers follow
 [RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
 
 Profile schema 14 adds a digest over the sender, recipient list and prepared
@@ -88,12 +88,13 @@ unknown and blocks another attempt. A delayed result must match the active
 account grant, queue entry and attempt ID. Folder synchronization and startup
 cannot initiate submission.
 
-Profile schema 15 records Fastmail submission checkpoints and opaque IDs of
-completed drafts. The [coordinator](../../src/emaild/imap_sync_coordinator.cpp)
+Profile schema 16 preserves version 15 Fastmail attempts and completed
+draft IDs. It distinguishes an unsent attempt from a checkpointed Gmail
+request that has no assigned provider ID yet. The [coordinator](../../src/emaild/imap_sync_coordinator.cpp)
 can release an interrupted attempt before the submission checkpoint offline.
-After the checkpoint, a missing response requires evidence from Fastmail.
+After the checkpoint, a missing response requires evidence from the provider.
 An already accepted message can finish syncing even after the provider has
-discarded the submission record. Sent membership alone cannot resolve an
+discarded the submission record. Fastmail Sent membership alone cannot resolve an
 unknown submission. The local draft, files and history are removed only after
 the matching provider email and Message-ID have synced in Sent.
 
@@ -104,6 +105,17 @@ simulated JMAP upload, import, submission and reconciliation. The
 with an explicit delivery envelope. Recovery can repair a confirmed draft's
 filing using an Email/set state precondition. Changes made elsewhere since
 the read invalidate the repair.
+
+The same test exercises the Gmail client, generated D-Bus adaptor, worker
+and persistent store across restarts. The Gmail adapter rechecks the exact
+[send-as identity](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs)
+and resolves a [reply thread](https://developers.google.com/workspace/gmail/api/guides/threads)
+by the original Message-ID and matching subject within the same account.
+Only the private [send request](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send)
+includes a Bcc header. After an ambiguous result, recovery requires a unique
+Sent match by Message-ID and sender. When Gmail has returned a message ID,
+recovery uses that exact ID. A missing or conflicting match keeps the
+original entry locked. A confirmed refusal permits local recovery.
 
 Run `emaild-outbound-message` to reopen synthetic MIME messages with an
 independent parser. Run `emaild-delivery` to exercise the storage transitions
@@ -225,7 +237,7 @@ mutation rejection, and exact request binding for denial replies.
 | Local review checks a saved draft, its sender, all recipient fields and stored files. The Outbox protects the reviewed revision, rejects duplicate moves, rechecks in place and returns the same draft on cancellation. | **Implemented** | [Review](../../src/email/EmailSendReview.qml), [Outbox](../../src/email/EmailOutbox.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `email-reply-message`, `qml-email-basic` and the visual matrix |
 | Prepare MIME for verified senders, preserve attachment bytes and thread headers, and keep Bcc in the private envelope. | **Implemented** | [Encoder](../../src/emaild/outbound_message.cpp), [independent parser](../../tests/emaild_outbound_reopen.py) and [storage](../../src/emaild/email_storage.cpp) |
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
-| Send one confirmed message through Fastmail JMAP, recheck aliases, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [JMAP tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
+| Send one confirmed message through Gmail API or Fastmail JMAP, recheck aliases, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [Gmail and JMAP tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
 | Remote content, general draft synchronization, sending through other providers, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix

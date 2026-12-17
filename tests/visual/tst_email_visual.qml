@@ -81,8 +81,11 @@ TestCase {
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
-                rows.push({tag: "outbox-" + style + "-" + layout, mode, state: "outbox", style, layout});
-                rows.push({tag: "confirm-" + style + "-" + layout, mode, state: "confirm", style, layout});
+                for (const state of ["outbox", "confirm"]) {
+                    const tag = state + "-" + style + "-" + layout;
+                    rows.push({tag, mode, state, style, layout, provider: "Fastmail"});
+                    rows.push({tag: "gmail-" + tag, mode, state, style, layout, provider: "Gmail"});
+                }
             }
         }
         return rows;
@@ -156,7 +159,7 @@ TestCase {
         if (["review", "outbox", "confirm"].includes(data.state)) {
             const mail = window.mail;
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
-                fastmailSending: row.profileId === "coastline",
+                sendingProvider: row.profileId === "coastline" ? data.provider || "Fastmail" : "",
                 identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
             })));
             mail.folders = folders();
@@ -181,6 +184,7 @@ TestCase {
                 window.view.selectLocalOutbox();
                 const list = findChild(window, "emailOutboxList");
                 tryCompare(list, "count", 3);
+                verify(findChild(window, "emailOutboxNotice").text.includes(data.provider));
                 tryVerify(() => !!findChild(list, "emailOutboxCancel-0")?.visible);
                 tryVerify(() => !!findChild(list, "emailOutboxRetry-1")?.enabled);
                 const review = findChild(list, "emailOutboxReview-0");
@@ -190,7 +194,9 @@ TestCase {
                     const dialog = findChild(window, "emailConfirmSend");
                     tryCompare(dialog, "opened", true);
                     wait(ControlMetrics.popupDuration);
+                    verify(dialog.title.includes(data.provider));
                     compare(findChild(dialog, "emailReviewBcc").value, mail.workshopDraft.bcc);
+                    compare(findChild(dialog, "emailReviewGmailBcc").visible, data.provider === "Gmail");
                     const button = findChild(dialog, "emailSendNow");
                     verify(button.visible && button.enabled);
                     const point = button.mapToItem(window.captureRoot, 0, 0);

@@ -17,7 +17,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 15;
+inline constexpr quint32 emailStorageSchemaVersion = 16;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -218,6 +218,9 @@ struct SubmissionResult final : StorageResult {
   QString emailId;
   bool accepted = false;
   bool deliveryFailed = false;
+  // Gmail learns the provider ID only after submission. An empty ID alone
+  // cannot distinguish a local interruption from a lost server response.
+  bool checkpointed = false;
 };
 
 struct OutboxListResult final : StorageResult {
@@ -452,18 +455,20 @@ public:
                                           QStringView outboxId);
   [[nodiscard]] SubmissionResult beginSubmission(const ProfileScope &scope,
                                                 QStringView outboxId,
-                                                bool fastmail = false);
-  // Persist the imported email before the provider can accept a submission.
-  [[nodiscard]] StorageResult checkpointFastmail(
+                                                bool providerSubmission = false);
+  // Persist the checkpoint before the only request that can send mail.
+  // Fastmail supplies an imported ID here. Gmail supplies it on acceptance.
+  [[nodiscard]] StorageResult checkpointSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
-      QStringView emailId);
-  [[nodiscard]] SubmissionResult recoverFastmail(const ProfileScope &scope,
-                                                QStringView outboxId);
-  [[nodiscard]] StorageResult completeFastmail(
+      QStringView emailId = {});
+  [[nodiscard]] SubmissionResult recoverSubmission(const ProfileScope &scope,
+                                                    QStringView outboxId);
+  [[nodiscard]] StorageResult completeSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId);
   [[nodiscard]] StorageResult finishSubmission(
       const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
-      SubmissionOutcome outcome, bool deliveryFailed = false);
+      SubmissionOutcome outcome, bool deliveryFailed = false,
+      QStringView emailId = {});
 
   [[nodiscard]] StorageResult queueOutbox(QStringView profileId,
                                           QStringView outboxId,

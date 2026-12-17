@@ -9,6 +9,11 @@
 
 namespace HyprShelld::Emaild {
 
+struct GmailResult {
+  SubmissionOutcome outcome = SubmissionOutcome::Unknown;
+  QString emailId;
+};
+
 struct FastmailResult {
   SubmissionOutcome outcome = SubmissionOutcome::Unknown;
   bool filed = false;
@@ -36,6 +41,17 @@ public:
                                     const ImapPageRequest &request,
                                     GCancellable *cancel = nullptr,
                                     const QString &accountId = {}) const;
+
+  // Gmail assigns its id after submission. Record the send boundary first
+  // so an interrupted request can be reconciled by its RFC Message-ID.
+  [[nodiscard]] GmailResult submitGmail(
+      const QByteArray &accessToken, const OutboundMessage &message,
+      const QString &identityId, const std::function<bool()> &checkpoint,
+      GCancellable *cancel = nullptr) const;
+  [[nodiscard]] GmailResult checkGmail(
+      const QByteArray &accessToken, const QString &emailId,
+      const QString &messageId, const QString &sender,
+      GCancellable *cancel = nullptr) const;
 
   // Persist the immutable Fastmail Email id before the only call that can
   // transfer responsibility for delivery. A status check can never submit.

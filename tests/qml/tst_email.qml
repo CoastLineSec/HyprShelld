@@ -759,9 +759,9 @@ TestCase {
         compare(outbox.count, 0);
     }
 
-    function fastmailOutbox(window, state = "queued") {
+    function providerOutbox(window, provider, state = "queued") {
         const mail = window.mail;
-        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", fastmailSending: true}];
+        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", sendingProvider: provider}];
         window.view.selectLocalOutbox();
         tryVerify(() => mail.writes.length === 1);
         const row = {draftId: "d", revision: "2", outboxId: "first", to: "to@example.test", subject: "Print",
@@ -771,7 +771,7 @@ TestCase {
         return row;
     }
 
-    function reviewForFastmail(window, row) {
+    function reviewForSend(window, row) {
         const mail = window.mail;
         const list = findChild(window, "emailOutboxList");
         tryVerify(() => !!findChild(list, "emailOutboxReview-0")?.enabled);
@@ -784,6 +784,9 @@ TestCase {
         tryCompare(dialog, "opened", true);
         verify(!list.enabled);
         verify(!window.view.requestClose());
+        const provider = mail.profiles[0].sendingProvider;
+        compare(dialog.title, "Send with " + provider + "?");
+        compare(findChild(dialog, "emailReviewGmailBcc").visible, provider === "Gmail");
         compare(dialog.draft.identityAddress, review.identityAddress);
         compare(dialog.draft.cc, review.cc);
         compare(findChild(dialog, "emailReviewBcc").value, review.bcc);
@@ -794,18 +797,26 @@ TestCase {
         return dialog;
     }
 
-    function test_fastmailSendRequiresFreshConfirmation() {
+    function submissionProviders() {
+        return [{tag: "fastmail", provider: "Fastmail"}, {tag: "gmail", provider: "Gmail"}];
+    }
+
+    function test_sendRequiresFreshConfirmation_data() {
+        return submissionProviders();
+    }
+
+    function test_sendRequiresFreshConfirmation(data) {
         const window = draftWindow({width: 480, height: 480});
         const mail = window.mail;
-        const row = fastmailOutbox(window);
-        const dialog = reviewForFastmail(window, row);
+        const row = providerOutbox(window, data.provider);
+        const dialog = reviewForSend(window, row);
         const cancel = findChild(dialog, "emailReviewBack");
         compare(cancel.text, "Cancel");
         cancel.click();
         tryCompare(dialog, "visible", false);
         compare(dialog.draft, {});
         compare(mail.writes.length, 2);
-        reviewForFastmail(window, row);
+        reviewForSend(window, row);
         const send = findChild(dialog, "emailSendNow");
         const point = send.mapToItem(window.contentItem, 0, 0);
         verify(point.x >= 0 && point.x + send.width <= window.width);
@@ -817,7 +828,7 @@ TestCase {
         tryCompare(dialog, "visible", false);
         compare(dialog.draft, {});
         const notice = findChild(window, "emailOutboxNotice");
-        verify(notice.text.includes("Sending"));
+        verify(notice.text.includes("Sending with " + data.provider));
         verify(!window.view.requestClose());
         mail.draftFinished("sendOutbox", "local", {outboxId: "first", state: "complete"}, "");
         compare(mail.writes[4].operation, "outbox");
@@ -827,11 +838,29 @@ TestCase {
         verify(window.view.requestClose());
     }
 
-    function test_fastmailReviewClosesOnScopeChange() {
+    function test_reviewClosesOnProviderChange() {
         const window = draftWindow();
         const mail = window.mail;
-        const row = fastmailOutbox(window);
-        const dialog = reviewForFastmail(window, row);
+        const row = providerOutbox(window, "Gmail");
+        const dialog = reviewForSend(window, row);
+        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", sendingProvider: "Fastmail"}];
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        dialog.sendRequested();
+        tryVerify(() => mail.writes.length === 3);
+        compare(mail.writes[2].operation, "outbox");
+        verify(!mail.writes.some(change => change.operation === "sendOutbox"));
+    }
+
+    function test_reviewClosesOnScopeChange_data() {
+        return submissionProviders();
+    }
+
+    function test_reviewClosesOnScopeChange(data) {
+        const window = draftWindow();
+        const mail = window.mail;
+        const row = providerOutbox(window, data.provider);
+        const dialog = reviewForSend(window, row);
         mail.profiles = [{profileId: "one", draftScope: "other", accountName: "Other"}];
         tryCompare(dialog, "visible", false);
         compare(dialog.draft, {});
@@ -844,16 +873,21 @@ TestCase {
         verify(!findChild(list, "emailOutboxReview-0").visible);
     }
 
-    function test_fastmailRecoveryNeverResends() {
+    function test_recoveryNeverResends_data() {
+        return submissionProviders();
+    }
+
+    function test_recoveryNeverResends(data) {
         const window = draftWindow();
         const mail = window.mail;
-        const row = fastmailOutbox(window, "unknown");
+        const row = providerOutbox(window, data.provider, "unknown");
         const list = findChild(window, "emailOutboxList");
         for (const state of ["unknown", "accepted", "delivery-failed", "complete"]) {
             tryVerify(() => !!findChild(list, "emailOutboxCheck-0")?.visible);
             for (const suffix of ["Retry", "Cancel", "Review"])
                 verify(!findChild(list, "emailOutbox" + suffix + "-0").visible);
             findChild(list, "emailOutboxCheck-0").click();
+            verify(findChild(window, "emailOutboxNotice").text.includes(data.provider));
             compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "checkSubmission", values: {outboxId: "first"}});
             mail.draftFinished("checkSubmission", "local", {state, outboxId: "first"}, "");
             compare(mail.writes[mail.writes.length - 1].operation, "outbox");

@@ -1305,13 +1305,13 @@ QVariantMap EmailEngineService::requestSubmission(
     const ProfileScope &scope, OutboxOperation operation) {
   const auto &profileId = scope.profileId;
   const auto binding = profileBinding(profileId, true);
-  if (!binding || binding->adapterKind != u"fastmail-jmap-mail" ||
+  if (!binding || !supportsSubmission(binding->adapterKind) ||
       binding->bindingReceipt != scope.bindingReceipt ||
       binding->bindingGeneration != scope.generation ||
       !EmailStorage::validOpaqueId(operation.outboxId) || !syncRequester_ ||
       pendingSyncProfiles_.size() >= 4 || pendingSyncProfiles_.contains(profileId) ||
       activeReads_.contains(profileId)) {
-    fail(emailError(u"ProfileUnavailable"), QStringLiteral("Fastmail is unavailable or busy."));
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("This mail account is unavailable or busy."));
     return {};
   }
 

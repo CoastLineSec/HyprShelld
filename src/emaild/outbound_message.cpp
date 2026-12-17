@@ -4,6 +4,7 @@
 #include "email_mime.h"
 #include "email_recipients.h"
 #include "email_storage.h"
+#include "email_thread.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -53,9 +54,15 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
 
   OutboundMessage result;
   result.sender = draft.identityAddress;
-  if (!appendEnvelope(result, draft.to) || !appendEnvelope(result, draft.cc) ||
-      !appendEnvelope(result, draft.bcc))
+  if (!appendEnvelope(result, draft.to) || !appendEnvelope(result, draft.cc))
     return std::nullopt;
+  const auto visible = result.recipients.size();
+  if (!appendEnvelope(result, draft.bcc))
+    return std::nullopt;
+  result.blindCount = result.recipients.size() - visible;
+  result.inReplyTo = draft.inReplyTo;
+  result.references = draft.references;
+  result.subject = draft.subject;
 
   EmailMime::Content content{.to = draft.to,
                              .cc = draft.cc,
@@ -88,6 +95,67 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
   if (!EmailMime::appendContent(result.mime, content, boundary))
     return std::nullopt;
   return result;
+}
+
+std::optional<QByteArray> gmailSubmissionMime(const OutboundMessage &message) {
+  // Gmail's messages.send API takes its envelope from the MIME headers.
+  // Construct a private copy only here. Keep the blind names, canonical
+  // message, draft export and other delivery transports separate.
+  constexpr qsizetype limit = 35 * 1024 * 1024;
+  if (message.mime.isEmpty() || message.mime.size() > limit ||
+      message.recipients.isEmpty() || message.blindCount < 0 ||
+      message.blindCount > message.recipients.size() ||
+      !EmailIdentity::validAddress(message.sender) ||
+      !EmailThread::validId(message.messageId) ||
+      !EmailThread::valid(message.inReplyTo, message.references))
+    return std::nullopt;
+
+  const auto end = message.mime.indexOf("\r\n\r\n");
+  if (end <= 0)
+    return std::nullopt;
+  // Require the same single sender and recovery key as the canonical
+  // encoder. The API reads these from the upload itself.
+  bool from = false;
+  bool id = false;
+  for (const auto &line : message.mime.first(end).split('\n')) {
+    const auto name = line.left(line.indexOf(':')).trimmed().toLower();
+    if (name == "bcc" || name == "resent-bcc")
+      return std::nullopt;
+    if (name == "from") {
+      if (from || line.trimmed() != "From: " + message.sender.toLatin1())
+        return std::nullopt;
+      from = true;
+    }
+    if (name == "message-id") {
+      if (id || line.trimmed() != "Message-ID: " + message.messageId.toLatin1())
+        return std::nullopt;
+      id = true;
+    }
+  }
+  if (!from || !id)
+    return std::nullopt;
+
+  QByteArray blind;
+  QSet<QString> seen;
+  for (qsizetype i = 0; i < message.recipients.size(); ++i) {
+    const auto &address = message.recipients.at(i);
+    const auto item = EmailRecipients::mailbox(address);
+    if (item.key.isEmpty() || item.address != address || seen.contains(item.key) ||
+        address.toUtf8().size() > 254)
+      return std::nullopt;
+    seen.insert(item.key);
+    if (i >= message.recipients.size() - message.blindCount) {
+      blind += blind.isEmpty() ? "\r\nBcc: " : ",\r\n ";
+      blind += address.toUtf8();
+    }
+  }
+  if (message.mime.size() + blind.size() > limit)
+    return std::nullopt;
+  if (blind.isEmpty())
+    return message.mime;
+  auto upload = message.mime;
+  upload.insert(end, blind);
+  return upload;
 }
 
 } // namespace HyprShelld::Emaild

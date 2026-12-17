@@ -579,13 +579,13 @@ QString outboxIssue(const QString &code)
     if (code == u"submission-rejected")
         return EmailClient::tr("Delivery was rejected. Return to drafts and review the addresses and content.");
     if (code == u"delivery-failed")
-        return EmailClient::tr("Some recipients may not have received this message. Check Fastmail before sending a new copy.");
+        return EmailClient::tr("Some recipients may not have received this message. Check your account before sending a new copy.");
     if (code == u"invalid-attachments")
         return EmailClient::tr("Check the saved attachments before trying again.");
     return EmailClient::tr("Check this message in Local drafts or the Outbox before trying again.");
 }
 
-std::optional<QVariantMap> outboxStatus(QVariantMap status, bool fastmail = false)
+std::optional<QVariantMap> outboxStatus(QVariantMap status, bool sendingEnabled = false)
 {
     const auto state = status.value(u"state"_s);
     const auto issue = status.value(u"issue"_s);
@@ -597,8 +597,8 @@ std::optional<QVariantMap> outboxStatus(QVariantMap status, bool fastmail = fals
         || (state == u"queued"_s && !issue.toString().isEmpty())
         || (issue == u"delivery-failed"_s && state != u"accepted"_s)
         || (send.isValid() && !boolean(send)) || (check.isValid() && !boolean(check))
-        || (send.toBool() && (!fastmail || state != u"queued"_s))
-        || (check.toBool() && (!fastmail || (state != u"unknown"_s && state != u"accepted"_s))))
+        || (send.toBool() && (!sendingEnabled || state != u"queued"_s))
+        || (check.toBool() && (!sendingEnabled || (state != u"unknown"_s && state != u"accepted"_s))))
         return std::nullopt;
     const bool canCancel = state != u"unknown"_s && state != u"accepted"_s;
     status.insert(u"canSend"_s, send.toBool());
@@ -666,7 +666,7 @@ bool submissionRequest(QStringView operation)
 
 enum class DraftPage { Legacy, Query, Outbox };
 
-std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind, bool fastmail)
+std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind, bool sendingEnabled)
 {
     const auto items = variantList(page.value(u"items"_s));
     const auto more = page.value(u"hasMore"_s);
@@ -688,7 +688,7 @@ std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind, bo
                                    {u"state"_s, summary.take(u"state"_s)},
                                    {u"issue"_s, summary.take(u"issue"_s)},
                                    {u"canSend"_s, summary.take(u"canSend"_s)},
-                                   {u"canCheck"_s, summary.take(u"canCheck"_s)}}, fastmail);
+                                   {u"canCheck"_s, summary.take(u"canCheck"_s)}}, sendingEnabled);
             if (!status || !summary.contains(u"attachmentCount"_s))
                 return std::nullopt;
             const auto entry = status->value(u"outboxId"_s).toString();
@@ -974,13 +974,17 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         const bool syncEligible = !scope.isEmpty() && authorityAvailable_;
         if (syncEligible)
             mailboxScopes.insert(profileId, scope);
-        if (syncEligible && EmailIdentity::supported(profile.value(u"adapterKind"_s).toString()))
+        const auto adapter = profile.value(u"adapterKind"_s).toString();
+        if (syncEligible && EmailIdentity::supported(adapter))
             directories.insert(scope, directories_.value(scope));
+        const auto sendingProvider = !syncEligible ? QString{}
+            : adapter == u"gmail-api" ? u"Gmail"_s
+            : adapter == u"fastmail-jmap-mail" ? u"Fastmail"_s : QString{};
         projectedProfiles.push_back(QVariantMap{
             {u"unified"_s, false}, {u"syncEligible"_s, syncEligible}, {u"syncing"_s, false},
             {QStringLiteral("profileId"), profileId},
             {QStringLiteral("draftScope"), scope},
-            {u"fastmailSending"_s, syncEligible && profile.value(u"adapterKind"_s) == u"fastmail-jmap-mail"_s},
+            {u"sendingProvider"_s, sendingProvider},
             {QStringLiteral("accountName"), profile.value(QStringLiteral("displayName"))},
             {QStringLiteral("statusText"), status},
             {QStringLiteral("unread"), 0}});
@@ -1219,10 +1223,10 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
 
     const auto draftId = values.value(u"draftId"_s);
     const auto outboxId = values.value(u"outboxId"_s);
-    const bool fastmail = (operation == u"outbox" || operation == u"reviewOutbox" || submissionRequest(operation))
+    const bool sendingEnabled = (operation == u"outbox" || operation == u"reviewOutbox" || submissionRequest(operation))
         && std::ranges::any_of(profiles_, [&](const QVariant &value) {
             const auto profile = value.toMap();
-            return profile.value(u"draftScope"_s) == scope && profile.value(u"fastmailSending"_s).toBool();
+            return profile.value(u"draftScope"_s) == scope && !profile.value(u"sendingProvider"_s).toString().isEmpty();
         });
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
@@ -1258,11 +1262,11 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     if (choosingDefault) {
         method = u"SetDefaultIdentity"_s;
         arguments.append(sender);
-    } else if (fastmail && validUuid(outboxId) && values.size() == 1
+    } else if (sendingEnabled && validUuid(outboxId) && values.size() == 1
                && (operation == u"reviewOutbox" || operation == u"checkSubmission")) {
         method = operation == u"reviewOutbox" ? u"ReviewOutbox"_s : u"CheckSubmission"_s;
         arguments.append(outboxId);
-    } else if (fastmail && operation == u"sendOutbox" && validUuid(outboxId) && values.size() == 2
+    } else if (sendingEnabled && operation == u"sendOutbox" && validUuid(outboxId) && values.size() == 2
                && validUuid(values.value(u"confirmation"_s))) {
         method = u"SendOutbox"_s;
         arguments.append(outboxId);
@@ -1401,7 +1405,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, deadline), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
         [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender,
-         fastmail, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+         sendingEnabled, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -1473,7 +1477,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 if (draftOperation_ == u"list" || draftOperation_ == u"outbox") {
                     const auto kind = draftOperation_ == u"outbox" ? DraftPage::Outbox
                         : queried ? DraftPage::Query : DraftPage::Legacy;
-                    result = draftPage(normalizedMap(variantMap(value)), kind, fastmail);
+                    result = draftPage(normalizedMap(variantMap(value)), kind, sendingEnabled);
                 } else if (draftOperation_ == u"review" || draftOperation_ == u"queue"
                            || draftOperation_ == u"retryOutbox") {
                     const auto fields = normalizedMap(variantMap(value));
@@ -1637,7 +1641,7 @@ void EmailClient::authorityChanged(bool available)
                 continue;
             row[u"statusText"_s] = tr("Waiting for service");
             row[u"syncEligible"_s] = false;
-            row[u"fastmailSending"_s] = false;
+            row[u"sendingProvider"_s] = QString{};
             row[u"syncing"_s] = false;
             row[u"unread"_s] = 0;
             entry = row;
