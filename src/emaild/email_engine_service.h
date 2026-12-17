@@ -29,6 +29,7 @@ struct EmailSyncOutcome final {
   std::optional<QByteArray> file;
   QString submissionState;
   QStringList confirmedMessages;
+  QVector<MovedMessage> moves;
 };
 
 struct OutboxOperation final {
@@ -44,6 +45,14 @@ struct FlagOperation final {
   friend bool operator==(const FlagOperation &, const FlagOperation &) = default;
 };
 
+struct OrganizationOperation final {
+  QString action;
+  QStringList ids;
+  QString destination;
+  QVector<MovedMessage> inverse;
+  friend bool operator==(const OrganizationOperation &, const OrganizationOperation &) = default;
+};
+
 struct MailboxTarget final {
   QString id = QStringLiteral("inbox");
   bool older = false;
@@ -52,10 +61,11 @@ struct MailboxTarget final {
   std::function<void(int)> progress;
   std::optional<OutboxOperation> submission;
   std::optional<FlagOperation> flags;
+  std::optional<OrganizationOperation> organization;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
            a.attachmentId == b.attachmentId && a.submission == b.submission &&
-           a.flags == b.flags;
+           a.flags == b.flags && a.organization == b.organization;
   }
 };
 
@@ -87,6 +97,10 @@ public slots:
   [[nodiscard]] QVariantMap GetUnifiedPage(
       const QString &role, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap OrganizeMessages(
+      const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+      const QString &folderId, const QStringList &messageIds, const QString &action,
+      const QString &destinationId, const QString &undoToken);
   [[nodiscard]] QVariantMap SetMessageFlags(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId,
@@ -207,6 +221,16 @@ private:
     QDeadlineTimer expiry;
   };
   std::optional<SendReview> sendReview_;
+  struct UndoGroup {
+    QString owner;
+    ProfileScope scope;
+    QString token;
+    QVector<MovedMessage> moves;
+  };
+  QList<UndoGroup> undoGroups_;
+  QVariantMap requestChange(const ProfileScope &scope, MailboxTarget target);
+  QString rememberMoves(const QString &owner, const ProfileScope &scope,
+                        const QVector<MovedMessage> &moves);
   QVariantMap requestSubmission(const ProfileScope &scope, OutboxOperation operation);
   struct ReadRequest;
   void dispatchRead(const QString &profileId);

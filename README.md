@@ -125,7 +125,10 @@ Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
 Custom delivery folders can join All Inboxes. Opening a message loads its body
 on demand and leaves its read status unchanged. You can
 [mark messages as read or unread and manage stars](docs/emaild.md#mark-messages-and-manage-stars)
-one at a time or in batches. Emaild shows filtered HTML or plain text and
+one at a time or in batches. [Organize messages](docs/emaild.md#organize-messages)
+to archive them, move them between folders or restore them from Trash.
+You can undo the last move in the same session.
+Emaild shows filtered HTML or plain text and
 saves a bounded offline copy. You can download selected attachments, preview
 images and PDFs, and save one file or a batch.
 

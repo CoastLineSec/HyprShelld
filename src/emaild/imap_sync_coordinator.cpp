@@ -1,5 +1,6 @@
 #include "imap_sync_coordinator.h"
 #include "email_recipients.h"
+#include "email_organization.h"
 #include "smtp_adapter.h"
 
 #include <QDeadlineTimer>
@@ -50,20 +51,6 @@ namespace {
   auto name = profileId.toUtf8();
   name.append('\0');
   name.append(serverIdentity.toUtf8());
-  return stableId(nameSpace, name);
-}
-
-[[nodiscard]] QString messageId(const QString &profileId,
-                                const QString &folder,
-                                const quint64 uidValidity,
-                                const quint64 uid) {
-  static const QUuid nameSpace(
-      QStringLiteral("30f9a8be-2817-5f78-a72d-86b436cb0f6c"));
-  const auto name = QStringLiteral("%1\n%2\n%3\n%4")
-                        .arg(profileId, folder)
-                        .arg(uidValidity)
-                        .arg(uid)
-                        .toUtf8();
   return stableId(nameSpace, name);
 }
 
@@ -185,6 +172,11 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
                        !EmailStorage::validOpaqueId(target.read->messageId))) ||
       (!target.attachmentId.isEmpty() &&
        (!target.read || !EmailStorage::validOpaqueId(target.attachmentId))) ||
+      (target.organization && (target.submission || target.read || target.flags || target.older ||
+                               !EmailStorage::validOpaqueId(target.id) ||
+                               !Organization::validAction(target.organization->action) ||
+                               target.organization->ids.isEmpty() ||
+                               target.organization->ids.size() > Organization::groupLimit)) ||
       (target.flags && (target.submission || target.read || target.older ||
                         !EmailStorage::validOpaqueId(target.id) ||
                         target.flags->ids.isEmpty() ||
@@ -293,6 +285,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   if (cancelled(cancellable))
     return cancellationOutcome();
 
+  if (target.organization)
+    return runOrganization(binding, target.id, *target.organization, cancellable);
   if (target.flags)
     return runFlags(binding, target.id, *target.flags, cancellable);
 
@@ -521,11 +515,138 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   return {QStringLiteral("metadata-ready"), {}};
 }
 
+EmailSyncOutcome ImapSyncCoordinator::runOrganization(
+    const EmailProfileBinding &binding, const QString &folderId,
+    const OrganizationOperation &operation, GCancellable *cancel) const {
+  const ProfileScope scope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
+  const EmailSyncOutcome stale{QStringLiteral("needs-sync"), {}};
+  const EmailSyncOutcome unknown{QStringLiteral("uncertain"), {}};
+  const bool undo = operation.action == u"undo";
+  if (undo != !operation.inverse.isEmpty() ||
+      (undo && operation.ids.size() != operation.inverse.size()) ||
+      (operation.action == u"move" ? !EmailStorage::validOpaqueId(operation.destination)
+                                  : !operation.destination.isEmpty()))
+    return stale;
+  const auto inventory = storage_.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  if (!inventory.ok())
+    return stale;
+  const auto &folders = inventory.folders;
+  const auto &sourceId = undo ? operation.inverse.first().to.folderId : folderId;
+  const auto source = std::ranges::find_if(folders, [&](const auto &item) {
+    return item.folder.selectable && item.folder.folderId == sourceId;
+  });
+  if (source == folders.end())
+    return stale;
+  const auto role = [&](const auto &box) {
+    return Organization::role(binding.adapterKind, box.serverIdentity, box.specialUse);
+  };
+  const auto fromRole = role(source->folder);
+  const auto &destination = undo ? folderId : operation.destination;
+  const ImapFolderInventoryEntry *to = nullptr;
+  for (const auto &item : folders) {
+    const auto &box = item.folder;
+    if (!box.selectable || box.folderId == sourceId ||
+        (!destination.isEmpty() && box.folderId != destination) ||
+        !Organization::allows(operation.action, fromRole, role(box)))
+      continue;
+    if (to)
+      return stale; // An ambiguous special-use folder must never be guessed.
+    to = &box;
+  }
+  if (!to)
+    return {QStringLiteral("unsupported"), {}};
+
+  QStringList ids = operation.ids;
+  if (undo) {
+    ids.clear();
+    for (const auto &move : operation.inverse) {
+      if (move.from.folderId != folderId || move.from.serverIdentity != to->serverIdentity ||
+          move.from.uidValidity != to->uidValidity || !operation.ids.contains(move.from.messageId))
+        return stale;
+      ids.append(move.to.messageId);
+    }
+  }
+  const auto local = storage_.messageSources(scope, sourceId, ids);
+  if (!local.ok())
+    return stale;
+  const bool native = !EmailIdentity::usesSmtp(binding.adapterKind);
+  ImapPageRequest request;
+  request.folderServerIdentity = source->folder.serverIdentity;
+  request.expectedUidValidity = source->folder.uidValidity;
+  request.move = MoveRequest{to->serverIdentity, native ? 1 : to->uidValidity, operation.action, {}};
+  for (qsizetype i = 0; i < local.messages.size(); ++i) {
+    const auto &row = local.messages.at(i);
+    if (row.serverIdentity != request.folderServerIdentity || row.uidValidity != request.expectedUidValidity)
+      return stale;
+    MoveTarget target{row.uid, row.nativeId};
+    if (undo) {
+      const auto &old = operation.inverse.at(i);
+      if (old.to != row)
+        return stale;
+      target.expectedMembership = old.after;
+      target.restoreMembership = old.before;
+    }
+    request.move->targets.append(std::move(target));
+  }
+  MailEndpoint endpoint;
+  auto lease = acquire(binding, native ? QStringLiteral("api") : QStringLiteral("incoming"), endpoint);
+  if (cancelled(cancel))
+    return cancellationOutcome();
+  if (!lease.granted || lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
+    return {QStringLiteral("access"), {}};
+
+  const auto response = native
+      ? runtime_.apiSync(binding.adapterKind, lease, request, cancel)
+      : runtime_.sync(endpoint, lease.secret.bytes(), request, cancel);
+  if (cancelled(cancel) || response.status == ImapSyncStatus::Cancelled)
+    return unknown;
+  const auto &result = response.move;
+  const quint64 validity = native ? 1 : result.destinationValidity;
+  QSet<quint64> oldUids, newUids;
+  EmailSyncOutcome outcome;
+  for (const auto &receipt : result.confirmed) {
+    const auto row = std::ranges::find(local.messages, receipt.uid, &MessageSource::uid);
+    if (row == local.messages.end() || oldUids.contains(receipt.uid) ||
+        !receipt.newUid || newUids.contains(receipt.newUid) || !validity ||
+        (to->uidValidity && to->uidValidity != validity) ||
+        receipt.before.size() > maximumImapFolders || receipt.after.size() > maximumImapFolders ||
+        (native && (receipt.nativeId != row->nativeId || receipt.newUid != row->uid)) ||
+        (!native && (!receipt.nativeId.isEmpty() || receipt.newUid > UINT32_MAX ||
+                     validity > UINT32_MAX || !receipt.before.isEmpty() || !receipt.after.isEmpty())))
+      return unknown;
+    oldUids.insert(receipt.uid);
+    newUids.insert(receipt.newUid);
+    const auto index = row - local.messages.begin();
+    outcome.confirmedMessages.append(undo ? operation.inverse.at(index).from.messageId : row->messageId);
+    outcome.moves.append(MovedMessage{*row, {{}, to->folderId, to->serverIdentity, validity,
+                                            receipt.newUid, row->rfcSize, receipt.nativeId},
+                                      receipt.before, receipt.after});
+  }
+  if (!outcome.moves.isEmpty() && !storage_.applyMoves(scope, outcome.moves).ok())
+    return unknown;
+  if (undo)
+    outcome.moves.clear();
+  if (outcome.confirmedMessages.size() == ids.size())
+    outcome.state = QStringLiteral("complete");
+  else if (result.uncertain)
+    outcome.state = QStringLiteral("uncertain");
+  else if (result.permissionDenied || response.status == ImapSyncStatus::AuthenticationRejected ||
+           response.status == ImapSyncStatus::AuthenticationUnavailable)
+    outcome.state = QStringLiteral("permission");
+  else if (result.unsupported || response.status == ImapSyncStatus::DependencyUnavailable)
+    outcome.state = QStringLiteral("unsupported");
+  else if (response.status == ImapSyncStatus::FolderUnavailable)
+    outcome.state = QStringLiteral("needs-sync");
+  else
+    outcome.state = QStringLiteral("unconfirmed");
+  return outcome;
+}
+
 EmailSyncOutcome ImapSyncCoordinator::runFlags(
     const EmailProfileBinding &binding, const QString &folderId,
     const FlagOperation &operation, GCancellable *cancel) const {
   const ProfileScope scope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
-  const auto local = storage_.flagSources(scope, folderId, operation.ids);
+  const auto local = storage_.messageSources(scope, folderId, operation.ids);
   if (!local.ok())
     return {QStringLiteral("needs-sync"), {}};
   const bool native = !EmailIdentity::usesSmtp(binding.adapterKind);
@@ -886,7 +1007,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
         !containsKeyword(u"$NotJunk"))
       keywords.push_back(QStringLiteral("$NotJunk"));
     batch.messages.push_back({
-        .messageId = messageId(binding.profileId, selectedId,
+        .messageId = EmailStorage::messageIdFor(binding.profileId, selectedId,
                                batch.uidValidity, source.uid),
         .uid = source.uid,
         .modSequence = 0,

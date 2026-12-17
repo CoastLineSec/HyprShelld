@@ -334,7 +334,9 @@ are implemented. Gmail, Microsoft Graph and Fastmail JMAP use the API lease for
 confirmed submission, status checks and Sent synchronization. IMAP/SMTP and
 Bridge use the outgoing role for address verification and confirmed submission,
 and the incoming role for message reads, attachment downloads and Sent checks.
-Explicit read and star changes use the existing API or incoming role.
+Explicit read, star and message organization actions use the existing API
+or incoming role. Mail stays in the originating account. Reversals recheck
+the same binding, source and destination before making another change.
 Emaild handles read-only folders, partial updates and expired access without
 requesting additional scopes or sending an outgoing credential.
 Files stays consumer-off until it gains an equally qualified binding

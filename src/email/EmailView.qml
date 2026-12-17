@@ -31,11 +31,14 @@ Item {
     property var failedFlags: null
     readonly property bool changingFlags: !!flagRequest || mail.changingFlags === true
     readonly property bool canManage: syncTarget && mail.available && !!mail.setMessageFlag
-    readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing && !changingFlags
+    readonly property bool canOrganize: canManage && !!mail.organizeMessages
+    readonly property bool flagsReady: canManage && canRespond && !readingPending && !syncing
+        && !changingFlags && !organization.pending && !organization.visible
     readonly property string flagScope: JSON.stringify([selectedProfileId, selectedFolderId,
         selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
-    readonly property bool localBusy: changingFlags || drafts.discarding || !!outbox.pending || outbox.confirming
+    readonly property bool localBusy: changingFlags || organization.pending || organization.visible
+        || drafts.discarding || !!outbox.pending || outbox.confirming
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
@@ -169,7 +172,7 @@ Item {
     }
 
     function selectMessage(messageId) {
-        if (lifecycleBlocked || changingFlags || !messageById(messageId).messageId
+        if (lifecycleBlocked || localBusy || !messageById(messageId).messageId
                 || (attachments.active && selectedMessageId === messageId))
             return;
         selectedMessageId = messageId;
@@ -184,8 +187,20 @@ Item {
         if (!flagsReady || !ids.length || !ids.every(id => messageList.visibleIds.includes(id)))
             return;
         failedFlags = null;
+        organization.resetSelection();
         flagRequest = {ids, action, reader, scope: flagScope, page: messageList.pageKey};
         mail.setMessageFlag(ids, action);
+    }
+
+    function organize(ids, reader) {
+        if (!flagsReady || !canOrganize)
+            return;
+        const first = messageById(ids[0]);
+        const account = first.accountName && ids.every(id => messageById(id).accountName === first.accountName)
+            ? first.accountName : selectedProfile.accountName;
+        const description = ids.length === 1 ? [account, first.subject || qsTr("No subject")].filter(Boolean).join(" · ")
+            : account || "";
+        organization.show(ids, reader, description);
     }
 
     function retryFlags() {
@@ -343,7 +358,7 @@ Item {
             }
             EmailButton {
                 objectName: "emailRefresh"
-                text: root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
+                text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
                     : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
                     : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
                     : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
@@ -367,9 +382,11 @@ Item {
             Layout.fillWidth: true
             id: banner
             readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
-            readonly property bool warning: retry || !!root.mail.errorMessage
-            implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry ? 36 : 0) + 20, root.height / 4)
-            visible: !root.showDrafts && !root.showStatus && statusText.text.length > 0
+            readonly property bool warning: retry || !!organization.failed || !!root.mail.errorMessage
+            readonly property bool undo: organization.canUndo && !organization.pending
+            implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry || undo || organization.canRetry ? 36 : 0)
+                + 20, root.height / 4)
+            visible: !root.showDrafts && !root.showOutbox && !root.showStatus && statusText.text.length > 0
             radius: ControlMetrics.fieldRadius
             color: warning ? ShellTheme.errorContainer : ShellTheme.infoContainer
             border.color: warning ? ShellTheme.errorOutline : ShellTheme.infoOutline
@@ -389,11 +406,33 @@ Item {
                         id: statusText
                         objectName: "emailMailboxNotice"
                         width: statusScroll.availableWidth
-                        text: banner.retry ? root.failedFlags?.error || "" : root.mail.errorMessage || root.mail.notice || ""
+                        height: Math.max(implicitHeight, statusScroll.availableHeight)
+                        verticalAlignment: Text.AlignVCenter
+                        text: banner.retry ? root.failedFlags?.error || ""
+                            : organization.failed?.error || root.mail.errorMessage || root.mail.notice
+                            || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: banner.warning ? ShellTheme.errorContainerForeground : ShellTheme.infoContainerForeground
                     }
+                }
+                EmailButton {
+                    objectName: "emailRetryOrganization"
+                    visible: organization.canRetry && organization.failed?.action !== "undo"
+                    text: qsTr("Retry")
+                    Accessible.description: qsTr("Retry only the remaining messages")
+                    implicitHeight: 36
+                    enabled: root.flagsReady
+                    onClicked: organization.retry()
+                }
+                EmailButton {
+                    objectName: "emailUndoOrganization"
+                    visible: banner.undo
+                    text: qsTr("Undo")
+                    Accessible.name: qsTr("Undo the last message move")
+                    implicitHeight: 36
+                    enabled: root.flagsReady
+                    onClicked: organization.undo()
                 }
                 EmailButton {
                     objectName: "emailRetryFlags"
@@ -482,8 +521,13 @@ Item {
                 Layout.fillHeight: true
                 messages: root.visibleMessages
                 canManage: root.canManage
-                changingFlags: root.changingFlags
-                onSelectionEdited: root.failedFlags = null
+                changingFlags: root.changingFlags || organization.pending
+                canOrganize: root.canOrganize
+                onOrganizeRequested: ids => root.organize(ids, false)
+                onSelectionEdited: {
+                    root.failedFlags = null;
+                    organization.resetSelection();
+                }
                 onFlagRequested: (ids, action) => root.changeFlags(ids, action, false)
                 selectedMessageId: root.selectedMessageId
                 attachmentMessageId: attachments.active ? root.selectedMessageId : ""
@@ -512,6 +556,8 @@ Item {
             EmailReader {
                 id: reader
                 canManage: root.canManage
+                canOrganize: root.canOrganize
+                onOrganizeRequested: root.organize([root.selectedMessageId], true)
                 flagsReady: root.flagsReady && !messageList.selecting
                 flagError: root.failedFlags?.reader ? root.failedFlags.error : ""
                 onFlagRequested: action => root.changeFlags([root.selectedMessageId], action, true)
@@ -532,6 +578,32 @@ Item {
                 lifecycleBlocked: root.lifecycleBlocked
             }
         }
+    }
+
+    EmailOrganization {
+        id: organization
+        mail: root.mail
+        scope: root.flagScope
+        ready: root.canOrganize && root.canRespond && !root.readingPending && !root.syncing && !root.changingFlags
+        available: root.canOrganize
+        visibleIds: messageList.visibleIds
+        onSettled: (remaining, fromReader, completed) => {
+            root.failedFlags = null;
+            if (fromReader && (readingDialog.visible || completed))
+                root.clearReader();
+            if (!fromReader && remaining.length)
+                messageList.retainFailures(remaining);
+            else
+                messageList.clearSelection();
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
+        enabled: root.canOrganize && root.flagsReady && (messageList.selecting
+            ? messageList.selection.length > 0 : !!root.selectedMessageId && (reader.visible || readingDialog.visible))
+        onActivated: root.organize(messageList.selecting ? messageList.selection : [root.selectedMessageId],
+                                    !messageList.selecting)
     }
 
     Shortcut {
@@ -636,7 +708,7 @@ Item {
         width: Math.min(parent ? parent.width - 32 : 760, 760)
         height: Math.min(parent ? parent.height - 32 : 700, 700)
         modal: true
-        closePolicy: root.readerModal || root.changingFlags ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: root.readerModal || root.localBusy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
         onClosed: {
             if (!root.compact && !root.sideBySide && root.mail.reading?.messageId)
@@ -645,6 +717,8 @@ Item {
         contentItem: EmailReader {
             id: dialogReader
             canManage: root.canManage
+            canOrganize: root.canOrganize
+            onOrganizeRequested: root.organize([root.selectedMessageId], true)
             flagsReady: root.flagsReady && !messageList.selecting
             flagError: root.failedFlags?.reader ? root.failedFlags.error : ""
             onFlagRequested: action => root.changeFlags([root.selectedMessageId], action, true)
@@ -661,7 +735,7 @@ Item {
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked
             showBackButton: true
-            onBackRequested: if (!root.changingFlags) readingDialog.close()
+            onBackRequested: if (!root.localBusy) readingDialog.close()
         }
     }
 

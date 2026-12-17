@@ -1,6 +1,7 @@
 #include "email_storage.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_organization.h"
 #include "email_recipients.h"
 #include "email_thread.h"
 
@@ -4384,11 +4385,11 @@ namespace {
 
 // Resolve the whole selection in one profile without loading any cached bodies.
 // The same lookup guards the commit after a potentially slow network request.
-FlagSources resolveFlagSources(sqlite3 *db, const ProfileScope &scope, QStringView folderId,
+MessageSources resolveMessageSources(sqlite3 *db, const ProfileScope &scope, QStringView folderId,
                                const QStringList &ids, bool native) {
   if (!validUuid(folderId) || ids.isEmpty() || ids.size() > maximumFlagTargets ||
       !validOpaqueIdList(ids))
-    return {{StorageError::InvalidValue, QStringLiteral("invalid-flag-selection")}};
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-message-selection")}};
   Statement row;
   if (!row.prepare(db,
           "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id "
@@ -4399,7 +4400,7 @@ FlagSources resolveFlagSources(sqlite3 *db, const ProfileScope &scope, QStringVi
       !bindUnsigned(row.get(), 1, scope.generation) || !bindText(row.get(), 2, folderId))
     return {{StorageError::StorageFailure, sqliteDetail(db)}};
 
-  FlagSources result;
+  MessageSources result;
   QSet<quint64> uids;
   QSet<QString> nativeIds;
   for (const auto &id : ids) {
@@ -4431,14 +4432,209 @@ FlagSources resolveFlagSources(sqlite3 *db, const ProfileScope &scope, QStringVi
 
 } // namespace
 
-FlagSources EmailStorage::flagSources(
+QString EmailStorage::messageIdFor(const QString &profileId,
+                                const QString &folder,
+                                const quint64 uidValidity,
+                                const quint64 uid) {
+  static const QUuid nameSpace(
+      QStringLiteral("30f9a8be-2817-5f78-a72d-86b436cb0f6c"));
+  const auto name = QStringLiteral("%1\n%2\n%3\n%4")
+                        .arg(profileId, folder)
+                        .arg(uidValidity)
+                        .arg(uid)
+                        .toUtf8();
+  return QUuid::createUuidV5(nameSpace, name).toString(QUuid::WithoutBraces);
+}
+
+MessageSources EmailStorage::messageSources(
     const ProfileScope &scope, QStringView folderId, const QStringList &ids) const {
   QMutexLocker lock(&impl_->mutex);
   Database database;
   QString adapter;
   if (const auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
     return {opened};
-  return resolveFlagSources(database.get(), scope, folderId, ids, !EmailIdentity::usesSmtp(adapter));
+  return resolveMessageSources(database.get(), scope, folderId, ids, !EmailIdentity::usesSmtp(adapter));
+}
+
+namespace {
+
+// Copy the header and any offline reader state before removing an old
+// membership. Reuse the destination row when a label was already cached.
+bool fileMessage(sqlite3 *db, const ProfileScope &scope, const MessageSource &from,
+                 MessageSource &to, bool &inserted) {
+  Statement find;
+  if (!find.prepare(db, "SELECT message_id,native_id FROM messages WHERE folder_id=? "
+                        "AND binding_generation=? AND imap_uid=?") ||
+      !bindText(find.get(), 1, to.folderId) || !bindUnsigned(find.get(), 2, scope.generation) ||
+      !bindUnsigned(find.get(), 3, to.uid))
+    return false;
+  const auto step = sqlite3_step(find.get());
+  if (step == SQLITE_ROW) {
+    if (to.nativeId.isEmpty() || readTextColumn(find.get(), 1) != to.nativeId)
+      return false;
+    to.messageId = readTextColumn(find.get(), 0);
+    inserted = false;
+    return true;
+  }
+  if (step != SQLITE_DONE)
+    return false;
+  to.messageId = EmailStorage::messageIdFor(scope.profileId, to.folderId, to.uidValidity, to.uid);
+  Statement copy;
+  if (!copy.prepare(db,
+          "INSERT INTO messages(message_id,provider_id,folder_id,thread_id,rfc_message_id,"
+          "sender,recipients,subject,received_utc_ms,flags,junk_origin,notification_state,"
+          "binding_generation,imap_uid,mod_sequence,internal_date_utc_ms,rfc_size,native_id) "
+          "SELECT ?,provider_id,?,thread_id,rfc_message_id,sender,recipients,subject,"
+          "received_utc_ms,flags,junk_origin,notification_state,binding_generation,?,0,"
+          "internal_date_utc_ms,rfc_size,? FROM messages WHERE message_id=?") ||
+      !bindText(copy.get(), 1, to.messageId) || !bindText(copy.get(), 2, to.folderId) ||
+      !bindUnsigned(copy.get(), 3, to.uid) || !bindText(copy.get(), 4, to.nativeId) ||
+      !bindText(copy.get(), 5, from.messageId) || sqlite3_step(copy.get()) != SQLITE_DONE ||
+      sqlite3_changes(db) != 1)
+    return false;
+  for (const auto *sql : {
+           "INSERT INTO message_keywords(message_id,keyword) SELECT ?,keyword FROM message_keywords WHERE message_id=?",
+           "INSERT INTO message_reply_headers(message_id,recipients_to,recipients_cc,reply_to,thread_refs) "
+           "SELECT ?,recipients_to,recipients_cc,reply_to,thread_refs FROM message_reply_headers WHERE message_id=?",
+           "INSERT INTO message_text(message_id,plain_text,html_text,attachment_info) "
+           "SELECT ?,plain_text,html_text,attachment_info FROM message_text WHERE message_id=?"}) {
+    Statement extra;
+    if (!extra.prepare(db, sql) || !bindText(extra.get(), 1, to.messageId) ||
+        !bindText(extra.get(), 2, from.messageId) || sqlite3_step(extra.get()) != SQLITE_DONE)
+      return false;
+  }
+  inserted = true;
+  return true;
+}
+
+bool adjustFolder(sqlite3 *db, const MessageSource &row, int delta, bool native) {
+  // Unknown server totals stay unknown. Never advance the paging cursor
+  // just because a single message was filed beyond its current range.
+  Statement change;
+  if (!change.prepare(db,
+          "UPDATE folders SET uid_validity=?1,uid_next=max(uid_next,?2),"
+          "message_count=CASE WHEN message_count+?3>=0 THEN message_count+?3 END,"
+          "unread_count=CASE WHEN unread_count+?4 BETWEEN 0 AND "
+          "coalesce(message_count+?3,9223372036854775807) THEN unread_count+?4 END "
+          "WHERE folder_id=?5 AND server_name=?6 AND selectable=1 AND uid_validity IN (0,?1)") ||
+      !bindUnsigned(change.get(), 1, row.uidValidity) ||
+      !bindUnsigned(change.get(), 2, native || delta < 0 ? 0 : row.uid + 1) ||
+      sqlite3_bind_int(change.get(), 3, delta) != SQLITE_OK)
+    return false;
+  Statement flags;
+  if (!flags.prepare(db, "SELECT flags FROM messages WHERE message_id=?") ||
+      !bindText(flags.get(), 1, row.messageId) || sqlite3_step(flags.get()) != SQLITE_ROW)
+    return false;
+  const bool seen = readUnsignedColumn(flags.get(), 0) & imapMessageFlagSeen;
+  return sqlite3_bind_int(change.get(), 4, seen ? 0 : delta) == SQLITE_OK &&
+         bindText(change.get(), 5, row.folderId) && bindText(change.get(), 6, row.serverIdentity) &&
+         sqlite3_step(change.get()) == SQLITE_DONE && sqlite3_changes(db) == 1;
+}
+
+} // namespace
+
+StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedMessage> &moves) {
+  QMutexLocker lock(&impl_->mutex);
+  if (moves.isEmpty() || moves.size() > Organization::groupLimit)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-move-selection")};
+  Database database;
+  QString adapter;
+  if (const auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
+    return opened;
+  auto *db = database.get();
+  const bool native = !EmailIdentity::usesSmtp(adapter);
+  const bool gmail = adapter == u"gmail-api";
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("move-commit-failed")};
+  const StorageResult changed{StorageError::Conflict, QStringLiteral("move-source-changed")};
+  if (!begin(db))
+    return failed;
+  QStringList ids;
+  for (const auto &move : moves)
+    ids.append(move.from.messageId);
+  const auto current = resolveMessageSources(db, scope, moves.first().from.folderId, ids, native);
+  if (!current.ok())
+    return changed;
+
+  QHash<QString, MessageSource> folders;
+  Statement list;
+  if (!list.prepare(db, "SELECT folder_id,server_name,uid_validity FROM folders "
+                        "WHERE selectable=1 AND binding_generation=?") ||
+      !bindUnsigned(list.get(), 1, scope.generation))
+    return failed;
+  int step;
+  while ((step = sqlite3_step(list.get())) == SQLITE_ROW) {
+    const auto name = readTextColumn(list.get(), 1);
+    folders.insert(name, {{}, readTextColumn(list.get(), 0), name, readUnsignedColumn(list.get(), 2)});
+  }
+  if (step != SQLITE_DONE)
+    return failed;
+
+  for (qsizetype i = 0; i < moves.size(); ++i) {
+    auto &move = moves[i];
+    const auto &from = move.from;
+    const auto &to = move.to;
+    const auto folder = folders.value(to.serverIdentity);
+    if (current.messages.at(i) != from || to.folderId != folder.folderId ||
+        from.folderId == to.folderId || !to.uid || !to.uidValidity ||
+        (folder.uidValidity && folder.uidValidity != to.uidValidity) ||
+        native == to.nativeId.isEmpty() || to.rfcSize != from.rfcSize)
+      return changed;
+
+    // Gmail hides a trashed message from normal label listings, even when
+    // those labels remain on the server. The inverse restores visible copies.
+    auto visible = [&](const QStringList &membership, const QString &fallback) {
+      if (membership.isEmpty())
+        return QStringList{fallback};
+      if (gmail && membership.contains(QStringLiteral("TRASH")))
+        return QStringList{QStringLiteral("TRASH")};
+      return membership;
+    };
+    const auto before = visible(move.before, from.serverIdentity);
+    const auto after = visible(move.after, to.serverIdentity);
+    if (!before.contains(from.serverIdentity) || !after.contains(to.serverIdentity))
+      return changed;
+
+    for (const auto &name : after) {
+      if (!folders.contains(name) || (before.contains(name) && name != to.serverIdentity))
+        continue;
+      auto copy = to;
+      copy.folderId = folders.value(name).folderId;
+      copy.serverIdentity = name;
+      bool inserted = false;
+      if (!fileMessage(db, scope, from, copy, inserted) ||
+          (inserted && !before.contains(name) && !adjustFolder(db, copy, 1, native)))
+        return failed;
+      if (name == to.serverIdentity)
+        move.to.messageId = copy.messageId;
+    }
+    for (const auto &name : before) {
+      if (after.contains(name) || !folders.contains(name))
+        continue;
+      auto row = folders.value(name);
+      row.uid = from.uid;
+      Statement lookup;
+      if (!lookup.prepare(db, "SELECT message_id,native_id FROM messages WHERE folder_id=? "
+                              "AND imap_uid=? AND binding_generation=?") ||
+          !bindText(lookup.get(), 1, row.folderId) || !bindUnsigned(lookup.get(), 2, row.uid) ||
+          !bindUnsigned(lookup.get(), 3, scope.generation))
+        return failed;
+      const auto found = sqlite3_step(lookup.get());
+      if (found == SQLITE_DONE)
+        continue;
+      if (found != SQLITE_ROW || readTextColumn(lookup.get(), 1) != from.nativeId)
+        return changed;
+      row.messageId = readTextColumn(lookup.get(), 0);
+      Statement remove;
+      if (!adjustFolder(db, row, -1, native) ||
+          !remove.prepare(db, "DELETE FROM messages WHERE message_id=?") ||
+          !bindText(remove.get(), 1, row.messageId) ||
+          sqlite3_step(remove.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
+        return failed;
+    }
+  }
+  if (impl_->injectFailure(u"moves-before-commit") || !commit(db))
+    return failed;
+  return {};
 }
 
 StorageResult EmailStorage::applyMessageFlags(
@@ -4446,7 +4642,7 @@ StorageResult EmailStorage::applyMessageFlags(
     MessageFlagChange change) {
   QMutexLocker lock(&impl_->mutex);
   if (confirmed.isEmpty() || confirmed.size() > maximumFlagTargets)
-    return {StorageError::InvalidValue, QStringLiteral("invalid-flag-selection")};
+    return {StorageError::InvalidValue, QStringLiteral("invalid-message-selection")};
   Database database;
   QString adapter;
   if (const auto opened = impl_->openBoundProfile(scope, database, &adapter); !opened.ok())
@@ -4459,7 +4655,7 @@ StorageResult EmailStorage::applyMessageFlags(
   QStringList ids;
   for (const auto &source : confirmed)
     ids.append(source.messageId);
-  const auto current = resolveFlagSources(db, scope, confirmed.first().folderId, ids, native);
+  const auto current = resolveMessageSources(db, scope, confirmed.first().folderId, ids, native);
   if (!current.ok() || current.messages != confirmed)
     return {StorageError::Conflict, QStringLiteral("message-changed")};
 

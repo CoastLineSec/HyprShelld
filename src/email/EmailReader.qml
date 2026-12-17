@@ -18,6 +18,8 @@ ShellSectionBackground {
     property bool canRespond: false
     property bool canManage: false
     property bool flagsReady: false
+    property bool canOrganize: false
+    signal organizeRequested()
     property string flagError: ""
     readonly property bool showFlags: canManage && hasMessage && !!message.metadataOnly
     signal flagRequested(string action)
@@ -75,7 +77,7 @@ ShellSectionBackground {
         ToolTip.visible: hovered
         ToolTip.text: text
         ToolTip.delay: 350
-        onClicked: root.flagRequested(operation)
+        onClicked: operation === "organize" ? root.organizeRequested() : root.flagRequested(operation)
         contentItem: RowLayout {
             spacing: 6
             EmailIcon {
@@ -85,7 +87,8 @@ ShellSectionBackground {
                     ? ShellTheme.warning : ShellTheme.accentText
             }
             Label {
-                visible: tools.width >= 640 || (!root.showActions && tools.width >= 320)
+                visible: tools.width >= (root.canOrganize ? 730 : 640)
+                    || (!root.showActions && tools.width >= (root.canOrganize ? 455 : 320))
                 text: button.text
                 font: button.font
                 color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
@@ -118,7 +121,7 @@ ShellSectionBackground {
         contentItem: RowLayout {
             spacing: 6
             EmailIcon {
-                visible: tools.width >= (root.showFlags ? 390 : 340)
+                visible: tools.width >= (root.canOrganize ? 465 : root.showFlags ? 390 : 340)
                 name: button.operation
                 color: button.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
             }
@@ -157,6 +160,13 @@ ShellSectionBackground {
                 text: root.message.flagged ? qsTr("Unstar") : qsTr("Star")
                 operation: root.message.flagged ? "unstar" : "star"
                 symbol: root.message.flagged ? "starred" : "star"
+            }
+            FlagAction {
+                objectName: "emailOrganizeMessage"
+                visible: root.showFlags && root.canOrganize
+                text: qsTr("Organize…")
+                operation: "organize"
+                symbol: "folder"
             }
             Item { Layout.fillWidth: true }
             Response { operation: "reply"; text: qsTr("Reply"); key: "Ctrl+R" }

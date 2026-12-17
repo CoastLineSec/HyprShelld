@@ -338,7 +338,15 @@ struct MessageSource final {
   friend bool operator==(const MessageSource &, const MessageSource &) = default;
 };
 
-struct FlagSources final : StorageResult {
+struct MovedMessage final {
+  MessageSource from;
+  MessageSource to;
+  QStringList before;
+  QStringList after;
+  friend bool operator==(const MovedMessage &, const MovedMessage &) = default;
+};
+
+struct MessageSources final : StorageResult {
   QVector<MessageSource> messages;
 };
 
@@ -521,8 +529,12 @@ public:
   [[nodiscard]] StorageResult setInboxFolder(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
       QStringView folderId, bool included);
-  [[nodiscard]] FlagSources flagSources(
+  [[nodiscard]] static QString messageIdFor(const QString &profileId, const QString &folder,
+                                            quint64 uidValidity, quint64 uid);
+  [[nodiscard]] MessageSources messageSources(
       const ProfileScope &scope, QStringView folderId, const QStringList &ids) const;
+  [[nodiscard]] StorageResult applyMoves(
+      const ProfileScope &scope, QVector<MovedMessage> &moves);
   [[nodiscard]] StorageResult applyMessageFlags(
       const ProfileScope &scope, const QVector<MessageSource> &confirmed,
       MessageFlagChange change);

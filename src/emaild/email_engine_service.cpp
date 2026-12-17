@@ -1,6 +1,7 @@
 #include "email_engine_service.h"
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
+#include "email_organization.h"
 #include "email_credential_lease_protocol.h"
 
 #include <QDBusArgument>
@@ -227,6 +228,7 @@ QVariantMap legacyPage(QVariantMap page) {
   page.remove(QStringLiteral("canFetchOlder"));
   page.remove(QStringLiteral("olderProfiles"));
   page.remove(QStringLiteral("inboxUnread"));
+  page.remove(QStringLiteral("filingFolders"));
   for (const auto &key : {QStringLiteral("folders"), QStringLiteral("messages")}) {
     if (!page.contains(key))
       continue;
@@ -264,6 +266,20 @@ QVariantMap legacyPage(QVariantMap page) {
       {QStringLiteral("unread"), QVariant::fromValue<qulonglong>(
                                      folder.unreadMessages.value_or(0))},
   };
+}
+
+QVariantList organizationFolders(const EmailProfileBinding &binding,
+                                 const QVector<ImapFolderSnapshot> &folders) {
+  QVariantList result;
+  for (const auto &snapshot : folders) {
+    const auto &folder = snapshot.folder;
+    const auto role = Organization::role(binding.adapterKind, folder.serverIdentity, folder.specialUse);
+    if (folder.selectable && !role.isEmpty())
+      result.append(QVariantMap{{QStringLiteral("folderId"), folder.folderId},
+                                {QStringLiteral("name"), displayName(snapshot)},
+                                {QStringLiteral("role"), role}});
+  }
+  return result;
 }
 
 [[nodiscard]] QVariantMap messageMap(const QString &profileId,
@@ -431,6 +447,7 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
       return;
     if (sendReview_ && sendReview_->owner == oldOwner)
       sendReview_.reset();
+    undoGroups_.removeIf([&](const auto &group) { return group.owner == oldOwner; });
     cancelReads({}, oldOwner);
     if (syncCanceller_) {
       for (const auto &profile : foregroundOwners_.keys(oldOwner))
@@ -444,6 +461,7 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
     return;
   if (!available) {
     sendReview_.reset();
+    undoGroups_.clear();
     cancelReads();
   }
   if (!available && syncCanceller_)
@@ -523,6 +541,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
   bool degraded = false;
   QVariantMap olderProfiles;
   QVariantMap inboxUnread;
+  QVariantMap filingFolders;
   QString firstError;
   const auto snapshot = storage_.snapshot();
   if (snapshot.quiesced || !snapshot.revision) {
@@ -541,6 +560,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
         firstError = QStringLiteral("local-mailbox-unavailable");
       continue;
     }
+    filingFolders.insert(profile.binding.profileId, organizationFolders(profile.binding, folders.folders));
     QHash<QString, QString> names;
     // The next batch from a busy folder can sort ahead of mail already
     // displayed from a quieter folder. Report the earliest affected page.
@@ -612,6 +632,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       {QStringLiteral("canFetchOlder"), !olderProfiles.isEmpty()},
       {QStringLiteral("olderProfiles"), olderProfiles},
       {QStringLiteral("inboxUnread"), inboxUnread},
+      {QStringLiteral("filingFolders"), filingFolders},
   };
 }
 
@@ -707,6 +728,67 @@ QVariantMap EmailEngineService::SetMessageFlags(
     fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid message selection or action."));
     return {};
   }
+  MailboxTarget target{folderId};
+  target.flags = FlagOperation{*change, messageIds};
+  return requestChange({profileId, bindingReceipt, generation}, std::move(target));
+}
+
+QVariantMap EmailEngineService::OrganizeMessages(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    const QString &folderId, const QStringList &messageIds, const QString &action,
+    const QString &destinationId, const QString &undoToken) {
+  if (!admitApplicationAccess())
+    return {};
+  const bool undo = action == u"undo";
+  if (!Organization::validAction(action) || !EmailStorage::validOpaqueId(folderId) ||
+      messageIds.isEmpty() || messageIds.size() > Organization::groupLimit ||
+      !std::ranges::all_of(messageIds, [](const auto &id) { return EmailStorage::validOpaqueId(id); }) ||
+      QSet<QString>(messageIds.begin(), messageIds.end()).size() != messageIds.size() ||
+      (action == u"move" ? !EmailStorage::validOpaqueId(destinationId) : !destinationId.isEmpty()) ||
+      destinationId == folderId || (undo ? !EmailStorage::validOpaqueId(undoToken) : !undoToken.isEmpty())) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid message organization request."));
+    return {};
+  }
+  MailboxTarget target{folderId};
+  OrganizationOperation operation{action, messageIds, destinationId};
+  if (undo) {
+    // Undo is a one-use receipt from this application and account. The
+    // caller cannot supply a new destination, UID or set of prior labels.
+    const auto match = std::ranges::find_if(undoGroups_, [&](const auto &group) {
+      return group.token == undoToken && group.owner == message().service() &&
+             group.scope.profileId == profileId && group.scope.bindingReceipt == bindingReceipt &&
+             group.scope.generation == generation;
+    });
+    if (match == undoGroups_.end() || match->moves.size() != messageIds.size() ||
+        !std::ranges::all_of(match->moves, [&](const auto &move) {
+          return move.from.folderId == folderId && messageIds.contains(move.from.messageId);
+        })) {
+      fail(emailError(u"InvalidRequest"), QStringLiteral("The undo information has changed."));
+      return {};
+    }
+    operation.inverse = match->moves;
+    undoGroups_.erase(match);
+  }
+  target.organization = std::move(operation);
+  return requestChange({profileId, bindingReceipt, generation}, std::move(target));
+}
+
+QString EmailEngineService::rememberMoves(const QString &owner, const ProfileScope &scope,
+                                         const QVector<MovedMessage> &moves) {
+  if (moves.isEmpty())
+    return {};
+  qsizetype count = moves.size();
+  for (const auto &group : std::as_const(undoGroups_))
+    count += group.moves.size();
+  while (count > Organization::selectionLimit && !undoGroups_.isEmpty())
+    count -= undoGroups_.takeFirst().moves.size();
+  const auto token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  undoGroups_.append({owner, scope, token, moves});
+  return token;
+}
+
+QVariantMap EmailEngineService::requestChange(const ProfileScope &scope, MailboxTarget target) {
+  const auto &[profileId, bindingReceipt, generation] = scope;
   const auto binding = profileBinding(profileId, true);
   if (!binding || binding->bindingReceipt != bindingReceipt ||
       binding->bindingGeneration != generation || !syncRequester_ ||
@@ -717,8 +799,6 @@ QVariantMap EmailEngineService::SetMessageFlags(
   }
 
   watchApplication();
-  MailboxTarget target{folderId};
-  target.flags = FlagOperation{*change, messageIds};
   const auto bus = connection();
   const auto call = message();
   setDelayedReply(true);
@@ -746,8 +826,21 @@ QVariantMap EmailEngineService::SetMessageFlags(
     }
     // Only the requesting peer receives message IDs. The application
     // refreshes the local page once after all selected groups finish.
-    const QVariantMap reply{{QStringLiteral("confirmed"), result.confirmedMessages},
-                            {QStringLiteral("state"), result.state}};
+    QVariantMap reply{{QStringLiteral("confirmed"), result.confirmedMessages},
+                      {QStringLiteral("state"), result.state}};
+    if (target.organization) {
+      // Consume the original token once. A new receipt may cover only the
+      // unmodified part of a refused or temporarily unavailable reversal.
+      if (target.organization->action == u"undo" &&
+          (result.state == u"permission" || result.state == u"access" || result.state == u"unconfirmed")) {
+        for (const auto &move : target.organization->inverse)
+          if (!result.confirmedMessages.contains(move.from.messageId))
+            result.moves.append(move);
+      }
+      const ProfileScope scope{id, binding.bindingReceipt, binding.bindingGeneration};
+      reply.insert(QStringLiteral("undoToken"),
+                   guard->rememberMoves(call.service(), scope, result.moves));
+    }
     bus.send(call.createReply(QVariant(reply)));
   };
   if (!syncRequester_(*binding, target, [guard, finish](EmailSyncOutcome result) {
@@ -1524,8 +1617,10 @@ QVariantMap EmailEngineService::ReconcileProfile(
       binding.activationState != QStringLiteral("active");
   if (changed && sendReview_ && sendReview_->scope.profileId == binding.profileId)
     sendReview_.reset();
-  if (previous && changed)
+  if (previous && changed) {
+    undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == binding.profileId; });
     cancelReads(binding.profileId);
+  }
   if (previous && changed && syncCanceller_)
     syncCanceller_(binding.profileId);
   const auto result = storage_.reconcileProfile(binding);
@@ -1634,6 +1729,7 @@ QVariantMap EmailEngineService::PrepareProfilePause(
   }
   if (sendReview_ && sendReview_->scope.profileId == profileId)
     sendReview_.reset();
+  undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == profileId; });
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
@@ -1692,6 +1788,7 @@ QVariantMap EmailEngineService::RetireProfile(
   }
   if (sendReview_ && sendReview_->scope.profileId == profileId)
     sendReview_.reset();
+  undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == profileId; });
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
@@ -1883,6 +1980,8 @@ QVariantMap EmailEngineService::projectMailbox(
       {QStringLiteral("state"), state},
       {QStringLiteral("errorCode"), syncError},
       {QStringLiteral("folders"), projectedFolders},
+      {QStringLiteral("filingFolders"), QVariantMap{
+          {binding.profileId, organizationFolders(binding, folders.folders)}}},
       {QStringLiteral("messages"), projectedMessages},
       {QStringLiteral("hasMore"), hasMore},
       {QStringLiteral("canFetchOlder"), canFetchOlder},

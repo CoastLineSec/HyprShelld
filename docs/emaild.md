@@ -174,6 +174,62 @@ Accounts**. If access has expired, choose **Reauthorize Email** or **Relink
 Bridge** as appropriate. For a read-only shared folder, ask the folder owner
 for write access.
 
+## Organize messages
+
+Open a message and choose the folder icon (**Organize…**), or use **Select**
+to [check up to 100 messages on the current page](#mark-messages-and-manage-stars)
+and choose **Organize…** above the list. **Ctrl+Shift+M** opens the same
+choices. Use **Up** and **Down** to choose an action, **Enter** to apply it
+or **Esc** to cancel.
+
+- **Archive** files the selected messages in each account's Archive.
+- **Move to folder…** opens a list of destinations in the same account.
+  Search by name and select a folder to move the messages immediately.
+  **Enter** in the search field chooses the first match.
+- **Move to Trash** sends messages to each account's Trash or Deleted Items.
+  Emaild offers no permanent deletion command. Your provider's automatic
+  cleanup rules still apply.
+- **Restore to Inbox** returns messages from Trash to their account's Inbox.
+  To recover a different original folder immediately after a move, use
+  **Undo** instead.
+
+In combined mailboxes, Emaild offers actions the selected messages have in
+common. You can archive or trash mail across accounts in one selection.
+For a specific destination, select messages from just one account. If the
+expected folder is missing, sync that account to refresh its folder list.
+
+### Undo a move or recover after an interruption
+
+The banner above the mailbox offers **Undo** for the last confirmed move in
+this session. You can switch folders before using it. Each message goes back
+to its original folder when the provider confirms the reversal. If another
+app has moved the message again or the account connection has changed,
+sync both folders to check its current location. If only some reversals
+succeed, **Undo** can retry the remaining messages when the server confirms
+that they did not move. Closing the app clears Undo.
+
+If only part of a batch succeeds, check the messages still selected.
+**Retry**, when offered, applies to the remaining messages. If Emaild lost
+the connection before it could verify a move, check both the original and
+destination folders with **Sync folder** or **Sync inbox** before trying
+again. Use **Sync all** for a combined mailbox. Emaild never repeats a move
+automatically after an interruption.
+
+### How folders differ by account
+
+- **Gmail** archives an Inbox message by removing the Inbox label. Other
+  labels remain. Emaild's **Archive** is a view of messages outside Inbox,
+  Sent, Drafts, Spam and Trash. A message can appear there and under a label
+  you created. Sync the view to refresh its contents.
+- **Outlook.com and Microsoft 365** use the account's folders, including
+  Deleted Items. **Fastmail JMAP** checks permission to remove and add mail
+  in the affected folders.
+- **IMAP and Proton Mail Bridge** require a writable mailbox and server
+  support for both `MOVE` and `UIDPLUS`. Emaild leaves moves unavailable on
+  unsupported servers. For a permissions error, check access to both
+  folders with the mailbox owner. Reconnecting an account cannot grant
+  permission to change a read-only folder.
+
 ## Download received attachments
 
 Find **Attachments** below the message body. In a long message, choose

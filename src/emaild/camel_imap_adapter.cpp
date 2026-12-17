@@ -1,6 +1,7 @@
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
 #include "email_flags.h"
+#include "email_organization.h"
 #include "email_recipients.h"
 #include "outbound_message.h"
 #include "reply_headers.h"
@@ -35,11 +36,16 @@ typedef struct _CamelIMAPXServer CamelIMAPXServer;
 typedef struct _CamelIMAPXMailbox CamelIMAPXMailbox;
 typedef struct _CamelIMAPXCommand CamelIMAPXCommand;
 
-// The tagged SELECT condition is only available on the completed IMAPX
-// command. The public folder state does not distinguish READ-ONLY.
+// The completed IMAPX command exposes the SELECT access mode and tagged
+// COPYUID. Only inspect the union payload when the condition is COPYUID.
 struct HsdImapxStatus {
   gint result;
   gint condition;
+  struct {
+    guint64 uidValidity;
+    GArray *source;
+    GArray *destination;
+  } copy;
 };
 
 struct _CamelIMAPXCommand {
@@ -89,6 +95,7 @@ constexpr guint32 imapxJobSelect = 7;
 constexpr guint32 imapxJobStatus = 8;
 constexpr guint32 imapxJobGetMessage = 11;
 constexpr guint32 imapxJobAppendMessage = 13;
+constexpr guint32 imapxJobMoveMessage = 15;
 constexpr guint32 imapxJobRefreshInfo = 17;
 constexpr guint32 imapxJobSyncChanges = 18;
 constexpr guint32 imapxJobUidSearch = 31;
@@ -730,6 +737,8 @@ ImapSpecialUse specialUse(CamelFolderInfoFlags flags,
     return ImapSpecialUse::Inbox;
   if (name == u"sent" || name == u"sent items" || name == u"sent messages")
     return ImapSpecialUse::Sent;
+  if (name == u"archive")
+    return ImapSpecialUse::Archive;
   if (name == u"trash" || name == u"deleted items" || name == u"deleted messages")
     return ImapSpecialUse::Trash;
   return ImapSpecialUse::None;
@@ -969,14 +978,15 @@ bool runCaptured(ImapxApi &api, CamelIMAPXServer *server,
   return ok;
 }
 
-bool validFlagRequest(const ImapPageRequest &page) {
-  const auto &targets = page.flags->targets;
+template <typename Targets>
+bool validWriteRequest(const ImapPageRequest &page, const Targets &targets) {
   if (page.body || page.sent || page.inventoryOnly || page.discoverIdentities ||
       !page.pageToken.isEmpty() || !page.sentEmailId.isEmpty() ||
       !page.role.isEmpty() || !page.expectedUidValidity ||
       page.expectedUidValidity > std::numeric_limits<quint32>::max() ||
       page.mode != ImapPageMode::Newest || page.firstUid != 1 ||
-      targets.isEmpty() || targets.size() > HyprShelld::maximumFlagTargets)
+      targets.isEmpty() || targets.size() > (page.move ? HyprShelld::Organization::groupLimit
+                                                      : HyprShelld::maximumFlagTargets))
     return false;
   QSet<quint64> ids;
   for (const auto &target : targets) {
@@ -986,6 +996,18 @@ bool validFlagRequest(const ImapPageRequest &page) {
     ids.insert(target.uid);
   }
   return true;
+}
+
+bool validMoveRequest(const ImapPageRequest &page) {
+  const auto &move = *page.move;
+  return !page.flags && validWriteRequest(page, move.targets) &&
+      validRequestText(move.destination, maximumFolderIdentity) &&
+      move.destination != page.folderServerIdentity &&
+      move.destinationValidity <= std::numeric_limits<quint32>::max() &&
+      HyprShelld::Organization::validAction(move.action) &&
+      std::ranges::all_of(move.targets, [](const auto &item) {
+        return item.expectedMembership.isEmpty() && item.restoreMembership.isEmpty();
+      });
 }
 
 bool validSentRequest(const ImapPageRequest &page) {
@@ -1486,13 +1508,160 @@ struct FlagCapture {
   }
 };
 
-ImapSyncResult updateFlags(ImapxApi &api, CamelIMAPXServer *server,
-                           CamelIMAPXMailbox *mailbox, const ImapPageRequest &page,
-                           ImapTransportSecurity security, GCancellable *cancel) {
+// MOVE may report COPYUID before EXPUNGE in an untagged OK, or in the
+// final tagged OK. Accept one mapping only, bounded by the request.
+struct CopyUid {
+  quint64 validity = 0;
+  QVector<quint32> source;
+  QVector<quint32> destination;
+
+  static bool parseSet(QByteArrayView text, QVector<quint32> &ids) {
+    const auto number = [](QByteArrayView value) {
+      if (value.isEmpty() || value.size() > 10 || value.startsWith('0') ||
+          !std::ranges::all_of(value, [](char c) { return c >= '0' && c <= '9'; }))
+        return 0u;
+      return value.toUInt();
+    };
+    for (const auto &item : text.toByteArray().split(',')) {
+      const auto range = item.split(':');
+      const quint64 first = number(range.first());
+      const quint64 last = number(range.last());
+      if (range.size() > 2 || !first || first > last ||
+          last - first >= quint64(HyprShelld::Organization::groupLimit - ids.size()))
+        return false;
+      for (auto id = first; id <= last; ++id)
+        ids.append(quint32(id));
+    }
+    return !ids.isEmpty();
+  }
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+    guchar *data = nullptr;
+    guint length = 0;
+    const auto next = [&] {
+      return imapxApi().streamToken(stream, &data, &length, cancel, error);
+    };
+    const auto text = [&] {
+      return QByteArrayView(reinterpret_cast<const char *>(data), length);
+    };
+    const auto readSet = [&](auto &ids) {
+      const auto kind = next();
+      return (kind == imapxNumber || kind == imapxAtom) &&
+             length <= HyprShelld::Organization::groupLimit * 22 && parseSet(text(), ids);
+    };
+    const auto first = next();
+    if (first != '[')
+      return first == imapxAtom || first == imapxNumber;
+    if (next() != imapxAtom || text().compare("COPYUID", Qt::CaseInsensitive) ||
+        validity || next() != imapxNumber || !length || length > 10 || *data == '0')
+      return false;
+    validity = text().toUInt();
+    return validity && readSet(source) && readSet(destination) && next() == ']';
+  }
+
+  bool tagged(const HsdImapxStatus &status) {
+    if (status.condition != imapxApi().tokenise("COPYUID", 7))
+      return true;
+    const auto &copy = status.copy;
+    if (validity || !copy.uidValidity || !copy.source || !copy.destination ||
+        copy.source->len != copy.destination->len ||
+        copy.source->len > HyprShelld::Organization::groupLimit)
+      return false;
+    validity = copy.uidValidity;
+    for (guint i = 0; i < copy.source->len; ++i) {
+      source.append(g_array_index(copy.source, guint32, i));
+      destination.append(g_array_index(copy.destination, guint32, i));
+    }
+    return true;
+  }
+};
+
+bool writeDenied(ImapxApi &api, gint condition) {
+  return condition && (condition == api.tokenise("NOPERM", 6) ||
+                       condition == api.tokenise("READ-ONLY", 9));
+}
+
+ImapSyncResult moveMessages(ImapxApi &api, CamelIMAPXServer *server,
+                            CamelIMAPXMailbox *mailbox, CamelIMAPXMailbox *destination,
+                            const ImapPageRequest &page, ImapTransportSecurity security,
+                            GCancellable *cancel) {
+  using namespace HyprShelld::Emaild;
+  const auto validity = api.mailboxGetUidValidity(destination);
+  const auto uidNext = api.mailboxGetUidNext(destination);
+  if (!validity || !uidNext ||
+      (page.move->destinationValidity && validity != page.move->destinationValidity))
+    return result(ImapSyncStatus::FolderUnavailable);
+
+  QSet<quint64> requested;
+  QByteArray ids;
+  for (const auto &target : page.move->targets) {
+    if (target.uid >= api.mailboxGetUidNext(mailbox))
+      return result(ImapSyncStatus::FolderUnavailable);
+    requested.insert(target.uid);
+    if (!ids.isEmpty())
+      ids.append(',');
+    ids += QByteArray::number(target.uid);
+  }
+
+  // The server owns the ACL decision. Never emulate MOVE with COPY,
+  // deleted flags and EXPUNGE, or retry after a dropped acknowledgement.
+  auto *command = api.commandNew(server, imapxJobMoveMessage,
+                                 "UID MOVE %t %M", ids.constData(), destination);
+  if (!command)
+    return result(ImapSyncStatus::ProtocolError);
+  CopyUid mapping;
+  static const HsdImapxHandler handler{"OK", receiveResponse<CopyUid>, nullptr, TRUE};
+  g_object_set_data(G_OBJECT(server), responseCaptureKey, &mapping);
+  const auto *previous = api.registerHandler(server, "OK", &handler);
+  GError *error = nullptr;
+  const bool ok = api.serverProcessCommand(server, command, "Move failed", cancel, &error);
+  api.registerHandler(server, "OK", previous);
+  g_object_set_data(G_OBJECT(server), responseCaptureKey, nullptr);
+  const auto *status = command->status;
+  const bool denied = status && writeDenied(api, status->condition);
+  const bool accepted = ok && status && status->result == api.tokenise("OK", 2) &&
+                        mapping.tagged(*status);
+  api.commandUnref(command);
+  auto failure = result(ok ? ImapSyncStatus::MalformedResponse
+                           : mapError(error, security, false, false, false));
+  g_clear_error(&error);
+  failure.move.permissionDenied = denied;
+  failure.move.uncertain = !denied || mapping.validity != 0;
+  if (!accepted || denied || mapping.validity != validity ||
+      mapping.source.isEmpty() || mapping.source.size() != mapping.destination.size() ||
+      api.mailboxGetUidValidity(mailbox) != page.expectedUidValidity)
+    return failure;
+
+  auto output = result(mapping.source.size() == requested.size()
+                           ? ImapSyncStatus::Ready : ImapSyncStatus::FolderUnavailable);
+  QSet<quint32> assigned;
+  for (qsizetype i = 0; i < mapping.source.size(); ++i) {
+    const auto oldUid = mapping.source.at(i);
+    const auto newUid = mapping.destination.at(i);
+    if (!requested.remove(oldUid) || newUid < uidNext || assigned.contains(newUid))
+      return failure;
+    assigned.insert(newUid);
+    output.move.confirmed.append(MoveReceipt{.uid = oldUid, .newUid = newUid});
+  }
+  output.move.destinationValidity = validity;
+  return output;
+}
+
+ImapSyncResult updateMessages(ImapxApi &api, CamelIMAPXServer *server,
+                              CamelIMAPXMailbox *mailbox, CamelIMAPXMailbox *destination,
+                              guint32 capabilities, const ImapPageRequest &page,
+                              ImapTransportSecurity security, GCancellable *cancel) {
   using namespace HyprShelld::Emaild;
   if (!api.registerHandler || !api.streamToken ||
       !api.tokenise || !api.mailboxGetPermanentFlags)
     return result(ImapSyncStatus::DependencyUnavailable);
+  if (page.move && (!(capabilities & imapxCapabilityMove) ||
+                    !(capabilities & imapxCapabilityUidPlus) ||
+                    !api.tokenise("COPYUID", 7))) {
+    auto output = result(ImapSyncStatus::DependencyUnavailable);
+    output.move.unsupported = true;
+    return output;
+  }
   const auto current = [&] {
     return api.mailboxGetUidValidity(mailbox) == page.expectedUidValidity &&
            checkedUtf8(api.mailboxGetName(mailbox), maximumFolderIdentity,
@@ -1501,10 +1670,10 @@ ImapSyncResult updateFlags(ImapxApi &api, CamelIMAPXServer *server,
   if (!current())
     return result(ImapSyncStatus::FolderUnavailable);
 
-  const auto &request = *page.flags;
-  const auto denied = [] {
+  const auto denied = [&] {
     auto output = result(ImapSyncStatus::ProtocolError);
-    output.flags.permissionDenied = true;
+    output.flags.permissionDenied = page.flags.has_value();
+    output.move.permissionDenied = page.move.has_value();
     return output;
   };
   const auto failed = [&](GError *error) {
@@ -1533,14 +1702,23 @@ ImapSyncResult updateFlags(ImapxApi &api, CamelIMAPXServer *server,
       server, command, "Mailbox selection failed", cancel, &error);
   const auto condition = command->status ? command->status->condition : 0;
   api.commandUnref(command);
+  if (writeDenied(api, condition)) {
+    g_clear_error(&error);
+    return denied();
+  }
   if (!selected)
     return failed(error);
   if (!current())
     return result(ImapSyncStatus::FolderUnavailable);
-  const auto flag = request.seen ? CAMEL_MESSAGE_SEEN : CAMEL_MESSAGE_FLAGGED;
   const auto writable = api.tokenise("READ-WRITE", 10);
-  if (!writable || condition != writable ||
-      !(api.mailboxGetPermanentFlags(mailbox) & flag))
+  if (!writable || condition != writable)
+    return denied();
+  if (page.move)
+    return moveMessages(api, server, mailbox, destination, page, security, cancel);
+
+  const auto &request = *page.flags;
+  const auto flag = request.seen ? CAMEL_MESSAGE_SEEN : CAMEL_MESSAGE_FLAGGED;
+  if (!(api.mailboxGetPermanentFlags(mailbox) & flag))
     return denied();
 
   FlagCapture verification;
@@ -1562,9 +1740,7 @@ ImapSyncResult updateFlags(ImapxApi &api, CamelIMAPXServer *server,
     return result(ImapSyncStatus::ProtocolError);
   const bool stored = api.serverProcessCommand(
       server, store, "Flag update failed", cancel, &error);
-  const bool refused = store->status && store->status->condition &&
-      (store->status->condition == api.tokenise("NOPERM", 6) ||
-       store->status->condition == api.tokenise("READ-ONLY", 9));
+  const bool refused = store->status && writeDenied(api, store->status->condition);
   api.commandUnref(store);
   if (refused) {
     g_clear_error(&error);
@@ -1893,12 +2069,14 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
   QVector<ImapFolderMetadata> folders;
   folders.reserve(flattened.size());
   QSet<QString> identities;
+  GObjectPointer<CamelIMAPXMailbox> destination;
+  QString destinationRole;
   QString selectedFolderPath;
   qsizetype selectedIndex = -1;
   const bool listStatus = (capabilities & imapxCapabilityListStatus) != 0;
   const bool condStore = (capabilities & imapxCapabilityCondStore) != 0;
 
-  if (request.sent && !api.mailboxHasAttribute)
+  if ((request.sent || request.move) && !api.mailboxHasAttribute)
     return result(ImapSyncStatus::DependencyUnavailable);
   for (const auto *info : flattened) {
     bool explicitSent = false;
@@ -1933,24 +2111,41 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
         return result(mapError(error.get(), endpoint.security, false, false,
                                false));
 
-      // Existing read-only navigation may infer a role from the name. A
-      // write requires an unambiguous, explicit special-use mailbox.
-      if (request.sent && api.mailboxHasAttribute(mailbox.get(), "\\Sent")) {
-        for (const auto *other : {"\\Drafts", "\\Trash", "\\Junk", "\\All",
-                                  "\\Archive", "\\Flagged", "\\Inbox"}) {
-          if (api.mailboxHasAttribute(mailbox.get(), other))
-            return result(ImapSyncStatus::FolderUnavailable);
-        }
-        explicitSent = true;
-        folder.specialUse = ImapSpecialUse::Sent;
-      }
       const auto identity = checkedUtf8(api.mailboxGetName(mailbox.get()),
                                         maximumFolderIdentity, false);
       if (!identity)
         return result(ImapSyncStatus::MalformedResponse);
-      if (explicitSent && identity->compare(u"INBOX", Qt::CaseInsensitive) == 0)
-        return result(ImapSyncStatus::FolderUnavailable);
       folder.serverIdentity = *identity;
+
+      // CamelFolderInfo may discard the server's type bits. Prefer the
+      // original LIST attributes, including on localized and nested folders.
+      if (api.mailboxHasAttribute) {
+        static constexpr std::pair<const char *, ImapSpecialUse> roles[] = {
+            {"\\Inbox", ImapSpecialUse::Inbox}, {"\\Sent", ImapSpecialUse::Sent},
+            {"\\Trash", ImapSpecialUse::Trash}, {"\\Archive", ImapSpecialUse::Archive},
+            {"\\Drafts", ImapSpecialUse::Drafts}, {"\\Junk", ImapSpecialUse::Junk},
+            {"\\All", ImapSpecialUse::All}, {"\\Flagged", ImapSpecialUse::Flagged}};
+        auto listed = ImapSpecialUse::None;
+        bool ambiguous = false;
+        for (const auto &[attribute, role] : roles) {
+          if (api.mailboxHasAttribute(mailbox.get(), attribute)) {
+            ambiguous |= listed != ImapSpecialUse::None;
+            listed = role;
+          }
+        }
+        const bool inbox = identity->compare(u"INBOX", Qt::CaseInsensitive) == 0;
+        if (listed != ImapSpecialUse::None) {
+          ambiguous |= inbox != (listed == ImapSpecialUse::Inbox);
+          if (ambiguous && ((request.sent && api.mailboxHasAttribute(mailbox.get(), "\\Sent")) ||
+              (request.move && (request.folderServerIdentity == *identity ||
+                                request.move->destination == *identity))))
+            return result(ImapSyncStatus::MalformedResponse);
+          if (!ambiguous)
+            folder.specialUse = listed;
+        }
+        // Sent filing still requires an explicit role, never a name match.
+        explicitSent = request.sent && listed == ImapSpecialUse::Sent;
+      }
       const auto separator = api.mailboxGetSeparator(mailbox.get());
       if (separator != 0)
         folder.delimiter = QString(QChar::fromLatin1(separator));
@@ -1967,6 +2162,12 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
 
       if (!readMailboxStatus(api, mailbox.get(), folder))
         return result(ImapSyncStatus::MalformedResponse);
+
+      if (request.move && request.move->destination == folder.serverIdentity) {
+        destinationRole = HyprShelld::Organization::role(
+            u"imap-smtp", folder.serverIdentity, imapSpecialUseCode(folder.specialUse));
+        destination = std::move(mailbox);
+      }
     }
 
     const auto identityKey =
@@ -1991,8 +2192,16 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     folders.append(std::move(folder));
   }
 
+  if (selectedIndex >= 0 && request.move) {
+    const auto &source = folders[selectedIndex];
+    const auto role = HyprShelld::Organization::role(
+        u"imap-smtp", source.serverIdentity, imapSpecialUseCode(source.specialUse));
+    if (!destination || !HyprShelld::Organization::allows(
+            request.move->action, role, destinationRole))
+      selectedIndex = -1;
+  }
   if (selectedIndex < 0) {
-    if (request.sent || request.flags) {
+    if (request.sent || request.flags || request.move) {
       auto missing = result(ImapSyncStatus::FolderUnavailable);
       missing.authenticationMechanism = QString::fromLatin1(mechanism);
       return missing;
@@ -2024,9 +2233,10 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     return result(mapError(error.get(), endpoint.security, false, false,
                            false));
 
-  if (request.flags) {
-    auto output = updateFlags(api, capture.server, selectedMailbox.get(),
-                              request, endpoint.security, cancellable);
+  if (request.flags || request.move) {
+    auto output = updateMessages(api, capture.server, selectedMailbox.get(),
+                                 destination.get(), capabilities, request,
+                                 endpoint.security, cancellable);
     output.authenticationMechanism = QString::fromLatin1(mechanism);
     return output;
   }
@@ -2306,7 +2516,8 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
       !validRequestText(request.folderServerIdentity, maximumFolderIdentity,
                         request.sent.has_value()) ||
       (request.sent && !validSentRequest(request)) ||
-      (request.flags && !validFlagRequest(request)) ||
+      (request.flags && !validWriteRequest(request, request.flags->targets)) ||
+      (request.move && !validMoveRequest(request)) ||
       (request.body &&
        (!request.expectedUidValidity || !request.body->uid ||
         request.body->uid > std::numeric_limits<quint32>::max() ||
@@ -2353,11 +2564,12 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
   if (cancel && cancellationHandler)
     g_cancellable_disconnect(cancel, cancellationHandler);
 
-  if (timedOut.load(std::memory_order_acquire))
-    output = result(ImapSyncStatus::TimedOut);
-  else if (cancel && g_cancellable_is_cancelled(cancel))
-    output = result(ImapSyncStatus::Cancelled);
-  else if (output.status == ImapSyncStatus::Ready ||
+  if (timedOut.load(std::memory_order_acquire) ||
+      (cancel && g_cancellable_is_cancelled(cancel))) {
+    const bool uncertain = output.move.uncertain || !output.move.confirmed.isEmpty();
+    output = result(timedOut ? ImapSyncStatus::TimedOut : ImapSyncStatus::Cancelled);
+    output.move.uncertain = uncertain;
+  } else if (output.status == ImapSyncStatus::Ready ||
            output.status == ImapSyncStatus::FolderUnavailable) {
     static const QStringList mechanisms{
         QStringLiteral("PLAIN"), QStringLiteral("LOGIN"),

@@ -4,6 +4,7 @@
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
 #include "email_flags.h"
+#include "email_organization.h"
 #include "email_identity.h"
 #include "email_recipients.h"
 
@@ -1012,6 +1013,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     // Retain selection across preference and draft updates, never across
     // account replacement or loss of the exact authorization generation.
     if (mailboxScopes_ != mailboxScopes) {
+        undoGroups_.clear();
         for (auto it = mailboxScopes_.cbegin(); it != mailboxScopes_.cend(); ++it) {
             if (mailboxScopes.value(it.key()) != it.value()) {
                 syncQueue_.removeIf([&](const auto &job) { return job.profile == it.key(); });
@@ -1687,7 +1689,8 @@ void EmailClient::clearPaging()
 
 void EmailClient::clearSelection()
 {
-    finishFlags(true);
+    finishChange(true);
+    filingFolders_.clear();
     clearReading();
     messageSources_.clear();
     clearPaging();
@@ -1702,6 +1705,7 @@ void EmailClient::clearSelection()
 
 void EmailClient::clearMail()
 {
+    undoGroups_.clear();
     clearSelection();
     selectedProfileId_.clear();
     identityCalls_.clear();
@@ -1715,7 +1719,7 @@ void EmailClient::clearMail()
 
 void EmailClient::selectProfile(const QString &profileId)
 {
-    if (!available() || !std::ranges::any_of(profiles_, [&](const QVariant &value) {
+    if (!available() || batch_ || !std::ranges::any_of(profiles_, [&](const QVariant &value) {
             return value.toMap().value(u"profileId"_s) == profileId;
         }))
         return;
@@ -1729,7 +1733,7 @@ void EmailClient::selectProfile(const QString &profileId)
 
 void EmailClient::selectFolder(const QString &profileId, const QString &folderId)
 {
-    if (!available() || changingFlags() || profileId != selectedProfileId_)
+    if (!available() || batch_ || profileId != selectedProfileId_)
         return;
     for (const auto &entry : std::as_const(folders_)) {
         const auto folder = entry.toMap();
@@ -1769,23 +1773,129 @@ void EmailClient::clearReading()
     }
 }
 
+QVariantList EmailClient::moveDestinations(const QStringList &ids) const
+{
+    if (!available() || ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+        return {};
+    const auto account = messageSources_.value(ids.first()).profile;
+    const auto folders = filingFolders_.value(account);
+    QSet<QString> origins;
+    for (const auto &id : ids) {
+        const auto source = messageSources_.value(id);
+        if (source.profile != account)
+            return {};
+        origins.insert(source.folder);
+    }
+    QVariantList choices;
+    for (const auto &entry : folders) {
+        const auto box = entry.toMap();
+        if (origins.contains(box.value(u"folderId"_s).toString()))
+            continue;
+        const auto role = box.value(u"role"_s).toString();
+        if (role == u"folder" || role == u"label" || role == u"inbox")
+            choices.append(entry);
+    }
+    return choices;
+}
+
+QStringList EmailClient::organizationActions(const QStringList &ids) const
+{
+    if (!available() || ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+        return {};
+    QStringList actions{u"archive"_s, u"trash"_s, u"restore"_s};
+    if (!moveDestinations(ids).isEmpty())
+        actions.append(u"move"_s);
+    QSet<QString> visited;
+    for (const auto &id : ids) {
+        const auto source = messageSources_.value(id);
+        if (source.profile.isEmpty())
+            return {};
+        const auto key = source.profile + source.folder;
+        if (visited.contains(key))
+            continue;
+        visited.insert(key);
+        const auto folders = filingFolders_.value(source.profile);
+        const auto from = std::ranges::find_if(folders, [&](const auto &entry) {
+            return entry.toMap().value(u"folderId"_s) == source.folder;
+        });
+        if (from == folders.end())
+            return {};
+        const auto role = from->toMap().value(u"role"_s).toString();
+        actions.removeIf([&](const auto &action) {
+            const auto count = std::ranges::count_if(folders, [&](const auto &entry) {
+                const auto box = entry.toMap();
+                return box.value(u"folderId"_s) != source.folder
+                    && Organization::allows(action, role, box.value(u"role"_s).toString());
+            });
+            return action == u"move" ? !count : count != 1;
+        });
+    }
+    return actions;
+}
+
+void EmailClient::organizeMessages(const QStringList &ids, const QString &action, const QString &destinationId)
+{
+    if (batch_)
+        return;
+    if (!organizationActions(ids).contains(action)
+        || (action == u"move" ? !std::ranges::any_of(moveDestinations(ids), [&](const auto &box) {
+                return box.toMap().value(u"folderId"_s) == destinationId;
+            }) : !destinationId.isEmpty())) {
+        emit organizationFinished(action, ids, tr("Check the selection and destination folder."), false, 0);
+        return;
+    }
+    startChange(ids, action, destinationId, true);
+}
+
+void EmailClient::undoOrganization()
+{
+    if (batch_)
+        return;
+    if (!canUndoOrganization() || busy() || readCall_ || transferCall_ || !verifyOwner()) {
+        emit organizationFinished(u"undo"_s, {}, tr("Undo is unavailable. Check the mailbox."), false, 0);
+        return;
+    }
+    ChangeBatch batch;
+    batch.organization = true;
+    batch.action = u"undo"_s;
+    batch.groups = std::exchange(undoGroups_, {});
+    for (const auto &group : std::as_const(batch.groups))
+        batch.remaining.append(group.ids);
+    batch_ = std::move(batch);
+    emit changed();
+    dispatchChange();
+}
+
 void EmailClient::setMessageFlag(const QStringList &messageIds, const QString &action)
 {
-    if (changingFlags())
+    startChange(messageIds, action, {}, false);
+}
+
+void EmailClient::startChange(const QStringList &messageIds, const QString &action,
+                              const QString &destination, bool organization)
+{
+    if (batch_)
         return;
     const auto reject = [&] {
-        emit messageFlagsFinished(action, messageIds, tr("Check the selection and sync the folder again."));
+        const auto error = tr("Check the selection and sync the folder again.");
+        if (organization)
+            emit organizationFinished(action, messageIds, error, false, 0);
+        else
+            emit messageFlagsFinished(action, messageIds, error);
     };
     if (!available() || busy() || readCall_ || transferCall_ || !authorityAvailable_
-        || !MessageFlagChange::parse(action) || messageIds.isEmpty()
+        || (!organization && !MessageFlagChange::parse(action)) || messageIds.isEmpty()
         || messageIds.size() > mailboxPageSize || !boundedOpaqueIdList(messageIds) || !verifyOwner()) {
         reject();
         return;
     }
 
-    // A unified page only exposes projected IDs. Resolve all account and
-    // folder bindings from the verified page before sending any request.
-    FlagBatch batch{action, messageIds};
+    // Resolve the entire selection against the verified page. A unified
+    // mailbox can reference many different account credentials and folders.
+    ChangeBatch batch{action, messageIds};
+    batch.organization = organization;
+    batch.destination = destination;
+    const auto limit = organization ? Organization::groupLimit : maximumFlagTargets;
     for (const auto &id : messageIds) {
         const auto source = messageSources_.value(id);
         const auto scope = mailboxScopes_.value(source.profile);
@@ -1795,99 +1905,140 @@ void EmailClient::setMessageFlag(const QStringList &messageIds, const QString &a
             return;
         }
         auto group = std::ranges::find_if(batch.groups, [&](const auto &entry) {
-            return entry.source == source && entry.ids.size() < maximumFlagTargets;
+            return entry.source == source && entry.ids.size() < limit;
         });
         if (group == batch.groups.end())
-            batch.groups.append(FlagGroup{source, scope, {id}});
+            batch.groups.append(ChangeGroup{source, scope, {id}});
         else
             group->ids.append(id);
     }
-    flagBatch_ = std::move(batch);
+    batch_ = std::move(batch);
     emit changed();
-    dispatchFlags();
+    dispatchChange();
 }
 
-void EmailClient::dispatchFlags()
+void EmailClient::dispatchChange()
 {
-    if (!flagBatch_)
+    if (!batch_)
         return;
-    auto &batch = *flagBatch_;
+    auto &batch = *batch_;
     if (batch.groups.isEmpty() || batch.deadline.hasExpired()) {
-        finishFlags(false);
+        if (batch.action == u"undo")
+            undoGroups_.append(batch.groups);
+        if (batch.organization && batch.completed) {
+            batch.reloading = true;
+            loadMailbox(selectedFolderId_);
+            if (mailboxLoading_)
+                return;
+        }
+        finishChange(false);
         return;
     }
     const auto group = batch.groups.takeFirst();
     if (!available() || !authorityAvailable_ || !verifyOwner()
         || mailboxScopes_.value(group.source.profile) != group.scope
-        || !std::ranges::all_of(group.ids, [&](const auto &id) {
+        || (group.undoToken.isEmpty() && !std::ranges::all_of(group.ids, [&](const auto &id) {
             return messageSources_.value(id) == group.source;
-        })) {
-        finishFlags(true);
+        }))) {
+        finishChange(true);
         return;
     }
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
-        QString::fromLatin1(interface), u"SetMessageFlags"_s);
+        QString::fromLatin1(interface), batch.organization ? u"OrganizeMessages"_s : u"SetMessageFlags"_s);
     call.setAutoStartService(false);
-    call.setArguments(draftBindings_.value(group.scope)
-        + QVariantList{group.source.folder, group.ids, batch.action});
+    auto arguments = draftBindings_.value(group.scope)
+        + QVariantList{group.source.folder, group.ids, batch.action};
+    if (batch.organization)
+        arguments << batch.destination << group.undoToken;
+    call.setArguments(arguments);
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call,
         static_cast<int>(std::max<qint64>(1, batch.deadline.remainingTime()))), this);
     batch.watcher = watcher;
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, group] {
         watcher->deleteLater();
-        if (!flagBatch_ || flagBatch_->watcher != watcher)
+        if (!batch_ || batch_->watcher != watcher)
             return;
-        auto &batch = *flagBatch_;
+        auto &batch = *batch_;
         batch.watcher = nullptr;
         const auto reply = watcher->reply();
         const auto result = normalizedMap(variantMap(reply.arguments().value(0)));
         const auto ids = result.value(u"confirmed"_s);
         const auto confirmed = ids.toStringList();
         const auto state = result.value(u"state"_s);
+        const auto token = result.value(u"undoToken"_s);
+        const bool undo = batch.action == u"undo";
+        const bool canRepeatUndo = undo && confirmed.size() < group.ids.size()
+            && (state == u"permission"_s || state == u"access"_s || state == u"unconfirmed"_s);
+        const bool needsToken = canRepeatUndo || (!undo && !confirmed.isEmpty());
         const bool valid = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
-            && result.size() == 2 && boundedOpaqueIdList(ids) && confirmed.size() <= group.ids.size()
+            && result.size() == (batch.organization ? 3 : 2)
+            && (!batch.organization || (needsToken ? validUuid(token)
+                : token.metaType().id() == QMetaType::QString && token.toString().isEmpty()))
+            && boundedOpaqueIdList(ids) && confirmed.size() <= group.ids.size()
             && boundedText(state, 16, false)
             && QStringList{u"complete"_s, u"permission"_s, u"access"_s, u"needs-sync"_s,
-                           u"unconfirmed"_s, u"cancelled"_s}.contains(state.toString())
+                           u"unconfirmed"_s, u"uncertain"_s, u"unsupported"_s, u"cancelled"_s}.contains(state.toString())
             && (state == u"complete"_s) == (confirmed.size() == group.ids.size())
             && std::ranges::all_of(confirmed, [&](const auto &id) { return group.ids.contains(id); });
         if (!valid) {
-            batch.issues.insert(u"unconfirmed"_s);
+            batch.issues.insert(batch.organization ? u"uncertain"_s : u"unconfirmed"_s);
         } else {
             if (state != u"complete"_s)
                 batch.issues.insert(state.toString());
+            if (batch.organization && needsToken) {
+                if (!undo && !batch.completed)
+                    undoGroups_.clear();
+                auto reversible = undo ? group.ids : confirmed;
+                if (undo)
+                    reversible.removeIf([&](const auto &id) { return confirmed.contains(id); });
+                undoGroups_.append(ChangeGroup{group.source, group.scope, reversible, token.toString()});
+            }
             for (const auto &id : confirmed)
                 batch.remaining.removeOne(id);
-            batch.changed |= !confirmed.isEmpty();
+            batch.completed += static_cast<int>(confirmed.size());
         }
-        dispatchFlags();
+        dispatchChange();
     });
 }
 
-void EmailClient::finishFlags(bool interrupted)
+void EmailClient::finishChange(bool interrupted)
 {
-    if (!flagBatch_)
+    if (!batch_)
         return;
-    const auto batch = std::move(*flagBatch_);
-    flagBatch_.reset();
+    const auto batch = std::move(*batch_);
+    batch_.reset();
     if (batch.watcher)
         batch.watcher->deleteLater();
     QString error;
-    if (!batch.remaining.isEmpty()) {
-        if (interrupted)
-            error = tr("The mailbox changed. Sync it to check the result.");
+    bool retryable = false;
+    if (interrupted)
+        error = tr("The mailbox changed. Sync it to check the result.");
+    else if (!batch.remaining.isEmpty()) {
+        if (batch.issues.contains(u"uncertain"_s) || batch.issues.contains(u"cancelled"_s))
+            error = tr("The result is uncertain. Sync the source and destination folders before trying again.");
+        else if (batch.issues.contains(u"unsupported"_s))
+            error = tr("The server or folder does not support this move.");
+        else if (batch.issues.contains(u"needs-sync"_s))
+            error = tr("Some messages changed. Sync the folder before retrying.");
         else if (batch.issues.contains(u"permission"_s))
             error = tr("Write access denied. Check folder permissions or reconnect Email in Online Accounts.");
         else if (batch.issues.contains(u"access"_s))
             error = tr("Cannot access this account. Unlock your keyring or check Email in Online Accounts.");
-        else if (batch.issues.contains(u"needs-sync"_s))
-            error = tr("Some messages changed. Sync the folder before retrying.");
-        else
+        else {
             error = tr("Some changes are unconfirmed. Check your connection and retry.");
+            retryable = true;
+        }
     }
-    if (!interrupted && batch.changed)
-        loadMailbox(selectedFolderId_);
-    emit messageFlagsFinished(batch.action, batch.remaining, error);
+    if (batch.organization) {
+        if (!batch.completed && batch.action != u"undo" && canUndoOrganization() && !error.isEmpty())
+            error += tr(" Undo applies to your previous move.");
+        emit organizationFinished(batch.action, batch.remaining, error,
+                                  retryable && (batch.action != u"undo" || canUndoOrganization()), batch.completed);
+    } else {
+        if (!interrupted && batch.completed)
+            loadMailbox(selectedFolderId_);
+        emit messageFlagsFinished(batch.action, batch.remaining, error);
+    }
     if (!interrupted)
         emit changed();
 }
@@ -2239,6 +2390,8 @@ void EmailClient::loadMailbox(QString folderId)
                 mailboxError_ = tr("Could not load the local mailbox. Select the account again to retry.");
             }
             emit changed();
+            if (batch_ && batch_->reloading && !mailboxLoading_)
+                finishChange(false);
         });
 }
 
@@ -2255,7 +2408,31 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     const auto messages = variantList(mailbox.value(u"messages"_s));
     const bool more = mailbox.value(u"hasMore"_s).toBool();
     const bool hasCounts = unified && mailbox.contains(u"inboxUnread"_s);
-    if (!hasExactKeys(mailbox, hasCounts ? withCounts : unified ? combined : specific)
+    auto expected = hasCounts ? withCounts : unified ? combined : specific;
+    QHash<QString, QVariantList> filing;
+    if (mailbox.contains(u"filingFolders"_s)) {
+        expected.insert(u"filingFolders"_s);
+        const auto accounts = normalizedMap(variantMap(mailbox.value(u"filingFolders"_s)));
+        for (auto it = accounts.cbegin(); it != accounts.cend(); ++it) {
+            const auto boxes = variantList(it.value());
+            if (!mailboxScopes_.contains(it.key()) || (!unified && it.key() != selectedProfileId_)
+                || !boxes || boxes->size() > 512)
+                return false;
+            QSet<QString> known;
+            for (const auto &item : *boxes) {
+                const auto box = normalizedMap(variantMap(item));
+                const auto id = box.value(u"folderId"_s);
+                const auto name = box.value(u"name"_s);
+                if (box.size() != 3 || !validUuid(id) || known.contains(id.toString())
+                    || !draftText(name, 1024) || name.toString().isEmpty()
+                    || !boundedText(box.value(u"role"_s), 16, false))
+                    return false;
+                known.insert(id.toString());
+                filing[it.key()].append(box);
+            }
+        }
+    }
+    if (!hasExactKeys(mailbox, expected)
         || version.metaType().id() != QMetaType::UInt || version.toUInt() != 1
         || !boundedText(mailbox.value(u"state"_s), 24, false)
         || !validErrorCode(mailbox.value(u"errorCode"_s))
@@ -2347,6 +2524,7 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     if (!openId.isEmpty() && sources.value(openId) != messageSources_.value(openId))
         clearReading();
     messageSources_ = std::move(sources);
+    filingFolders_ = std::move(filing);
 
     // A folder may shrink while reading an older page. Reopen its first
     // page rather than leaving a blank reader or requesting the same cursor.

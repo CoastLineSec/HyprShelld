@@ -2,7 +2,7 @@
 
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts, on-demand folder and header
-synchronization, explicit read and star changes, formatted reading, offline copies and
+synchronization, explicit read and star changes, filing and Undo, formatted reading, offline copies and
 received attachment downloads, Outbox recovery, message preparation and
 submission through Gmail, Microsoft Graph, Fastmail JMAP and encrypted SMTP.
 A row marked **Implemented** has a product path and focused automated evidence.
@@ -53,6 +53,24 @@ API copies with the same native ID share changes within one account. IMAP
 UIDs are scoped to the selected folder and UIDVALIDITY. Only a membership
 sync adds or removes rows in a filtered label. Timeouts and access failures
 never trigger a background write or an automatic retry.
+
+OrganizeMessages handles one source folder at a time. The client checks
+the entire selection against the current page and the engine checks each
+group against the live binding and folder inventory. The [shared folder
+rules](../../src/email_organization.h) limit the actions shown by the window
+and accepted by the coordinator. The engine supplies the destination for
+Archive, Trash and Restore to Inbox. Explicit folder IDs resolve only in
+the source account. The one-use Undo receipt belongs to the current window
+and active generation. It maps only verified moves and keeps provider IDs
+and prior memberships inside the engine. There is no automatic retry.
+
+Each confirmed move copies its offline text, reply headers and keyword state
+to a destination header under its verified UID, then removes memberships
+that have ended. The database checks the original source and destination
+again and updates counts in the same transaction. The client reloads the
+current page before selecting any remaining failures. Missing or conflicting
+acknowledgments require a folder sync. A failed local commit after remote
+acceptance is also uncertain.
 
 An explicit ReadMessage request uses the actual profile, receipt, generation,
 folder and message even in combined mailboxes. The engine resolves the provider
@@ -286,6 +304,7 @@ mutation rejection, and exact request binding for denial replies.
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
 | Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |
 | Mark selected messages read, unread, starred or unstarred. Recover partial results without toggling confirmed items. | **Implemented prototype** | [API tests](../../tests/emaild_api_mail_test.cpp), [IMAP tests](../../tests/emaild_imap_sync_test.cpp), `emaild-mailbox-service`, `emaild-sync-coordinator`, `email-client`, `qml-email-basic` and the visual matrix. Live provider and shared mailbox checks remain pending. |
+| Archive, file, trash, restore to Inbox and undo the last move, including combined selection and partial authorization. | **Implemented prototype** | [Folder picker](../../src/email/EmailOrganization.qml), [private admission and cache](../../tests/emaild_mailbox_service_test.cpp), `emaild-sync-coordinator`, `emaild-api-mail`, `emaild-imap-sync`, `email-client`, `qml-email-basic` and visual coverage. Live provider and desktop checks remain open. |
 | Remote content, general draft synchronization, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
@@ -304,6 +323,16 @@ of all owning mailboxes and applies a conditional keyword patch. IMAP and
 Proton Mail Bridge require READ-WRITE and the requested permanent flag.
 Requalify the IMAPX command and status layout on Camel upgrades using the
 encrypted loopback tests, including read-only selection and denied STORE.
+
+For moves, Gmail adds and removes specific labels. Its Archive view excludes
+Inbox, Sent, Drafts, Spam and Trash. Graph requests immutable IDs and checks
+the destination of each individual move. JMAP checks removal and addition
+rights and uses the current Email state. IMAP requires MOVE and UIDPLUS.
+An exact COPYUID mapping, either tagged or untagged, supplies the new UIDs
+and destination validity. No copy, delete or expunge fallback is permitted.
+The encrypted loopback test follows archive, undo, refusal and cache reopen
+through the real client and engine. It also exercises the Camel command and
+status layouts used to read COPYUID.
 
 Gmail can include inline MIME data in a message response. Only an unnamed
 inline body can trigger an additional part request during reading. Graph
