@@ -17,6 +17,8 @@ ShellScrollView {
     readonly property bool hasProfile: !!profile.profileId
     readonly property bool setup: !hasProfile && ready
     readonly property bool waiting: !ready && busy
+    property bool canSearch: false
+    signal searchRequested()
     signal accountsRequested()
 
     contentWidth: availableWidth
@@ -115,6 +117,15 @@ ShellScrollView {
                     wrapMode: Text.Wrap
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 12
+                }
+                EmailButton {
+                    objectName: "emailSearchWithoutFolder"
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: root.canSearch
+                    enabled: !root.lifecycleBlocked && !root.busy
+                    text: qsTr("Search synced mail…")
+                    Accessible.description: qsTr("Ctrl+F")
+                    onClicked: root.searchRequested()
                 }
                 EmailButton {
                     objectName: "emailFoundationOpenAccounts"

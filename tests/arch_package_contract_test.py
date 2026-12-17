@@ -227,7 +227,7 @@ class ArchPackageContract(unittest.TestCase):
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
                       "email-credential-lease", "email-consumer-bridge-activation",
                       "email-consumer-bridge-activation-failure", "emaild-component",
-                      "emaild-storage", "emaild-authorization", "email-client",
+                      "emaild-storage", "emaild-search-performance", "emaild-authorization", "email-client",
                       "emaild-disable-lifecycle", "qml-online-accounts-basic", "qml-email-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
         for suite in ("accounts-handoff", "online-accounts-coverage"):

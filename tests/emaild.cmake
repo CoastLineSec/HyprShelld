@@ -6,6 +6,14 @@ target_link_libraries(hyprshelld-emaild-storage-test PRIVATE
 add_test(NAME emaild-storage COMMAND hyprshelld-emaild-storage-test)
 set_tests_properties(emaild-storage PROPERTIES TIMEOUT 45)
 
+qt_add_executable(hyprshelld-emaild-search-performance-test emaild_search_performance_test.cpp)
+target_include_directories(hyprshelld-emaild-search-performance-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-emaild-search-performance-test PRIVATE
+    hyprshelld-emaild-core Qt6::Test SQLite3::SQLite3)
+add_test(NAME emaild-search-performance COMMAND hyprshelld-emaild-search-performance-test)
+set_tests_properties(emaild-search-performance PROPERTIES TIMEOUT 60)
+
 foreach(kind IN ITEMS outbound-message delivery)
     string(REPLACE "-" "_" test_source "${kind}")
     qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
@@ -23,7 +31,7 @@ qt_add_executable(hyprshelld-emaild-mailbox-service-test
 target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
-    hyprshelld-emaild-core Qt6::Test SQLite3::SQLite3)
+    hyprshelld-emaild-core hyprshelld-email-client Qt6::Test SQLite3::SQLite3)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
 foreach(kind IN ITEMS imap-sync sync-coordinator api-mail smtp smtp-send html)
     string(REPLACE "-" "_" test_source "${kind}")

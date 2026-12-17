@@ -93,6 +93,19 @@ ApplicationWindow {
         property var profiles: []
         property var folders: []
         property var messages: []
+        property bool searchActive: false
+        property var searchQuery: ({})
+        property bool rememberSearches: true
+        property var searchHistory: [
+            {text: "workshop", attachments: true},
+            {text: "invoices", profileId: "studio", starred: true},
+            {sender: "Morgan Lee", unread: true}
+        ]
+        function searchMessages(query) {
+            searchQuery = query;
+            searchActive = true;
+            canFetchOlder = false;
+        }
         property var reading: ({})
         property bool canUndoOrganization: false
         property bool organizing: false

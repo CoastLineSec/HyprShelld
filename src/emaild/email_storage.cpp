@@ -1872,7 +1872,7 @@ public:
 
   [[nodiscard]] ProfileStorageHealth
   openProfile(QStringView profileId, Database &database,
-              const bool create, QString &error) const {
+              const bool create, QString &error, bool searchOnly = false) const {
     const auto directory = profileDirectory(profileId, create);
     if (!directory) {
       error = QStringLiteral("profile-directory-unavailable");
@@ -1903,6 +1903,17 @@ public:
       error = QStringLiteral("profile-schema-newer");
       return ProfileStorageHealth::Unsupported;
     }
+    // Search uses one read transaction for folders, headers and body matches.
+    // It never migrates or performs a whole-database check per query.
+    if (searchOnly) {
+      if (version != currentProfileSchema ||
+          !execute(database.get(), "PRAGMA query_only=ON; BEGIN") ||
+          !validProfileShape(database.get())) {
+        error = QStringLiteral("search-profile-unavailable");
+        return ProfileStorageHealth::Corrupt;
+      }
+      return ProfileStorageHealth::Ready;
+    }
     // A catalogued store has already been initialized. A truncated database
     // must not become a healthy, apparently empty profile during inspection.
     if ((!create && version == 0) || version < 0 ||
@@ -1916,7 +1927,8 @@ public:
 
   [[nodiscard]] StorageResult openBoundProfile(const ProfileScope &scope,
                                                 Database &database,
-                                                QString *adapterKind = nullptr) const {
+                                                QString *adapterKind = nullptr,
+                                                bool searchOnly = false) const {
     if (!validUuid(scope.profileId) || !validUuid(scope.bindingReceipt) ||
         !scope.generation || scope.generation > std::numeric_limits<quint32>::max())
       return {StorageError::InvalidValue, QStringLiteral("invalid-profile-scope")};
@@ -1929,7 +1941,7 @@ public:
     if (!active.ok())
       return active;
     QString error;
-    if (openProfile(scope.profileId, database, false, error) !=
+    if (openProfile(scope.profileId, database, false, error, searchOnly) !=
         ProfileStorageHealth::Ready)
       return {StorageError::ProfileUnavailable, error};
     return {};
@@ -4273,42 +4285,13 @@ ImapEnvelopeBatchResult EmailStorage::applyImapEnvelopeBatch(
                           &batch, cancelled);
 }
 
-ImapFolderQueryResult EmailStorage::queryImapFolders(
-    QStringView profileId, QStringView bindingReceipt,
-    const quint64 bindingGeneration) const {
-  QMutexLocker lock(&impl_->mutex);
+namespace {
+
+ImapFolderQueryResult readFolderInventory(sqlite3 *db, quint64 bindingGeneration) {
   ImapFolderQueryResult result;
-  const auto mutableState = impl_->ensureMutable();
-  if (!mutableState.ok()) {
-    result.error = mutableState.error;
-    result.detail = mutableState.detail;
-    return result;
-  }
-  if (!validUuid(profileId) || !validUuid(bindingReceipt) ||
-      bindingGeneration == 0 ||
-      bindingGeneration > std::numeric_limits<quint32>::max()) {
-    result.error = StorageError::InvalidValue;
-    result.detail = QStringLiteral("invalid-imap-folder-query");
-    return result;
-  }
-  const auto active = impl_->ensureProfileActive(
-      profileId, bindingReceipt, bindingGeneration, nullptr, true);
-  if (!active.ok()) {
-    result.error = active.error;
-    result.detail = active.detail;
-    return result;
-  }
-  Database database;
-  QString error;
-  if (impl_->openProfile(profileId, database, false, error) !=
-      ProfileStorageHealth::Ready) {
-    result.error = StorageError::ProfileUnavailable;
-    result.detail = error;
-    return result;
-  }
   Statement folders;
   if (!folders.prepare(
-          database.get(),
+          db,
           "SELECT folder_id,server_name,delimiter,attributes,selectable,"
           "subscribed,special_use,uid_validity,uid_next,highest_mod_sequence,"
           "message_count,unread_count,local_alias,sync_cursor,display_path,"
@@ -4321,7 +4304,7 @@ ImapFolderQueryResult EmailStorage::queryImapFolders(
           "COLLATE BINARY,folder_id") ||
       !bindUnsigned(folders.get(), 1, bindingGeneration)) {
     result.error = StorageError::StorageFailure;
-    result.detail = sqliteDetail(database.get());
+    result.detail = sqliteDetail(db);
     return result;
   }
   int step = SQLITE_ROW;
@@ -4376,9 +4359,47 @@ ImapFolderQueryResult EmailStorage::queryImapFolders(
   if (step != SQLITE_DONE) {
     result.folders.clear();
     result.error = StorageError::StorageFailure;
-    result.detail = sqliteDetail(database.get());
+    result.detail = sqliteDetail(db);
   }
   return result;
+}
+
+} // namespace
+
+ImapFolderQueryResult EmailStorage::queryImapFolders(
+    QStringView profileId, QStringView bindingReceipt,
+    const quint64 bindingGeneration) const {
+  QMutexLocker lock(&impl_->mutex);
+  ImapFolderQueryResult result;
+  const auto mutableState = impl_->ensureMutable();
+  if (!mutableState.ok()) {
+    result.error = mutableState.error;
+    result.detail = mutableState.detail;
+    return result;
+  }
+  if (!validUuid(profileId) || !validUuid(bindingReceipt) ||
+      bindingGeneration == 0 ||
+      bindingGeneration > std::numeric_limits<quint32>::max()) {
+    result.error = StorageError::InvalidValue;
+    result.detail = QStringLiteral("invalid-imap-folder-query");
+    return result;
+  }
+  const auto active = impl_->ensureProfileActive(
+      profileId, bindingReceipt, bindingGeneration, nullptr, true);
+  if (!active.ok()) {
+    result.error = active.error;
+    result.detail = active.detail;
+    return result;
+  }
+  Database database;
+  QString error;
+  if (impl_->openProfile(profileId, database, false, error) !=
+      ProfileStorageHealth::Ready) {
+    result.error = StorageError::ProfileUnavailable;
+    result.detail = error;
+    return result;
+  }
+  return readFolderInventory(database.get(), bindingGeneration);
 }
 
 namespace {
@@ -4877,6 +4898,52 @@ StorageResult EmailStorage::setInboxFolder(
   return {};
 }
 
+namespace {
+
+StorageResult readMailboxEnvelope(sqlite3_stmt *row, ImapMessageEnvelope &message,
+                                  bool includeFolder) {
+  const StorageResult invalid{StorageError::StorageFailure,
+                              QStringLiteral("imap-message-state-invalid")};
+  message.messageId = readTextColumn(row, 0);
+  message.uid = readUnsignedColumn(row, 1);
+  message.modSequence = readUnsignedColumn(row, 2);
+  message.internalDateUtcMs = sqlite3_column_int64(row, 3);
+  message.rfcSize = readUnsignedColumn(row, 4);
+  message.rfcMessageId = readTextColumn(row, 5);
+  message.threadId = readTextColumn(row, 6);
+  message.sender = readTextColumn(row, 7);
+  if (!decodeStringList(readTextColumn(row, 8), message.recipients,
+                        maximumImapRecipientCount))
+    return invalid;
+  message.subject = readTextColumn(row, 9);
+  const auto flags = sqlite3_column_int64(row, 10);
+  if (flags < 0 || flags > std::numeric_limits<quint32>::max())
+    return invalid;
+  message.systemFlags = static_cast<quint32>(flags);
+  if (includeFolder) {
+    message.sourceFolderId = readTextColumn(row, 11);
+    if (!validUuid(message.sourceFolderId))
+      return invalid;
+  }
+  auto *db = sqlite3_db_handle(row);
+  Statement keywords;
+  if (!keywords.prepare(db, "SELECT keyword FROM message_keywords WHERE message_id=? "
+                            "ORDER BY keyword COLLATE BINARY") ||
+      !bindText(keywords.get(), 1, message.messageId))
+    return {StorageError::StorageFailure, sqliteDetail(db)};
+  int step;
+  while ((step = sqlite3_step(keywords.get())) == SQLITE_ROW) {
+    if (message.keywords.size() >= maximumImapKeywordsPerMessage)
+      return {StorageError::StorageFailure, QStringLiteral("imap-keyword-bound-exceeded")};
+    message.keywords.push_back(readTextColumn(keywords.get(), 0));
+  }
+  if (step != SQLITE_DONE || !validImapEnvelope(message))
+    return invalid;
+  return {};
+}
+
+} // namespace
+
 ImapMessageQueryResult EmailStorage::queryImapMessages(
     QStringView profileId, QStringView bindingReceipt,
     const quint64 bindingGeneration, QStringView folderId,
@@ -4977,59 +5044,9 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
   int step = SQLITE_ROW;
   while ((step = sqlite3_step(messages.get())) == SQLITE_ROW) {
     ImapMessageEnvelope message;
-    message.messageId = readTextColumn(messages.get(), 0);
-    message.uid = readUnsignedColumn(messages.get(), 1);
-    message.modSequence = readUnsignedColumn(messages.get(), 2);
-    message.internalDateUtcMs = sqlite3_column_int64(messages.get(), 3);
-    message.rfcSize = readUnsignedColumn(messages.get(), 4);
-    message.rfcMessageId = readTextColumn(messages.get(), 5);
-    message.threadId = readTextColumn(messages.get(), 6);
-    message.sender = readTextColumn(messages.get(), 7);
-    if (!decodeStringList(readTextColumn(messages.get(), 8),
-                          message.recipients, maximumImapRecipientCount)) {
-      result.messages.clear();
-      result.error = StorageError::StorageFailure;
-      result.detail = QStringLiteral("imap-message-state-invalid");
-      return result;
-    }
-    message.subject = readTextColumn(messages.get(), 9);
-    const auto flags = sqlite3_column_int64(messages.get(), 10);
-    if (flags < 0 || flags > std::numeric_limits<quint32>::max()) {
-      result.messages.clear();
-      result.error = StorageError::StorageFailure;
-      result.detail = QStringLiteral("imap-message-state-invalid");
-      return result;
-    }
-    message.systemFlags = static_cast<quint32>(flags);
-    if (!unifiedRole.isEmpty())
-      message.sourceFolderId = readTextColumn(messages.get(), 11);
-    Statement keywords;
-    if (!keywords.prepare(
-            database.get(),
-            "SELECT keyword FROM message_keywords WHERE message_id=? "
-            "ORDER BY keyword COLLATE BINARY") ||
-        !bindText(keywords.get(), 1, message.messageId)) {
-      result.messages.clear();
-      result.error = StorageError::StorageFailure;
-      result.detail = sqliteDetail(database.get());
-      return result;
-    }
-    int keywordStep = SQLITE_ROW;
-    while ((keywordStep = sqlite3_step(keywords.get())) == SQLITE_ROW) {
-      if (message.keywords.size() >= maximumImapKeywordsPerMessage) {
-        result.messages.clear();
-        result.error = StorageError::StorageFailure;
-        result.detail = QStringLiteral("imap-keyword-bound-exceeded");
-        return result;
-      }
-      message.keywords.push_back(readTextColumn(keywords.get(), 0));
-    }
-    if (keywordStep != SQLITE_DONE || !validImapEnvelope(message)) {
-      result.messages.clear();
-      result.error = StorageError::StorageFailure;
-      result.detail = QStringLiteral("imap-message-state-invalid");
-      return result;
-    }
+    if (auto read = readMailboxEnvelope(messages.get(), message, !unifiedRole.isEmpty());
+        !read.ok())
+      return {read};
     result.messages.push_back(std::move(message));
   }
   if (step != SQLITE_DONE) {
@@ -5037,6 +5054,255 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     result.error = StorageError::StorageFailure;
     result.detail = sqliteDetail(database.get());
   }
+  return result;
+}
+
+ImapFolderQueryResult EmailStorage::searchFolders(const ProfileScope &scope) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  if (const auto open = impl_->openBoundProfile(scope, database, nullptr, true); !open.ok())
+    return {open};
+  return readFolderInventory(database.get(), scope.generation);
+}
+
+std::optional<QVector<EmailProfileBinding>> EmailStorage::activeSearchProfiles() const {
+  QMutexLocker lock(&impl_->mutex);
+  if (!impl_->ensureMutable().ok())
+    return std::nullopt;
+  auto profiles = impl_->readBindings();
+  if (profiles)
+    profiles->removeIf([](const EmailProfileBinding &binding) {
+      return binding.activationState != u"active";
+    });
+  return profiles;
+}
+
+namespace {
+
+bool knownAttachments(const QByteArray &inventory) {
+  if (inventory.isEmpty() || inventory.size() > 16384)
+    return false;
+  const auto info = QJsonDocument::fromJson(inventory).object();
+  const auto files = info.value(QStringLiteral("parts"));
+  const auto more = info.value(QStringLiteral("more"));
+  const auto state = info.value(QStringLiteral("state")).toString();
+  if (!files.isArray() || !more.isBool() ||
+      (state != u"loaded" && state != u"no-plain-text" && state != u"too-large"))
+    return false;
+  const auto parts = parseParts(files.toArray().toVariantList());
+  return parts && (!parts->isEmpty() || more.toBool());
+}
+
+QString bodyExcerpt(const QString &body, QStringView foldedTerm) {
+  const auto match = body.toCaseFolded().indexOf(foldedTerm);
+  if (match < 0)
+    return {};
+  constexpr qsizetype width = 318;
+  const auto margin = (width - foldedTerm.size()) / 2;
+  auto start = qMax<qsizetype>(0, qMin(match - margin, body.size() - width));
+  auto end = qMin(body.size(), start + width);
+  if (body[start].isLowSurrogate())
+    ++start;
+  if (body[end - 1].isHighSurrogate())
+    --end;
+  auto snippet = body.sliced(start, end - start);
+  for (auto &c : snippet) {
+    if (c.isSpace())
+      c = u' ';
+  }
+  if (start)
+    snippet.prepend(u'…');
+  if (end != body.size())
+    snippet.append(u'…');
+  return snippet;
+}
+
+// SQLite LIKE folds ASCII only. Fold the actual text before matching, since
+// Qt's case-insensitive long-string search can skip a UTF-16 surrogate pair.
+void mailMatches(sqlite3_context *context, int, sqlite3_value **values) {
+  const auto &search = *static_cast<const MessageSearch *>(sqlite3_user_data(context));
+  const auto bytes = [&](int column) {
+    const auto *data = reinterpret_cast<const char *>(sqlite3_value_text(values[column]));
+    return data ? QByteArray::fromRawData(data, sqlite3_value_bytes(values[column]))
+                : QByteArray{};
+  };
+  const auto matches = [&]() {
+    if (search.attachments && !knownAttachments(bytes(4)))
+      return false;
+    const auto sender = QString::fromUtf8(bytes(0)).toCaseFolded();
+    const auto subject = QString::fromUtf8(bytes(1)).toCaseFolded();
+    if ((!search.sender.isEmpty() && !sender.contains(search.sender)) ||
+        (!search.subject.isEmpty() && !subject.contains(search.subject)))
+      return false;
+    bool found = search.text.isEmpty() || subject.contains(search.text) ||
+                 sender.contains(search.text);
+    if (!search.recipient.isEmpty() || !found) {
+      bool recipient = search.recipient.isEmpty();
+      const auto recipients = QJsonDocument::fromJson(bytes(2)).array();
+      for (const auto &item : recipients) {
+        const auto address = item.toString().toCaseFolded();
+        recipient |= address.contains(search.recipient);
+        found |= address.contains(search.text);
+        if (found && recipient)
+          break;
+      }
+      if (!recipient)
+        return false;
+    }
+    return found || (search.includeBody &&
+                     QString::fromUtf8(bytes(3)).toCaseFolded().contains(search.text));
+  };
+  sqlite3_result_int(context, matches());
+}
+
+MessageSearchResult searchPage(sqlite3 *db, quint64 generation, bool native,
+                               const MessageSearch &search, qsizetype limit,
+                               qint64 beforeUtcMs, QStringView beforeMessageId) {
+  auto inventory = readFolderInventory(db, generation);
+  if (!inventory.ok())
+    return {inventory};
+  if (!search.folderId.isEmpty() &&
+      std::ranges::none_of(inventory.folders, [&](const auto &entry) {
+        return entry.folder.selectable && entry.folder.folderId == search.folderId;
+      }))
+    return {{StorageError::NotFound, QStringLiteral("search-folder-unavailable")}};
+
+  // A single folder already has the required index order and unique UIDs.
+  const QString &folderId = search.folderId.isEmpty() && inventory.folders.size() == 1
+                                ? inventory.folders.front().folder.folderId
+                                : search.folderId;
+  // Filter before deduplicating because the only cached copy can be under a
+  // different label. Apply the page boundary after picking one native message.
+  const bool deduplicate = native && folderId.isEmpty();
+  const bool bodies = search.includeBody && !search.text.isEmpty();
+  QByteArray sql = "SELECT id FROM (SELECT m.rowid AS id,m.message_id,m.internal_date_utc_ms";
+  if (deduplicate)
+    sql += ",row_number() OVER(PARTITION BY m.imap_uid ORDER BY m.internal_date_utc_ms DESC,"
+           "(f.special_use='inbox') DESC,m.message_id) AS occurrence";
+  sql += " FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
+         "AND m.binding_generation=f.binding_generation ";
+  if (bodies || search.attachments)
+    sql += "LEFT JOIN message_text t ON t.message_id=m.message_id ";
+  sql += "WHERE m.binding_generation=?1 AND m.imap_uid>0 AND f.selectable=1 "
+         "AND f.uid_validity>0 AND m.internal_date_utc_ms>=?2 "
+         "AND (?3=0 OR m.internal_date_utc_ms<?3) AND (m.flags & ?4)=?5 ";
+  if (!folderId.isEmpty())
+    sql += "AND m.folder_id=?6 ";
+  if (!search.text.isEmpty() || !search.sender.isEmpty() || !search.subject.isEmpty() ||
+      !search.recipient.isEmpty() || search.attachments) {
+    sql += "AND mail_matches(m.sender,m.subject,m.recipients,";
+    sql += bodies ? "t.plain_text," : "NULL,";
+    sql += search.attachments ? "t.attachment_info)" : "NULL)";
+  }
+  sql += ") WHERE ";
+  if (deduplicate)
+    sql += "occurrence=1 AND ";
+  sql += "(?7='' OR internal_date_utc_ms<?8 OR "
+         "(internal_date_utc_ms=?8 AND message_id>?7)) "
+         "ORDER BY internal_date_utc_ms DESC,message_id LIMIT ?9";
+
+  const auto required = search.starred ? imapMessageFlagFlagged : 0;
+  const auto mask = required | (search.unread ? imapMessageFlagSeen : 0);
+  auto folded = search;
+  for (auto *term : {&folded.text, &folded.sender, &folded.subject, &folded.recipient})
+    *term = term->toCaseFolded();
+  Statement page;
+  Statement item;
+  if (sqlite3_create_function(db, "mail_matches", 5, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                              &folded, mailMatches, nullptr, nullptr) != SQLITE_OK ||
+      !page.prepare(db, sql.constData()) ||
+      !bindUnsigned(page.get(), 1, generation) ||
+      !bindUnsigned(page.get(), 2, search.fromUtcMs) ||
+      !bindUnsigned(page.get(), 3, search.untilUtcMs) ||
+      !bindUnsigned(page.get(), 4, mask) || !bindUnsigned(page.get(), 5, required) ||
+      (!folderId.isEmpty() && !bindText(page.get(), 6, folderId)) ||
+      !bindText(page.get(), 7, beforeMessageId) ||
+      !bindUnsigned(page.get(), 8, beforeUtcMs) || !bindUnsigned(page.get(), 9, limit) ||
+      !item.prepare(db,
+          "SELECT m.message_id,m.imap_uid,m.mod_sequence,m.internal_date_utc_ms,"
+          "m.rfc_size,m.rfc_message_id,m.thread_id,m.sender,m.recipients,m.subject,"
+          "m.flags,m.folder_id,t.attachment_info,CASE WHEN ?2 THEN t.plain_text END "
+          "FROM messages m LEFT JOIN message_text t ON t.message_id=m.message_id "
+          "WHERE m.rowid=?1") ||
+      sqlite3_bind_int(item.get(), 2, bodies) != SQLITE_OK)
+    return {{StorageError::StorageFailure, sqliteDetail(db)}};
+
+  MessageSearchResult result;
+  result.folders = std::move(inventory.folders);
+  int step;
+  while ((step = sqlite3_step(page.get())) == SQLITE_ROW) {
+    if (sqlite3_reset(item.get()) != SQLITE_OK ||
+        sqlite3_bind_int64(item.get(), 1, sqlite3_column_int64(page.get(), 0)) != SQLITE_OK ||
+        sqlite3_step(item.get()) != SQLITE_ROW)
+      return {{StorageError::StorageFailure, sqliteDetail(db)}};
+    MessageSearchHit hit;
+    if (auto read = readMailboxEnvelope(item.get(), hit.message, true); !read.ok())
+      return {read};
+    hit.hasAttachments = knownAttachments(readTextColumn(item.get(), 12).toUtf8());
+    if (bodies && sqlite3_column_type(item.get(), 13) == SQLITE_TEXT &&
+        sqlite3_column_bytes(item.get(), 13) <= maximumPlainBodyBytes)
+      hit.snippet = bodyExcerpt(readTextColumn(item.get(), 13), folded.text);
+    result.hits.append(std::move(hit));
+  }
+  if (step != SQLITE_DONE)
+    return {{StorageError::StorageFailure, sqliteDetail(db)}};
+  return result;
+}
+
+} // namespace
+
+MessageSearchResult EmailStorage::searchMessages(
+    const ProfileScope &scope, const MessageSearch &search, qsizetype limit,
+    qint64 beforeUtcMs, QStringView beforeMessageId, CancellationCheck cancelled) const {
+  if (!validSingleLine(search.text, 256) || !validSingleLine(search.sender, 256) ||
+      !validSingleLine(search.recipient, 256) || !validSingleLine(search.subject, 256) ||
+      (!search.folderId.isEmpty() && !validUuid(search.folderId)) ||
+      search.fromUtcMs < 0 || search.untilUtcMs < 0 ||
+      (search.untilUtcMs && search.fromUtcMs >= search.untilUtcMs) ||
+      (search.text.isEmpty() && search.sender.isEmpty() && search.recipient.isEmpty() &&
+       search.subject.isEmpty() && !search.fromUtcMs && !search.untilUtcMs &&
+       !search.attachments && !search.starred && !search.unread) ||
+      beforeUtcMs < 0 || (beforeMessageId.isEmpty() ? beforeUtcMs != 0
+                                                    : !validUuid(beforeMessageId)) ||
+      limit < 1 || limit > maximumImapMessagesPerQuery)
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-message-search")}};
+
+  const MessageSearchResult interrupted{
+      {StorageError::Conflict, QStringLiteral("search-cancelled")}};
+  if (cancelled && cancelled())
+    return interrupted;
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  if (const auto open = impl_->openBoundProfile(scope, database, &adapter, true); !open.ok())
+    return {open};
+  lock.unlock();
+
+  bool stopped = false;
+  CancellationCheck shouldStop = [&] {
+    stopped = stopped || cancelled();
+    return stopped;
+  };
+  if (cancelled)
+    sqlite3_progress_handler(database.get(), 1000, [](void *data) -> int {
+      return (*static_cast<CancellationCheck *>(data))();
+    }, &shouldStop);
+  auto result = searchPage(database.get(), scope.generation, !EmailIdentity::usesSmtp(adapter),
+                           search, limit, beforeUtcMs, beforeMessageId);
+  database = Database{};
+  if (stopped || (cancelled && cancelled()))
+    return interrupted;
+  if (!result.ok())
+    return result;
+
+  // The independent WAL reader need not block profile pauses or replacement.
+  // Only publish matches while the original account grant remains current.
+  lock.relock();
+  if (auto ready = impl_->ensureMutable(); !ready.ok())
+    return {ready};
+  if (auto active = impl_->ensureProfileActive(scope.profileId, scope.bindingReceipt,
+                                                scope.generation); !active.ok())
+    return {active};
   return result;
 }
 

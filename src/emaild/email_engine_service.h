@@ -8,6 +8,7 @@
 #include <QDeadlineTimer>
 #include <QObject>
 #include <QVariantMap>
+#include <QThreadPool>
 
 #include <functional>
 #include <optional>
@@ -82,6 +83,7 @@ public:
   using ApplicationPeerCheck = std::function<bool(const QString &)>;
   explicit EmailEngineService(EmailStorage &storage, QObject *parent = nullptr,
                               ApplicationPeerCheck verifyApplicationPeer = {});
+  ~EmailEngineService() override;
   void setAuthorityAvailable(bool available);
   [[nodiscard]] bool authorityAvailable() const;
   void setSyncRuntime(SyncRequester requester, SyncCanceller canceller);
@@ -97,6 +99,12 @@ public slots:
   [[nodiscard]] QVariantMap GetUnifiedPage(
       const QString &role, qlonglong beforeUtcMs,
       const QString &beforeMessageId, uint limit);
+  [[nodiscard]] QVariantMap ListSearchFolders(const QString &profileId, const QString &bindingReceipt,
+                                               qulonglong generation);
+  [[nodiscard]] QVariantMap SearchMessages(
+      const QVariantMap &query, qlonglong beforeUtcMs,
+      const QString &beforeMessageId, uint limit);
+  [[nodiscard]] bool CancelSearch();
   [[nodiscard]] QVariantMap OrganizeMessages(
       const QString &profileId, const QString &bindingReceipt, qulonglong generation,
       const QString &folderId, const QStringList &messageIds, const QString &action,
@@ -232,6 +240,10 @@ private:
   QString rememberMoves(const QString &owner, const ProfileScope &scope,
                         const QVector<MovedMessage> &moves);
   QVariantMap requestSubmission(const ProfileScope &scope, OutboxOperation operation);
+  struct SearchRequest;
+  void cancelSearch();
+  std::shared_ptr<SearchRequest> search_;
+  QThreadPool searchPool_;
   struct ReadRequest;
   void dispatchRead(const QString &profileId);
   void completeRead(const std::shared_ptr<ReadRequest> &read,

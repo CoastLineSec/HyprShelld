@@ -76,7 +76,8 @@ packages, add a compatible widget to the bar, and update or remove it.
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
-  folders, read formatted or plain-text mail online or offline,
+  folders, [search synced mail](emaild.md#search-synced-mail) across accounts,
+  read formatted or plain-text mail online or offline,
   [mark messages and manage stars](emaild.md#mark-messages-and-manage-stars),
   [archive, move and restore messages](emaild.md#organize-messages),
   download attachments, choose a From address, save replies and forwards as drafts,

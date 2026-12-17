@@ -33,6 +33,15 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY changed)
+    Q_PROPERTY(QVariantList searchFolders READ searchFolders NOTIFY searchFoldersChanged)
+    Q_PROPERTY(bool loadingSearchFolders READ loadingSearchFolders NOTIFY searchFoldersChanged)
+    Q_PROPERTY(QString searchFoldersError READ searchFoldersError NOTIFY searchFoldersChanged)
+    Q_PROPERTY(bool searchActive READ searchActive NOTIFY changed)
+    Q_PROPERTY(bool searching READ searching NOTIFY changed)
+    Q_PROPERTY(QVariantMap searchQuery READ searchQuery NOTIFY changed)
+    Q_PROPERTY(QString searchError READ searchError NOTIFY changed)
+    Q_PROPERTY(bool rememberSearches READ rememberSearches WRITE setRememberSearches NOTIFY changed)
+    Q_PROPERTY(QVariantList searchHistory READ searchHistory NOTIFY changed)
     Q_PROPERTY(QVariantMap reading READ reading NOTIFY readingChanged)
     Q_PROPERTY(QObject *receivedStore READ receivedStore CONSTANT)
     Q_PROPERTY(QVariantMap transfer READ transfer NOTIFY transferChanged)
@@ -61,6 +70,21 @@ public:
     [[nodiscard]] QVariantList profiles() const;
     [[nodiscard]] QVariantList folders() const { return folders_; }
     [[nodiscard]] QVariantList messages() const { return messages_; }
+    [[nodiscard]] QVariantList searchFolders() const { return searchFolders_; }
+    [[nodiscard]] bool loadingSearchFolders() const { return loadingSearchFolders_; }
+    [[nodiscard]] QString searchFoldersError() const { return searchFoldersError_; }
+    Q_INVOKABLE void loadSearchFolders(const QString &profileId);
+    [[nodiscard]] bool searchActive() const { return !searchQuery_.isEmpty(); }
+    [[nodiscard]] bool searching() const { return searchActive() && mailboxLoading_; }
+    [[nodiscard]] QVariantMap searchQuery() const { return searchQuery_; }
+    [[nodiscard]] QString searchError() const { return searchError_; }
+    [[nodiscard]] bool rememberSearches() const { return rememberSearches_; }
+    [[nodiscard]] QVariantList searchHistory() const { return searchHistory_; }
+    void setRememberSearches(bool enabled);
+    Q_INVOKABLE void searchMessages(const QVariantMap &query);
+    Q_INVOKABLE void clearSearch();
+    Q_INVOKABLE void removeSearch(int index);
+    Q_INVOKABLE void clearSearchHistory();
     [[nodiscard]] QVariantMap reading() const;
     [[nodiscard]] QObject *receivedStore() { return &received_; }
     [[nodiscard]] QVariantMap transfer() const { return transfer_; }
@@ -101,6 +125,7 @@ public:
 signals:
     void changed();
     void readingChanged();
+    void searchFoldersChanged();
     void organizationFinished(const QString &action, const QStringList &failedIds,
                               const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
@@ -128,6 +153,7 @@ private:
     QString replyIdentityId() const;
     void clearMail();
     void clearSelection();
+    void leaveSearch();
     void clearReading();
     void startChange(const QStringList &ids, const QString &action, const QString &destination, bool organization);
     void dispatchChange();
@@ -228,6 +254,15 @@ private:
     };
     [[nodiscard]] PageKey lastPageKey() const;
     QList<PageKey> pageHistory_;
+    QList<PageKey> folderHistory_;
+    QVariantList searchFolders_;
+    bool loadingSearchFolders_ = false;
+    QString searchFoldersError_;
+    quint64 searchFolderSerial_ = 0;
+    QVariantMap searchQuery_;
+    QString searchError_;
+    QVariantList searchHistory_;
+    bool rememberSearches_ = false;
     bool hasOlder_ = false;
     bool canFetchOlder_ = false;
     QVariantMap olderProfiles_;

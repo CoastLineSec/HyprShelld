@@ -294,6 +294,9 @@ private slots:
   void pagesLargeMailboxAcrossMigration();
   void cachedTextSurvivesRefreshAndExpiresWithItsSource();
   void upgradedHeadersGainNativeIdsWithoutLosingTheirLocalIds();
+  void searchCombinesFiltersAndRestrictsCachedText();
+  void searchPaginatesAfterLabelDeduplication();
+  void searchChecksScopeBeforeAndAfterScan();
   void bodyCacheIsBoundedAndIsolated();
   void imapCacheDoesNotBlockExplicitRemoval();
 };
@@ -3450,6 +3453,206 @@ PRAGMA user_version=7;
   QVERIFY(refreshed.ok());
   QCOMPARE(refreshed.source.nativeId, batch.messages.first().nativeId);
   QCOMPARE(refreshed.source.messageId, original.messageId);
+}
+
+void EmaildStorageTest::searchCombinesFiltersAndRestrictsCachedText() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+
+  const auto inbox = imapFolder();
+  auto order = imapMessage(3, u"Résumé for 20%_off", 100);
+  order.sender = QStringLiteral("Hélène <hello@example.test>");
+  order.recipients << QStringLiteral("\"Office\" <work@example.test>");
+  order.systemFlags = imapMessageFlagFlagged;
+  const auto earlier = imapMessage(4, u"Résumé for 20xxoff", 99);
+  const auto later = imapMessage(5, u"Résumé ending soon", 101);
+  auto batch = imapBatch(inbox.folderId, {order, earlier, later});
+  batch.firstUid = 1;
+  batch.endUid = batch.uidNext;
+  QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox}, batch).ok());
+  const auto source = storage.readMessage(scope, inbox.folderId, order.messageId);
+  QVERIFY(source.ok());
+  const auto part = receivedPart(u"key", u"private.pdf", u"application/pdf", 30);
+  const auto body = QStringLiteral("📫").repeated(300) +
+                    QStringLiteral("\n<item> PRÜFUNG 📨 </item>\t") +
+                    QStringLiteral("📄").repeated(300);
+  QVERIFY(storage.cacheMessageText(scope, source.source, body, u"<b>html-only</b>", {part}).ok());
+
+  MessageSearch query{.text = QStringLiteral("prüfung 📨"),
+                      .sender = QStringLiteral("HÉLÈNE"),
+                      .recipient = QStringLiteral("\"office\""),
+                      .subject = QStringLiteral("RÉSUMÉ"),
+                      .folderId = inbox.folderId,
+                      .fromUtcMs = 100, .untilUtcMs = 101,
+                      .unread = true, .starred = true, .attachments = true};
+  QCOMPARE(storage.searchMessages(scope, {.text = query.text}, 10).hits.size(), 1);
+  QCOMPARE(storage.searchMessages(scope, {.sender = query.sender}, 10).hits.size(), 1);
+  QCOMPARE(storage.searchMessages(scope, {.recipient = query.recipient}, 10).hits.size(), 1);
+  QCOMPARE(storage.searchMessages(scope, {.attachments = true}, 10).hits.size(), 1);
+  const auto page = storage.searchMessages(scope, query, 10);
+  QVERIFY2(page.ok(), qPrintable(page.detail));
+  QCOMPARE(page.folders.size(), 1);
+  QCOMPARE(page.hits.size(), 1);
+  const auto &hit = page.hits.first();
+  QCOMPARE(hit.message.sourceFolderId, inbox.folderId);
+  QCOMPARE(hit.message.messageId, order.messageId);
+  QVERIFY(hit.hasAttachments);
+  QVERIFY(hit.snippet.contains(u"<item> PRÜFUNG 📨 </item>"));
+  QVERIFY(hit.snippet.size() <= 320 && hit.snippet.isValidUtf16());
+  QVERIFY(!hit.snippet.contains(u'\n') && !hit.snippet.contains(u'\t'));
+  query.includeBody = false;
+  const auto headers = storage.searchMessages(scope, query, 10);
+  QVERIFY(headers.ok() && headers.hits.isEmpty());
+
+  const auto results = [&](const MessageSearch &request, qsizetype expected) {
+    const auto matches = storage.searchMessages(scope, request, 10);
+    QVERIFY2(matches.ok(), qPrintable(matches.detail));
+    QCOMPARE(matches.hits.size(), expected);
+    for (const auto &row : matches.hits)
+      QVERIFY(row.snippet.isEmpty());
+  };
+  results({.text = QStringLiteral("%_")}, 1);
+  results({.text = QStringLiteral("html-only")}, 0);
+  results({.text = QStringLiteral("private.pdf")}, 0);
+  results({.text = QStringLiteral("work@example")}, 1);
+  results({.text = QStringLiteral("hello@example")}, 1);
+  results({.text = QStringLiteral("' OR 1=1 --")}, 0);
+  results({.recipient = QStringLiteral("\",\"")}, 0);
+  results({.sender = QStringLiteral("Hélène"), .recipient = QStringLiteral("missing")}, 0);
+  results({.subject = QStringLiteral("résumé")}, 3);
+  results({.fromUtcMs = 100, .untilUtcMs = 101}, 1);
+  results({.starred = true}, 1);
+  results({.unread = true}, 2);
+  results({.attachments = true}, 1);
+  QVERIFY(storage.cacheMessageText(scope, source.source, u"replacement").ok());
+  results({.attachments = true}, 0);
+  results({.text = query.text}, 0);
+}
+
+void EmaildStorageTest::searchPaginatesAfterLabelDeduplication() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  for (const bool native : {true, false}) {
+    auto profile = binding();
+    if (native)
+      profile.adapterKind = QStringLiteral("gmail-api");
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    const auto inbox = imapFolder();
+    const auto label = imapFolder(u"Orders");
+    auto first = imapMessage(1, u"Order 1", 300);
+    auto also = first;
+    first.messageId = QStringLiteral("11111111-1111-4111-8111-111111111111");
+    also.messageId = QStringLiteral("22222222-2222-4222-8222-222222222222");
+    auto next = imapMessage(2, u"Order 2", 300,
+                            QStringLiteral("33333333-3333-4333-8333-333333333333"));
+    if (native) {
+      first.nativeId = also.nativeId = QStringLiteral("private-order");
+      next.nativeId = QStringLiteral("private-next");
+    }
+    auto batch = imapBatch(inbox.folderId, {first, next});
+    if (native) {
+      batch.apiPage = ImapEnvelopeBatch::ApiPage::First;
+    } else {
+      batch.firstUid = 1;
+      batch.endUid = batch.uidNext;
+    }
+    QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1,
+                                  {inbox, label}, batch).ok());
+    QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                           imapBatch(label.folderId, {also})).ok());
+    const auto copy = storage.readMessage(scope, label.folderId, also.messageId);
+    QVERIFY(copy.ok());
+    QVERIFY(storage.cacheMessageText(scope, copy.source, u"Stored only in Orders").ok());
+
+    const MessageSearch all{.text = QStringLiteral("order")};
+    const auto page = storage.searchMessages(scope, all, 1);
+    QVERIFY2(page.ok(), qPrintable(page.detail));
+    QCOMPARE(page.hits.size(), 1);
+    QCOMPARE(page.hits.first().message.messageId, first.messageId);
+    QVERIFY(page.hits.first().message.nativeId.isEmpty());
+    const auto older = storage.searchMessages(scope, all, 10, 300, first.messageId);
+    QVERIFY2(older.ok(), qPrintable(older.detail));
+    QCOMPARE(older.hits.size(), native ? 1 : 2);
+    QCOMPARE(older.hits.last().message.messageId, next.messageId);
+    const auto body = storage.searchMessages(scope, {.text = QStringLiteral("stored only")}, 10);
+    QVERIFY(body.ok());
+    QCOMPARE(body.hits.size(), 1);
+    QCOMPARE(body.hits.first().message.sourceFolderId, label.folderId);
+    auto folder = all;
+    folder.folderId = label.folderId;
+    const auto scoped = storage.searchMessages(scope, folder, 10);
+    QVERIFY(scoped.ok());
+    QCOMPARE(scoped.hits.size(), 1);
+    QCOMPARE(scoped.hits.first().message.messageId, also.messageId);
+    folder.folderId = id();
+    QCOMPARE(storage.searchMessages(scope, folder, 10).error, StorageError::NotFound);
+  }
+}
+
+void EmaildStorageTest::searchChecksScopeBeforeAndAfterScan() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const MessageSearch query{.subject = QStringLiteral("match")};
+  QVERIFY(!storage.activeSearchProfiles());
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto active = storage.activeSearchProfiles();
+  QVERIFY(active && active->size() == 1);
+  QCOMPARE(active->first().bindingReceipt, scope.bindingReceipt);
+
+  auto inbox = imapFolder();
+  QVector<ImapMessageEnvelope> messages;
+  for (quint64 uid = 1; uid < 200; ++uid)
+    messages.append(imapMessage(uid, u"Match"));
+  auto batch = imapBatch(inbox.folderId, messages);
+  inbox.totalMessages = messages.size();
+  inbox.uidNext = batch.uidNext;
+  batch.firstUid = 1;
+  batch.endUid = batch.uidNext;
+  QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox}, batch).ok());
+
+  QCOMPARE(storage.searchMessages({scope.profileId, id(), 1}, query, 10).error,
+           StorageError::Conflict);
+  QCOMPARE(storage.searchMessages({scope.profileId, scope.bindingReceipt, 2}, query, 10).error,
+           StorageError::Conflict);
+  QCOMPARE(storage.searchMessages(scope, {}, 10).error, StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, {.text = QString(257, u'a')}, 1).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, {.fromUtcMs = 20, .untilUtcMs = 20}, 1).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, query, 0).error, StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, query, maximumImapMessagesPerQuery + 1).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.searchMessages(scope, query, 1, 500).error, StorageError::InvalidValue);
+  int checks = 0;
+  const auto cancelled = storage.searchMessages(scope, query, 100, 0, {},
+                                                [&] { return ++checks == 2; });
+  QCOMPARE(cancelled.error, StorageError::Conflict);
+  QVERIFY(cancelled.hits.isEmpty() && cancelled.folders.isEmpty());
+
+  // The progress callback runs on the reader. A concurrent pause can complete
+  // while SQLite is scanning, and the old grant cannot release the results.
+  checks = 0;
+  bool paused = false;
+  const auto stale = storage.searchMessages(scope, query, 100, 0, {}, [&] {
+    if (++checks == 2)
+      paused = storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok();
+    return false;
+  });
+  QVERIFY(paused && checks > 2);
+  QCOMPARE(stale.error, StorageError::Conflict);
+  QVERIFY(stale.hits.isEmpty() && stale.folders.isEmpty());
+  const auto remaining = storage.activeSearchProfiles();
+  QVERIFY(remaining && remaining->isEmpty());
+  QCOMPARE(storage.searchMessages(scope, query, 1).error, StorageError::Conflict);
 }
 
 void EmaildStorageTest::bodyCacheIsBoundedAndIsolated() {

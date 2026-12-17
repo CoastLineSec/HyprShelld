@@ -4,6 +4,7 @@
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
 #include "email_flags.h"
+#include "email_search.h"
 #include "email_organization.h"
 #include "email_identity.h"
 #include "email_recipients.h"
@@ -1013,6 +1014,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     // Retain selection across preference and draft updates, never across
     // account replacement or loss of the exact authorization generation.
     if (mailboxScopes_ != mailboxScopes) {
+        loadSearchFolders({});
+        searchHistory_.clear();
         undoGroups_.clear();
         for (auto it = mailboxScopes_.cbegin(); it != mailboxScopes_.cend(); ++it) {
             if (mailboxScopes.value(it.key()) != it.value()) {
@@ -1022,7 +1025,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
                 syncStates_.remove(it.key());
             }
         }
-        if (isUnified(selectedProfileId_)
+        if (searchActive() || isUnified(selectedProfileId_)
             || mailboxScopes_.value(selectedProfileId_) != mailboxScopes.value(selectedProfileId_))
             clearSelection();
     }
@@ -1687,9 +1690,152 @@ void EmailClient::clearPaging()
     awaitingOlder_.reset();
 }
 
+void EmailClient::loadSearchFolders(const QString &profileId)
+{
+    const auto serial = ++searchFolderSerial_;
+    searchFolders_.clear();
+    searchFoldersError_.clear();
+    const auto scope = mailboxScopes_.value(profileId);
+    loadingSearchFolders_ = available() && !scope.isEmpty() && verifyOwner();
+    if (!loadingSearchFolders_) {
+        if (!profileId.isEmpty())
+            searchFoldersError_ = tr("Check your access to this account.");
+        emit searchFoldersChanged();
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"ListSearchFolders"_s);
+    call.setArguments(draftBindings_.value(scope));
+    call.setAutoStartService(false);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, serial, scope, profileId] {
+        watcher->deleteLater();
+        if (serial != searchFolderSerial_ || mailboxScopes_.value(profileId) != scope || !available())
+            return;
+        loadingSearchFolders_ = false;
+        const auto reply = watcher->reply();
+        const auto result = normalizedMap(variantMap(reply.arguments().value(0)));
+        const auto rows = variantList(result.value(u"folders"_s));
+        bool valid = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            && result.size() == 3 && result.value(u"version"_s).metaType().id() == QMetaType::UInt
+            && result.value(u"version"_s).toUInt() == 1 && result.value(u"profileId"_s) == profileId
+            && rows && rows->size() <= 512;
+        if (valid) {
+            QSet<QString> ids;
+            for (const auto &row : *rows) {
+                auto folder = normalizedMap(variantMap(row));
+                const auto id = folder.value(u"folderId"_s);
+                if (folder.size() != 2 || !validUuid(id) || ids.contains(id.toString())
+                    || !boundedText(folder.value(u"name"_s), 1024, false)) {
+                    valid = false;
+                    break;
+                }
+                ids.insert(id.toString());
+                folder.insert(u"profileId"_s, profileId);
+                searchFolders_.append(folder);
+            }
+        }
+        if (!valid) {
+            searchFolders_.clear();
+            searchFoldersError_ = tr("Could not load folders for this account.");
+        }
+        emit searchFoldersChanged();
+    });
+    emit searchFoldersChanged();
+}
+
+void EmailClient::setRememberSearches(bool enabled)
+{
+    if (rememberSearches_ == enabled)
+        return;
+    rememberSearches_ = enabled;
+    if (!enabled)
+        searchHistory_.clear();
+    emit changed();
+}
+
+void EmailClient::removeSearch(int index)
+{
+    if (index >= 0 && index < searchHistory_.size()) {
+        searchHistory_.removeAt(index);
+        emit changed();
+    }
+}
+
+void EmailClient::clearSearchHistory()
+{
+    searchHistory_.clear();
+    emit changed();
+}
+
+void EmailClient::searchMessages(const QVariantMap &query)
+{
+    if (!available() || batch_ || selectedProfileId_.isEmpty())
+        return;
+    const auto parsed = MailSearch::parse(query);
+    const auto profile = query.value(u"profileId"_s).toString();
+    if (!parsed || mailboxScopes_.isEmpty() || (!profile.isEmpty() && !mailboxScopes_.contains(profile))) {
+        searchError_ = tr("Check the account, search terms and date range.");
+        emit changed();
+        return;
+    }
+    if (!searchActive())
+        folderHistory_ = std::move(pageHistory_);
+    searchQuery_ = parsed->fields;
+    if (rememberSearches_) {
+        searchHistory_.removeAll(searchQuery_);
+        searchHistory_.prepend(searchQuery_);
+        if (searchHistory_.size() > 10)
+            searchHistory_.removeLast();
+    }
+    clearReading();
+    clearPaging();
+    messages_.clear();
+    messageSources_.clear();
+    filingFolders_.clear();
+    loadMailbox(selectedFolderId_);
+    emit changed();
+}
+
+void EmailClient::leaveSearch()
+{
+    searchError_.clear();
+    if (!searchActive())
+        return;
+    if (searching() && !verifiedOwner_.isEmpty()) {
+        auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+            QString::fromLatin1(interface), u"CancelSearch"_s);
+        call.setAutoStartService(false);
+        connection_.asyncCall(call, timeout);
+    }
+    ++mailboxSerial_;
+    mailboxLoading_ = false;
+    searchQuery_.clear();
+    clearPaging();
+    pageHistory_ = std::move(folderHistory_);
+}
+
+void EmailClient::clearSearch()
+{
+    if (batch_)
+        return;
+    const bool active = searchActive();
+    leaveSearch();
+    if (active) {
+        clearReading();
+        messages_.clear();
+        messageSources_.clear();
+        filingFolders_.clear();
+        if (available())
+            loadMailbox(selectedFolderId_);
+    }
+    emit changed();
+}
+
 void EmailClient::clearSelection()
 {
     finishChange(true);
+    leaveSearch();
     filingFolders_.clear();
     clearReading();
     messageSources_.clear();
@@ -1705,6 +1851,8 @@ void EmailClient::clearSelection()
 
 void EmailClient::clearMail()
 {
+    loadSearchFolders({});
+    searchHistory_.clear();
     undoGroups_.clear();
     clearSelection();
     selectedProfileId_.clear();
@@ -1738,7 +1886,8 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
     for (const auto &entry : std::as_const(folders_)) {
         const auto folder = entry.toMap();
         if (folder.value(u"folderId"_s).toString() == folderId && folder.value(u"selectable"_s).toBool()) {
-            if (folderId != selectedFolderId_) {
+            if (searchActive() || folderId != selectedFolderId_) {
+                leaveSearch();
                 clearReading();
                 messageSources_.clear();
                 clearPaging();
@@ -2303,7 +2452,7 @@ void EmailClient::newerMessages()
 
 void EmailClient::olderMessages()
 {
-    if (!available() || busy() || awaitingOlder_ || selectedFolderId_.isEmpty())
+    if (!available() || busy() || awaitingOlder_ || (!searchActive() && selectedFolderId_.isEmpty()))
         return;
     if (!hasOlder_) {
         if (canFetchOlder_)
@@ -2359,9 +2508,14 @@ void EmailClient::loadMailbox(QString folderId)
         return;
     }
     const bool unified = isUnified(selectedProfileId_);
+    const bool search = searchActive();
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
-        QString::fromLatin1(interface), unified ? u"GetUnifiedPage"_s : u"GetMailboxPage"_s);
-    if (unified)
+        QString::fromLatin1(interface), search ? u"SearchMessages"_s
+            : unified ? u"GetUnifiedPage"_s : u"GetMailboxPage"_s);
+    searchError_.clear();
+    if (search)
+        call << searchQuery_;
+    else if (unified)
         call << unifiedRole(selectedProfileId_);
     else
         call << selectedProfileId_ << folderId;
@@ -2370,15 +2524,15 @@ void EmailClient::loadMailbox(QString folderId)
     call.setAutoStartService(false);
     mailboxLoading_ = true;
     const auto serial = ++mailboxSerial_;
-    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, search ? 60000 : timeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, watcher, serial, folderId, unified] {
+        [this, watcher, serial, folderId, unified, search] {
             const auto reply = watcher->reply();
             watcher->deleteLater();
             if (serial != mailboxSerial_ || !available())
                 return;
             mailboxLoading_ = false;
-            if (reply.type() == QDBusMessage::ErrorMessage && !unified && !folderId.isEmpty()
+            if (reply.type() == QDBusMessage::ErrorMessage && !search && !unified && !folderId.isEmpty()
                 && reply.errorName() == u"org.hyprshelld.Email1.Error.NotFound") {
                 // A folder can disappear during a refresh. Ask once for the new default.
                 clearSelection();
@@ -2386,8 +2540,17 @@ void EmailClient::loadMailbox(QString folderId)
                 loadMailbox({});
             } else if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
                        || !applyMailbox(normalizedMap(variantMap(reply.arguments().first())), folderId)) {
-                clearSelection();
-                mailboxError_ = tr("Could not load the local mailbox. Select the account again to retry.");
+                if (search) {
+                    clearReading();
+                    clearPaging();
+                    messages_.clear();
+                    messageSources_.clear();
+                    filingFolders_.clear();
+                    searchError_ = tr("Could not search saved mail. Check account access and try again.");
+                } else {
+                    clearSelection();
+                    mailboxError_ = tr("Could not load the local mailbox. Select the account again to retry.");
+                }
             }
             emit changed();
             if (batch_ && batch_->reloading && !mailboxLoading_)
@@ -2397,6 +2560,7 @@ void EmailClient::loadMailbox(QString folderId)
 
 bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder)
 {
+    const bool search = searchActive();
     const bool unified = isUnified(selectedProfileId_);
     static const QSet<QString> common{u"version"_s, u"state"_s, u"errorCode"_s, u"messages"_s, u"hasMore"_s, u"canFetchOlder"_s};
     static const QSet<QString> specific = common | QSet<QString>{u"profileId"_s, u"selectedFolderId"_s, u"folders"_s};
@@ -2407,15 +2571,17 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     const auto error = mailbox.value(u"errorCode"_s).toString();
     const auto messages = variantList(mailbox.value(u"messages"_s));
     const bool more = mailbox.value(u"hasMore"_s).toBool();
-    const bool hasCounts = unified && mailbox.contains(u"inboxUnread"_s);
-    auto expected = hasCounts ? withCounts : unified ? combined : specific;
+    const bool hasCounts = !search && unified && mailbox.contains(u"inboxUnread"_s);
+    static const QSet<QString> results{u"version"_s, u"state"_s, u"errorCode"_s,
+        u"messages"_s, u"hasMore"_s, u"filingFolders"_s};
+    auto expected = search ? results : hasCounts ? withCounts : unified ? combined : specific;
     QHash<QString, QVariantList> filing;
     if (mailbox.contains(u"filingFolders"_s)) {
         expected.insert(u"filingFolders"_s);
         const auto accounts = normalizedMap(variantMap(mailbox.value(u"filingFolders"_s)));
         for (auto it = accounts.cbegin(); it != accounts.cend(); ++it) {
             const auto boxes = variantList(it.value());
-            if (!mailboxScopes_.contains(it.key()) || (!unified && it.key() != selectedProfileId_)
+            if (!mailboxScopes_.contains(it.key()) || (!search && !unified && it.key() != selectedProfileId_)
                 || !boxes || boxes->size() > 512)
                 return false;
             QSet<QString> known;
@@ -2438,7 +2604,7 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         || !validErrorCode(mailbox.value(u"errorCode"_s))
         || (state == u"degraded") != !error.isEmpty()
         || !messages || messages->size() > mailboxPageSize || (more && messages->size() != mailboxPageSize)
-        || !boolean(mailbox.value(u"canFetchOlder"_s)) || !boolean(mailbox.value(u"hasMore"_s)))
+        || (!search && !boolean(mailbox.value(u"canFetchOlder"_s))) || !boolean(mailbox.value(u"hasMore"_s)))
         return false;
 
     QVariantList folders;
@@ -2446,9 +2612,11 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     QVariantMap inboxUnread;
     QString selected;
     qulonglong unread = 0;
-    if (unified) {
-        if (state != u"ready" && !(state == u"degraded" && error == u"local-mailbox-unavailable"))
-            return false;
+    if ((search || unified) && state != u"ready" && !(state == u"degraded" && error == u"local-mailbox-unavailable"))
+        return false;
+    if (search) {
+        selected = selectedFolderId_;
+    } else if (unified) {
         olderProfiles = normalizedMap(variantMap(mailbox.value(u"olderProfiles"_s)));
         if (mailbox.value(u"canFetchOlder"_s).toBool() != !olderProfiles.isEmpty())
             return false;
@@ -2509,7 +2677,21 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         auto message = normalizedMap(variantMap(value));
         const auto source = message.value(u"profileId"_s).toString();
         const auto id = message.value(u"messageId"_s).toString();
-        if (!validMessage(message, unified, unified ? QString{} : selectedProfileId_, unified ? QString{} : selected)
+        QVariant snippet, attachments;
+        if (search) {
+            snippet = message.take(u"searchSnippet"_s);
+            attachments = message.take(u"hasAttachments"_s);
+            if (!boundedText(snippet, 320) || !boolean(attachments)
+                || (!snippet.toString().isEmpty() && (!searchQuery_.value(u"includeBody"_s).toBool()
+                    || searchQuery_.value(u"text"_s).toString().isEmpty()))
+                || (searchQuery_.value(u"attachments"_s).toBool() && !attachments.toBool()))
+                return false;
+        }
+        const auto requiredProfile = search ? searchQuery_.value(u"profileId"_s).toString()
+                                            : unified ? QString{} : selectedProfileId_;
+        const auto requiredFolder = search ? searchQuery_.value(u"folderId"_s).toString()
+                                           : unified ? QString{} : selected;
+        if (!validMessage(message, search || unified, requiredProfile, requiredFolder)
             || !mailboxScopes_.contains(source) || sources.contains(id))
             return false;
         sources.insert(id, {source, message.value(u"folderId"_s).toString()});
@@ -2517,7 +2699,15 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         if (!previous.id.isEmpty() && (date > previous.date || (date == previous.date && id <= previous.id)))
             return false;
         previous = {date, id};
-        headers.append(projectMessage(std::move(message), selectedProfileId_));
+        auto header = projectMessage(std::move(message), selectedProfileId_);
+        if (search) {
+            // Display across accounts while keeping the real action target private.
+            header.insert(u"profileId"_s, selectedProfileId_);
+            header.insert(u"folderId"_s, selected);
+            header.insert(u"searchSnippet"_s, snippet);
+            header.insert(u"hasAttachments"_s, attachments);
+        }
+        headers.append(std::move(header));
     }
 
     const auto openId = reading_.value(u"messageId"_s).toString();
@@ -2533,15 +2723,19 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         loadMailbox(selected);
         return true;
     }
+    hasOlder_ = more;
+    messages_ = std::move(headers);
+    mailboxError_.clear();
+    if (search) {
+        searchError_ = state == u"degraded" ? tr("Some accounts could not be searched.") : QString{};
+        return true;
+    }
     if (!unified)
         lastFolders_.insert(selectedProfileId_, selected);
-    hasOlder_ = more;
     canFetchOlder_ = mailbox.value(u"canFetchOlder"_s).toBool();
     olderProfiles_ = std::move(olderProfiles);
     selectedFolderId_ = selected;
     folders_ = std::move(folders);
-    messages_ = std::move(headers);
-    mailboxError_.clear();
     mailboxNotice_ = state == u"degraded" ? tr("Some mail is unavailable. Previously synced headers are kept.")
         : QString{};
     if (!unified)
@@ -2678,7 +2872,7 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
     } else {
         updateSyncStatus();
     }
-    if (selectedProfileId_ == profileId || isUnified(selectedProfileId_)) {
+    if (searchActive() || selectedProfileId_ == profileId || isUnified(selectedProfileId_)) {
         const bool finished = next != u"synchronizing" && (!isUnified(selectedProfileId_)
             || (syncRequests_.isEmpty() && syncQueue_.isEmpty()));
         if (finished && awaitingOlder_) {

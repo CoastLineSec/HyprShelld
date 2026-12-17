@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -153,6 +153,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
+        const searching = ["search", "filters", "history"].includes(data.state);
         const managing = ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
         const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
@@ -241,10 +242,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (managing || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
+        } else if (searching || managing || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = managing || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
+            const unified = searching || managing || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
             const role = sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -285,7 +286,50 @@ TestCase {
             if (alias)
                 window.view.selectFolder(profileId, folderId);
             tryCompare(window.view, "selectedFolderId", folderId);
-            if (!managing || !window.view.compact) {
+            if (searching) {
+                const field = findChild(window, "emailMessageSearch");
+                tryVerify(() => field.visible && field.enabled);
+                field.text = "workshop";
+                if (data.state === "search") {
+                    field.accepted();
+                    verify(window.mail.searchActive);
+                    const excerpts = ["Here are the workshop proofs. I’ve attached the revised illustrations.",
+                        "The photo workshop will start by the lake on Saturday.",
+                        "One more day to register for the workshop.",
+                        "Can you print the workshop cards on thicker paper?"];
+                    const subjects = ["Saturday workshop", "Mountain wallpaper studies", "This week at a glance", "Workshop cards"];
+                    window.mail.messages = window.mail.messages.map((message, i) => Object.assign({}, message,
+                        {subject: subjects[i], searchSnippet: excerpts[i], hasAttachments: i === 0}));
+                    const list = findChild(window, "emailMessageList");
+                    tryVerify(() => !!list.itemAtIndex(0)?.snippet);
+                    verify(findChild(list.itemAtIndex(0), "emailResultSnippet-0").text.includes("<u>"));
+                    compare(findChild(window, "emailSearchScope").text, "All accounts");
+                    if (!window.view.compact) {
+                        window.view.selectMessage("design");
+                        window.mail.reading = {messageId: "design", state: "cached", sourceScope: "coastline",
+                            replyReady: true, plainText: "Hi Alex,\n\n" + excerpts[0] + "\n\nSee you on Saturday,\nAvery"};
+                    }
+                } else {
+                    const button = findChild(window, "emailSearchFilters");
+                    verify(button.visible && button.enabled);
+                    button.click();
+                    const dialog = findChild(window, "emailSearchDialog");
+                    tryCompare(dialog, "opened", true);
+                    findChild(dialog, "emailSearchFromDate").text = "2026-11-01";
+                    findChild(dialog, "emailSearchToDate").text = "2026-12-17";
+                    findChild(dialog, "emailSearchAttachments").click();
+                    if (data.state === "history") {
+                        findChild(dialog, "emailSearchHistory").click();
+                        tryVerify(() => !!findChild(dialog.contentItem, "emailRecentSearch-0")?.visible);
+                    }
+                    wait(ControlMetrics.popupDuration);
+                    const action = findChild(dialog, data.state === "filters" ? "emailApplySearch" : "emailClearSearchHistory");
+                    verify(action.enabled && action.visible);
+                    const point = action.mapToItem(window.captureRoot, 0, 0);
+                    verify(point.x >= -0.5 && point.x + action.width <= window.width + 0.5);
+                    verify(point.y >= -0.5 && point.y + action.height <= window.height + 0.5);
+                }
+            } else if (!managing || !window.view.compact) {
                 window.view.selectMessage("design");
                 verify(findChild(window, "emailReaderMetadataCopy").visible);
             }
