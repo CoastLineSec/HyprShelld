@@ -235,7 +235,23 @@ private slots:
     QCOMPARE(output.messages[1].rfcMessageId,
              QStringLiteral("<newest-15@example.test>"));
     QCOMPARE(output.messages[1].rfcSize, quint64(1440));
-    QVERIFY(output.messages[1].internalDateUtcMs > 0);
+    const auto &newest = output.messages[1];
+    QCOMPARE(newest.internalDateUtcMs,
+             QDateTime::fromString("2025-09-24T17:05:00Z", Qt::ISODate)
+                 .toMSecsSinceEpoch());
+    QCOMPARE(newest.sender, "Casey <casey@example.test>");
+    QCOMPARE(newest.to, QStringList{"Person <person@example.test>"});
+    QCOMPARE(newest.cc, QStringList{"\"Lee, Ash\" <ash@example.test>"});
+    QCOMPARE(newest.recipients, newest.to + newest.cc);
+    QCOMPARE(newest.replyTo, QStringList({"\"Smith, Jo\" <jo@example.test>",
+                                          "Help <help@example.test>"}));
+    QCOMPARE(newest.references, QStringList({"<welcome-3@example.test>",
+                                             "<review-14@example.test>"}));
+    const auto &older = output.messages[0];
+    QVERIFY(older.systemFlags & ImapMessageFlagged);
+    QVERIFY(older.replyTo.isEmpty());
+    QVERIFY(older.cc.isEmpty());
+    QVERIFY(older.references.isEmpty());
     verifySafeAudit(fixture);
   }
 
@@ -603,6 +619,8 @@ private slots:
     QCOMPARE(output.messages.size(), 2);
     QCOMPARE(output.messages[0].uid, quint64(3));
     QCOMPARE(output.messages[1].uid, quint64(7));
+    QCOMPARE(output.messages[1].systemFlags,
+             quint32(ImapMessageSeen | ImapMessageAnswered));
     QCOMPARE(output.nextFirstUid, quint64(8));
     QVERIFY(!output.pageComplete);
     QVERIFY(fixture.transcript().contains(QStringLiteral("UID_FETCH 3:7")));
@@ -655,6 +673,7 @@ private slots:
     const auto first = adapter.sync(endpoint, QByteArray(password), {});
     QCOMPARE(first.status, ImapSyncStatus::Ready);
     QCOMPARE(first.messages.size(), 5);
+    QCOMPARE(first.messages[2].keywords, QStringList{"$project"});
     QVERIFY(!(first.messages.last().systemFlags & ImapMessageSeen));
     const auto next = adapter.sync(endpoint, QByteArray(password),
         ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid,
@@ -670,8 +689,16 @@ private slots:
     QCOMPARE(auditCount(transcript, "UID_FETCH"), 2);
   }
 
+  void malformedFetchRejectsTheWholeResult_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *mode : {"malformed", "header-wrong-uid",
+                             "header-duplicate", "header-oversized"})
+      QTest::newRow(mode) << QString::fromLatin1(mode);
+  }
+
   void malformedFetchRejectsTheWholeResult() {
-    ImapServerFixture fixture(QStringLiteral("malformed"));
+    QFETCH(QString, mode);
+    ImapServerFixture fixture(mode);
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
     const auto output = CamelImapAdapter().sync(
         pinnedEndpoint(fixture), QByteArray(password),
@@ -798,6 +825,7 @@ private slots:
     QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
     QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
     QString attachmentId;
+    QString replyId;
     for (bool cached : {false, true}) {
       if (cached) {
         storage.close();
@@ -848,10 +876,34 @@ private slots:
       QVERIFY(!file.contains("data") && !file.contains("section"));
       QVERIFY(client.receivedStore()->property("items").toList().isEmpty());
       QCOMPARE(requests.load(), 2);
+      QVERIFY(client.reading().value("replyReady").toBool());
+      const auto scope = client.reading().value("sourceScope").toString();
+      QVERIFY(!scope.isEmpty());
+      QSignalSpy drafts(&client, &HyprShelld::EmailClient::draftFinished);
       if (!cached) {
         attachmentId = file.value("id").toString();
         QVERIFY(!QUuid::fromString(attachmentId).isNull());
+        client.requestDraft("replyAll", scope, {{"messageId", header.value("messageId")},
+                                                {"fileIds", QVariantList{}}});
+        QTRY_COMPARE(drafts.size(), 1);
+        QCOMPARE(drafts.last().at(3).toString(), "");
+        const auto reply = drafts.last().at(2).toMap();
+        replyId = reply.value("draftId").toString();
+        QVERIFY(!QUuid(replyId).isNull());
+        QVERIFY(reply.value("to").toString().contains("jo@example.test"));
+        QVERIFY(reply.value("to").toString().contains("help@example.test"));
+        QVERIFY(reply.value("cc").toString().contains("ash@example.test"));
+        QVERIFY(reply.value("bcc").toString().isEmpty());
+        QVERIFY(reply.value("plainBody").toString().contains("> Café notes\n> A quiet morning."));
+        const auto stored = storage.readDraft({binding.profileId, binding.bindingReceipt, 2}, replyId);
+        QVERIFY(stored.ok());
+        QCOMPARE(stored.draft.inReplyTo, "<newest-15@example.test>");
+        QCOMPARE(stored.draft.references, "<welcome-3@example.test> <review-14@example.test> <newest-15@example.test>");
       } else {
+        client.requestDraft("get", scope, {{"draftId", replyId}});
+        QTRY_COMPARE(drafts.size(), 1);
+        QCOMPARE(drafts.last().at(3).toString(), "");
+        QVERIFY(drafts.last().at(2).toMap().value("interrupted").toBool());
         QCOMPARE(file.value("id").toString(), attachmentId);
         QCOMPARE(auditCount(fixture.transcript(), "PEEK"), 2);
         client.downloadAttachment(attachmentId);
@@ -863,6 +915,19 @@ private slots:
         QCOMPARE(saved.first().toMap().value("size").toLongLong(), 21);
         QVERIFY(!saved.first().toMap().contains("data"));
         QCOMPARE(client.messages().first().toMap(), header);
+        client.requestDraft("forward", scope, {{"messageId", header.value("messageId")},
+                                               {"fileIds", QVariantList{attachmentId}}});
+        QTRY_COMPARE(drafts.size(), 2);
+        QCOMPARE(drafts.last().at(3).toString(), "");
+        const auto forward = drafts.last().at(2).toMap();
+        const auto stored = storage.readDraft({binding.profileId, binding.bindingReceipt, 2},
+                                              forward.value("draftId").toString());
+        QVERIFY(stored.ok() && stored.draft.interrupted && stored.draft.inReplyTo.isEmpty());
+        QVERIFY(!stored.draft.plainBody.contains("private@example.test"));
+        QVERIFY(stored.draft.attachments && stored.draft.attachments->size() == 1);
+        QVERIFY(stored.draft.attachments->first().data);
+        QCOMPARE(stored.draft.attachments->first().data->size(), 21);
+        QVERIFY(stored.draft.attachments->first().id != attachmentId);
       }
       client.selectMessage({});
       QVERIFY(client.reading().isEmpty());

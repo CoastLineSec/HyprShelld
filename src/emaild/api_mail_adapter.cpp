@@ -1,5 +1,6 @@
 #include "api_mail_adapter.h"
 #include "email_attachment.h"
+#include "reply_headers.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -16,11 +17,6 @@
 #include <QUrlQuery>
 #include <QtEndian>
 
-#ifdef signals
-#undef signals
-#endif
-#include <camel/camel.h>
-
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -32,10 +28,11 @@ namespace {
 using namespace Qt::StringLiterals;
 using Status = ImapSyncStatus;
 using Role = ImapSpecialUse;
+using HeaderParsing::line;
+using HeaderParsing::maxHeader;
 
 constexpr qsizetype maxFolders = 512;
 constexpr qsizetype maxReply = 4 * 1024 * 1024;
-constexpr qsizetype maxHeader = 8192;
 constexpr int maxBodyParts = 128;
 constexpr auto gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me/";
 constexpr auto graphBase = "https://graph.microsoft.com/v1.0/me/mailFolders";
@@ -61,24 +58,6 @@ quint64 messageUid(const QString &id) {
   return uid ? uid : 1;
 }
 
-QString line(QString value) {
-  for (auto &c : value) {
-    if (c.category() == QChar::Other_Control || c == QChar::LineSeparator ||
-        c == QChar::ParagraphSeparator)
-      c = u' ';
-  }
-  return value.trimmed();
-}
-
-QString decodedHeader(const QString &text) {
-  if (!text.contains(u"=?"))
-    return line(text);
-  const auto bytes = text.toUtf8();
-  std::unique_ptr<char, decltype(&g_free)> decoded(
-      camel_header_decode_string(bytes.constData(), "UTF-8"), g_free);
-  return line(decoded ? QString::fromUtf8(decoded.get()) : text);
-}
-
 bool parseTime(const QJsonValue &value, ImapEnvelopeMetadata &message) {
   const auto time = QDateTime::fromString(value.toString(), Qt::ISODateWithMs);
   if (!time.isValid() || time.timeSpec() == Qt::LocalTime)
@@ -90,15 +69,13 @@ bool parseTime(const QJsonValue &value, ImapEnvelopeMetadata &message) {
 QString address(const QJsonValue &value, bool graph) {
   const auto record =
       graph ? value[u"emailAddress"].toObject() : value.toObject();
-  const auto name = line(record[u"name"_s].toString());
-  const auto email = line(record[graph ? u"address"_s : u"email"_s].toString());
-  if (name.isEmpty() || name == email)
-    return email;
-  return email.isEmpty() ? name : name + u" <" + email + u'>';
+  return HeaderParsing::mailbox(
+      record[u"name"_s].toString(),
+      record[graph ? u"address"_s : u"email"_s].toString());
 }
 
-bool recipients(const QJsonValue &values, bool graph,
-                ImapEnvelopeMetadata &message) {
+bool recipients(const QJsonValue &values, bool graph, QStringList &list,
+                QStringList *merged = nullptr) {
   if (values.isNull() || values.isUndefined())
     return true;
   if (!values.isArray() || values.toArray().size() > 256)
@@ -107,10 +84,32 @@ bool recipients(const QJsonValue &values, bool graph,
     const auto text = address(item, graph);
     if (text.isEmpty() || text.size() > maxHeader)
       return false;
-    if (!message.recipients.contains(text))
-      message.recipients.append(text);
+    list.append(text);
+    if (merged && !merged->contains(text))
+      merged->append(text);
   }
-  return message.recipients.size() <= 256;
+  return true;
+}
+
+bool jmapReferences(const QJsonObject &item, QStringList &ids) {
+  QJsonValue values = item[u"references"_s];
+  if (values.isNull() || values.isUndefined() ||
+      (values.isArray() && values.toArray().isEmpty())) {
+    values = item[u"inReplyTo"_s];
+    if (values.isNull() || values.isUndefined() ||
+        (values.isArray() && values.toArray().size() != 1))
+      return true;
+  }
+  if (!values.isArray() || values.toArray().size() > 256)
+    return false;
+  for (const auto &value : values.toArray()) {
+    const auto id = value.toString();
+    if (id.size() > maxHeader)
+      return false;
+    // JMAP exposes each Message-ID without angle brackets.
+    HeaderParsing::appendReference(ids, u'<' + id + u'>');
+  }
+  return true;
 }
 
 Role standardRole(QStringView name) {
@@ -479,8 +478,7 @@ bool Operation::appendMessage(const QString &id, ImapEnvelopeMetadata message) {
   message.nativeId = id;
   message.uid = messageUid(id);
   if (!identifier(id) || uids_.contains(message.uid) ||
-      message.subject.size() > maxHeader || message.sender.size() > maxHeader ||
-      message.rfcMessageId.size() > maxHeader ||
+      !HeaderParsing::withinBounds(message) ||
       message.rfcSize > (quint64{1} << 40U) ||
       result_.messages.size() >= limit_)
     return false;
@@ -597,7 +595,9 @@ bool Operation::gmail() {
         u"payload/headers"
         "&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc"
         "&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders="
-        "Date";
+        "Date"
+        "&metadataHeaders=Reply-To&metadataHeaders=References&metadataHeaders="
+        "In-Reply-To";
     const auto item = fetch(QUrl(url));
     const auto headers = item[u"payload"][u"headers"];
     if (item[u"id"].toString() != id || !headers.isArray() ||
@@ -607,9 +607,7 @@ bool Operation::gmail() {
     if (!tags.contains(folder.serverIdentity))
       continue; // Moved between list and get.
     ImapEnvelopeMetadata message;
-    bool haveDate = false;
-    message.internalDateUtcMs =
-        item[u"internalDate"].toString().toLongLong(&haveDate);
+    message.internalDateUtcMs = item[u"internalDate"].toString().toLongLong();
     message.rfcSize = item[u"sizeEstimate"].toInteger(0);
     if (!tags.contains("UNREAD"))
       message.systemFlags |= ImapMessageSeen;
@@ -617,29 +615,14 @@ bool Operation::gmail() {
       message.systemFlags |= ImapMessageFlagged;
     if (tags.contains("DRAFT"))
       message.systemFlags |= ImapMessageDraft;
+    HeaderParsing::MimeHeaders parsed{message, {}};
     for (const auto &header : headers.toArray()) {
       const auto name = header[u"name"].toString().toLower();
-      const auto raw = header[u"value"].toString();
       if (name.isEmpty() || !header[u"value"].isString() ||
-          raw.size() > maxHeader)
+          !parsed.add(name, header[u"value"].toString()))
         return false;
-      const auto value = decodedHeader(raw);
-      if (value.size() > maxHeader)
-        return false;
-      if (name == u"from")
-        message.sender = value;
-      else if (name == u"subject")
-        message.subject = value;
-      else if (name == u"message-id")
-        message.rfcMessageId = value;
-      else if ((name == u"to" || name == u"cc") && !value.isEmpty())
-        message.recipients.append(value);
-      else if (name == u"date" && !haveDate) {
-        const auto date = QDateTime::fromString(value, Qt::RFC2822Date);
-        if (date.isValid())
-          message.internalDateUtcMs = date.toMSecsSinceEpoch();
-      }
     }
+    parsed.finish();
     message.internalDateUtcMs = std::max<qint64>(0, message.internalDateUtcMs);
     if (!appendMessage(id, std::move(message)))
       return false;
@@ -1002,7 +985,7 @@ bool Operation::graph() {
       base + u'/' + folderId + u"/messages?$top=" + QString::number(limit_) +
       u"&$orderby=receivedDateTime%20desc"
       "&$select=id,subject,receivedDateTime,internetMessageId,from,sender,"
-      "toRecipients,ccRecipients,isRead,isDraft,flag");
+      "toRecipients,ccRecipients,replyTo,isRead,isDraft,flag");
   QUrl url = initial;
   if (!request_.pageToken.isEmpty() &&
       !graphPage(initial, request_.pageToken, url))
@@ -1020,8 +1003,11 @@ bool Operation::graph() {
     ImapEnvelopeMetadata message;
     if (!parseTime(item[u"receivedDateTime"], message) ||
         !item[u"isRead"].isBool() ||
-        !recipients(item[u"toRecipients"], true, message) ||
-        !recipients(item[u"ccRecipients"], true, message))
+        !recipients(item[u"toRecipients"], true, message.to,
+                    &message.recipients) ||
+        !recipients(item[u"ccRecipients"], true, message.cc,
+                    &message.recipients) ||
+        !recipients(item[u"replyTo"], true, message.replyTo))
       return false;
     message.subject = line(item[u"subject"].toString());
     message.sender = address(item[u"from"], true);
@@ -1163,7 +1149,8 @@ bool Operation::fastmail(const QString &account) {
            {{"ids", ids},
             {"properties",
              QJsonArray{"id", "mailboxIds", "messageId", "receivedAt", "size",
-                        "from", "sender", "to", "cc", "subject", "keywords"}}});
+                        "from", "sender", "to", "cc", "subject", "keywords",
+                        "replyTo", "references", "inReplyTo"}}});
   if (!emails[u"list"].isArray() || !emails[u"notFound"].isArray())
     return false;
   for (const auto &id : emails[u"notFound"].toArray()) {
@@ -1178,8 +1165,10 @@ bool Operation::fastmail(const QString &account) {
       continue;
     ImapEnvelopeMetadata message;
     if (!parseTime(item[u"receivedAt"], message) ||
-        !recipients(item[u"to"], false, message) ||
-        !recipients(item[u"cc"], false, message) ||
+        !recipients(item[u"to"], false, message.to, &message.recipients) ||
+        !recipients(item[u"cc"], false, message.cc, &message.recipients) ||
+        !recipients(item[u"replyTo"], false, message.replyTo) ||
+        !jmapReferences(item.toObject(), message.references) ||
         !item[u"keywords"].isObject())
       return false;
     message.rfcSize = item[u"size"].toInteger(0);

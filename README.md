@@ -125,8 +125,9 @@ Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
 Custom delivery folders can join All Inboxes. Opening a message loads its body on
 demand. Emaild shows filtered HTML or plain text and saves a bounded offline
 copy. You can download selected attachments, preview images and PDFs, and
-save one file or a batch. Scripts and remote content stay blocked. Sending
-remains unavailable.
+save one file or a batch. Reply, Reply All and Forward create recoverable
+local drafts under the account you choose. Forwarded attachments are opt-in.
+Scripts and remote content stay blocked. Sending remains unavailable.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays

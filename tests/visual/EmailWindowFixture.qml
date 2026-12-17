@@ -48,6 +48,11 @@ ApplicationWindow {
                 draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
             else if (operation === "get")
                 draftFinished(operation, scope, draft, "");
+            else if (operation === "replyAll")
+                draftFinished(operation, scope, {draftId: "reply", revision: "1", interrupted: true,
+                    subject: "Re: Saturday print workshop", to: "avery@example.test",
+                    cc: "morgan@example.test", bcc: "",
+                    plainBody: "\n\navery@example.test wrote:\n> " + reading.plainText.replace(/\n/g, "\n> ")}, "");
         }
         property bool busy: false
         property string errorMessage: ""
@@ -57,13 +62,20 @@ ApplicationWindow {
         property var messages: []
         property var reading: ({})
         property var transfer: ({})
-        property QtObject receivedStore: QtObject {
+        property Files receivedStore: Files {}
+        property Files attachmentStore: Files {}
+        component Files: QtObject {
             property var items: []
             readonly property int fileLimit: 10
             readonly property int byteLimit: 10485760
             readonly property int totalLimit: 26214400
             readonly property int totalBytes: items.reduce((sum, file) => sum + file.size, 0)
             property bool exporting: false
+            property bool importing: false
+            property bool exportFailed: false
+            property string error: ""
+            property string exportStatus: ""
+            signal edited()
             signal previewReady(string id, var content)
             signal confirmExport(var names, bool canReplace)
         }

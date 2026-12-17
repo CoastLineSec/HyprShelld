@@ -126,7 +126,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIsNotNone(match)
         suites = [name.replace("_", "-") for name in match.group(1).split()]
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for suite in [*suites, "emaild-api-mail", "emaild-html", "email-renderer", "email-message-import"]:
+        for suite in [*suites, "emaild-api-mail", "emaild-html", "email-renderer", "email-message-import", "email-reply-message"]:
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 

@@ -185,7 +185,12 @@ binding. Opening a cached copy requires no network or credential lease.
 CheckAttachments can refresh an older copy on explicit request. DownloadAttachment
 requires an opaque ID from that message's inventory. The requester receives
 directed progress and a private reply. CancelAttachment stops the identified
-request. Downloaded bytes stay in the application until saved or released.
+request. Downloaded bytes stay in the application until saved, explicitly
+copied into a forward or released. The active source account authorizes
+the read. The selected From account independently authorizes draft creation.
+The account label is used to display this choice. Incoming recipients and
+folder aliases never register new sending identities. Reply metadata excludes
+Bcc and is available only through a private message read.
 Remote content, outgoing submission and server mutation remain disabled.
 
 ## Files boundary

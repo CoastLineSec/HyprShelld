@@ -339,12 +339,46 @@ bool validMessage(const QVariantMap &message, const bool unified,
             && boundedText(message.value(u"folderName"_s), 1024, false));
 }
 
+bool isResponse(QStringView operation)
+{
+    return operation == u"reply" || operation == u"replyAll" || operation == u"forward";
+}
+
+std::optional<ReplyMessage::Source> replySource(const QVariant &headers, const QString &body)
+{
+    const auto fields = normalizedMap(variantMap(headers));
+    if (fields.size() != 9 || !draftText(fields.value(u"sender"_s), 8192)
+        || !draftText(fields.value(u"subject"_s), 8192) || !draftText(fields.value(u"messageId"_s), 8192)
+        || fields.value(u"receivedAtUtcMs"_s).typeId() != QMetaType::LongLong
+        || !boolean(fields.value(u"sent"_s)))
+        return {};
+    qsizetype total = 0;
+    for (const auto &key : {u"to"_s, u"cc"_s, u"replyTo"_s, u"references"_s}) {
+        const auto list = fields.value(key);
+        if (list.typeId() != QMetaType::QStringList || list.toStringList().size() > (key == u"references" ? 32 : 256))
+            return {};
+        for (const auto &value : list.toStringList()) {
+            total += value.size();
+            if (total > 32 * 1024 || value.isEmpty() || !draftText(value, key == u"references" ? 998 : 8192))
+                return {};
+        }
+    }
+    return ReplyMessage::Source{
+        fields.value(u"sender"_s).toString(), fields.value(u"to"_s).toStringList(),
+        fields.value(u"cc"_s).toStringList(), fields.value(u"replyTo"_s).toStringList(),
+        fields.value(u"references"_s).toStringList(), fields.value(u"messageId"_s).toString(),
+        fields.value(u"subject"_s).toString(), body, fields.value(u"receivedAtUtcMs"_s).toLongLong(),
+        fields.value(u"sent"_s).toBool()};
+}
+
 QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
-                       const QString &folderId, const QString &messageId)
+                       const QString &folderId, const QString &messageId,
+                       std::optional<ReplyMessage::Source> &source)
 {
     if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1)
         return {};
     auto result = normalizedMap(variantMap(reply.arguments().first()));
+    const auto headers = result.take(u"replyHeaders"_s);
     const auto html = result.take(u"htmlText"_s);
     const auto attachments = result.take(u"attachments"_s);
     const auto more = result.take(u"moreAttachments"_s);
@@ -391,6 +425,9 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
         reading.insert(u"attachments"_s, files);
         reading.insert(u"moreAttachments"_s, more.toBool());
     }
+    if (headers.isValid() && (state == u"loaded"_s || state == u"cached"_s
+        || state == u"no-plain-text"_s || state == u"too-large"_s))
+        source = replySource(headers, body.toString());
     return reading;
 }
 
@@ -520,6 +557,11 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
     // into a successful edit of a draft with its attachments stripped.
     if (draft.contains(u"attachments"_s) != draft.contains(u"attachmentCount"_s))
         return std::nullopt;
+    QVariantMap thread;
+    if (draft.contains(u"inReplyTo"_s) || draft.contains(u"references"_s)) {
+        thread.insert(u"inReplyTo"_s, draft.take(u"inReplyTo"_s));
+        thread.insert(u"references"_s, draft.take(u"references"_s));
+    }
     const auto payload = draft.take(u"attachments"_s);
     if (!validDraft(draft, true) || draft.value(u"draftId"_s).toString() != draftId)
         return std::nullopt;
@@ -531,7 +573,7 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
         for (const auto &item : *items)
             files.append(normalizedMap(variantMap(item)));
     }
-    if (!attachments.restore(scope, draftId, files))
+    if (!attachments.restore(scope, draftId, files, thread))
         return std::nullopt;
     draft.remove(u"updatedUtcMs"_s);
     draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
@@ -826,10 +868,71 @@ QString EmailClient::newDraftId() const
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const QString &scope,
+                                                 const QVariantMap &values)
+{
+    const auto message = values.value(u"messageId"_s);
+    const auto messageId = message.toString();
+    const auto sourceScope = reading_.value(u"sourceScope"_s).toString();
+    if (!replySource_ || !validUuid(message) || message != reading_.value(u"messageId"_s)
+        || sourceScope.isEmpty() || mailboxScopes_.value(messageSources_.value(messageId).profile) != sourceScope
+        || !mailboxScopes_.values().contains(scope) || readCall_ || !pendingFiles_.isEmpty())
+        return {{}, tr("Reopen the message and choose an active account.")};
+
+    // The UI supplies only opaque IDs. Neither recipients nor quoted text
+    // can be supplied by a message's HTML or a stale combined mailbox row.
+    const auto files = values.value(u"fileIds"_s);
+    const auto selection = files.toList();
+    if (values.size() != 2 || (files.typeId() != QMetaType::QVariantList && files.typeId() != QMetaType::QStringList)
+        || selection.size() > EmailAttachment::maxFiles || (!selection.isEmpty() && operation != u"forward"))
+        return {{}, tr("Review the selected attachments.")};
+    QStringList ids;
+    for (const auto &id : selection) {
+        if (!validUuid(id) || ids.contains(id.toString()))
+            return {{}, tr("Review the selected attachments.")};
+        ids.append(id.toString());
+    }
+
+    QStringList own;
+    for (const auto &entry : std::as_const(profiles_)) {
+        const auto profile = entry.toMap();
+        if (profile.value(u"syncEligible"_s).toBool() && !profile.value(u"unified"_s).toBool())
+            own.append(profile.value(u"accountName"_s).toString());
+    }
+    auto draft = ReplyMessage::build(operation, *replySource_, own);
+    if (!draft.error.isEmpty())
+        return draft;
+    draft.fields.insert(u"interrupted"_s, true);
+    if (!draftFields(draft.fields, true))
+        return {{}, tr("This message exceeds the local draft limits.")};
+
+    QVariantList attachments;
+    if (!ids.isEmpty()) {
+        const auto parts = Emaild::parseParts(reading_.value(u"attachments"_s).toList());
+        if (!parts || received_.exporting())
+            return {{}, tr("Attachments are unavailable. Try again when file operations have finished.")};
+        for (const auto &id : ids) {
+            if (std::ranges::none_of(*parts, [&](const auto &part) { return part.id == id && part.downloadable; }))
+                return {{}, tr("An attachment is unavailable or too large. Review the selection.")};
+        }
+        const auto copies = received_.selectedCopies(sourceScope, messageId, ids);
+        if (!copies) {
+            // Resume with the original selection only after every requested
+            // file is ready. Revalidate both account bindings before saving.
+            pendingResponse_ = PendingResponse{operation, scope, values};
+            startTransfer(ids, false);
+            return {};
+        }
+        attachments = *copies;
+    }
+    draft.fields.insert(u"attachments"_s, attachments);
+    return draft;
+}
+
 void EmailClient::requestDraft(const QString &operation, const QString &scope,
                                const QVariantMap &values)
 {
-    if (draftCall_) {
+    if (draftCall_ || pendingResponse_) {
         emit draftFinished(operation, scope, {}, tr("Wait for the current draft operation to finish."));
         return;
     }
@@ -844,8 +947,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const auto expected = revision.toULongLong();
     const bool duplicating = operation == u"duplicate";
     const bool importing = operation == u"import" && values.isEmpty();
-    const auto copyId = importing ? preview_.draftId() : duplicating ? newDraftId() : QString{};
-    QVariantMap imported;
+    const bool responding = isResponse(operation);
+    const auto copyId = importing ? preview_.draftId() : (duplicating || responding) ? newDraftId() : QString{};
+    QVariantMap imported, thread;
     const auto include = values.value(u"includeAttachments"_s);
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
@@ -873,14 +977,33 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             method = u"DiscardDrafts"_s;
             arguments.append(*selected);
         }
-    } else if (importing) {
-        // Bind the reviewed snapshot to this exact account generation. The
-        // original file may have changed or disappeared since it was opened.
-        const auto draft = preview_.draft();
+    } else if (importing || responding) {
+        // Bind the reviewed snapshot to this exact account generation.
+        std::optional<QVariantMap> draft;
+        if (responding) {
+            auto response = responseDraft(operation, scope, values);
+            if (!response.error.isEmpty()) {
+                emit draftFinished(operation, scope, {}, response.error);
+                return;
+            }
+            if (response.fields.isEmpty())
+                return; // Waiting for selected files, or already cancelled.
+            draft = std::move(response.fields);
+            const auto parent = draft->take(u"inReplyTo"_s);
+            const auto references = draft->take(u"references"_s);
+            if (!parent.toString().isEmpty()) {
+                thread = {{u"inReplyTo"_s, parent}, {u"references"_s, references}};
+                draft->insert(thread);
+            }
+        } else {
+            draft = preview_.draft();
+        }
         if (draft && draftFields(*draft, true)) {
             method = u"SaveDraft"_s;
             arguments << copyId << QVariant::fromValue(0ULL) << *draft;
             imported = *draft;
+            imported.remove(u"inReplyTo"_s);
+            imported.remove(u"references"_s);
             submittedFiles = imported.take(u"attachments"_s).toList();
         }
     } else if (validUuid(draftId)) {
@@ -911,6 +1034,10 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     }
                     fields.remove(u"includeAttachments"_s);
                     fields.insert(u"attachments"_s, *submittedFiles);
+                    if (duplicating || !expected) {
+                        thread = attachments_.thread();
+                        fields.insert(thread);
+                    }
                 }
                 arguments.append(fields);
             }
@@ -944,7 +1071,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, copyId, submittedFiles, imported, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, copyId, submittedFiles, imported, thread, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -971,11 +1098,11 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     result = draftPage(normalizedMap(variantMap(value)), queried);
                 } else if (draftOperation_ == u"get") {
                     result = openDraft(attachments_, draftScope_, draftId.toString(), value);
-                } else if ((draftOperation_ == u"duplicate" || draftOperation_ == u"import")
+                } else if ((draftOperation_ == u"duplicate" || draftOperation_ == u"import" || isResponse(draftOperation_))
                            && value.metaType().id() == QMetaType::ULongLong
                            && value.toULongLong() == 1 && submittedFiles) {
                     // Switch the editor only after the independent copy is committed.
-                    if (attachments_.restore(draftScope_, copyId, *submittedFiles)) {
+                    if (attachments_.restore(draftScope_, copyId, *submittedFiles, thread)) {
                         result = imported;
                         result->insert(u"draftId"_s, copyId);
                         result->insert(u"revision"_s, u"1"_s);
@@ -1013,6 +1140,9 @@ void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
 
 void EmailClient::cancelUnavailableDraft()
 {
+    if (pendingResponse_ && (!available() || !mailboxScopes_.values().contains(pendingResponse_->scope)
+        || !mailboxScopes_.values().contains(reading_.value(u"sourceScope"_s).toString())))
+        cancelAttachment();
     if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_)))
         finishDraft({}, tr("Emaild or account access changed. Check your local drafts before retrying."));
 }
@@ -1205,7 +1335,10 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
 
 void EmailClient::clearReading()
 {
+    replySource_.reset();
     cancelAttachment();
+    if (draftCall_ && isResponse(draftOperation_))
+        finishDraft({}, tr("The message changed. Check Local drafts before trying again."));
     if (!transfer_.isEmpty()) {
         transfer_.clear();
         emit transferChanged();
@@ -1247,6 +1380,7 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
     if (readCall_ && reading_.value(u"messageId"_s) == messageId)
         return;
     const auto previous = check ? reading_ : QVariantMap{};
+    const auto priorSource = check ? replySource_ : std::nullopt;
     clearReading();
     reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"loading"_s}};
     if (!verifyOwner()) {
@@ -1261,7 +1395,7 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, readTimeout), this);
     readCall_ = watcher;
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-        [this, watcher, source, messageId, scope, previous, generation = ownerGeneration_] {
+        [this, watcher, source, messageId, scope, previous, priorSource, generation = ownerGeneration_] {
             watcher->deleteLater();
             if (readCall_ != watcher)
                 return;
@@ -1271,10 +1405,15 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
                 clearReading();
                 return;
             }
-            reading_ = readResult(watcher->reply(), source.profile, source.folder, messageId);
+            reading_ = readResult(watcher->reply(), source.profile, source.folder, messageId, replySource_);
+            if (replySource_) {
+                reading_.insert(u"replyReady"_s, true);
+                reading_.insert(u"sourceScope"_s, scope);
+            }
             if (!previous.isEmpty() && reading_.value(u"state"_s) != u"loaded"_s
                 && reading_.value(u"state"_s) != u"cached"_s && !reading_.contains(u"attachments"_s)) {
                 reading_ = previous;
+                replySource_ = priorSource;
                 reading_.insert(u"checkFailed"_s, true);
             } else if (reading_.isEmpty()) {
                 reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"unavailable"_s}};
@@ -1287,7 +1426,7 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
 void EmailClient::downloadAttachment(const QString &id)
 {
     if (!id.isEmpty())
-        startTransfer(id, false);
+        startTransfer({id}, false);
 }
 
 void EmailClient::downloadAllAttachments()
@@ -1295,7 +1434,7 @@ void EmailClient::downloadAllAttachments()
     startTransfer({}, true);
 }
 
-void EmailClient::startTransfer(const QString &id, bool all)
+void EmailClient::startTransfer(const QStringList &ids, bool all)
 {
     if (!available() || readCall_ || !pendingFiles_.isEmpty() || received_.exporting()
         || (all && reading_.value(u"moreAttachments"_s).toBool()))
@@ -1309,7 +1448,7 @@ void EmailClient::startTransfer(const QString &id, bool all)
     QList<Emaild::ReceivedPart> missing;
     qint64 minimum = received_.totalBytes();
     for (const auto &part : *parts) {
-        if ((!all && id != part.id) || downloaded.contains(part.id))
+        if ((!all && !ids.contains(part.id)) || downloaded.contains(part.id))
             continue;
         if (!part.downloadable)
             return;
@@ -1317,8 +1456,11 @@ void EmailClient::startTransfer(const QString &id, bool all)
             minimum += part.size;
         missing.append(part);
     }
-    if (missing.isEmpty())
+    if (missing.isEmpty()) {
+        if (pendingResponse_)
+            finishTransfer(u"failed"_s);
         return;
+    }
     pendingFiles_ = std::move(missing);
     transfer_ = {{u"all"_s, all}, {u"total"_s, int(pendingFiles_.size())}, {u"index"_s, 1},
                  {u"id"_s, pendingFiles_.first().id}, {u"progress"_s, -1}};
@@ -1421,7 +1563,18 @@ void EmailClient::finishTransfer(const QString &state)
     transfer_[u"state"_s] = state;
     if (state == u"ready")
         transfer_[u"progress"_s] = 100;
+    const auto pending = std::exchange(pendingResponse_, std::nullopt);
     emit transferChanged();
+    if (!pending)
+        return;
+    if (state == u"ready") {
+        requestDraft(pending->operation, pending->scope, pending->values);
+        return;
+    }
+    const auto error = state == u"cancelled" ? tr("Download canceled. No draft was created.")
+        : state == u"limit" ? tr("The attachments exceed the download limit. Select fewer files or release downloaded copies.")
+        : tr("An attachment could not be downloaded. Retry or deselect it.");
+    emit draftFinished(pending->operation, pending->scope, {}, error);
 }
 
 void EmailClient::cancelAttachment()

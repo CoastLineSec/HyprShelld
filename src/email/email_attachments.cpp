@@ -3,6 +3,7 @@
 #include "draft_message.h"
 #include "local_file.h"
 #include "email_attachment.h"
+#include "email_thread.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -165,8 +166,26 @@ bool EmailAttachments::appendReceived(const QString &scope, const QString &messa
     return restore(scope, messageId, files);
 }
 
-bool EmailAttachments::restore(const QString &scope, const QString &draftId, const QVariantList &files)
+std::optional<QVariantList> EmailAttachments::selectedCopies(const QString &scope, const QString &messageId,
+                                                              const QStringList &ids) const
 {
+    if (scope != scope_ || messageId != draftId_ || ids.size() > files_.size())
+        return std::nullopt;
+    QVariantList selected;
+    for (const auto &file : files_) {
+        if (ids.contains(file.toMap().value(u"id"_s).toString()))
+            selected.append(file);
+    }
+    if (selected.size() != ids.size())
+        return std::nullopt;
+    return copiedFiles(selected);
+}
+
+bool EmailAttachments::restore(const QString &scope, const QString &draftId, const QVariantList &files,
+                               const QVariantMap &thread)
+{
+    if (!thread.isEmpty() && !EmailThread::validFields(thread))
+        return false;
     if (scope.isEmpty() || draftId.isEmpty() || files.size() > maxFiles)
         return false;
     QSet<QString> ids;
@@ -192,6 +211,7 @@ bool EmailAttachments::restore(const QString &scope, const QString &draftId, con
     scope_ = scope;
     draftId_ = draftId;
     files_ = files;
+    thread_ = thread;
     retained_ = std::move(ids);
     resetExport();
     error_.clear();
@@ -239,6 +259,7 @@ void EmailAttachments::clear()
     draftId_.clear();
     retained_.clear();
     files_.clear();
+    thread_.clear();
     resetExport();
     error_.clear();
     emit changed();
@@ -385,7 +406,11 @@ void EmailAttachments::saveMessage(const QString &scope, const QString &draftId,
         finishExport(tr("Draft access changed. Reopen the draft before exporting."), true);
         return;
     }
-    startExport(files_, destination, false, fields);
+    auto message = fields;
+    if (message.size() != 4 || message.contains(u"inReplyTo"_s) || message.contains(u"references"_s))
+        return;
+    message.insert(thread_);
+    startExport(files_, destination, false, message);
 }
 
 void EmailAttachments::startExport(const QVariantList &files, const QUrl &destination, bool folder,

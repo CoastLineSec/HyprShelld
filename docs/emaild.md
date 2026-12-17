@@ -160,6 +160,42 @@ Outlook items are unsupported. Fastmail files require a download method
 available on the authorized API host. If a file is unavailable or too large,
 use the provider's own mail application.
 
+## Reply or forward a message
+
+Open a message in an account or combined mailbox. Choose an action above
+the subject or use its shortcut.
+
+| Action | Shortcut | Initial recipients |
+| --- | --- | --- |
+| **Reply** | **Ctrl+R** | The Reply-To address when present, otherwise the sender. For sent mail, the first available original recipient. |
+| **Reply All** | **Ctrl+Shift+R** | The reply recipients and the original visible To and Cc recipients. |
+| **Forward** | **Ctrl+Shift+F** | You enter the new recipients. |
+
+1. Check **From**. Emaild selects the account that received the message,
+   even in All Inboxes. You can choose another enabled account. That
+   account owns the draft and its saved files. Online Accounts supplies
+   account names. Individual sending aliases are unavailable.
+2. For a forward, check any files to include. All start unchecked. Emaild
+   reuses downloaded files and fetches only missing selections. **Stop
+   download** cancels preparation. If a download fails, try again or clear
+   that file. Emaild waits for all selected files before creating the draft.
+3. Choose **Create draft**. Write above the plain-text quote and review the
+   recipients. Emaild removes duplicates and skips recognized addresses of
+   active accounts. Check for aliases or accounts labeled with a name only.
+   If no usable reply address is available, fill in **To** yourself.
+   **Bcc** starts empty. A forward can still quote the original visible
+   To and Cc addresses, so review the quoted text before sharing it.
+
+The editor opens after the first local save. If Emaild closes unexpectedly,
+reopen the draft under the chosen account's **Local drafts**. Forwarded
+files are independent copies. Replies preserve available conversation IDs.
+Creating, editing and exporting these drafts never sends mail.
+
+After an upgrade, an older cached message may lack separate recipient
+fields. Sync its folder and reopen the message. Use **Load older** if
+needed to refresh an earlier page. For Microsoft accounts, refresh the
+folder once before loading older pages.
+
 ## Write a local draft
 
 1. Choose an enabled account, open **Local drafts** and select **New draft**.
@@ -227,7 +263,8 @@ drafts** before trying again in case the copy was saved.
    both fields empty.
 2. Review the subject, visible recipients and attachment count. **Bcc stays
    private** in the local draft. The file includes the plain-text message
-   and all attached copies, so check their contents before sharing it.
+   and all attached copies. Replies can also include conversation IDs.
+   Check these details before sharing the file.
 3. Select **Choose location…** and pick a local folder and filename. Emaild
    suggests a name based on the subject and adds `.eml` if needed.
 4. If the name is taken, **Keep both** creates a numbered copy, such as

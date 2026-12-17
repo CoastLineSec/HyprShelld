@@ -139,7 +139,10 @@ namespace {
   };
   const auto interrupted = fields.value(QStringLiteral("interrupted"));
   const auto files = fields.constFind(QStringLiteral("attachments"));
-  if (fields.size() != (files == fields.cend() ? 6 : 7) ||
+  const bool threaded = fields.contains(QStringLiteral("inReplyTo"));
+  if (fields.size() != (files == fields.cend() ? 6 : 7) + (threaded ? 2 : 0) ||
+      (threaded && (!text(QStringLiteral("inReplyTo"), draft.inReplyTo) ||
+                    !text(QStringLiteral("references"), draft.references))) ||
       interrupted.metaType().id() != QMetaType::Bool ||
       !text(QStringLiteral("to"), draft.to) ||
       !text(QStringLiteral("cc"), draft.cc) ||
@@ -362,6 +365,7 @@ struct EmailEngineService::ReadRequest final {
   int progress = -1;
   std::optional<QString> previousText;
   QString previousHtml;
+  QVariantMap replyHeaders;
 
   QVariantMap response(const QString &state) const {
     QVariantMap body{
@@ -389,6 +393,9 @@ struct EmailEngineService::ReadRequest final {
     auto body = response(state);
     if (attachmentId.isEmpty()) {
       body.insert(QStringLiteral("plainText"), text);
+      if (!replyHeaders.isEmpty() && (state == u"loaded" || state == u"cached" ||
+          state == u"no-plain-text" || state == u"too-large"))
+        body.insert(QStringLiteral("replyHeaders"), replyHeaders);
       if (!html.isEmpty())
         body.insert(QStringLiteral("htmlText"), html);
       if (!parts.isEmpty())
@@ -709,6 +716,7 @@ QVariantMap EmailEngineService::requestRead(
   // on a mailbox signal, in a list page or in the account snapshot.
   auto read = std::make_shared<ReadRequest>(
       ReadRequest{connection(), message(), scope, local.source, requestId, attachmentId});
+  read->replyHeaders = local.replyHeaders;
   setDelayedReply(true);
   if (const auto older = queuedReads_.take(profileId))
     older->reply(QStringLiteral("cancelled"));
@@ -1059,6 +1067,10 @@ QVariantMap EmailEngineService::GetDraft(const QString &profileId,
   fields.insert(QStringLiteral("cc"), result.draft.cc);
   fields.insert(QStringLiteral("bcc"), result.draft.bcc);
   fields.insert(QStringLiteral("plainBody"), result.draft.plainBody);
+  if (!result.draft.inReplyTo.isEmpty()) {
+    fields.insert(QStringLiteral("inReplyTo"), result.draft.inReplyTo);
+    fields.insert(QStringLiteral("references"), result.draft.references);
+  }
   return fields;
 }
 

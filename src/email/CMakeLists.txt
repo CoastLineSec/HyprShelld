@@ -5,6 +5,7 @@ qt_add_library(hyprshelld-email-client STATIC
     local_file.cpp local_file.h
     message_import.cpp message_import.h
     message_preview.cpp message_preview.h
+    reply_message.cpp reply_message.h
     email_attachments.cpp email_attachments.h
     email_client.cpp email_client.h)
 set_target_properties(hyprshelld-email-client PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -54,6 +55,7 @@ qt_add_qml_module(hyprshelld-email
         EmailSidebar.qml
         EmailMessageList.qml
         EmailReader.qml
+        EmailReplyDialog.qml
         EmailFormattedBody.qml
         EmailPreferences.qml
         EmailButton.qml)

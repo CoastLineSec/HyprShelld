@@ -1,5 +1,6 @@
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "reply_headers.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -9,11 +10,6 @@
 #include <QSet>
 #include <QSslCertificate>
 #include <QTemporaryDir>
-
-#ifdef signals
-#undef signals
-#endif
-#include <camel/camel.h>
 
 #include <algorithm>
 #include <atomic>
@@ -101,7 +97,6 @@ constexpr guint32 imapxCapabilityPreview = 1U << 20U;
 constexpr quint16 maximumPageMessages = 200;
 constexpr qsizetype maximumFolderIdentity = 1024;
 constexpr qsizetype maximumDisplayName = 1024;
-constexpr qsizetype maximumHeaderText = 8192;
 constexpr qsizetype maximumKeywords = 64;
 constexpr qsizetype maximumKeywordLength = 255;
 
@@ -516,6 +511,8 @@ ImapSyncStatus mapError(const GError *error,
     return ImapSyncStatus::Offline;
   if (error->domain == G_IO_ERROR) {
     switch (error->code) {
+    case G_IO_ERROR_INVALID_DATA:
+      return ImapSyncStatus::MalformedResponse;
     case G_IO_ERROR_HOST_NOT_FOUND:
     case G_IO_ERROR_HOST_UNREACHABLE:
     case G_IO_ERROR_NETWORK_UNREACHABLE:
@@ -743,30 +740,7 @@ bool runStatus(ImapxApi &api, CamelIMAPXServer *server,
   return success;
 }
 
-bool runBoundedFetch(
-    ImapxApi &api, CamelIMAPXServer *server, quint64 firstUid,
-    quint64 lastUid,
-    GCancellable *cancellable,
-    std::unique_ptr<GError, decltype(&g_error_free)> &error) {
-  auto *command = api.commandNew(
-      server, imapxJobRefreshInfo,
-      "UID FETCH %lld:%lld (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE "
-      "RFC822.HEADER)",
-      static_cast<gint64>(firstUid), static_cast<gint64>(lastUid));
-  if (!command)
-    return false;
-  GError *rawError = nullptr;
-  const bool success = api.serverProcessCommand(
-      server, command, "Mailbox metadata fetch failed", cancellable,
-      &rawError);
-  api.commandUnref(command);
-  error.reset(rawError);
-  return success;
-}
-
-// Request only the numbered display parts or an explicitly selected file.
-// The general-purpose Camel message downloader also caches attachments.
-constexpr auto bodyCaptureKey = "hyprshelld-imap-body";
+constexpr auto fetchCaptureKey = "hyprshelld-imap-fetch";
 
 struct FetchField {
   int kind = 0;
@@ -774,14 +748,11 @@ struct FetchField {
   QList<FetchField> children;
 };
 
-struct BodyCapture {
-  QByteArray uid;
-  QByteArray section;
+struct FetchReader {
   const BodyRequest *download = nullptr;
   guint expectedBytes = 0;
   qsizetype remainingBytes = 96 * 1024;
   int remainingTokens = 8192;
-  std::optional<FetchField> response;
 
   // Camel's tokenizer leaves literal bytes in the stream. Check their
   // declared size before allocation, including literals in MIME parameters.
@@ -839,12 +810,26 @@ struct BodyCapture {
     return false;
   }
 
-  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+  bool readFields(GInputStream *stream, GCancellable *cancel, GError **error,
+                  QList<FetchField> &fields) {
     guchar *data = nullptr;
     guint length = 0;
+    return imapxApi().streamToken(stream, &data, &length, cancel, error) ==
+               '(' &&
+           readList(stream, cancel, error, fields, 1);
+  }
+};
+
+// Request only the numbered display parts or an explicitly selected file.
+// The general-purpose Camel message downloader also caches attachments.
+struct BodyCapture : FetchReader {
+  QByteArray uid;
+  QByteArray section;
+  std::optional<FetchField> response;
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
     QList<FetchField> fields;
-    if (imapxApi().streamToken(stream, &data, &length, cancel, error) != '(' ||
-        !readList(stream, cancel, error, fields, 1))
+    if (!readFields(stream, cancel, error, fields))
       return false;
     QByteArray receivedUid;
     const FetchField *payload = nullptr;
@@ -883,16 +868,35 @@ struct BodyCapture {
   }
 };
 
-gboolean receiveBody(CamelIMAPXServer *server, GInputStream *stream,
-                     GCancellable *cancel, GError **error) {
-  auto *capture = static_cast<BodyCapture *>(
-      g_object_get_data(G_OBJECT(server), bodyCaptureKey));
+template <typename Capture>
+gboolean receiveFetch(CamelIMAPXServer *server, GInputStream *stream,
+                      GCancellable *cancel, GError **error) {
+  auto *capture = static_cast<Capture *>(
+      g_object_get_data(G_OBJECT(server), fetchCaptureKey));
   if (capture && capture->receive(stream, cancel, error))
     return TRUE;
   if (error && !*error)
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                        "Invalid IMAP body response");
+                        "Invalid IMAP FETCH response");
   return FALSE;
+}
+
+template <typename Capture>
+bool runFetch(ImapxApi &api, CamelIMAPXServer *server,
+              CamelIMAPXCommand *command, GCancellable *cancel,
+              Capture &capture, GError **error) {
+  if (!command)
+    return false;
+  static const HsdImapxHandler handler{"FETCH", receiveFetch<Capture>, nullptr,
+                                       TRUE};
+  g_object_set_data(G_OBJECT(server), fetchCaptureKey, &capture);
+  const auto *previous = api.registerHandler(server, "FETCH", &handler);
+  const auto ok = api.serverProcessCommand(server, command, "IMAP read failed",
+                                           cancel, error);
+  api.registerHandler(server, "FETCH", previous);
+  g_object_set_data(G_OBJECT(server), fetchCaptureKey, nullptr);
+  api.commandUnref(command);
+  return ok;
 }
 
 struct TextPart {
@@ -1162,23 +1166,14 @@ BodyState decodeTextPart(const TextPart &part, QByteArray bytes,
 ImapSyncStatus readBody(ImapxApi &api, CamelIMAPXServer *server,
                         const ImapPageRequest &request, GCancellable *cancel,
                         BodyResult &body) {
-  static const HsdImapxHandler handler{"FETCH", receiveBody, nullptr, TRUE};
   const auto &reader = *request.body;
   const auto uid = reader.uid;
   BodyCapture capture;
   capture.uid = QByteArray::number(uid);
   const auto fetch = [&](CamelIMAPXCommand *command) {
-    if (!command)
-      return ImapSyncStatus::ProtocolError;
     capture.response.reset();
-    g_object_set_data(G_OBJECT(server), bodyCaptureKey, &capture);
-    const auto *previous = api.registerHandler(server, "FETCH", &handler);
     GError *error = nullptr;
-    const auto ok = api.serverProcessCommand(
-        server, command, "IMAP read failed", cancel, &error);
-    api.registerHandler(server, "FETCH", previous);
-    g_object_set_data(G_OBJECT(server), bodyCaptureKey, nullptr);
-    api.commandUnref(command);
+    const auto ok = runFetch(api, server, command, cancel, capture, &error);
     g_clear_error(&error);
     if (!ok)
       return ImapSyncStatus::ProtocolError;
@@ -1290,88 +1285,136 @@ ImapSyncStatus readBody(ImapxApi &api, CamelIMAPXServer *server,
   return ImapSyncStatus::Ready;
 }
 
-quint32 messageFlags(guint32 camelFlags) {
-  quint32 output = 0;
-  const auto add = [&](guint32 source, quint32 target) {
-    if ((camelFlags & source) != 0)
-      output |= target;
-  };
-  add(CAMEL_MESSAGE_ANSWERED, HyprShelld::Emaild::ImapMessageAnswered);
-  add(CAMEL_MESSAGE_DELETED, HyprShelld::Emaild::ImapMessageDeleted);
-  add(CAMEL_MESSAGE_DRAFT, HyprShelld::Emaild::ImapMessageDraft);
-  add(CAMEL_MESSAGE_FLAGGED, HyprShelld::Emaild::ImapMessageFlagged);
-  add(CAMEL_MESSAGE_SEEN, HyprShelld::Emaild::ImapMessageSeen);
-  add(CAMEL_MESSAGE_JUNK, HyprShelld::Emaild::ImapMessageJunk);
-  add(CAMEL_MESSAGE_NOTJUNK, HyprShelld::Emaild::ImapMessageNotJunk);
-  return output;
-}
-
-bool appendKeywords(const CamelNamedFlags *flags, QStringList &output) {
-  if (!flags)
-    return true;
-  const auto count = camel_named_flags_get_length(flags);
-  if (count > static_cast<guint>(maximumKeywords))
-    return false;
-  QSet<QString> unique;
-  for (guint index = 0; index < count; ++index) {
-    const auto keyword = checkedUtf8(camel_named_flags_get(flags, index),
-                                     maximumKeywordLength, false);
-    if (!keyword || unique.contains(*keyword))
+bool messageFlags(const QList<FetchField> &fields,
+                  ImapEnvelopeMetadata &message) {
+  using namespace HyprShelld::Emaild;
+  for (const auto &field : fields) {
+    if (field.kind != imapxAtom && field.kind != imapxNumber)
       return false;
-    unique.insert(*keyword);
-    output.append(*keyword);
+    const auto flag = field.text.toUpper();
+    if (flag == "\\SEEN")
+      message.systemFlags |= ImapMessageSeen;
+    else if (flag == "\\ANSWERED")
+      message.systemFlags |= ImapMessageAnswered;
+    else if (flag == "\\DELETED")
+      message.systemFlags |= ImapMessageDeleted;
+    else if (flag == "\\DRAFT")
+      message.systemFlags |= ImapMessageDraft;
+    else if (flag == "\\FLAGGED")
+      message.systemFlags |= ImapMessageFlagged;
+    else if (flag == "JUNK" || flag == "$JUNK")
+      message.systemFlags |= ImapMessageJunk;
+    else if (flag == "NOTJUNK" || flag == "$NOTJUNK")
+      message.systemFlags |= ImapMessageNotJunk;
+    else if (flag != "\\RECENT") {
+      const auto keyword =
+          checkedUtf8(field.text.constData(), maximumKeywordLength, false);
+      if (!keyword || message.keywords.size() >= maximumKeywords ||
+          message.keywords.contains(*keyword))
+        return false;
+      message.keywords.append(*keyword);
+    }
   }
-  output.sort(Qt::CaseSensitive);
+  message.keywords.sort(Qt::CaseSensitive);
   return true;
 }
 
-std::optional<ImapEnvelopeMetadata> envelope(CamelMessageInfo *info) {
-  const auto uidText = checkedUtf8(camel_message_info_get_uid(info), 20, false);
-  bool validUid = false;
-  const auto uid = uidText ? uidText->toULongLong(&validUid) : 0;
-  const auto subject =
-      checkedUtf8(camel_message_info_get_subject(info), maximumHeaderText);
-  const auto sender =
-      checkedUtf8(camel_message_info_get_from(info), maximumHeaderText);
-  const auto to = checkedUtf8(camel_message_info_get_to(info), maximumHeaderText);
-  const auto cc = checkedUtf8(camel_message_info_get_cc(info), maximumHeaderText);
-  if (!validUid || uid == 0 || !subject || !sender || !to || !cc)
-    return std::nullopt;
-
-  ImapEnvelopeMetadata output;
-  output.uid = uid;
-  output.systemFlags = messageFlags(camel_message_info_get_flags(info));
-  if (!appendKeywords(camel_message_info_get_user_flags(info), output.keywords))
-    return std::nullopt;
-
-  // Some servers omit Received headers. Camel then exposes only the Date
-  // header even when the server returned an IMAP INTERNALDATE.
-  auto receivedSeconds = camel_message_info_get_date_received(info);
-  if (receivedSeconds <= 0)
-    receivedSeconds = std::max<gint64>(0, camel_message_info_get_date_sent(info));
-  if (receivedSeconds < 0 ||
-      receivedSeconds > std::numeric_limits<qint64>::max() / 1000)
-    return std::nullopt;
-  output.internalDateUtcMs = receivedSeconds * 1000;
-  output.rfcSize = camel_message_info_get_size(info);
-  output.subject = *subject;
-  output.sender = *sender;
-  if (!to->isEmpty())
-    output.recipients.append(*to);
-  if (!cc->isEmpty())
-    output.recipients.append(*cc);
-
-  const auto *headers = camel_message_info_get_headers(info);
-  const auto *rawMessageId = headers
-      ? camel_name_value_array_get_named(headers, CAMEL_COMPARE_CASE_INSENSITIVE,
-                                         "Message-ID")
-      : nullptr;
-  const auto messageId = checkedUtf8(rawMessageId, maximumHeaderText);
-  if (!messageId)
-    return std::nullopt;
-  output.rfcMessageId = messageId->trimmed();
-  return output;
+bool readHeaders(const QByteArray &bytes, ImapEnvelopeMetadata &message) {
+  using namespace HyprShelld::Emaild;
+  if (bytes == "\r\n")
+    return true; // No requested fields were present.
+  if (bytes.contains('\0'))
+    return false;
+  GObjectPointer<CamelMimeParser> parser(camel_mime_parser_new());
+  GBytes *source = g_bytes_new_static(bytes.constData(), bytes.size());
+  camel_mime_parser_init_with_bytes(parser.get(), source);
+  g_bytes_unref(source);
+  if (camel_mime_parser_step(parser.get(), nullptr, nullptr) !=
+      CAMEL_MIME_PARSER_STATE_HEADER)
+    return false;
+  std::unique_ptr<CamelNameValueArray, decltype(&camel_name_value_array_free)>
+      headers(camel_mime_parser_dup_headers(parser.get()),
+              camel_name_value_array_free);
+  if (!headers || camel_name_value_array_get_length(headers.get()) > 256)
+    return false;
+  HeaderParsing::MimeHeaders parsed{message, {}};
+  for (guint i = 0; i < camel_name_value_array_get_length(headers.get()); ++i) {
+    const char *name = nullptr;
+    const char *raw = nullptr;
+    if (!camel_name_value_array_get(headers.get(), i, &name, &raw) ||
+        !parsed.add(QString::fromLatin1(name).toLower(),
+                    QString::fromUtf8(raw)))
+      return false;
+  }
+  parsed.finish();
+  return HeaderParsing::withinBounds(message);
 }
+
+// The stock refresh command requests ENVELOPE and the complete header, both
+// of which disclose Bcc. Bind the selected fields to their UID instead.
+struct HeaderCapture {
+  quint64 first;
+  quint64 last;
+  QVector<ImapEnvelopeMetadata> messages;
+  QSet<quint64> seen;
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+    QList<FetchField> fields;
+    if (!FetchReader{}.readFields(stream, cancel, error, fields))
+      return false;
+    ImapEnvelopeMetadata message;
+    const QByteArray *headers = nullptr;
+    bool flags = false;
+    bool date = false;
+    bool size = false;
+    for (qsizetype i = 0; i < fields.size();) {
+      if (fields[i].kind != imapxAtom || i + 1 >= fields.size())
+        return false;
+      const auto key = fields[i++].text.toUpper();
+      const auto &value = fields[i++];
+      if (key == "UID" && value.kind == imapxNumber && !message.uid) {
+        message.uid = value.text.toULongLong();
+        if (!message.uid)
+          return false;
+      } else if (key == "FLAGS" && value.kind == '(' && !flags) {
+        if (!messageFlags(value.children, message))
+          return false;
+        flags = true;
+      } else if (key == "MODSEQ" && value.kind == '(') {
+        continue;
+      } else if (key == "RFC822.SIZE" && value.kind == imapxNumber && !size) {
+        message.rfcSize = value.text.toULongLong(&size);
+        if (!size || message.rfcSize > (quint64{1} << 40U))
+          return false;
+      } else if (key == "INTERNALDATE" && value.kind == imapxString && !date) {
+        const auto stamp =
+            QDateTime::fromString(QString::fromLatin1(value.text).trimmed(),
+                                  QStringLiteral("d-MMM-yyyy HH:mm:ss tt"));
+        if (stamp.isValid())
+          message.internalDateUtcMs =
+              std::max<qint64>(0, stamp.toMSecsSinceEpoch());
+        date = true;
+      } else if (key == "BODY" && value.kind == '[' && !headers) {
+        if (i + 3 >= fields.size() ||
+            fields[i++].text.toUpper() != "HEADER.FIELDS" ||
+            fields[i++].kind != '(' || fields[i++].kind != ']' ||
+            (fields[i].kind != imapxLiteral && fields[i].kind != imapxString))
+          return false;
+        headers = &fields[i++].text;
+      } else {
+        return false;
+      }
+    }
+    if (!headers)
+      return flags && !size && !date; // Unsolicited flags update.
+    if (!flags || !date || !size || message.uid < first || message.uid > last ||
+        seen.contains(message.uid) || !readHeaders(*headers, message))
+      return false;
+    seen.insert(message.uid);
+    messages.append(std::move(message));
+    return true;
+  }
+};
 
 bool requestedFolderMatches(const QString &requested, const QString &identity,
                             const QString &folderPath) {
@@ -1694,9 +1737,9 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     return result(ImapSyncStatus::MalformedResponse);
   folders[selectedIndex] = selectedMetadata;
 
+  if (!api.registerHandler || !api.streamToken)
+    return result(ImapSyncStatus::DependencyUnavailable);
   if (request.body) {
-    if (!api.registerHandler || !api.streamToken)
-      return result(ImapSyncStatus::DependencyUnavailable);
     const auto missing = [&] {
       auto output = result(ImapSyncStatus::FolderUnavailable);
       output.authenticationMechanism = QString::fromLatin1(mechanism);
@@ -1750,44 +1793,23 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
                    (lastUid != 0 && lastUid + 1 >= uidNext);
   }
 
+  HeaderCapture page{firstUid, lastUid, {}, {}};
   if (lastUid >= firstUid) {
-    if (!runBoundedFetch(api, capture.server, firstUid, lastUid, cancellable,
-                         error))
+    auto *command = api.commandNew(
+        capture.server, imapxJobRefreshInfo,
+        "UID FETCH %lld:%lld (UID FLAGS RFC822.SIZE INTERNALDATE "
+        "BODY.PEEK[HEADER.FIELDS (DATE FROM REPLY-TO TO CC SUBJECT MESSAGE-ID "
+        "REFERENCES IN-REPLY-TO)])",
+        static_cast<gint64>(firstUid), static_cast<gint64>(lastUid));
+    GError *fetchError = nullptr;
+    const auto ok =
+        runFetch(api, capture.server, command, cancellable, page, &fetchError);
+    error.reset(fetchError);
+    if (!ok)
       return result(mapError(error.get(), endpoint.security, false, false,
                              false));
   }
-
-  QVector<ImapEnvelopeMetadata> messages;
-  GPtrArray *uids = camel_folder_dup_uids(selectedCamelFolder.get());
-  if (!uids)
-    return result(ImapSyncStatus::ProtocolError);
-  std::unique_ptr<GPtrArray, decltype(&g_ptr_array_unref)> ownedUids(
-      uids, &g_ptr_array_unref);
-  messages.reserve(std::min<qsizetype>(uids->len, request.maximumMessages));
-  QSet<quint64> uniqueUids;
-  for (guint index = 0; index < uids->len; ++index) {
-    const auto *rawUid = static_cast<const gchar *>(uids->pdata[index]);
-    const auto uidText = checkedUtf8(rawUid, 20, false);
-    bool validUid = false;
-    const auto uid = uidText ? uidText->toULongLong(&validUid) : 0;
-    if (!validUid || uid == 0)
-      return result(ImapSyncStatus::MalformedResponse);
-    if (lastUid < firstUid || uid < firstUid || uid > lastUid)
-      continue;
-    if (uniqueUids.contains(uid) ||
-        messages.size() >= request.maximumMessages)
-      return result(ImapSyncStatus::BoundsExceeded);
-
-    GObjectPointer<CamelMessageInfo> info(
-        camel_folder_get_message_info(selectedCamelFolder.get(), rawUid));
-    if (!info)
-      return result(ImapSyncStatus::MalformedResponse);
-    const auto parsed = envelope(info.get());
-    if (!parsed || parsed->uid != uid)
-      return result(ImapSyncStatus::MalformedResponse);
-    uniqueUids.insert(uid);
-    messages.append(*parsed);
-  }
+  auto &messages = page.messages;
   std::ranges::sort(messages, {}, &ImapEnvelopeMetadata::uid);
 
   auto output = result(ImapSyncStatus::Ready);

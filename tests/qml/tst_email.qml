@@ -146,6 +146,10 @@ TestCase {
 
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
+                    if (["reply", "replyAll", "forward"].includes(operation)) {
+                        writes.push({scope, operation, values});
+                        return;
+                    }
                     if (operation === "list") {
                         const key = values.created ? "createdUtcMs" : "updatedUtcMs";
                         const matches = drafts.filter(row => row.scope === scope
@@ -1507,6 +1511,215 @@ TestCase {
             ]};
         tryVerify(() => !!findChild(window, "emailReceivedAttachments")?.visible);
         return window;
+    }
+
+    function replyWindow(properties, separate = false) {
+        const window = receivedWindow(properties, separate);
+        const mail = window.mail;
+        mail.profiles = sampleProfiles().map((row, i) => Object.assign({}, row,
+            {syncEligible: true, draftScope: i === 0 ? "personal" : "studio"}));
+        mail.reading = Object.assign({}, mail.reading, {sourceScope: "personal", replyReady: true});
+        window.requestActivate();
+        tryCompare(window, "active", true);
+        return window;
+    }
+
+    function test_replyAllUsesExplicitScopeAndSavesEdits() {
+        const window = replyWindow({width: 900, height: 600});
+        const mail = window.mail;
+        const [personal, studio] = mail.profiles;
+        mail.profiles = [studio, personal, {profileId: "all", accountName: "All", unified: true,
+            syncEligible: true}, {profileId: "disabled", draftScope: "paused", syncEligible: false}];
+        const reader = findChild(window, "emailWideReader");
+        const button = findChild(reader, "emailRespond-replyAll");
+        verify(button.visible && button.enabled);
+        keyClick(Qt.Key_R, Qt.ControlModifier | Qt.ShiftModifier);
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.operation, "replyAll");
+        const account = findChild(dialog, "emailReplyFrom");
+        compare(account.count, 2);
+        compare(account.currentIndex, 1);
+        compare(account.displayText, "CoastLine");
+        keyClick(Qt.Key_Up);
+        compare(account.displayText, "Studio");
+        mail.profiles = [personal, studio];
+        tryCompare(account, "currentIndex", 1);
+        compare(account.displayText, "Studio");
+        verify(!findChild(dialog.contentItem, "emailForwardFile-0"));
+        const create = findChild(dialog, "emailReplyCreate");
+        create.click();
+        verify(!create.enabled && !account.enabled && !button.enabled);
+        verify(!window.view.requestClose() && !window.view.canOpenMessage);
+        compare(mail.writes.length, 1);
+        const request = mail.writes[0];
+        compare(request.operation, "replyAll");
+        compare(request.scope, "studio");
+        compare(Object.keys(request.values).sort().join(), "fileIds,messageId");
+        compare(request.values.fileIds.length, 0);
+        compare(request.values.messageId, "message-1");
+        const draft = {draftId: "reply-1", revision: "1", interrupted: true,
+            subject: "Re: Design notes", to: "avery@example.test", cc: "morgan@example.test",
+            bcc: "", plainBody: "\n\nAvery wrote:\n> Here are the files."};
+        mail.draftFinished("replyAll", "personal", draft, "");
+        verify(!findChild(window, "emailDraftBody"));
+        mail.draftFinished("replyAll", "studio", draft, "");
+        tryCompare(dialog, "visible", false);
+        compare(window.view.selectedProfileId, "profile-2");
+        compare(mail.requestedProfileId, "profile-2");
+        compare(draftControl(window, "From").text, "From  Studio");
+        compare(draftControl(window, "Title").text, "Reply All");
+        compare(draftControl(window, "To").text, draft.to);
+        compare(draftControl(window, "Cc").text, draft.cc);
+        compare(draftControl(window, "Bcc").text, "");
+        compare(findChild(window, "emailSaveStatus").text, "Saved locally");
+        const body = draftControl(window, "Body");
+        tryCompare(body, "activeFocus", true);
+        compare(body.text, draft.plainBody);
+        compare(body.cursorPosition, 0);
+        keyClick(Qt.Key_Y);
+        tryVerify(() => mail.writes.length === 2);
+        compare(mail.writes[1].scope, "studio");
+        compare(mail.writes[1].values.interrupted, true);
+        compare(mail.writes[1].values.plainBody, "y" + draft.plainBody);
+        compare(mail.writes[1].values.bcc, "");
+        draftControl(window, "Done").click();
+        tryCompare(draftControl(window, "List"), "count", 1);
+        verify(!mail.drafts[0].interrupted);
+    }
+
+    function test_replyFromUnifiedInboxWithoutReplyAddress() {
+        const window = openWindow({width: 480, height: 520}, false);
+        const mail = window.mail;
+        const all = {profileId: "all", accountName: "All Inboxes", syncEligible: true, unified: true};
+        mail.profiles = [all].concat(sampleProfiles().map(row => Object.assign({}, row,
+            {syncEligible: true, draftScope: row.profileId})));
+        mail.folders = [{profileId: "all", folderId: "inbox", role: "inbox", name: "All Inboxes"}];
+        mail.messages = [Object.assign({}, sampleMessages()[0], {profileId: "all", folderId: "inbox",
+            senderName: "", senderAddress: "", accountName: "Studio", metadataOnly: true})];
+        tryCompare(window.view, "selectedFolderId", "inbox");
+        window.view.selectMessage("message-1");
+        mail.reading = {messageId: "message-1", state: "no-plain-text", sourceScope: "profile-2", replyReady: true};
+        const reader = findChild(window, "emailCompactReader");
+        findChild(reader, "emailRespond-reply").click();
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailReplyFrom").displayText, "Studio");
+        findChild(dialog, "emailReplyCreate").click();
+        compare(mail.writes[0].scope, "profile-2");
+        mail.draftFinished("reply", "profile-2", {draftId: "r", revision: "1", interrupted: true,
+            to: "", cc: "", bcc: "", subject: "Re: Design notes", plainBody: "\n\nOriginal message"}, "");
+        tryCompare(window.view, "selectedProfileId", "profile-2");
+        tryCompare(draftControl(window, "ToInput"), "activeFocus", true);
+        verify(draftControl(window, "Notice").text.includes("No reply address"));
+        compare(draftControl(window, "To").text, "");
+        compare(draftControl(window, "Body").text, "\n\nOriginal message");
+    }
+
+    function test_replyRequiresCurrentHeadersAndAccount() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const reader = findChild(window, "emailCompactReader");
+        const button = findChild(reader, "emailRespond-reply");
+        const loaded = mail.reading;
+        mail.reading = {messageId: loaded.messageId, state: "loaded", plainText: loaded.plainText};
+        verify(!button.visible && findChild(reader, "emailReplySyncNotice").visible);
+        mail.reading = Object.assign({}, loaded, {state: "cached"});
+        button.click();
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.operation, "reply");
+        const create = findChild(dialog, "emailReplyCreate");
+        create.click();
+        const profiles = mail.profiles;
+        mail.profiles = [Object.assign({}, profiles[0], {draftScope: "replaced"}), profiles[1]];
+        mail.draftFinished("reply", "personal", {draftId: "reply-1", revision: "1"}, "");
+        verify(!create.enabled && !findChild(window, "emailDraftBody"));
+        compare(findChild(dialog, "emailReplyFrom").currentIndex, -1);
+        verify(findChild(dialog, "emailReplyStatus").text.includes("Account access changed"));
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes.length, 1);
+    }
+
+    function test_forwardWithoutFilesSurvivesResize() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        window.preferences.readingPane = "hidden";
+        mail.reading = Object.assign({}, mail.reading, {attachments: Array.from({length: 10}, (_, i) =>
+            ({id: "item-" + i, name: "file-" + i + ".txt", size: 500, downloadable: true, mimeType: "text/plain"}))});
+        keyClick(Qt.Key_F, Qt.ControlModifier | Qt.ShiftModifier);
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        const create = findChild(dialog, "emailReplyCreate");
+        waitForRendering(create);
+        verify(create.mapToItem(window.contentItem, 0, create.height).y <= window.height);
+        window.width = 1000;
+        tryCompare(window.view, "compact", false);
+        const separate = findChild(window, "emailReadingDialog");
+        verify(dialog.visible && !separate.visible);
+        keyClick(Qt.Key_Escape);
+        tryCompare(separate, "opened", true);
+        findChild(findChild(window, "emailDialogReader"), "emailRespond-forward").click();
+        tryCompare(dialog, "opened", true);
+        create.click();
+        compare(mail.writes[0].values.fileIds.length, 0);
+        verify(window.view.unsavedChanges);
+        mail.draftFinished("forward", "personal", {}, "Couldn’t create draft");
+        verify(!window.view.unsavedChanges && create.enabled);
+        compare(mail.downloads.length, 0);
+        compare(mail.writes.length, 1);
+    }
+
+    function test_forwardChoosesFilesAndWaitsForCommit() {
+        const window = replyWindow({width: 1024, height: 740}, true);
+        const mail = window.mail;
+        const reader = findChild(window, "emailDialogReader");
+        const button = findChild(reader, "emailRespond-forward");
+        mail.reading = Object.assign({}, mail.reading, {attachments: mail.reading.attachments.concat(
+            {id: "big", name: "large.zip", size: 28000000, downloadable: false})});
+        button.click();
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.operation, "forward");
+        const pdf = findChild(dialog.contentItem, "emailForwardFile-0");
+        const photo = findChild(dialog.contentItem, "emailForwardFile-1");
+        verify(!pdf.checked && !photo.checked && !findChild(dialog.contentItem, "emailForwardFile-2").enabled);
+        compare(findChild(dialog.contentItem, "emailForwardName-0").textFormat, Text.PlainText);
+        pdf.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        verify(pdf.checked);
+        findChild(dialog, "emailReplyCancel").click();
+        compare(mail.writes.length, 0);
+        button.click();
+        tryCompare(dialog, "opened", true);
+        verify(!findChild(dialog.contentItem, "emailForwardFile-0").checked);
+        const chosen = findChild(dialog.contentItem, "emailForwardFile-1");
+        chosen.click();
+        const create = findChild(dialog, "emailReplyCreate");
+        create.click();
+        compare(mail.writes[0].operation, "forward");
+        compare(mail.writes[0].values.fileIds.join(), "photo");
+        mail.transfer = {id: "photo", state: "downloading", progress: 62, index: 1, total: 1};
+        compare(findChild(dialog, "emailReplyProgress").value, 0.62);
+        verify(!chosen.enabled && !create.enabled);
+        keyClick(Qt.Key_Escape);
+        verify(dialog.opened);
+        findChild(dialog, "emailReplyCancel").click();
+        compare(mail.transfer.state, "cancelled");
+        mail.draftFinished("forward", "personal", {}, "Download cancelled.");
+        verify(create.enabled && chosen.checked);
+        compare(findChild(dialog, "emailReplyStatus").text, "Download cancelled.");
+        create.click();
+        compare(mail.writes[1].values.fileIds.join(), "photo");
+        mail.attachmentStore.items = [mail.reading.attachments[1]];
+        mail.draftFinished("forward", "personal", {draftId: "fwd-1", revision: "1", interrupted: true,
+            to: "", cc: "", bcc: "", subject: "Fwd: Design notes", plainBody: "\n\nForwarded message\nHere are the files."}, "");
+        tryVerify(() => !dialog.visible && !findChild(window, "emailReadingDialog").visible);
+        compare(draftControl(window, "Title").text, "Forward");
+        tryCompare(draftControl(window, "ToInput"), "activeFocus", true);
+        compare(mail.attachmentStore.items.length, 1);
+        compare(mail.attachmentStore.items[0].id, "photo");
     }
 
     function test_receivedDownloadAndPreview() {

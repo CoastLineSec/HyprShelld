@@ -56,6 +56,11 @@ struct Fixture {
   bool missing = false;
   bool nested = false;
   bool bodyProjection = false;
+  QString gmailReply =
+      "=?UTF-8?Q?Smith=2C_Jo?= <jo@example.test>, help@example.test";
+  QString gmailReferences = "<parent@example.test>";
+  QJsonArray jmapReply{QJsonObject{{"name", "A, \"Jo\" <a@example.test>"},
+                                   {"email", "jo@example.test"}}};
   std::optional<QJsonObject> readMessage;
   QJsonObject inlinePart;
   std::optional<QJsonObject> graphPlain;
@@ -156,7 +161,9 @@ struct Fixture {
       const QUrlQuery query(url);
       if (query.queryItemValue("format") != "metadata" ||
           query.queryItemValue("fields").contains("body") ||
-          query.allQueryItemValues("metadataHeaders").contains("Bcc"))
+          query.allQueryItemValues("metadataHeaders") !=
+              QStringList({"From", "To", "Cc", "Subject", "Message-ID", "Date",
+                           "Reply-To", "References", "In-Reply-To"}))
         validRequests = false;
       const QJsonArray headers{
           QJsonObject{{"name", "Subject"},
@@ -164,6 +171,10 @@ struct Fixture {
           QJsonObject{{"name", "FROM"}, {"value", "Team <news@example.test>"}},
           QJsonObject{{"name", "To"}, {"value", "work@example.test"}},
           QJsonObject{{"name", "Cc"}, {"value", "friend@example.test"}},
+          QJsonObject{{"name", "REPLY-To"}, {"value", gmailReply}},
+          QJsonObject{{"name", "References"}, {"value", gmailReferences}},
+          QJsonObject{{"name", "In-Reply-To"},
+                      {"value", "<first@example.test>"}},
           QJsonObject{{"name", "Bcc"}, {"value", "private@example.test"}},
           QJsonObject{{"name", "Message-ID"}, {"value", "<id@example.test>"}}};
       return json({{"id", wrongAccount ? "def" : "abc"},
@@ -273,11 +284,21 @@ struct Fixture {
       result["position"] = older ? 1 : 0;
       result["total"] = 2;
     } else if (method == u"Email/get") {
+      const auto properties = call.at(1)[u"properties"].toArray();
+      if (!properties.contains("replyTo") ||
+          !properties.contains("references") ||
+          !properties.contains("inReplyTo") || properties.contains("bcc") ||
+          properties.contains("headers"))
+        validRequests = false;
       result["list"] = QJsonArray{QJsonObject{
           {"id", call.at(1)[u"ids"][0]},
           {"mailboxIds", QJsonObject{{"alias", true}, {"primary", true}}},
           {"subject", "A message"},
           {"messageId", QJsonArray{"id@example.test"}},
+          {"replyTo", jmapReply},
+          {"references",
+           QJsonArray{"first@example.test", "parent@example.test"}},
+          {"inReplyTo", QJsonArray{"parent@example.test"}},
           {"receivedAt", "2026-12-05T08:00:01Z"},
           {"size", 420},
           {"keywords", QJsonObject{{"$flagged", true}, {"$seen", true}}},
@@ -322,7 +343,9 @@ struct Fixture {
     }
     if (!path.endsWith("/messages") || !query.hasQueryItem("$select") ||
         query.queryItemValue("$select").contains("body") ||
-        query.queryItemValue("$select").contains("bcc"))
+        query.queryItemValue("$select").contains("bcc", Qt::CaseInsensitive) ||
+        query.queryItemValue("$select").contains("internetMessageHeaders") ||
+        !query.queryItemValue("$select").split(u',').contains("replyTo"))
       validRequests = false;
     if (query.hasQueryItem("$skip"))
       return json({{"value", QJsonArray{}}});
@@ -335,14 +358,25 @@ struct Fixture {
     const QJsonObject recipient{
         {"emailAddress", QJsonObject{{"address", "alias@example.test"}}}};
     return json(
-        {{"value", QJsonArray{QJsonObject{
-                       {"id", "one"},
-                       {"subject", "Graph"},
-                       {"isRead", true},
-                       {"receivedDateTime", "2026-12-05T08:00:01Z"},
-                       {"from", recipient},
-                       {"toRecipients", QJsonArray{recipient}},
-                       {"flag", QJsonObject{{"flagStatus", "flagged"}}}}}},
+        {{"value",
+          QJsonArray{QJsonObject{
+              {"id", "one"},
+              {"subject", "Graph"},
+              {"isRead", true},
+              {"receivedDateTime", "2026-12-05T08:00:01Z"},
+              {"from", recipient},
+              {"internetMessageId", "<graph@example.test>"},
+              {"toRecipients", QJsonArray{recipient}},
+              {"ccRecipients", QJsonArray{recipient}},
+              {"replyTo", QJsonArray{QJsonObject{
+                              {"emailAddress",
+                               QJsonObject{{"name", "Doe, Jo"},
+                                           {"address", "jo@example.test"}}}}}},
+              {"bccRecipients",
+               QJsonArray{QJsonObject{
+                   {"emailAddress",
+                    QJsonObject{{"address", "private@example.test"}}}}}},
+              {"flag", QJsonObject{{"flagStatus", "flagged"}}}}}},
          {"@odata.nextLink", next.toString(QUrl::FullyEncoded)}});
   }
 };
@@ -365,6 +399,13 @@ private slots:
     QCOMPARE(result.selectedFolder->serverIdentity, "INBOX");
     const auto message = result.messages.first();
     QCOMPARE(message.nativeId, "abc");
+    QCOMPARE(message.sender, "Team <news@example.test>");
+    QCOMPARE(message.to, QStringList{"work@example.test"});
+    QCOMPARE(message.cc, QStringList{"friend@example.test"});
+    QCOMPARE(message.replyTo, QStringList({"\"Smith, Jo\" <jo@example.test>",
+                                           "help@example.test"}));
+    QCOMPARE(message.rfcMessageId, "<id@example.test>");
+    QCOMPARE(message.references, QStringList{"<parent@example.test>"});
     QCOMPARE(message.subject, QString::fromUtf8("Email ✓"));
     QCOMPARE(message.internalDateUtcMs, qint64(1700000000000));
     QVERIFY(message.systemFlags & ImapMessageFlagged);
@@ -407,6 +448,14 @@ private slots:
     QCOMPARE(first.messages.size(), 1);
     QCOMPARE(first.messages.first().sender, "Person <person@example.test>");
     QCOMPARE(first.messages.first().nativeId, "mail1");
+    QCOMPARE(first.messages.first().to, QStringList{"work@example.test"});
+    QCOMPARE(first.messages.first().cc, QStringList{"friend@example.test"});
+    QCOMPARE(
+        first.messages.first().replyTo,
+        QStringList{"\"A, \\\"Jo\\\" <a@example.test>\" <jo@example.test>"});
+    QCOMPARE(first.messages.first().rfcMessageId, "id@example.test");
+    QCOMPARE(first.messages.first().references,
+             QStringList({"<first@example.test>", "<parent@example.test>"}));
     QCOMPARE(first.messages.first().recipients,
              QStringList({"work@example.test", "friend@example.test"}));
     QVERIFY(first.messages.first().systemFlags & ImapMessageSeen);
@@ -464,6 +513,12 @@ private slots:
     QVERIFY(first.selectedFolder);
     QCOMPARE(first.selectedFolder->displayName, "Gesendet");
     QCOMPARE(first.messages.first().nativeId, "one");
+    QCOMPARE(first.messages.first().to, QStringList{"alias@example.test"});
+    QCOMPARE(first.messages.first().cc, QStringList{"alias@example.test"});
+    QCOMPARE(first.messages.first().replyTo,
+             QStringList{"\"Doe, Jo\" <jo@example.test>"});
+    QCOMPARE(first.messages.first().rfcMessageId, "<graph@example.test>");
+    QVERIFY(first.messages.first().references.isEmpty());
     QCOMPARE(first.messages.size(), 1);
     QCOMPARE(first.messages.first().recipients,
              QStringList({"alias@example.test"}));
@@ -476,6 +531,64 @@ private slots:
     QVERIFY(second.pageComplete);
     QVERIFY(fixture.urls.last().toEncoded().contains("$skip=1"));
     QVERIFY(fixture.nested);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void replyHeadersAreBoundedAndDoNotExpandStructuredAddresses() {
+    Fixture fixture;
+    const auto google = fixture.adapter("gmail.googleapis.com");
+    ImapPageRequest request;
+    request.role = "inbox";
+    fixture.gmailReferences.clear();
+    const auto fallback = google.sync(gmail, token, request);
+    QCOMPARE(fallback.status, Status::Ready);
+    QCOMPARE(fallback.messages.first().references,
+             QStringList{"<first@example.test>"});
+    for (int i = 0; i < 50; ++i)
+      fixture.gmailReferences += QStringLiteral("<id%1@example.test> ").arg(i);
+    const auto longThread = google.sync(gmail, token, request);
+    QCOMPARE(longThread.status, Status::Ready);
+    const auto &ids = longThread.messages.first().references;
+    QCOMPARE(ids.size(), 32);
+    QCOMPARE(ids.first(), "<id18@example.test>");
+    QCOMPARE(ids.last(), "<id49@example.test>");
+    fixture.gmailReferences = QStringLiteral("<invalid> ");
+    for (int i = 0; i < 6; ++i)
+      fixture.gmailReferences +=
+          QStringLiteral("<%1%2@example.test> ").arg(i).arg(QString(900, u'a'));
+    fixture.gmailReferences += u'<' + QString(998, u'b') + u"@example.test>";
+    fixture.gmailReply =
+        "=?UTF-8?Q?other=40example.test=2C_Jo?= <jo@example.test>";
+    const auto guarded = google.sync(gmail, token, request);
+    QCOMPARE(guarded.status, Status::Ready);
+    const auto &bounded = guarded.messages.first();
+    QCOMPARE(bounded.references.size(), 4);
+    QVERIFY(bounded.references.join(u' ').size() <= 4096);
+    QCOMPARE(bounded.replyTo,
+             QStringList{"\"other@example.test, Jo\" <jo@example.test>"});
+    fixture.gmailReply = "person@example.test\r\nBcc: private@example.test";
+    const auto malformed = google.sync(gmail, token, request);
+    QCOMPARE(malformed.status, Status::MalformedResponse);
+    QVERIFY(malformed.messages.isEmpty());
+
+    const auto jmap = fixture.adapter("api.fastmail.com");
+    const auto rejected = [&] {
+      const auto result = jmap.sync(fastmail, token, request, nullptr, account);
+      QCOMPARE(result.status, Status::MalformedResponse);
+      QVERIFY(result.messages.isEmpty());
+    };
+    fixture.jmapReply = QJsonArray{
+        QJsonObject{{"email", "jo@example.test,other@example.test"}}};
+    rejected();
+    fixture.jmapReply = {};
+    for (int i = 0; i < 257; ++i)
+      fixture.jmapReply.append(QJsonObject{{"email", "jo@example.test"}});
+    rejected();
+    fixture.jmapReply = {};
+    for (int i = 0; i < 5; ++i)
+      fixture.jmapReply.append(QJsonObject{{"email", "jo@example.test"},
+                                           {"name", QString(7000, u'x')}});
+    rejected();
     QVERIFY(fixture.validRequests);
   }
 

@@ -15,7 +15,7 @@ Item {
     property string draftId: session.draft.draftId
     property string revision: session.draft.revision
     property bool checkpoint: !!session.draft.interrupted
-    property bool recovered: checkpoint
+    property bool recovered: checkpoint && !session.draft.fresh
     property bool copies: !!session.draft.cc || !!session.draft.bcc
     property bool initialized: false
     property int edits: 0
@@ -93,10 +93,13 @@ Item {
 
     Component.onCompleted: {
         initialized = true;
-        if (revision === "0")
+        if (revision === "0" || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
-        else
+        } else {
+            if (session.draft.fresh)
+                message.cursorPosition = 0;
             message.forceActiveFocus();
+        }
     }
 
     // Start on the first edit rather than waiting for a pause in typing.
@@ -331,6 +334,9 @@ Item {
                     Label {
                         objectName: "emailDraftTitle"
                         text: root.editingCopy ? qsTr("Draft copy")
+                            : root.session.draft.fresh === "reply" ? qsTr("Reply")
+                            : root.session.draft.fresh === "replyAll" ? qsTr("Reply All")
+                            : root.session.draft.fresh === "forward" ? qsTr("Forward")
                             : root.session.draft.revision === "0" ? qsTr("New draft") : qsTr("Edit draft")
                         color: ShellTheme.onSurface
                         font.pixelSize: root.small || ControlMetrics.precise ? 18 : 22
@@ -340,7 +346,8 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: root.session.account
+                        objectName: "emailDraftFrom"
+                        text: qsTr("From  %1").arg(root.session.account)
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         font.pixelSize: 13
@@ -524,6 +531,8 @@ Item {
                 text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
                     : root.error || root.actionError || attachments.status || (root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
                     : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                    : (root.session.draft.fresh === "reply" || root.session.draft.fresh === "replyAll")
+                        && !root.session.draft.to && !toField.length ? qsTr("No reply address was available. Enter a recipient in To.")
                     : qsTr("Drafts stay on this device. Sending is unavailable."))
                 textFormat: Text.PlainText
                 color: !root.available || root.error || root.actionError || attachments.failed ? ShellTheme.error : ShellTheme.onSurfaceMuted

@@ -123,6 +123,8 @@ class EmaildMailboxServiceTest final : public QObject {
       return {{QStringLiteral("error"), reply.errorName()}};
     if (method == u"SetInboxFolder" || method == u"CancelAttachment")
       return {{QStringLiteral("accepted"), reply.arguments().value(0)}};
+    if (method == u"SaveDraft")
+      return {{QStringLiteral("revision"), reply.arguments().value(0)}};
     auto value = qdbus_cast<QVariantMap>(reply.arguments().value(0));
     for (const auto &name : {QStringLiteral("folders"), QStringLiteral("messages")}) {
       if (!value.contains(name))
@@ -158,6 +160,7 @@ private slots:
   void mergesUnifiedInboxDeterministically();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
   void readsArePrivateScopedAndCached();
+  void replyDraftThreadSurvivesEditing();
   void checkingOlderCopiesPreservesTheBody();
   void downloadsRequireAnActiveListedAttachment();
   void lateReadCannotOutliveSelectionOrAuthority();
@@ -375,6 +378,11 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   const auto folder = id();
   auto header = envelope(id(), 1, 2000);
   header.nativeId = QStringLiteral("private-native-identifier");
+  const ReplyHeaders addresses{
+      .to = header.recipients, .cc = {QStringLiteral("Colleague <copy@example.test>")},
+      .replyTo = {QStringLiteral("author@example.test")},
+      .references = {QStringLiteral("<root@example.test>")}};
+  header.replyHeaders = addresses;
   const auto legacy = envelope(id(), 2, 1000);
   seed(storage, profile, folder, {header, legacy});
   EmailEngineService service(storage, nullptr, [&](const QString &owner) {
@@ -397,6 +405,8 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
     return true;
   }, {});
   QVERIFY(read(header.messageId, 8).contains("error"));
+  QVERIFY(call("ReadMessage", {profile.profileId, id(), 7ULL, folder, header.messageId})
+              .contains("error"));
   QVERIFY(read(id()).contains("error"));
   QCOMPARE(read(legacy.messageId).value("state").toString(), QStringLiteral("needs-sync"));
   QCOMPARE(requests, 0);
@@ -404,7 +414,18 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QCOMPARE(loaded.value("state").toString(), QStringLiteral("loaded"));
   QCOMPARE(loaded.value("plainText").toString(), text);
   QCOMPARE(loaded.value("htmlText").toString(), QStringLiteral("<p>Private markup</p>"));
-  QCOMPARE(loaded.size(), 7);
+  QCOMPARE(loaded.size(), 8);
+  const auto details = qdbus_cast<QVariantMap>(loaded.value("replyHeaders"));
+  QCOMPARE(details.size(), 9);
+  QCOMPARE(details.value("sender").toString(), header.sender);
+  QCOMPARE(details.value("to").toStringList(), addresses.to);
+  QCOMPARE(details.value("cc").toStringList(), addresses.cc);
+  QCOMPARE(details.value("replyTo").toStringList(), addresses.replyTo);
+  QCOMPARE(details.value("references").toStringList(), addresses.references);
+  QCOMPARE(details.value("messageId").toString(), header.rfcMessageId);
+  QCOMPARE(details.value("receivedAtUtcMs").toLongLong(), header.internalDateUtcMs);
+  QCOMPARE(details.value("subject").toString(), header.subject);
+  QCOMPARE(details.value("sent"), QVariant(false));
   QCOMPARE(requests, 1);
   storage.close();
   QVERIFY(storage.open().ok());
@@ -413,6 +434,7 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QCOMPARE(offline.value("state").toString(), QStringLiteral("cached"));
   QCOMPARE(offline.value("plainText").toString(), text);
   QCOMPARE(offline.value("htmlText"), loaded.value("htmlText"));
+  QCOMPARE(qdbus_cast<QVariantMap>(offline.value("replyHeaders")), details);
   QCOMPARE(changed.size(), 0);
   const auto list = call("GetMailboxPage", {profile.profileId, folder, 0LL, QString{}, 10u});
   QVERIFY(list.value("messages").toList().first().toMap().value("unread").toBool());
@@ -420,7 +442,64 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QVERIFY(!projection.contains("Private body"));
   QVERIFY(!projection.contains("Private markup"));
   QVERIFY(!projection.contains(header.nativeId.toUtf8()));
-  QVERIFY(!QJsonDocument::fromVariant(service.GetSnapshot()).toJson().contains("Private body"));
+  const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
+  for (const auto &token : {QByteArray("Private body"), QByteArray("replyHeaders"),
+                            header.rfcMessageId.toUtf8(), addresses.replyTo.first().toUtf8(),
+                            addresses.references.first().toUtf8()}) {
+    QVERIFY(!projection.contains(token));
+    QVERIFY(!snapshot.contains(token));
+  }
+}
+
+void EmaildMailboxServiceTest::replyDraftThreadSurvivesEditing() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Personal"));
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const QVariantList scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  const auto draft = scope + QVariantList{id()};
+  const auto parent = QStringLiteral("<parent@example.test>");
+  const auto refs = QStringLiteral("<root@example.test> <parent@example.test>");
+  QVariantMap fields{{"to", QStringLiteral("author@example.test")}, {"cc", QString{}},
+                     {"bcc", QString{}}, {"subject", QStringLiteral("Re: Meeting")},
+                     {"plainBody", QStringLiteral("\n\n> Original")}, {"interrupted", true},
+                     {"inReplyTo", parent}, {"references", refs}};
+  const auto save = [&](quint64 revision, const QVariantMap &values) {
+    return call("SaveDraft", draft + QVariantList{revision, values});
+  };
+  auto invalid = fields;
+  invalid.remove("references");
+  QVERIFY(save(0, invalid).contains("error"));
+  invalid.insert("references", refs + QStringLiteral("\r\nBcc: hidden@example.test"));
+  QVERIFY(save(0, invalid).contains("error"));
+  QCOMPARE(save(0, fields).value("revision").toULongLong(), 1ULL);
+  const auto page = call("ListDrafts", scope + QVariantList{0u});
+  const auto items = qdbus_cast<QVariantList>(page.value("items"));
+  QCOMPARE(items.size(), 1);
+  const auto summary = qdbus_cast<QVariantMap>(items.first());
+  QVERIFY(!summary.contains("inReplyTo") && !summary.contains("references"));
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto recovered = call("GetDraft", draft);
+  for (auto it = fields.cbegin(); it != fields.cend(); ++it)
+    QCOMPARE(recovered.value(it.key()), it.value());
+
+  // A malformed or different conversation cannot overwrite the saved one.
+  invalid.insert("references", parent);
+  QVERIFY(save(1, invalid).contains("error"));
+  fields.remove("inReplyTo");
+  fields.remove("references");
+  fields.insert("plainBody", QStringLiteral("Yes\n\n> Original"));
+  QCOMPARE(save(1, fields).value("revision").toULongLong(), 2ULL);
+  const auto edited = call("GetDraft", draft);
+  QCOMPARE(edited.value("plainBody"), fields.value("plainBody"));
+  QCOMPARE(edited.value("inReplyTo").toString(), parent);
+  QCOMPARE(edited.value("references").toString(), refs);
 }
 
 void EmaildMailboxServiceTest::checkingOlderCopiesPreservesTheBody() {
@@ -564,7 +643,10 @@ void EmaildMailboxServiceTest::lateReadCannotOutliveSelectionOrAuthority() {
   const auto profile = binding(QStringLiteral("Personal"));
   const auto folder = id(), first = id(), second = id();
   const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
-  seed(storage, profile, folder, {envelope(first, 1, 1000), envelope(second, 2, 2000)});
+  auto initial = envelope(first, 1, 1000);
+  auto next = envelope(second, 2, 2000);
+  initial.replyHeaders = next.replyHeaders = ReplyHeaders{.to = initial.recipients};
+  seed(storage, profile, folder, {initial, next});
   EmailEngineService service(storage, nullptr, [&](const QString &owner) {
     return owner == app.baseService();
   });
@@ -596,6 +678,7 @@ void EmaildMailboxServiceTest::lateReadCannotOutliveSelectionOrAuthority() {
     const auto body = qdbus_cast<QVariantMap>(reply->reply().arguments().value(0));
     QCOMPARE(body.value("state").toString(), QStringLiteral("cancelled"));
     QVERIFY(body.value("plainText").toString().isEmpty());
+    QVERIFY(!body.contains("replyHeaders"));
   }
   for (const auto &key : {first, second}) {
     const auto local = storage.readMessage(scope, folder, key);

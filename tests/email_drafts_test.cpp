@@ -39,6 +39,7 @@ private slots:
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
+    void replyThroughReader();
     void recoverAcrossWindows();
 };
 
@@ -236,6 +237,97 @@ void EmailDraftsTest::attachmentSaving()
     QVERIFY(files.exportStatus().isEmpty());
     QVERIFY(edits.isEmpty());
     QCOMPARE(QDir(folder.path()).entryList(QDir::Files).size(), 3);
+}
+
+void EmailDraftsTest::replyThroughReader()
+{
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(temporary.isValid() && storage.open().ok());
+    const EmailProfileBinding binding{
+        .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
+        .providerId = u"fixture"_s, .displayName = u"me@example.test"_s,
+        .adapterKind = u"imap-smtp"_s, .bindingReceipt = id(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    QVERIFY(storage.reconcileProfile(binding).ok());
+    const DraftScope scope{binding.profileId, binding.bindingReceipt, 1};
+    const ImapFolderInventoryEntry inbox{
+        .folderId = id(), .serverIdentity = u"INBOX"_s, .delimiter = u"/"_s,
+        .specialUse = u"inbox"_s, .uidValidity = 1, .uidNext = 2, .totalMessages = 1};
+    const ImapMessageEnvelope message{
+        .messageId = id(), .uid = 1, .internalDateUtcMs = 1725728376000LL, .rfcSize = 100,
+        .rfcMessageId = u"<workshop@example.test>"_s, .sender = u"avery@example.test"_s,
+        .recipients = {binding.displayName, u"morgan@example.test"_s}, .subject = u"Workshop"_s,
+        .replyHeaders = ReplyHeaders{.to = {binding.displayName}, .cc = {u"morgan@example.test"_s}}};
+    const ImapEnvelopeBatch batch{.folderId = inbox.folderId, .uidValidity = 1, .uidNext = 2,
+                                  .messages = {message}, .firstUid = 1, .endUid = 2};
+    QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox}, batch).ok());
+    const auto source = storage.readMessage(scope, inbox.folderId, message.messageId);
+    QVERIFY(source.ok());
+    QVERIFY(storage.cacheMessageText(scope, source.source, u"Saturday?").ok());
+
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"reply-engine"_s);
+    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"reply-window"_s);
+    EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
+    QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+    QVERIFY(backend.registerService(QString::fromLatin1(emailBusName)));
+    QVERIFY(frontend.registerService(u"org.hyprshelld.EmailApp1"_s));
+    const auto release = qScopeGuard([&] {
+        frontend.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+        backend.unregisterService(QString::fromLatin1(emailBusName));
+    });
+    EmailClient mail(frontend, nullptr, [&](const auto &, const QString &owner) { return owner == backend.baseService(); });
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(HYPRSHELLD_DRAFT_IMPORTS));
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(HYPRSHELLD_DRAFT_VIEW)));
+    const auto client = QVariant::fromValue(&mail);
+    QQuickWindow window;
+    window.resize(1180, 760);
+    std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"mail"_s, client}, {u"preferences"_s, client}}));
+    QVERIFY2(view, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(view.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setSize(window.size());
+    window.show();
+    mail.start();
+    QTRY_COMPARE(mail.messages().size(), 1);
+    QTRY_VERIFY(!mail.busy());
+    QVERIFY(QMetaObject::invokeMethod(view.get(), "selectMessage", Q_ARG(QVariant, QVariant(message.messageId))));
+    QTRY_VERIFY(mail.reading().value("replyReady").toBool());
+    auto *reader = view->findChild<QObject *>(u"emailWideReader"_s);
+    QVERIFY(reader);
+    auto *action = reader->findChild<QQuickItem *>(u"emailRespond-replyAll"_s);
+    QVERIFY(action);
+    QTRY_VERIFY(action->isVisible() && action->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(action, "click"));
+    auto *dialog = view->findChild<QObject *>(u"emailReplyDialog"_s);
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    auto *create = dialog->findChild<QQuickItem *>(u"emailReplyCreate"_s);
+    QVERIFY(create && create->isEnabled());
+    QSignalSpy done(&mail, &EmailClient::draftFinished);
+    QVERIFY(QMetaObject::invokeMethod(create, "click"));
+    QTRY_VERIFY(!done.isEmpty());
+    QCOMPARE(done.first().at(3).toString(), "");
+    const auto draftId = done.first().at(2).toMap().value("draftId").toString();
+    const auto saved = storage.readDraft(scope, draftId);
+    QVERIFY(saved.ok() && saved.draft.interrupted);
+    QCOMPARE(saved.draft.to, message.sender);
+    QCOMPARE(saved.draft.cc, "morgan@example.test");
+    QVERIFY(saved.draft.bcc.isEmpty());
+    QCOMPARE(saved.draft.inReplyTo, message.rfcMessageId);
+    auto *body = view->findChild<QQuickItem *>(u"emailDraftBody"_s);
+    QVERIFY(body && body->property("text").toString().endsWith("> Saturday?"));
+    QCOMPARE(body->property("cursorPosition").toInt(), 0);
+    const auto text = u"Yes!"_s + saved.draft.plainBody;
+    QVERIFY(body->setProperty("text", text));
+    QTRY_COMPARE(storage.readDraft(scope, draftId).draft.revision, 2);
+    const auto edited = storage.readDraft(scope, draftId);
+    QCOMPARE(edited.draft.plainBody, text);
+    QCOMPARE(edited.draft.inReplyTo, message.rfcMessageId);
+    QVERIFY(edited.draft.interrupted);
 }
 
 void EmailDraftsTest::recoverAcrossWindows()

@@ -40,7 +40,11 @@ public:
     [[nodiscard]] QString error() const { return error_; }
 
     bool appendReceived(const QString &scope, const QString &messageId, const QVariantMap &file);
-    bool restore(const QString &scope, const QString &draftId, const QVariantList &files);
+    bool restore(const QString &scope, const QString &draftId, const QVariantList &files,
+                 const QVariantMap &thread = {});
+    [[nodiscard]] QVariantMap thread() const { return thread_; }
+    [[nodiscard]] std::optional<QVariantList> selectedCopies(const QString &scope, const QString &messageId,
+                                                             const QStringList &ids) const;
     [[nodiscard]] std::optional<QVariantList> forSave(const QString &scope, const QString &draftId) const;
     [[nodiscard]] std::optional<QVariantList> forCopy(const QString &scope, const QString &draftId) const;
     void saved(const QString &scope, const QString &draftId, const QVariantList &files);
@@ -77,6 +81,7 @@ private:
     QString scope_;
     QString draftId_;
     QVariantList files_;
+    QVariantMap thread_;
     QSet<QString> retained_;
     QString error_;
     bool importing_ = false;

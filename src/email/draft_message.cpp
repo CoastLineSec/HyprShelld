@@ -1,5 +1,6 @@
 #include "draft_message.h"
 #include "email_attachment.h"
+#include "email_thread.h"
 
 #include <QDateTime>
 #include <QUuid>
@@ -146,7 +147,10 @@ std::optional<QByteArray> encode(const QVariantMap &fields, const QVariantList &
     const auto cc = fields.value(u"cc"_s);
     const auto subject = fields.value(u"subject"_s);
     const auto body = fields.value(u"plainBody"_s);
-    if (fields.size() != 4 || !validText(to, 4096) || !validText(cc, 4096)
+    const QVariantMap thread{{u"inReplyTo"_s, fields.value(u"inReplyTo"_s)},
+                             {u"references"_s, fields.value(u"references"_s)}};
+    if ((fields.size() != 4 && (fields.size() != 6 || !EmailThread::validFields(thread)))
+        || !validText(to, 4096) || !validText(cc, 4096)
         || !validText(subject, 998) || !validText(body, 1024 * 1024, true)
         || files.size() > EmailAttachment::maxFiles)
         return std::nullopt;
@@ -156,6 +160,23 @@ std::optional<QByteArray> encode(const QVariantMap &fields, const QVariantList &
     message += "\r\n";
     if (!appendRecipients(message, "To: ", to.toString()) || !appendRecipients(message, "Cc: ", cc.toString()))
         return std::nullopt;
+    if (fields.size() == 6) {
+        const auto appendIds = [&message](QByteArrayView name, const QString &ids) {
+            message.append(name);
+            qsizetype length = name.size();
+            for (const auto &id : ids.split(u' ')) {
+                if (length + 1 + id.size() > 78) {
+                    message += "\r\n";
+                    length = 0;
+                }
+                message += ' ' + id.toLatin1();
+                length += 1 + id.size();
+            }
+            message += "\r\n";
+        };
+        appendIds("In-Reply-To:", fields.value(u"inReplyTo"_s).toString());
+        appendIds("References:", fields.value(u"references"_s).toString());
+    }
     message += "Subject: ";
     const auto title = subject.toString().toUtf8();
     if (title.size() <= 68 && title == title.trimmed()
