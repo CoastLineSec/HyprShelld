@@ -1,5 +1,6 @@
 #pragma once
 
+#include "email_html.h"
 #include "mail_endpoint.h"
 
 #include <QByteArray>
@@ -97,8 +98,6 @@ enum class ImapPageMode {
   StartingAtUid,
 };
 
-inline constexpr qsizetype maximumPlainBodyBytes = 512 * 1024;
-
 // Only Emaild resolves this reference from a stored header.
 struct BodyRequest final {
   quint64 uid = 0;
@@ -106,10 +105,11 @@ struct BodyRequest final {
   QString nativeId;
 };
 
-enum class BodyState { Unavailable, PlainText, NoPlainText, TooLarge };
+enum class BodyState { Unavailable, PlainText, NoPlainText, TooLarge, Html };
 struct BodyResult final {
   BodyState state = BodyState::Unavailable;
   QString plainText;
+  QString htmlText;
 };
 
 struct ImapPageRequest final {

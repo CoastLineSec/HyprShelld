@@ -3,8 +3,8 @@
 
 Only the read-only grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
-argument. Only the reader modes permit bounded PEEK of a known plain MIME
-part. Mutations, full message requests and command floods are rejected.
+argument. Only the reader modes permit bounded PEEK of known display MIME
+parts. Mutations, full message requests and command floods are rejected.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ COMMAND_LIMITS = {
     "SELECT": 4,
     "UID_FETCH": 4,
     "STRUCTURE": 1,
-    "PEEK": 1,
+    "PEEK": 2,
     "NOOP": 4,
     "LOGOUT": 4,
 }
@@ -246,25 +246,46 @@ def send_fetch(stream, sequence: int, message: Message) -> None:
     stream.flush()
 
 
-def plain_part(uid: int) -> tuple[str, str, bytes]:
-    html = '("TEXT" "HTML" NIL NIL NIL "7BIT" 98 3 NIL NIL NIL NIL)'
+def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
+    markup = base64.b64encode((
+        '<p><strong>Café</strong> notes</p>'
+        '<script>void 0</script><img src="https://example.test/pixel">'
+    ).encode("utf-8"))
+    if mode == "body-html-invalid":
+        markup = b"!!!!"
+    elif mode == "body-html-limit":
+        markup = base64.b64encode(b"x" * (512 * 1024 + 1))
+    size = 9999999 if mode == "body-html-oversized" else len(markup)
+    html = ('("TEXT" "HTML" ("CHARSET" "UTF-8") "<display>" NIL '
+            f'"BASE64" {size} 1 NIL NIL NIL NIL)')
     attachment = ('("TEXT" "PLAIN" NIL NIL NIL "7BIT" 22 1 NIL '
                   '("ATTACHMENT" ("FILENAME" "private.txt")) NIL NIL)')
+    if mode == "body-limit":
+        body = b"x" * (512 * 1024 + 1)
+        return f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(body)} 1)', {"1": body}
+    if mode == "body-named":
+        named = '("TEXT" "HTML" ("NAME" "saved.html") NIL NIL "7BIT" 10 1)'
+        return f'({named}{attachment} "ALTERNATIVE" NIL NIL)', {}
+    if mode == "body-related":
+        resource = '("TEXT" "PLAIN" NIL "<asset>" NIL "7BIT" 12 1)'
+        return (f'({resource}{html} "RELATED" ("START" "<display>") NIL)',
+                {"2": markup})
     if uid == 15:
         body = b"Caf=E9 notes\r\nA quiet =\r\nmorning."
         text = ('("TEXT" "PLAIN" ("CHARSET" "ISO-8859-1") NIL NIL '
                 f'"QUOTED-PRINTABLE" {len(body)} 3 NIL ("INLINE" NIL) NIL NIL)')
         return (f'(({html}{text} "ALTERNATIVE" ("BOUNDARY" "alt") NIL)'
-                f'{attachment} "MIXED" ("BOUNDARY" "mixed") NIL)', "1.2", body)
+                f'{attachment} "MIXED" ("BOUNDARY" "mixed") NIL)',
+                {"1.2": body, "1.1": markup})
     if uid == 14:
         body = base64.b64encode("An update ✉".encode("utf-8")) + b"\r\n"
         return ('("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL '
-                f'"BASE64" {len(body)} 1 NIL NIL NIL NIL)', "1", body)
+                f'"BASE64" {len(body)} 1 NIL NIL NIL NIL)', {"1": body})
     if uid == 11:
-        return f'({attachment}{html} "ALTERNATIVE" NIL NIL)', "", b""
+        return f'({attachment}{html} "ALTERNATIVE" NIL NIL)', {"2": markup}
     if uid == 7:
-        return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 9999999 1)', "", b""
-    return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 0 0)', "", b""
+        return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 9999999 1)', {}
+    return '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 0 0)', {}
 
 
 def handle_connection(raw: socket.socket, context: ssl.SSLContext,
@@ -317,11 +338,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     argument)
                 if request:
                     uid = int(request.group(1))
-                    structure, section, body = plain_part(uid)
-                    if mode == "body-limit":
-                        body = b"x" * (512 * 1024 + 1)
-                        structure = f'("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(body)} 1)'
-                        section = "1"
+                    structure, allowed = display_parts(uid, mode)
                     sequence = next((i for i, item in enumerate(selected.messages, 1)
                                      if item.uid == uid), None)
                     if request.group(2) == "BODYSTRUCTURE":
@@ -329,16 +346,19 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                             return
                         if sequence:
                             send_line(stream, f"* {sequence} FETCH (UID {uid} BODYSTRUCTURE {structure})")
-                    elif (not sequence or not section or
-                          request.group(2) != f"BODY.PEEK[{section}]<0.{len(body)}>" or
-                          not audit.record("PEEK", section)):
-                        audit.unsupported("BODY-SECTION")
-                        return
                     else:
+                        section = request.group(2).split("[")[1].split("]")[0]
+                        body = allowed.get(section)
+                        if (not sequence or body is None or
+                                request.group(2) != f"BODY.PEEK[{section}]<0.{len(body)}>" or
+                                not audit.record("PEEK", section)):
+                            audit.unsupported("BODY-SECTION")
+                            return
                         if mode == "body-stall":
                             time.sleep(30)
                             return
-                        if mode == "body-wrong-uid":
+                        if mode == "body-wrong-uid" or (
+                                mode == "body-html-wrong-uid" and section == "1.1"):
                             uid += 1
                         if mode == "body-wrong-part":
                             section = "2"
@@ -522,7 +542,9 @@ def main() -> None:
                  "reject", "malformed", "stall", "uidvalidity-change",
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",
-                 "body-short", "body-stall", "body-oversized", "body-limit"),
+                 "body-short", "body-stall", "body-oversized", "body-limit",
+                 "body-named", "body-related", "body-html-invalid",
+                 "body-html-limit", "body-html-oversized", "body-html-wrong-uid"),
     )
     parser.add_argument("openssl")
     arguments = parser.parse_args()

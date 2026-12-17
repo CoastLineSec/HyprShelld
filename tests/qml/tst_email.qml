@@ -1448,6 +1448,12 @@ TestCase {
         compare(body.text, text);
         compare(status.text, "Offline copy");
         verify(!retry.visible && !copy.visible);
+        mail.reading = {messageId: "message-2", state: "cached", plainText: text, htmlText: "<p>Formatted</p>"};
+        verify(findChild(reader, "emailFormatStatus").text.includes("unavailable"));
+        verify(!findChild(reader, "emailFormatSwitch").visible);
+        verify(body.visible);
+        compare(body.text, text);
+        compare(findChild(reader, "emailFormattedPanel").item, null);
         verify(findChild(window, "emailRefresh").enabled);
         verify(findChild(window, "emailOlderMessages").enabled);
         window.view.selectMessage("message-1");

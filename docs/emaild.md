@@ -95,27 +95,40 @@ account's local copy first. When there is no copy, it asks the provider for
 the selected message. Browsing the list or syncing a folder only loads
 headers. Opening a message leaves its server read status unchanged.
 
-- **Plain text** means the reader has text from the provider. You can select
-  and copy it. Emaild displays markup as ordinary text. It never follows
-  links, downloads remote images or opens a tracking pixel while reading.
-- **Offline copy** means the text came from this device. You can reopen saved
-  messages after restarting Emaild without reconnecting to the provider.
-- **Headers only** means the message text is unavailable or still loading.
-  Choose **Read message** if offered. After a connection problem, choose
-  **Try again**. If Emaild asks you to sync, refresh that folder and reopen
-  the message. Older Gmail, Graph and Fastmail JMAP headers need this once
-  to associate them with the provider's original message.
+When a message includes HTML, the **Formatted** view uses your desktop
+colors and control style. It keeps headings, lists, tables, quotes and basic
+emphasis. Sender colors and complex layouts may look different. Image
+descriptions can appear in place of pictures.
 
-Emaild shows up to 512 KiB of UTF-8 text per message. If the text is too
-large or there is no plain-text version, you can still inspect the header.
-Microsoft may supply a plain-text conversion. Gmail can include additional
-inline parts in its response. Only text is displayed and saved. HTML viewing,
-opening server attachments and sending mail are unavailable.
+- Choose **Plain text** to read without formatting. Choose **Show formatting**
+  to switch back. This choice applies to the open message.
+- Emaild uses the sender's plain-text alternative when available. For HTML-only
+  messages it extracts readable text. If the renderer is unavailable or fails,
+  the reader automatically shows text. A plain-text message displays markup
+  literally.
+- **Remote content blocked** means the reader keeps scripts, remote pictures,
+  tracking pixels and other external resources disabled. Links display their
+  text and cannot open a website. No action is needed.
+- **Offline copy** means the message came from this device. You can reopen
+  saved messages after restarting Emaild while the account stays active.
+- **Headers only** means the body is unavailable or still loading. Choose
+  **Read message** if offered. After a connection problem, choose **Try again**.
+  If Emaild asks you to sync, refresh that folder and reopen the message.
+  Older Gmail, Graph and Fastmail JMAP headers need this once to associate
+  them with the provider's original message.
 
-Emaild keeps the 128 most recently downloaded texts per profile in its private
-local database. Older copies can be fetched again. Removing a cached header
-also removes its text. This can happen when you refresh an API folder and an
-older message leaves the current batch. Use **Load older** to find it again.
+Emaild accepts up to 512 KiB of UTF-8 text per version of the body. If the
+formatted version exceeds the limit, the reader can still show a usable
+plain-text alternative. If neither version is readable, the header stays
+available. Opening server attachments and sending mail are unavailable.
+
+Emaild keeps up to 128 downloaded messages per profile in its private local
+database. Each copy includes plain text and any filtered formatting. Emaild
+does not encrypt this database itself. Messages cached by a plain-text-only
+version stay in plain text until fetched again. Older copies can be fetched
+again after eviction. Removing a cached header also removes its body. This
+can happen when refreshing an API folder drops older messages from the
+current batch. Use **Load older** to find them again.
 
 ## Write a local draft
 
@@ -210,10 +223,10 @@ one filename in a terminal.
 hyprshelld-email "Field notes.eml"
 ```
 
-You can preview a file without an active mail account. Emaild displays plain
-text and lets you select an attachment to preview it or save a copy. If a
-message offers both HTML and plain text, only the plain text is used. Emaild
-doesn't load remote images. **Close** or **Escape** leaves your drafts alone.
+You can preview a file without an active mail account. The preview uses the
+same [formatted and plain-text views](#read-a-message) as the inbox. Select
+an attachment to preview it or save a copy. **Close** or **Escape** leaves
+your drafts alone.
 
 ### Make an editable copy
 
@@ -222,12 +235,13 @@ doesn't load remote images. **Close** or **Escape** leaves your drafts alone.
 2. Under **Save to**, choose an active Emaild account. If none is available,
    close the preview and [enable an account](#give-an-account-access).
 3. Choose **Import as draft**. Emaild saves a new local copy and opens it for
-   editing. A shortened preview still imports the full text. The original
-   file stays unchanged. Nothing is sent.
+   editing. A shortened preview still imports the full plain text. For HTML-only
+   mail, the draft uses the extracted text. Formatting stays in the preview.
+   The original file stays unchanged. Nothing is sent.
 
-The file must be a regular local file up to **40 MiB** with a plain-text
-message. The [draft attachment limits](#attach-files-to-a-draft) also apply.
-HTML-only and encrypted messages, incomplete files and attachments with
+The file must be a regular local file up to **40 MiB** with a readable plain
+or HTML body. The [draft attachment limits](#attach-files-to-a-draft) also apply.
+Encrypted messages, incomplete files and attachments with
 unsafe names cannot be imported. If a save cannot be confirmed, check
 **Local drafts** before trying again.
 
@@ -353,9 +367,8 @@ with your edits. If the configuration service disconnects, wait for it to
 reconnect and review your choices before saving. Closing the dialog with
 unsaved changes asks before discarding them.
 
-Remote images remain disabled in the stored Emaild policy. Local file previews
-use plain text. Emaild does not fetch remote images or add mail content to
-Searchd.
+Emaild keeps remote images disabled in messages and local previews. Mail
+content stays out of Searchd.
 
 ## Pause or remove one account
 

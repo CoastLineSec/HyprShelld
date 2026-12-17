@@ -358,8 +358,8 @@ struct EmailEngineService::ReadRequest final {
   MessageSource source;
   bool cancelled = false;
 
-  void reply(const QString &state, const QString &text = {}) const {
-    const QVariantMap body{
+  void reply(const QString &state, const QString &text = {}, const QString &html = {}) const {
+    QVariantMap body{
         {QStringLiteral("version"), emailInterfaceVersion},
         {QStringLiteral("profileId"), scope.profileId},
         {QStringLiteral("folderId"), source.folderId},
@@ -367,6 +367,8 @@ struct EmailEngineService::ReadRequest final {
         {QStringLiteral("state"), state},
         {QStringLiteral("plainText"), text},
     };
+    if (!html.isEmpty())
+      body.insert(QStringLiteral("htmlText"), html);
     bus.send(call.createReply(QVariant(body)));
   }
 };
@@ -630,7 +632,7 @@ QVariantMap EmailEngineService::ReadMessage(
       syncCanceller_(profileId);
   }
   if (local.cachedText) {
-    read->reply(QStringLiteral("cached"), *local.cachedText);
+    read->reply(QStringLiteral("cached"), *local.cachedText, local.cachedHtml);
   } else if (local.source.nativeId.isEmpty() &&
              !EmailCredentialLease::mailApiEndpoint(binding->adapterKind).protocol.isEmpty()) {
     // Older databases have a local hash but lack the provider's retrieval ID.
@@ -682,9 +684,10 @@ void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
       !verifiedApplication(read->bus, read->call.service())) {
     read->reply(QStringLiteral("cancelled"));
   } else if (outcome.state == u"loaded") {
-    const auto saved = storage_.cacheMessageText(read->scope, read->source, outcome.plainText);
+    const auto saved = storage_.cacheMessageText(read->scope, read->source, outcome.plainText,
+                                                 outcome.htmlText);
     if (saved.ok())
-      read->reply(QStringLiteral("loaded"), outcome.plainText);
+      read->reply(QStringLiteral("loaded"), outcome.plainText, outcome.htmlText);
     else
       read->reply(saved.error == StorageError::Conflict
                       ? QStringLiteral("needs-sync") : QStringLiteral("unavailable"));

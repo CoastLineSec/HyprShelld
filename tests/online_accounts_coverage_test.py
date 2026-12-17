@@ -126,7 +126,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIsNotNone(match)
         suites = [name.replace("_", "-") for name in match.group(1).split()]
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for suite in [*suites, "emaild-api-mail"]:
+        for suite in [*suites, "emaild-api-mail", "emaild-html", "email-renderer", "email-message-import"]:
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
@@ -134,7 +134,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         guide = (ROOT / "docs/online-accounts.md").read_text()
         self.assertIn("## What applications can use today", guide)
         self.assertIn(
-            "Emaild loads plain text on demand",
+            "Emaild loads formatted mail on demand with a plain-text fallback",
             guide,
         )
         self.assertIn("Sending and viewing server attachments are unavailable.", guide)

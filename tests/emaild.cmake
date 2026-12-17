@@ -13,7 +13,7 @@ target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
     hyprshelld-emaild-core Qt6::Test)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
-foreach(kind IN ITEMS imap-sync sync-coordinator api-mail)
+foreach(kind IN ITEMS imap-sync sync-coordinator api-mail html)
     string(REPLACE "-" "_" test_source "${kind}")
     qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
     target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE
@@ -90,3 +90,17 @@ target_include_directories(hyprshelld-email-message-import-test PRIVATE "${PROJE
 target_link_libraries(hyprshelld-email-message-import-test PRIVATE hyprshelld-email-client Qt6::Test)
 add_test(NAME email-message-import COMMAND hyprshelld-email-message-import-test)
 set_tests_properties(email-message-import PROPERTIES TIMEOUT 45 LABELS email)
+
+if(TARGET hyprshelld-mail-renderer)
+    find_package(Qt6QuickTest REQUIRED)
+    qt_add_executable(hyprshelld-email-renderer-test email_renderer_test.cpp)
+    target_include_directories(hyprshelld-email-renderer-test PRIVATE "${PROJECT_SOURCE_DIR}/src/email")
+    target_link_libraries(hyprshelld-email-renderer-test PRIVATE
+        hyprshelld-mail-renderer hyprshelld-ui Qt6::QuickTest Qt6::Network)
+    qt_add_resources(hyprshelld-email-renderer-test mail_test_document PREFIX "/mail"
+        BASE "${PROJECT_SOURCE_DIR}/src/email" FILES "${PROJECT_SOURCE_DIR}/src/email/MailDocument.qml")
+    add_test(NAME email-renderer COMMAND hyprshelld-email-renderer-test
+        -input "${CMAKE_CURRENT_SOURCE_DIR}/visual/tst_email_html.qml" -import "${QT_QML_OUTPUT_DIRECTORY}")
+    set_tests_properties(email-renderer PROPERTIES TIMEOUT 75 LABELS email SKIP_RETURN_CODE 77
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
+endif()

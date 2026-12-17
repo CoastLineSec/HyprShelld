@@ -1,0 +1,97 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
+import HyprShelld.UI
+import "../../src/email" as EmailApp
+
+ApplicationWindow {
+    id: window
+
+    width: 1240
+    height: 820
+    visible: true
+    color: ShellTheme.canvas
+    font.family: ShellTheme.fontFamily
+    property alias view: view
+    property alias mail: fakeMail
+    property alias preferences: fakePreferences
+    property alias captureRoot: captureRoot
+
+    palette.window: ShellTheme.canvas
+    palette.windowText: ShellTheme.onSurface
+    palette.base: ShellTheme.card
+    palette.text: ShellTheme.onSurface
+    palette.button: ShellTheme.floating
+    palette.buttonText: ShellTheme.onSurface
+    palette.highlight: ShellTheme.primary
+    palette.highlightedText: ShellTheme.primaryForeground
+    palette.placeholderText: ShellTheme.onSurfaceMuted
+    palette.mid: ShellTheme.outline
+    palette.dark: ShellTheme.outlineStrong
+    palette.light: ShellTheme.floating
+
+    QtObject {
+        id: fakeMail
+
+        property bool ready: true
+        property bool available: true
+        property QtObject messagePreview: QtObject {}
+        signal draftFinished(string operation, string scope, var result, string error)
+        function requestDraft(operation, scope, values) {
+            const draft = {draftId: "local-one", revision: "1", interrupted: true,
+                subject: "Winter print workshop", to: "library@example.test",
+                cc: "morgan@example.test", bcc: "", updatedUtcMs: 1780416120000,
+                plainBody: "Hello,\n\nIs there still room in the Saturday printmaking class?\n\nThanks,\nAlex"};
+            if (operation === "list")
+                draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
+            else if (operation === "get")
+                draftFinished(operation, scope, draft, "");
+        }
+        property bool busy: false
+        property string errorMessage: ""
+        property string notice: ""
+        property var profiles: []
+        property var folders: []
+        property var messages: []
+        property var reading: ({})
+        property bool hasNewer: false
+        property bool hasOlder: false
+        property bool canFetchOlder: false
+        function selectProfile(profileId) {}
+        function selectFolder(profileId, folderId) {}
+        function selectMessage(messageId) { reading = messageId ? {messageId, state: "loading"} : {}; }
+        function refresh() {}
+        function synchronize(profileId) {}
+        function openOnlineAccounts() {}
+    }
+
+    QtObject {
+        id: fakePreferences
+
+        property bool available: true
+        property bool busy: false
+        property string errorMessage: ""
+        property string density: "comfortable"
+        property string readingPane: "right"
+        signal saved()
+        signal saveFailed()
+        function save(density, readingPane) {}
+    }
+
+    Rectangle {
+        id: captureRoot
+        anchors.fill: parent
+        color: ShellTheme.canvas
+
+        EmailApp.EmailView {
+            id: view
+            anchors.fill: parent
+            mail: fakeMail
+            preferences: fakePreferences
+        }
+
+        Component.onCompleted: view.Overlay.overlay.parent = captureRoot
+    }
+}

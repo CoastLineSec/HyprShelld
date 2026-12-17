@@ -179,8 +179,9 @@ remain available for existing clients. SetInboxFolder changes only a local
 preference for a selectable custom folder. All Inboxes includes these folders
 alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
-ReadMessage returns the selected message's plain text in a private reply
-after verifying the caller and exact account binding. A cached text read
+ReadMessage returns the selected message's plain text and optional sanitized
+HTML fragment in a private reply after verifying the caller and exact account
+binding. Opening a cached copy
 requires no network or credential lease. Remote content, server attachment
 viewing, outgoing submission and server mutation remain disabled.
 

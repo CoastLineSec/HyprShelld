@@ -91,6 +91,23 @@ void EmailDraftsTest::previewIntake()
     QCOMPARE(draft->value("plainBody").toString(), text);
     QVERIFY(draft->value("bcc").toString().isEmpty());
     QVERIFY(!draft->contains("from"));
+
+    QFile html(folder.filePath(u"receipt.eml"_s));
+    QVERIFY(html.open(QIODevice::WriteOnly));
+    const auto source = "Content-Type: text/html; charset=UTF-8\nBcc: private@example.test\n\n"
+                        "<h2>Receipt</h2><p>Paid</p><img src='https://example.test/track'>"_ba;
+    QCOMPARE(html.write(source), source.size());
+    html.close();
+    preview.openMessage(QUrl::fromLocalFile(html.fileName()));
+    QTRY_VERIFY(!preview.loading());
+    QVERIFY(preview.error().isEmpty());
+    QVERIFY(preview.fields().value("htmlText").toString().contains("<h2>Receipt</h2>"));
+    QVERIFY(!preview.fields().value("htmlText").toString().contains("track"));
+    const auto imported = preview.draft();
+    QVERIFY(imported);
+    QVERIFY(!imported->contains("htmlText"));
+    QVERIFY(imported->value("bcc").toString().isEmpty());
+    QCOMPARE(imported->value("plainBody").toString(), u"Receipt\nPaid"_s);
     preview.clear();
     QVERIFY(!preview.draft());
 }

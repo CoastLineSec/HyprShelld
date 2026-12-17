@@ -12,7 +12,7 @@ struct Result {
     QString warning;
 };
 
-// Only plain text, visible envelope fields and inert file copies leave the decoder.
+// The optional formatted preview contains only a sanitized fragment.
 // A failed decode never returns a partial message.
 [[nodiscard]] Result decode(const QByteArray &message);
 
