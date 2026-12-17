@@ -396,6 +396,31 @@ struct ImapMessageQueryResult final : StorageResult {
   QVector<ImapMessageEnvelope> messages;
 };
 
+struct MessageSearch final {
+  QString text;
+  QString sender;
+  QString recipient;
+  QString subject;
+  QString folderId;
+  qint64 fromUtcMs = 0;
+  qint64 untilUtcMs = 0;
+  bool unread = false;
+  bool starred = false;
+  bool attachments = false;
+  bool includeBody = true;
+};
+
+struct MessageSearchHit final {
+  ImapMessageEnvelope message;
+  QString snippet;
+  bool hasAttachments = false;
+};
+
+struct MessageSearchResult final : StorageResult {
+  QVector<MessageSearchHit> hits;
+  QVector<ImapFolderSnapshot> folders;
+};
+
 class EmailStorage final {
 public:
   // The optional hook is an internal deterministic crash/failure seam used by
@@ -526,6 +551,12 @@ public:
       qsizetype limit, qint64 beforeUtcMs = 0,
       QStringView beforeMessageId = {}, QStringView unifiedRole = {},
       bool nativeIds = false) const;
+  [[nodiscard]] std::optional<QVector<EmailProfileBinding>> activeSearchProfiles() const;
+  [[nodiscard]] ImapFolderQueryResult searchFolders(const ProfileScope &scope) const;
+  [[nodiscard]] MessageSearchResult searchMessages(
+      const ProfileScope &scope, const MessageSearch &search, qsizetype limit,
+      qint64 beforeUtcMs = 0, QStringView beforeMessageId = {},
+      CancellationCheck cancelled = {}) const;
   [[nodiscard]] StorageResult setInboxFolder(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
       QStringView folderId, bool included);

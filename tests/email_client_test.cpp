@@ -271,6 +271,10 @@ public:
     QVariantMap nextMailbox;
     QStringList inclusions;
     int unifiedReads = 0;
+    QList<QVariantMap> searches;
+    QVariantList searchRows;
+    bool delaySearch = false;
+    int cancelledSearches = 0;
 
 public slots:
     QVariantMap GetIdentities(const QString &id, const QString &receipt, qulonglong generation)
@@ -517,6 +521,29 @@ public slots:
         return !badAck;
     }
 
+    QVariantMap SearchMessages(const QVariantMap &query, qlonglong beforeDate, const QString &beforeId, uint limit)
+    {
+        searches.append(query);
+        beforeIds.append(beforeId);
+        beforeDates.append(beforeDate);
+        if (delaySearch) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (limit != 100)
+            return {};
+        return {{"version", 1u}, {"state", "ready"}, {"errorCode", QString()},
+                {"hasMore", searchRows.size() > 100}, {"filingFolders", filingFolders},
+                {"messages", searchRows.mid(0, 100)}};
+    }
+
+    bool CancelSearch()
+    {
+        ++cancelledSearches;
+        return true;
+    }
+
     QVariantMap GetUnifiedPage(const QString &role, qlonglong beforeDate, const QString &beforeId, uint limit)
     {
         roles.append(role);
@@ -640,6 +667,134 @@ private slots:
             QVERIFY(!text.contains(connectionId));
             QVERIFY(!text.contains(bindingReceipt));
         }
+    }
+
+    void crossAccountSearchRetainsPrivateActionTargets()
+    {
+        const auto state = imapSnapshot(2);
+        const auto work = state.value("profiles").toList().last().toMap();
+        const auto workId = work.value("profileId").toString();
+        FakeEmailRuntime runtime(state);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        client.selectProfile(profileId);
+        QTRY_VERIFY(!client.busy() && client.activeFolder() == inboxId);
+        auto hit = cachedHeader();
+        hit.insert(QVariantMap{{"profileId", workId}, {"folderId", archiveId}, {"folderName", "Archive"},
+            {"accountName", "Work"}, {"searchSnippet", "Received Tuesday"}, {"hasAttachments", true}});
+        runtime.searchRows = {hit};
+        runtime.filingFolders = {{workId, QVariantList{
+            QVariantMap{{"folderId", inboxId}, {"name", "Inbox"}, {"role", "inbox"}},
+            QVariantMap{{"folderId", archiveId}, {"name", "Archive"}, {"role", "archive"}}}}};
+        client.searchMessages({{"text", " Tuesday "}, {"unread", true}});
+        QTRY_VERIFY(!client.searching());
+        QVERIFY2(client.searchError().isEmpty(), qPrintable(client.searchError()));
+        QCOMPARE(client.messages().size(), 1);
+        const auto row = client.messages().first().toMap();
+        QCOMPARE(row.value("profileId"), profileId);
+        QCOMPARE(row.value("folderId"), inboxId);
+        QCOMPARE(row.value("accountName").toString(), QStringLiteral("Work"));
+        QCOMPARE(row.value("searchSnippet").toString(), QStringLiteral("Received Tuesday"));
+        QCOMPARE(client.searchQuery().value("text").toString(), QStringLiteral("Tuesday"));
+        QVERIFY(runtime.searches.last().value("includeBody").toBool());
+        QVERIFY(runtime.syncRequests.isEmpty() && runtime.bodyRequests.isEmpty() && runtime.downloads.isEmpty());
+        QVERIFY(!client.rememberSearches() && client.searchHistory().isEmpty());
+        QCOMPARE(client.moveDestinations({messageId}).size(), 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), QStringLiteral("loaded"));
+        QCOMPARE(runtime.bodyRequests.last(),
+                 (QVariantList{workId, work.value("bindingReceipt"), 4ULL, archiveId, messageId}));
+        runtime.searchRows.clear();
+        client.setMessageFlag({messageId}, "read");
+        QTRY_VERIFY(!client.busy() && runtime.searches.size() == 2);
+        QCOMPARE(runtime.flagRequests.last(),
+                 (QVariantList{workId, work.value("bindingReceipt"), 4ULL, archiveId, QStringList{messageId}, "read"}));
+        QVERIFY(client.searchActive() && client.messages().isEmpty() && client.reading().isEmpty());
+        runtime.filingFolders.clear();
+        client.clearSearch();
+        QTRY_VERIFY(!client.searchActive() && !client.busy() && client.messages().size() == 1);
+        QVERIFY(!client.messages().first().toMap().contains("searchSnippet"));
+    }
+
+    void searchHistoryIsOptionalBoundedAndEphemeral()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        client.setRememberSearches(true);
+        client.searchMessages({{"text", "x"}, {"unsafe", true}});
+        client.searchMessages({{"unread", true}, {"profileId", client.newDraftId()}});
+        client.searchMessages({{"fromDate", "2026-12-17"}, {"toDate", "2026-01-01"}});
+        QVERIFY(!client.searchError().isEmpty() && client.searchHistory().isEmpty() && runtime.searches.isEmpty());
+        for (int index = 0; index < 12; ++index)
+            client.searchMessages({{"text", QString::number(index)}});
+        client.searchMessages({{"text", " 5 "}});
+        QTRY_VERIFY(!client.busy() && runtime.searches.size() == 13);
+        QCOMPARE(client.searchHistory().size(), 10);
+        QCOMPARE(client.searchHistory().first().toMap().value("text").toString(), QStringLiteral("5"));
+        QCOMPARE(client.searchHistory().last().toMap().value("text").toString(), QStringLiteral("2"));
+        client.removeSearch(-1);
+        client.removeSearch(10);
+        client.removeSearch(0);
+        QCOMPARE(client.searchHistory().size(), 9);
+        client.clearSearchHistory();
+        QVERIFY(client.searchHistory().isEmpty());
+        client.searchMessages({{"starred", true}});
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(client.searchHistory().size(), 1);
+        client.setRememberSearches(false);
+        QVERIFY(client.searchHistory().isEmpty());
+        client.setRememberSearches(true);
+        client.searchMessages({{"starred", true}});
+        QTRY_VERIFY(!client.busy());
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(client.searchHistory().isEmpty() && !client.searchActive() && client.searchQuery().isEmpty());
+    }
+
+    void searchRejectsStaleAndOutOfScopeResults()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 1 && !client.busy());
+        runtime.delaySearch = true;
+        client.searchMessages({{"text", "Tuesday"}});
+        QTRY_COMPARE(runtime.searches.size(), 1);
+        QVERIFY(client.searching() && client.messages().isEmpty());
+        client.selectFolder(profileId, inboxId);
+        QTRY_VERIFY(!client.busy() && runtime.cancelledSearches == 1);
+        QVERIFY(!client.searchActive());
+        runtime.delaySearch = false;
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(QVariantMap{}))));
+        QTest::qWait(50);
+        QVERIFY(client.searchError().isEmpty() && client.messages().size() == 1);
+        auto row = cachedHeader();
+        row.insert(QVariantMap{{"accountName", "Personal"}, {"folderName", "Inbox"},
+                               {"searchSnippet", "Tuesday"}, {"hasAttachments", false}});
+        runtime.searchRows = {row};
+        client.searchMessages({{"text", "Tuesday"}, {"includeBody", false}});
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.messages().isEmpty() && !client.searchError().isEmpty());
+        client.searchMessages({{"text", "Tuesday"}, {"profileId", profileId}, {"folderId", archiveId}});
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.messages().isEmpty() && !client.searchError().isEmpty());
+        row["searchSnippet"] = QString(321, 'x');
+        runtime.searchRows = {row};
+        client.searchMessages({{"text", "Tuesday"}});
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.messages().isEmpty() && !client.searchError().isEmpty());
+        row["searchSnippet"] = "Tuesday";
+        row["nativeId"] = "private";
+        runtime.searchRows = {row};
+        client.searchMessages({{"text", "Tuesday"}});
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.messages().isEmpty() && !client.searchError().isEmpty());
     }
 
     void mailboxIsLocalUntilExplicitSync()

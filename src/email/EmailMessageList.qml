@@ -9,6 +9,22 @@ ShellSectionBackground {
     id: root
 
     required property var messages
+    required property var mail
+    property bool canSearch: false
+    readonly property bool searching: mail.searching === true
+    readonly property bool results: mail.searchActive === true
+    readonly property var criteria: results ? mail.searchQuery : ({})
+    readonly property bool searchReady: canSearch && !lifecycleBlocked && !changingFlags && mail.available
+        && mail.transfer?.state !== "downloading" && (!mail.busy || searching)
+    readonly property string searchScope: mail.available ? JSON.stringify(Array.from(mail.profiles || [])
+        .filter(item => item.syncEligible && !item.unified).map(item => item.draftScope).sort()) : ""
+    onSearchScopeChanged: {
+        search.clear();
+        filters.close();
+    }
+    readonly property bool filtering: filters.visible
+    signal searchRequested(var query)
+    signal endSearch()
     property string selectedMessageId: ""
     property string attachmentMessageId: ""
     property string folderName: ""
@@ -36,6 +52,8 @@ ShellSectionBackground {
     property bool lifecycleBlocked: false
     property alias query: search.text
     readonly property var visibleMessages: {
+        if (canSearch || results)
+            return messages;
         const needle = query.trim().toLocaleLowerCase();
         return needle ? messages.filter(message => [message.senderName, message.senderAddress,
             message.subject, message.accountName, message.folderName, message.recipients,
@@ -49,6 +67,70 @@ ShellSectionBackground {
     signal newerRequested()
     signal olderRequested()
     clip: true
+
+    function showFilters() {
+        if (searchReady)
+            filters.show(Object.assign({}, criteria, {text: search.text}));
+    }
+
+    function focusSearch() {
+        search.forceActiveFocus(Qt.ShortcutFocusReason);
+        search.selectAll();
+    }
+
+    function submit(values) {
+        if (!searchReady)
+            return;
+        clearSelection();
+        search.text = values.text || "";
+        searchRequested(values);
+        focusSearch();
+    }
+
+    function finishSearch() {
+        if (!searchReady)
+            return;
+        search.clear();
+        clearSelection();
+        endSearch();
+    }
+
+    // Keep the format constant and escape in both modes. During a model
+    // change Qt can update the text and its format in either order.
+    function emphasized(value, field, excerpt = false) {
+        const literal = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (!results)
+            return literal(value);
+        const terms = [criteria.text, field].filter(Boolean)
+            .map(word => word.replace(/[.*+?^$()|[\]\\]/g, "\\$&"));
+        if (!terms.length)
+            return literal(value);
+        const matches = new RegExp("(" + terms.join("|") + ")", "gi");
+        // A cached excerpt can carry much more context than two lines fit.
+        const offset = excerpt ? value.search(matches) : -1;
+        if (offset > 24) {
+            let start = offset - 16;
+            if (value.charCodeAt(start) >= 0xdc00 && value.charCodeAt(start) <= 0xdfff)
+                ++start;
+            value = "…" + value.slice(start);
+        }
+        return value.split(matches).map((part, index) => index % 2
+            ? "<b><u><font color='" + ShellTheme.accentText + "'>" + literal(part) + "</font></u></b>"
+            : literal(part)).join("");
+    }
+
+    onResultsChanged: {
+        clearSelection();
+        if (!results)
+            search.clear();
+    }
+
+    EmailSearchDialog {
+        id: filters
+        mail: root.mail
+        ready: root.searchReady
+        onSubmitted: query => root.submit(query)
+    }
 
     function clearSelection() {
         selecting = false;
@@ -158,7 +240,7 @@ ShellSectionBackground {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.selecting ? qsTr("%1 selected").arg(root.selection.length)
-                    : root.folderName || qsTr("Messages")
+                    : root.results ? qsTr("Search results") : root.folderName || qsTr("Messages")
                 textFormat: Text.PlainText
                 color: ShellTheme.onSurface
                 font.pixelSize: root.selecting && root.width < 350 ? 15 : ControlMetrics.precise ? 17 : 20
@@ -167,7 +249,7 @@ ShellSectionBackground {
                 Accessible.role: Accessible.Heading
             }
             Label {
-                visible: !root.selecting
+                visible: !root.selecting && !root.searching
                 readonly property double count: root.visibleMessages.length
                 text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
@@ -232,7 +314,7 @@ ShellSectionBackground {
             objectName: "emailIncludeInInbox"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            visible: root.canInclude && !root.selecting
+            visible: root.canInclude && !root.selecting && !root.results
             text: qsTr("Include in All Inboxes")
             enabled: !root.lifecycleBlocked && !root.syncing && !root.busy
             checked: root.included
@@ -240,15 +322,87 @@ ShellSectionBackground {
             Accessible.description: qsTr("Show this folder with incoming mail from all enabled accounts.")
             onClicked: root.inclusionRequested(!root.included)
         }
-        ShellSearchField {
-            id: search
-            objectName: "emailMessageSearch"
+        RowLayout {
             Layout.fillWidth: true
-            placeholderText: qsTr("Search loaded messages")
-            enabled: (root.messages.length > 0 || hasQuery) && !root.lifecycleBlocked && !root.changingFlags
-            Accessible.name: placeholderText
-            Keys.onDownPressed: if (list.count) list.forceActiveFocus(Qt.TabFocusReason)
-            onAccepted: if (list.count) root.activate(Math.max(0, list.currentIndex))
+            spacing: 6
+
+            ShellSearchField {
+                id: search
+                objectName: "emailMessageSearch"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                maximumLength: 256
+                placeholderText: root.canSearch ? qsTr("Search mail") : qsTr("Search loaded messages")
+                enabled: root.canSearch ? root.searchReady
+                    : (root.messages.length > 0 || hasQuery) && !root.lifecycleBlocked && !root.changingFlags
+                Accessible.name: placeholderText
+                Accessible.description: root.canSearch ? qsTr("Ctrl+F. Enter searches synced mail. Down moves to results.") : ""
+                Keys.onDownPressed: if (list.count && !root.searching) list.forceActiveFocus(Qt.TabFocusReason)
+                Keys.onEscapePressed: event => {
+                    event.accepted = !inputMethodComposing && (hasQuery || root.results);
+                    if (event.accepted) {
+                        if (root.results)
+                            root.finishSearch();
+                        else
+                            clearQuery();
+                    }
+                }
+                onTextEdited: if (!text && root.results) root.finishSearch()
+                onAccepted: {
+                    if (root.canSearch) {
+                        if (text.trim() || root.results)
+                            root.submit(Object.assign({}, root.criteria, {text: text.trim()}));
+                        else
+                            filters.show({});
+                    } else if (list.count) {
+                        root.activate(Math.max(0, list.currentIndex));
+                    }
+                }
+            }
+            EmailButton {
+                objectName: "emailRunSearch"
+                visible: root.canSearch && !!search.text.trim() && search.text.trim() !== root.criteria.text
+                enabled: root.searchReady
+                implicitWidth: 44
+                horizontalPadding: 4
+                text: qsTr("Go")
+                Accessible.name: qsTr("Search synced mail")
+                onClicked: search.accepted()
+            }
+            EmailButton {
+                objectName: "emailSearchFilters"
+                visible: root.canSearch
+                enabled: root.searchReady
+                implicitWidth: contentItem.implicitWidth + 20
+                horizontalPadding: 9
+                text: qsTr("Filters…")
+                Accessible.name: qsTr("Search filters and history")
+                onClicked: root.showFilters()
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.results
+            Label {
+                objectName: "emailSearchScope"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.searching ? qsTr("Searching synced mail…") : filters.summary(root.criteria)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 12
+            }
+            EmailButton {
+                objectName: "emailEndSearch"
+                implicitWidth: contentItem.implicitWidth + 20
+                horizontalPadding: 9
+                implicitHeight: 32
+                text: root.searching ? qsTr("Stop") : qsTr("Done")
+                Accessible.name: qsTr("Close search and return to the folder")
+                enabled: root.searchReady
+                onClicked: root.finishSearch()
+            }
         }
 
         ListView {
@@ -264,7 +418,7 @@ ShellSectionBackground {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ShellScrollBar { id: scroll }
             Accessible.role: Accessible.List
-            Accessible.name: root.folderName
+            Accessible.name: root.results ? qsTr("Search results") : root.folderName
             Keys.onPressed: event => {
                 if (root.lifecycleBlocked || root.changingFlags || currentIndex < 0 || currentIndex >= count)
                     return;
@@ -272,6 +426,10 @@ ShellSectionBackground {
                     root.selectPage();
                 else if (event.key === Qt.Key_Escape && root.selecting)
                     root.clearSelection();
+                else if (event.key === Qt.Key_Escape && root.results)
+                    root.finishSearch();
+                else if (event.key === Qt.Key_Up && currentIndex === 0 && root.searchReady)
+                    root.focusSearch();
                 else if (event.key === Qt.Key_Space && (event.modifiers & Qt.ControlModifier) && root.canSelect)
                     root.toggle(currentIndex);
                 else if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key))
@@ -288,12 +446,17 @@ ShellSectionBackground {
                 objectName: "emailMessageRow-" + index
                 readonly property bool selected: root.selecting ? root.selection.includes(modelData.messageId)
                     : root.selectedMessageId === modelData.messageId
-                readonly property bool hasAttachment: modelData.hasAttachment === true || root.attachmentMessageId === modelData.messageId
-                readonly property string sender: root.role === "sent" && modelData.recipients
+                readonly property bool hasAttachment: modelData.hasAttachment === true || modelData.hasAttachments === true
+                    || root.attachmentMessageId === modelData.messageId
+                readonly property string snippet: root.results ? modelData.searchSnippet || "" : ""
+                readonly property bool addressHit: root.results && [root.criteria.text, root.criteria.sender]
+                    .some(term => term && modelData.senderAddress?.toLowerCase().includes(term.toLowerCase()))
+                readonly property string sender: addressHit ? modelData.senderAddress
+                    : !root.results && root.role === "sent" && modelData.recipients
                     ? qsTr("To %1").arg(modelData.recipients)
                     : modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
                 readonly property string context: [modelData.accountName, modelData.folderName,
-                    root.role === "sent" ? modelData.senderAddress : modelData.recipients].filter(Boolean).join(" · ")
+                    !root.results && root.role === "sent" ? modelData.senderAddress : modelData.recipients].filter(Boolean).join(" · ")
                 readonly property string subject: modelData.subject || qsTr("No subject")
                 readonly property string received: {
                     if (!modelData.receivedAtUtcMs)
@@ -310,7 +473,7 @@ ShellSectionBackground {
                 activeFocusOnTab: false
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
-                Accessible.name: [modelData.unread ? qsTr("Unread") : "", context, sender, subject, received,
+                Accessible.name: [modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received,
                     hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Starred") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
                 Keys.onSpacePressed: event => {
@@ -364,8 +527,8 @@ ShellSectionBackground {
                             Label {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                text: row.sender
-                                textFormat: Text.PlainText
+                                text: root.emphasized(row.sender, root.criteria.sender)
+                                textFormat: Text.StyledText
                                 elide: Text.ElideRight
                                 font.pixelSize: 14
                                 font.weight: row.modelData.unread ? Font.Bold : Font.Medium
@@ -386,8 +549,9 @@ ShellSectionBackground {
                             Label {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                text: row.subject
-                                textFormat: Text.PlainText
+                                objectName: "emailResultSubject-" + row.index
+                                text: root.emphasized(row.subject, root.criteria.subject)
+                                textFormat: Text.StyledText
                                 elide: Text.ElideRight
                                 color: ShellTheme.onSurface
                                 font.weight: row.modelData.unread ? Font.DemiBold : Font.Normal
@@ -408,11 +572,24 @@ ShellSectionBackground {
                             }
                         }
                         Label {
+                            objectName: "emailResultSnippet-" + row.index
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: !!row.snippet
+                            text: root.emphasized(row.snippet, "", true)
+                            textFormat: Text.StyledText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            color: ShellTheme.onSurface
+                            font.pixelSize: 13
+                        }
+                        Label {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             visible: !!text && (row.modelData.metadataOnly || root.density !== "compact")
-                            text: row.modelData.metadataOnly ? row.context : row.modelData.preview || ""
-                            textFormat: Text.PlainText
+                            text: root.emphasized(row.modelData.metadataOnly ? row.context : row.modelData.preview || "", root.criteria.recipient)
+                            textFormat: Text.StyledText
                             elide: Text.ElideRight
                             color: row.detailColor
                             font.pixelSize: 12
@@ -426,7 +603,11 @@ ShellSectionBackground {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 32, 300)
                 visible: list.count === 0
-                text: root.query.trim() ? qsTr("No messages match this search.")
+                textFormat: Text.PlainText
+                text: root.searching ? qsTr("Searching…")
+                    : root.results && root.mail.searchError ? qsTr("Try searching again.")
+                    : root.results ? qsTr("No matches in synced mail. Try fewer filters or sync more messages.")
+                    : root.query.trim() ? qsTr("No messages match this search.")
                     : root.syncing ? qsTr("Syncing message headers…")
                     : root.total === 0 ? qsTr("This folder is empty.")
                     : root.canFetchOlder ? qsTr("Load older messages to look further back.")

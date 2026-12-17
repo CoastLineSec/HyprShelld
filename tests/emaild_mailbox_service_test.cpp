@@ -1,5 +1,6 @@
 #include "emaild/email_engine_service.h"
 #include "emaild/email_storage.h"
+#include "email/email_client.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -158,6 +159,9 @@ private slots:
   void cleanup() { engine.unregisterObject(emailObjectPath); }
   void projectsBoundedMetadataWithoutAuthorityIdentifiers();
   void mergesUnifiedInboxDeterministically();
+  void searchesBoundedLocalMailAcrossAccounts();
+  void rejectsLateSearchAfterPeerLoss();
+  void windowSearchesAndPagesThroughTheEngine();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
   void organizationRequiresBoundOneUseUndo();
   void organizationPreservesOfflineCopiesAndLabels();
@@ -378,6 +382,150 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   QCOMPARE(unified("trash").size(), 3);
   QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
               .contains("error"));
+}
+
+void EmaildMailboxServiceTest::searchesBoundedLocalMailAcrossAccounts() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto personal = binding(QStringLiteral("Personal"));
+  const auto work = binding(QStringLiteral("Work"));
+  const auto home = id(), office = id(), first = id(), second = id(), old = id();
+  const auto date = QDate(2026, 11, 1).startOfDay().toMSecsSinceEpoch();
+  seed(storage, personal, home, {envelope(old, 1, date - 1), envelope(first, 2, date)});
+  seed(storage, work, office, {envelope(second, 1, date)});
+  const ProfileScope scope{personal.profileId, personal.bindingReceipt, 7};
+  const auto local = storage.readMessage(scope, home, first);
+  QVERIFY(storage.cacheMessageText(scope, local.source, u"March workshop",
+                                   u"<p>markup only</p>").ok());
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const auto search = [&](const QVariantMap &filters, uint limit = 100, const QVariantMap &after = {}) {
+    return call("SearchMessages", {filters, after.value("receivedAtUtcMs", 0LL),
+                                    after.value("messageId", QString{}), limit});
+  };
+  const QVariantMap query{{"sender", "AVERY"}, {"recipient", "user@"}, {"subject", "Fixture"},
+                          {"fromDate", "2026-11-01"}, {"toDate", "2026-11-01"},
+                          {"starred", true}, {"unread", true}};
+  const auto page = search(query, 1);
+  QCOMPARE(page.value("state").toString(), QStringLiteral("ready"));
+  QVERIFY(page.value("hasMore").toBool());
+  const auto row = page.value("messages").toList().value(0).toMap();
+  QCOMPARE(row.value("messageId").toString(), qMin(first, second));
+  const auto last = search(query, 1, row);
+  QVERIFY(!last.value("hasMore").toBool());
+  const auto next = last.value("messages").toList().value(0).toMap();
+  QCOMPARE(next.value("messageId").toString(), qMax(first, second));
+  QVERIFY(row.value("accountName") != next.value("accountName"));
+  const auto body = search({{"text", "WORKSHOP"}}).value("messages").toList();
+  QCOMPARE(body.size(), 1);
+  const auto match = body.first().toMap();
+  QCOMPARE(match.value("profileId"), personal.profileId);
+  QCOMPARE(match.value("folderId"), home);
+  QCOMPARE(match.value("searchSnippet"), QStringLiteral("March workshop"));
+  QVERIFY(!match.contains("bindingReceipt") && !match.contains("plainText") &&
+          !match.contains("nativeId") && !match.contains("htmlText"));
+  for (const auto &filter : QList<QVariantMap>{{{"text", "workshop"}, {"includeBody", false}},
+                                                {{"text", "markup only"}}, {{"attachments", true}},
+                                                {{"text", "workshop"}, {"profileId", work.profileId}}}) {
+    const auto none = search(filter);
+    QCOMPARE(none.value("state").toString(), QStringLiteral("ready"));
+    QVERIFY(none.value("messages").toList().isEmpty());
+  }
+  const auto scoped = search({{"text", "Fixture"}, {"profileId", work.profileId}, {"folderId", office}});
+  QCOMPARE(scoped.value("messages").toList().size(), 1);
+  QVERIFY(search({{"text", "Fixture"}, {"profileId", work.profileId}, {"folderId", home}}).contains("error"));
+  for (const auto &bad : QList<QVariantMap>{{}, {{"text", "  "}}, {{"text", "x\ny"}},
+             {{"text", QString(257, 'x')}}, {{"toDate", "2026-02-29"}},
+             {{"fromDate", "2026-12-02"}, {"toDate", "2026-12-01"}},
+             {{"unread", 1}}, {{"unread", true}, {"folderId", home}},
+             {{"text", "x"}, {"bcc", "hidden"}}}) {
+    QCOMPARE(search(bad).value("error").toString(),
+             QStringLiteral("org.hyprshelld.Email1.Error.InvalidRequest"));
+  }
+  QVERIFY(search(query, 201).contains("error"));
+  QVERIFY(search(query, 1, {{"receivedAtUtcMs", date}}).contains("error"));
+  QVERIFY(storage.prepareProfilePause(work.profileId, work.bindingReceipt, 8).ok());
+  QCOMPARE(search(query).value("messages").toList().size(), 1);
+  QVERIFY(search({{"text", "Fixture"}, {"profileId", work.profileId}}).contains("error"));
+  service.setAuthorityAvailable(false);
+  QVERIFY(search(query).contains("error"));
+}
+
+void EmaildMailboxServiceTest::windowSearchesAndPagesThroughTheEngine() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto home = binding(QStringLiteral("Personal"));
+  const auto work = binding(QStringLiteral("Work"));
+  const auto inboxId = id(), officeId = id();
+  QVector<ImapMessageEnvelope> personal, business;
+  for (int i = 1; i <= 60; ++i) {
+    personal.append(envelope(id(), i, 2 * i));
+    business.append(envelope(id(), i, 2 * i + 1));
+  }
+  seed(storage, home, inboxId, personal);
+  seed(storage, work, officeId, business);
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 100);
+  client.olderMessages();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 20);
+  const auto previous = client.messages();
+  client.loadSearchFolders(home.profileId);
+  client.loadSearchFolders(work.profileId);
+  QTRY_VERIFY(!client.loadingSearchFolders());
+  QVERIFY(client.searchFoldersError().isEmpty());
+  QCOMPARE(client.searchFolders().size(), 1);
+  const auto folder = client.searchFolders().first().toMap();
+  QCOMPARE(folder.value("profileId"), work.profileId);
+  QCOMPARE(folder.value("folderId"), officeId);
+  QCOMPARE(folder.value("name"), QStringLiteral("INBOX"));
+  client.searchMessages({{"text", "fixture"}});
+  QTRY_VERIFY(!client.searching());
+  QVERIFY2(client.searchError().isEmpty(), qPrintable(client.searchError()));
+  QCOMPARE(client.messages().size(), 100);
+  QVERIFY(!client.hasNewer() && client.hasOlder() && !client.canFetchOlder());
+  QCOMPARE(client.messages().first().toMap().value("accountName"), work.displayName);
+  client.olderMessages();
+  QTRY_VERIFY(!client.searching());
+  QVERIFY(client.hasNewer() && !client.hasOlder());
+  QCOMPARE(client.messages().size(), 20);
+  QCOMPARE(client.messages().last().toMap().value("messageId"), personal.first().messageId);
+  client.newerMessages();
+  QTRY_VERIFY(!client.searching() && client.messages().size() == 100);
+  client.searchMessages({{"text", "fixture"}, {"profileId", work.profileId}, {"folderId", officeId}});
+  QTRY_VERIFY(!client.searching());
+  QCOMPARE(client.messages().size(), 60);
+  client.clearSearch();
+  QTRY_VERIFY(!client.busy() && client.messages() == previous);
+  QVERIFY(client.hasNewer() && !client.searchActive());
+  QVERIFY(call("ListSearchFolders", {home.profileId, work.bindingReceipt, 7ULL}).contains("error"));
+  client.searchMessages({{"text", "fixture"}});
+  client.clearSearch();
+  QTRY_VERIFY(!client.busy() && client.messages() == previous);
+}
+
+void EmaildMailboxServiceTest::rejectsLateSearchAfterPeerLoss() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  seed(storage, binding(QStringLiteral("Work")), id(), {envelope(id(), 1, 1000)});
+  int checks = 0;
+  EmailEngineService service(storage, nullptr, [&](const QString &) { return ++checks == 1; });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const auto result = call("SearchMessages", {QVariantMap{{"text", "fixture"}}, 0LL, QString{}, 100u});
+  QCOMPARE(checks, 2);
+  QVERIFY(result.contains("error") && !result.contains("messages"));
 }
 
 void EmaildMailboxServiceTest::organizationRequiresBoundOneUseUndo() {

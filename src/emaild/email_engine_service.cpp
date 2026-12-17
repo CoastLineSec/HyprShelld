@@ -2,6 +2,9 @@
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
 #include "email_organization.h"
+#include "email_search.h"
+
+#include <atomic>
 #include "email_credential_lease_protocol.h"
 
 #include <QDBusArgument>
@@ -199,12 +202,16 @@ namespace {
   };
 }
 
+bool supportsMailbox(const EmailProfileBinding &binding) {
+  return binding.adapterKind == QStringLiteral("imap-smtp") ||
+         binding.adapterKind == QStringLiteral("proton-mail-bridge") ||
+         !EmailCredentialLease::mailApiEndpoint(binding.adapterKind).protocol.isEmpty();
+}
+
 [[nodiscard]] bool hasMailbox(const EmailProfileSummary &profile) {
   return profile.storageHealth == ProfileStorageHealth::Ready &&
          profile.binding.activationState == QStringLiteral("active") &&
-         (profile.binding.adapterKind == QStringLiteral("imap-smtp") ||
-          profile.binding.adapterKind == QStringLiteral("proton-mail-bridge") ||
-          !EmailCredentialLease::mailApiEndpoint(profile.binding.adapterKind).protocol.isEmpty());
+         supportsMailbox(profile.binding);
 }
 
 bool unifiedRole(QStringView role) {
@@ -280,6 +287,21 @@ QVariantList organizationFolders(const EmailProfileBinding &binding,
                                 {QStringLiteral("role"), role}});
   }
   return result;
+}
+
+void trimMergedPage(QVector<QVariantMap> &merged, uint limit) {
+  // Keep at most a page per merge, even with dozens of large mailboxes.
+  std::sort(merged.begin(), merged.end(), [](const QVariantMap &left,
+                                             const QVariantMap &right) {
+    const auto leftDate = left.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
+    const auto rightDate = right.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
+    if (leftDate != rightDate)
+      return leftDate > rightDate;
+    return left.value(QStringLiteral("messageId")).toString() <
+           right.value(QStringLiteral("messageId")).toString();
+  });
+  if (merged.size() > qsizetype(limit) + 1)
+    merged.resize(qsizetype(limit) + 1);
 }
 
 [[nodiscard]] QVariantMap messageMap(const QString &profileId,
@@ -382,6 +404,37 @@ QVariantList organizationFolders(const EmailProfileBinding &binding,
 
 } // namespace
 
+struct EmailEngineService::SearchRequest final {
+  QDBusConnection bus;
+  QDBusMessage call;
+  std::atomic_bool cancelled{false};
+
+  SearchRequest(const QDBusConnection &connection, const QDBusMessage &message)
+      : bus(connection), call(message) {}
+};
+
+EmailEngineService::~EmailEngineService() {
+  cancelSearch();
+  searchPool_.waitForDone();
+}
+
+void EmailEngineService::cancelSearch() {
+  if (!search_)
+    return;
+  search_->cancelled = true;
+  searchPool_.clear();
+  search_->bus.send(search_->call.createErrorReply(
+      emailError(u"Cancelled"), QStringLiteral("Mail search was cancelled.")));
+  search_.reset();
+}
+
+bool EmailEngineService::CancelSearch() {
+  if (!admitApplicationAccess() || !search_ || search_->call.service() != message().service())
+    return false;
+  cancelSearch();
+  return true;
+}
+
 struct EmailEngineService::ReadRequest final {
   QDBusConnection bus;
   QDBusMessage call;
@@ -441,6 +494,7 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
                                        ApplicationPeerCheck verifyApplicationPeer)
     : QObject(parent), storage_(storage),
       verifyApplicationPeer_(std::move(verifyApplicationPeer)) {
+  searchPool_.setMaxThreadCount(1);
   connect(&applicationWatcher_, &QDBusServiceWatcher::serviceOwnerChanged,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
     if (oldOwner.isEmpty())
@@ -448,6 +502,8 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
     if (sendReview_ && sendReview_->owner == oldOwner)
       sendReview_.reset();
     undoGroups_.removeIf([&](const auto &group) { return group.owner == oldOwner; });
+    if (search_ && search_->call.service() == oldOwner)
+      cancelSearch();
     cancelReads({}, oldOwner);
     if (syncCanceller_) {
       for (const auto &profile : foregroundOwners_.keys(oldOwner))
@@ -462,6 +518,7 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (!available) {
     sendReview_.reset();
     undoGroups_.clear();
+    cancelSearch();
     cancelReads();
   }
   if (!available && syncCanceller_)
@@ -602,18 +659,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       projected.insert(QStringLiteral("folderName"), names.value(message.sourceFolderId));
       merged.push_back(std::move(projected));
     }
-    // Keep at most a page per merge, even with dozens of large mailboxes.
-    std::sort(merged.begin(), merged.end(), [](const QVariantMap &left,
-                                               const QVariantMap &right) {
-      const auto leftDate = left.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
-      const auto rightDate = right.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
-      if (leftDate != rightDate)
-        return leftDate > rightDate;
-      return left.value(QStringLiteral("messageId")).toString() <
-             right.value(QStringLiteral("messageId")).toString();
-    });
-    if (merged.size() > qsizetype(limit) + 1)
-      merged.resize(qsizetype(limit) + 1);
+    trimMergedPage(merged, limit);
   }
   const auto hasMore = merged.size() > static_cast<qsizetype>(limit);
   if (hasMore)
@@ -634,6 +680,144 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       {QStringLiteral("inboxUnread"), inboxUnread},
       {QStringLiteral("filingFolders"), filingFolders},
   };
+}
+
+QVariantMap EmailEngineService::ListSearchFolders(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation) {
+  using namespace Qt::StringLiterals;
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.searchFolders({profileId, bindingReceipt, generation});
+  if (!result.ok()) {
+    fail(errorName(result.error), tr("Search folders are unavailable."));
+    return {};
+  }
+  QVariantList folders;
+  for (const auto &entry : result.folders) {
+    if (entry.folder.selectable)
+      folders.append(QVariantMap{{u"folderId"_s, entry.folder.folderId}, {u"name"_s, displayName(entry)}});
+  }
+  return {{u"version"_s, emailInterfaceVersion}, {u"profileId"_s, profileId}, {u"folders"_s, folders}};
+}
+
+QVariantMap EmailEngineService::SearchMessages(
+    const QVariantMap &query, qlonglong beforeUtcMs, const QString &beforeMessageId, uint limit) {
+  using namespace Qt::StringLiterals;
+  watchApplication();
+  if (!admitApplicationAccess())
+    return {};
+  const auto parsed = MailSearch::parse(query);
+  if (!parsed || !validPage(beforeUtcMs, beforeMessageId, limit)) {
+    fail(emailError(u"InvalidRequest"), tr("Check the search terms, dates and page."));
+    return {};
+  }
+  const auto &fields = parsed->fields;
+  const auto profileId = fields.value(u"profileId"_s).toString();
+  const MessageSearch search{
+      .text = fields.value(u"text"_s).toString(),
+      .sender = fields.value(u"sender"_s).toString(),
+      .recipient = fields.value(u"recipient"_s).toString(),
+      .subject = fields.value(u"subject"_s).toString(),
+      .folderId = fields.value(u"folderId"_s).toString(),
+      .fromUtcMs = parsed->fromUtcMs,
+      .untilUtcMs = parsed->untilUtcMs,
+      .unread = fields.value(u"unread"_s).toBool(),
+      .starred = fields.value(u"starred"_s).toBool(),
+      .attachments = fields.value(u"attachments"_s).toBool(),
+      .includeBody = fields.value(u"includeBody"_s).toBool(),
+  };
+  auto profiles = storage_.activeSearchProfiles();
+  if (profiles) {
+    profiles->removeIf([&](const auto &binding) {
+      return !supportsMailbox(binding) || (!profileId.isEmpty() && binding.profileId != profileId);
+    });
+  }
+  if (!profiles || profiles->isEmpty()) {
+    fail(emailError(u"ProfileUnavailable"), tr("No active mail account is available."));
+    return {};
+  }
+
+  // The single verified application has one result list. A replacement
+  // interrupts the previous scan and drops any queued work immediately.
+  cancelSearch();
+  setDelayedReply(true);
+  search_ = std::make_shared<SearchRequest>(connection(), message());
+  searchPool_.start([this, request = search_, profiles = std::move(*profiles),
+                     search, beforeUtcMs, beforeMessageId, limit] {
+    const auto cancelled = [&] { return request->cancelled.load(); };
+    QVector<QVariantMap> merged;
+    QVariantMap filing;
+    bool degraded = false;
+    int completed = 0;
+    for (const auto &binding : profiles) {
+      if (cancelled())
+        return;
+      const auto &id = binding.profileId;
+      const auto result = storage_.searchMessages(
+          {id, binding.bindingReceipt, binding.bindingGeneration}, search,
+          qsizetype(limit) + 1, beforeUtcMs, beforeMessageId, cancelled);
+      if (!result.ok()) {
+        degraded = true;
+        continue;
+      }
+      ++completed;
+      if (result.hits.isEmpty())
+        continue;
+      QHash<QString, QString> names;
+      for (const auto &entry : result.folders)
+        names.insert(entry.folder.folderId, displayName(entry));
+      filing.insert(id, organizationFolders(binding, result.folders));
+      for (const auto &hit : result.hits) {
+        const auto &folder = hit.message.sourceFolderId;
+        auto row = messageMap(id, folder, hit.message);
+        row.insert(u"accountName"_s, binding.displayName);
+        row.insert(u"folderName"_s, names.value(folder));
+        row.insert(u"searchSnippet"_s, hit.snippet);
+        row.insert(u"hasAttachments"_s, hit.hasAttachments);
+        merged.push_back(std::move(row));
+      }
+      trimMergedPage(merged, limit);
+    }
+    if (cancelled())
+      return;
+    const bool more = merged.size() > qsizetype(limit);
+    if (more)
+      merged.removeLast();
+    QVariantList messages;
+    QVariantMap destinations;
+    for (auto &row : merged) {
+      const auto id = row.value(u"profileId"_s).toString();
+      destinations.insert(id, filing.value(id));
+      messages.push_back(std::move(row));
+    }
+    QVariantMap page{{u"version"_s, emailInterfaceVersion},
+                     {u"state"_s, degraded ? u"degraded"_s : u"ready"_s},
+                     {u"errorCode"_s, degraded ? u"local-mailbox-unavailable"_s : QString{}},
+                     {u"messages"_s, messages}, {u"hasMore"_s, more},
+                     {u"filingFolders"_s, destinations}};
+    QMetaObject::invokeMethod(this, [this, request, page = std::move(page), completed,
+                                     profiles = std::move(profiles)] {
+      if (request != search_)
+        return;
+      search_.reset();
+      const auto current = storage_.activeSearchProfiles();
+      const bool valid = current && std::ranges::all_of(profiles, [&](const auto &previous) {
+        return std::ranges::any_of(*current, [&](const auto &binding) {
+          return previous.profileId == binding.profileId &&
+                 previous.bindingReceipt == binding.bindingReceipt &&
+                 previous.bindingGeneration == binding.bindingGeneration;
+        });
+      });
+      if (!completed || !valid || !authorityAvailable_ ||
+          !verifiedApplication(request->bus, request->call.service())) {
+        request->bus.send(request->call.createErrorReply(
+            emailError(u"ProfileUnavailable"), tr("Mail search is unavailable. Check account access.")));
+        return;
+      }
+      request->bus.send(request->call.createReply(QVariant(page)));
+    }, Qt::QueuedConnection);
+  });
+  return {};
 }
 
 QVariantMap EmailEngineService::RequestSync(const QString &requestId,
@@ -1615,6 +1799,8 @@ QVariantMap EmailEngineService::ReconcileProfile(
       previous->bindingReceipt != binding.bindingReceipt ||
       previous->bindingGeneration != binding.bindingGeneration ||
       binding.activationState != QStringLiteral("active");
+  if (changed)
+    cancelSearch();
   if (changed && sendReview_ && sendReview_->scope.profileId == binding.profileId)
     sendReview_.reset();
   if (previous && changed) {
@@ -1658,6 +1844,7 @@ QVariantMap EmailEngineService::PrepareDisable(
     return {};
   }
   sendReview_.reset();
+  cancelSearch();
   cancelReads();
   if (syncCanceller_)
     syncCanceller_(std::nullopt);
@@ -1730,6 +1917,7 @@ QVariantMap EmailEngineService::PrepareProfilePause(
   if (sendReview_ && sendReview_->scope.profileId == profileId)
     sendReview_.reset();
   undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == profileId; });
+  cancelSearch();
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
@@ -1789,6 +1977,7 @@ QVariantMap EmailEngineService::RetireProfile(
   if (sendReview_ && sendReview_->scope.profileId == profileId)
     sendReview_.reset();
   undoGroups_.removeIf([&](const auto &group) { return group.scope.profileId == profileId; });
+  cancelSearch();
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);

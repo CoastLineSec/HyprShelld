@@ -183,6 +183,20 @@ remain available for existing clients. SetInboxFolder changes only a local
 preference for a selectable custom folder. All Inboxes includes these folders
 alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
+ListSearchFolders checks the selected account receipt and generation before
+returning selectable local folder IDs and names. SearchMessages accepts
+literal text and filters from the verified EmailApp1 owner. An optional
+profile ID restricts the search to that active profile. A folder ID also
+requires its profile. Dates use local midnight boundaries with an exclusive
+upper limit on the following day. The engine checks the active bindings at
+admission and again before returning a private page of up to 200 rows.
+The window requests 100 at a time. Search results include the source folder,
+a known attachment indicator and up to 320 UTF-16 units of matching cached
+plain text. The window uses the original account and folder for each action.
+CancelSearch, replacement queries and owner or authority loss interrupt
+outstanding searches. Queries and excerpts never enter GetSnapshot, Searchd,
+account configuration or a provider request.
+
 SetMessageFlags requires the verified application, active profile, matching
 receipt and generation, one folder and 1–50 distinct message IDs from it.
 Allowed actions are `read`, `unread`, `star` and `unstar`. The engine uses

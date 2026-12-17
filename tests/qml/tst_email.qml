@@ -101,6 +101,32 @@ TestCase {
                 property var profiles: []
                 property var folders: []
                 property var messages: []
+                property bool searchActive: false
+                property bool searching: false
+                property string searchError: ""
+                property var searchMessages: null
+                property var searchQuery: ({})
+                property var searchFolders: []
+                property bool loadingSearchFolders: false
+                property string searchFoldersError: ""
+                property var folderRequests: []
+                function loadSearchFolders(profileId) {
+                    folderRequests = folderRequests.concat([profileId]);
+                    searchFolders = [];
+                    searchFoldersError = "";
+                    loadingSearchFolders = true;
+                }
+                property var searchHistory: []
+                property bool rememberSearches: false
+                onRememberSearchesChanged: if (!rememberSearches) clearSearchHistory()
+                function clearSearchHistory() { searchHistory = []; }
+                function removeSearch(index) { searchHistory = searchHistory.filter((row, i) => i !== index); }
+                function clearSearch() {
+                    searchQuery = {};
+                    searchActive = false;
+                    searchError = "";
+                    searching = false;
+                }
                 property int refreshCount: 0
                 property var syncRequests: []
                 property bool hasNewer: false
@@ -3289,6 +3315,259 @@ TestCase {
         mouseClick(findChild(window, "emailPreferencesSave"));
         compare(window.preferences.lastDensity, "compact");
         compare(window.preferences.lastReadingPane, "hidden");
+    }
+
+    function searchWindow(properties = {}) {
+        const window = managementWindow(properties);
+        const mail = window.mail;
+        mail.searchMessages = query => {
+            mail.searchQuery = query;
+            mail.searchActive = true;
+            if (mail.rememberSearches)
+                mail.searchHistory = [query].concat(mail.searchHistory);
+        };
+        return window;
+    }
+
+    function test_searchSyncedKeyboardAndLiteralHits() {
+        const window = searchWindow();
+        const mail = window.mail;
+        const panel = findChild(window, "emailWideMessages");
+        const field = findChild(panel, "emailMessageSearch");
+        const list = findChild(panel, "emailMessageList");
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        tryVerify(() => field.activeFocus);
+        field.text = "[a.+]";
+        compare(list.count, 2);
+        keyClick(Qt.Key_Return);
+        verify(mail.searchActive);
+        compare(mail.searchQuery.text, "[a.+]");
+        compare(mail.searchHistory.length, 0);
+        mail.messages = mail.messages.map((row, index) => Object.assign({}, row, {
+            subject: index ? "Body match" : "<img src='file:///tmp/x'> [A.+] & tags",
+            searchSnippet: index ? "Saved work" : "Before ".repeat(22) + "<i>[a.+]</i>",
+            folderName: index ? "Sent" : "Inbox", hasAttachments: index === 0
+        }));
+        compare(list.count, 2);
+        tryVerify(() => !!list.itemAtIndex(0)?.snippet);
+        const subject = findChild(list.itemAtIndex(0), "emailResultSubject-0");
+        verify(subject.text.includes("&lt;img") && subject.text.includes("&amp; tags"));
+        verify(!subject.text.includes("<img"));
+        verify(subject.text.includes("<u>") && subject.text.includes("[A.+]"));
+        const snippet = findChild(list.itemAtIndex(0), "emailResultSnippet-0");
+        verify(snippet.visible && snippet.text.startsWith("…") && snippet.text.includes("&lt;i&gt;") && snippet.text.includes("<u>"));
+        verify(list.itemAtIndex(0).hasAttachment);
+        compare(findChild(panel, "emailSearchScope").text, "All accounts");
+        mail.searchError = "Some accounts could not be searched.";
+        tryVerify(() => findChild(window, "emailMailboxNotice").text.includes("accounts"));
+        keyClick(Qt.Key_Down);
+        tryVerify(() => list.activeFocus);
+        keyClick(Qt.Key_Up);
+        tryVerify(() => field.activeFocus);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 1);
+        keyClick(Qt.Key_Return);
+        compare(mail.requestedMessageId, "message-2");
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !mail.searchActive);
+        compare(panel.query, "");
+        compare(window.view.selectedMessageId, "");
+    }
+
+    function test_searchFiltersAndHistoryAtMinimumSize() {
+        const window = searchWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const filters = findChild(window, "emailSearchFilters");
+        filters.click();
+        const dialog = findChild(window, "emailSearchDialog");
+        tryCompare(dialog, "opened", true);
+        const control = name => findChild(dialog, "emailSearch" + name);
+        const apply = findChild(dialog, "emailApplySearch");
+        verify(!apply.enabled);
+        const accounts = control("Account");
+        accounts.popup.open();
+        tryVerify(() => !!accounts.popup.contentItem.itemAtIndex(1));
+        compare(accounts.popup.contentItem.itemAtIndex(1).text, "CoastLine");
+        accounts.popup.close();
+        accounts.activated(1);
+        const folder = control("Folder");
+        compare(mail.folderRequests.length, 0);
+        compare(folder.count, 3);
+        folder.popup.open();
+        tryVerify(() => !!folder.popup.contentItem.itemAtIndex(2));
+        compare(folder.popup.contentItem.itemAtIndex(2).text, "Sent");
+        folder.popup.close();
+        folder.activated(2);
+        verify(!apply.enabled);
+        control("FromDate").text = "2025-02-29";
+        verify(!apply.enabled);
+        control("FromDate").text = "2024-02-29";
+        control("ToDate").text = "2024-02-28";
+        verify(!apply.enabled);
+        control("ToDate").text = "2024-03-01";
+        control("Sender").text = "Avery";
+        control("Recipient").text = "alex@example.test";
+        control("Subject").text = "Schedule";
+        for (const key of ["Attachments", "Unread", "Starred", "Body"])
+            control(key).click();
+        control("History").click();
+        const remember = findChild(dialog, "emailRememberSearches");
+        verify(!remember.checked);
+        remember.click();
+        verify(mail.rememberSearches);
+        control("History").click();
+        verify(apply.enabled);
+        apply.click();
+        tryCompare(dialog, "opened", false);
+        compare(mail.searchQuery, {text: "", profileId: "profile-1", folderId: "sent-1", sender: "Avery",
+            recipient: "alex@example.test", subject: "Schedule", fromDate: "2024-02-29",
+            toDate: "2024-03-01", attachments: true, unread: true, starred: true, includeBody: false});
+        compare(mail.searchHistory.length, 1);
+        filters.click();
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailResetFilters").click();
+        verify(!apply.enabled);
+        compare(control("Account").currentIndex, 0);
+        verify(control("Body").checked);
+        control("History").click();
+        tryVerify(() => !!findChild(dialog.contentItem, "emailRecentSearch-0")?.visible);
+        findChild(dialog.contentItem, "emailRecentSearch-0").click();
+        verify(apply.enabled);
+        compare(control("Subject").text, "Schedule");
+        control("Terms").text = "prints";
+        apply.click();
+        compare(mail.searchHistory.length, 2);
+        filters.click();
+        control("History").click();
+        findChild(dialog.contentItem, "emailRemoveSearch-1").click();
+        compare(mail.searchHistory.length, 1);
+        findChild(dialog, "emailClearSearchHistory").click();
+        compare(mail.searchHistory.length, 0);
+        remember.click();
+        verify(!mail.rememberSearches);
+        findChild(dialog, "emailCancelSearch").click();
+        findChild(window, "emailEndSearch").click();
+        verify(!mail.searchActive);
+    }
+
+    function test_searchFolderPickerFromUnifiedAndHistory() {
+        const window = searchWindow();
+        const mail = window.mail;
+        mail.folders = mail.folders.filter(row => row.profileId === "all");
+        mail.profiles = mail.profiles.map(row => row.profileId === "profile-2"
+            ? Object.assign({}, row, {accountName: "<b>Studio</b>"}) : row);
+        mail.rememberSearches = true;
+        const filters = findChild(window, "emailSearchFilters");
+        filters.click();
+        const dialog = findChild(window, "emailSearchDialog");
+        tryCompare(dialog, "opened", true);
+        const accounts = findChild(dialog, "emailSearchAccount");
+        const folder = findChild(dialog, "emailSearchFolder");
+        const apply = findChild(dialog, "emailApplySearch");
+        findChild(dialog, "emailSearchTerms").text = "prints";
+        accounts.activated(2);
+        compare(mail.folderRequests, ["profile-2"]);
+        verify(!folder.enabled && !apply.enabled);
+        compare(accounts.currentText, "＜b>Studio＜/b>");
+        const inventory = [
+            {profileId: "profile-1", folderId: "stale", name: "Unrelated"},
+            {profileId: "profile-2", folderId: "prints", name: "<img src='file:///tmp/test'> Proofs"}
+        ];
+        mail.searchFolders = inventory;
+        mail.loadingSearchFolders = false;
+        compare(folder.count, 2);
+        folder.popup.open();
+        tryVerify(() => !!folder.popup.contentItem.itemAtIndex(1));
+        compare(folder.popup.contentItem.itemAtIndex(1).text, "＜img src='file:///tmp/test'> Proofs");
+        folder.popup.close();
+        folder.activated(1);
+        verify(apply.enabled);
+        apply.click();
+        compare(mail.searchQuery.profileId, "profile-2");
+        compare(mail.searchQuery.folderId, "prints");
+        verify(findChild(window, "emailSearchScope").text.includes("Proofs"));
+        findChild(window, "emailEndSearch").click();
+        filters.click();
+        findChild(dialog, "emailSearchHistory").click();
+        findChild(dialog.contentItem, "emailRecentSearch-0").click();
+        compare(mail.folderRequests, ["profile-2", "profile-2"]);
+        verify(!apply.enabled);
+        mail.loadingSearchFolders = false;
+        verify(!apply.enabled);
+        mail.searchFolders = inventory;
+        compare(folder.currentIndex, 1);
+        verify(apply.enabled);
+        accounts.activated(1);
+        compare(dialog.folderId, "");
+        mail.loadingSearchFolders = false;
+        mail.searchFoldersError = "Could not load folders.";
+        verify(!apply.enabled);
+        compare(dialog.error, mail.searchFoldersError);
+        accounts.activated(0);
+        verify(apply.enabled);
+        compare(mail.folderRequests, ["profile-2", "profile-2", "profile-1"]);
+    }
+
+    function test_searchAcrossAccountsWithoutCurrentFolder() {
+        const window = searchWindow();
+        const mail = window.mail;
+        mail.folders = [];
+        mail.messages = [];
+        window.view.selectProfile("profile-1");
+        tryVerify(() => findChild(window, "emailSearchWithoutFolder").visible);
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        const dialog = findChild(window, "emailSearchDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailSearchTerms").text = "workshop";
+        findChild(dialog, "emailApplySearch").click();
+        verify(mail.searchActive);
+        mail.messages = [Object.assign({}, sampleMessages()[0], {profileId: "profile-1", folderId: "",
+            accountName: "Studio", folderName: "Sent", subject: "Workshop", metadataOnly: true})];
+        const panel = findChild(window, "emailWideMessages");
+        tryVerify(() => panel.visible && panel.visibleMessages.length === 1);
+        verify(!findChild(window, "emailAccountState").visible);
+        compare(panel.query, "workshop");
+        window.view.selectMessage("message-1");
+        tryCompare(mail, "requestedMessageId", "message-1");
+        findChild(window, "emailEndSearch").click();
+        tryVerify(() => findChild(window, "emailAccountState").visible);
+        verify(!mail.searchActive);
+        compare(panel.query, "");
+    }
+
+    function test_searchScopeLossClearsUnsubmittedInput() {
+        const window = searchWindow();
+        const panel = findChild(window, "emailWideMessages");
+        panel.query = "temporary";
+        findChild(panel, "emailSearchFilters").click();
+        const dialog = findChild(window, "emailSearchDialog");
+        tryCompare(dialog, "opened", true);
+        const sender = findChild(dialog, "emailSearchSender");
+        sender.text = "unsubmitted";
+        window.mail.profiles = window.mail.profiles.map(row => row.profileId === "profile-2"
+            ? Object.assign({}, row, {draftScope: "new-generation"}) : row);
+        tryCompare(dialog, "opened", false);
+        compare(sender.text, "");
+        compare(panel.query, "");
+    }
+
+    function test_searchEmptyMailboxAndPendingCancellation() {
+        const window = searchWindow();
+        const mail = window.mail;
+        mail.messages = [];
+        const field = findChild(window, "emailMessageSearch");
+        verify(field.enabled);
+        field.text = "uncommon";
+        findChild(window, "emailRunSearch").click();
+        verify(mail.searchActive);
+        verify(findChild(window, "emailEmptyFolder").text.includes("No matches"));
+        mail.searching = true;
+        mail.busy = true;
+        verify(findChild(window, "emailEndSearch").enabled);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !mail.searchActive);
+        compare(field.text, "");
     }
 
     function test_searchClearAndKeyboardAcrossManyMessages() {

@@ -37,7 +37,7 @@ Item {
     readonly property string flagScope: JSON.stringify([selectedProfileId, selectedFolderId,
         selectedProfile.unified ? profiles.filter(item => item.syncEligible && !item.unified)
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
-    readonly property bool localBusy: changingFlags || organization.pending || organization.visible
+    readonly property bool localBusy: messageList.filtering || changingFlags || organization.pending || organization.visible
         || drafts.discarding || !!outbox.pending || outbox.confirming
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
@@ -61,10 +61,11 @@ Item {
     readonly property bool syncing: selectedProfile.syncing === true
     readonly property bool readingPending: mail.reading?.state === "loading" || downloading || readerModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
-    readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
+    readonly property bool showMessages: !!selectedFolder.folderId || (syncTarget && mail.searchActive === true)
+    readonly property var visibleMessages: showMessages && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
     readonly property var selectedMessage: messageById(selectedMessageId)
-    readonly property bool showStatus: !profiles.length || (!selectedFolder.folderId && (!compact || compactPage === 1))
+    readonly property bool showStatus: !profiles.length || (!showMessages && (!compact || compactPage === 1))
     signal closeRequested()
 
     function profileById(id) {
@@ -97,8 +98,10 @@ Item {
     function changeFolder(profileId, folderId, local = "") {
         // Both folder and message identifiers can recur in another account.
         clearReader();
-        if (profileId !== selectedProfileId || folderId !== selectedFolderId)
+        if (profileId !== selectedProfileId || folderId !== selectedFolderId || local)
             messageList.query = "";
+        if (local && mail.searchActive)
+            mail.clearSearch();
         selectedProfileId = profileId;
         selectedFolderId = folderId;
         localSelection = local;
@@ -128,7 +131,7 @@ Item {
         } else if (localSelection && selectedProfile.draftScope) {
             // A mailbox refresh must not change the selected local folder.
             return;
-        } else if (!selectedFolder.folderId || selectedFolder.selectable === false) {
+        } else if (!mail.searchActive && (!selectedFolder.folderId || selectedFolder.selectable === false)) {
             changeFolder(selectedProfileId, firstFolder(selectedProfileId).folderId || "");
         } else if (selectedMessageId && !selectedMessage.messageId) {
             clearReader();
@@ -293,7 +296,7 @@ Item {
     onCompactChanged: {
         if (compact) {
             compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
-                : selectedFolderId || localDrafts || localOutbox || drafts.editing ? 1 : 0;
+                : showMessages || localDrafts || localOutbox || drafts.editing ? 1 : 0;
             readingDialog.close();
         } else {
             restoreSeparateReader();
@@ -358,6 +361,7 @@ Item {
             }
             EmailButton {
                 objectName: "emailRefresh"
+                visible: !messageList.results
                 text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
                     : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
                     : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
@@ -382,7 +386,7 @@ Item {
             Layout.fillWidth: true
             id: banner
             readonly property bool retry: !!root.failedFlags && (!root.failedFlags.reader || !(reader.visible || readingDialog.visible))
-            readonly property bool warning: retry || !!organization.failed || !!root.mail.errorMessage
+            readonly property bool warning: retry || !!organization.failed || !!root.mail.errorMessage || !!root.mail.searchError
             readonly property bool undo: organization.canUndo && !organization.pending
             implicitHeight: Math.min(Math.max(statusText.implicitHeight, retry || undo || organization.canRetry ? 36 : 0)
                 + 20, root.height / 4)
@@ -409,7 +413,7 @@ Item {
                         height: Math.max(implicitHeight, statusScroll.availableHeight)
                         verticalAlignment: Text.AlignVCenter
                         text: banner.retry ? root.failedFlags?.error || ""
-                            : organization.failed?.error || root.mail.errorMessage || root.mail.notice
+                            : organization.failed?.error || root.mail.searchError || root.mail.errorMessage || root.mail.notice
                             || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -504,6 +508,8 @@ Item {
                 Layout.fillHeight: true
                 visible: !root.showDrafts && !root.showOutbox && root.showStatus
                 profile: root.selectedProfile
+                canSearch: messageList.canSearch
+                onSearchRequested: messageList.showFilters()
                 showAccountsButton: !root.profiles.length || root.compact
                 ready: root.mail.ready
                 busy: root.mail.busy
@@ -515,11 +521,21 @@ Item {
             EmailMessageList {
                 id: messageList
                 objectName: root.compact ? "emailCompactMessages" : "emailWideMessages"
-                visible: !!root.selectedFolder.folderId && (!root.compact || root.compactPage === 1)
+                visible: root.showMessages && (!root.compact || root.compactPage === 1)
                 Layout.preferredWidth: Math.min(390, root.width * 0.33)
                 Layout.fillWidth: root.compact || !reader.visible
                 Layout.fillHeight: true
+                mail: root.mail
                 messages: root.visibleMessages
+                canSearch: root.syncTarget && !!root.mail.searchMessages
+                onSearchRequested: values => {
+                    root.clearReader();
+                    root.mail.searchMessages(values);
+                }
+                onEndSearch: {
+                    root.clearReader();
+                    root.mail.clearSearch();
+                }
                 canManage: root.canManage
                 changingFlags: root.changingFlags || organization.pending
                 canOrganize: root.canOrganize
@@ -537,7 +553,7 @@ Item {
                 included: root.selectedFolder.includedInInbox === true
                 hasNewer: root.mail.hasNewer === true
                 hasOlder: root.mail.hasOlder === true
-                canFetchOlder: root.mail.canFetchOlder === true
+                canFetchOlder: !results && root.mail.canFetchOlder === true
                 busy: root.mail.busy || !root.mail.available || root.readingPending
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
@@ -595,6 +611,21 @@ Item {
                 messageList.retainFailures(remaining);
             else
                 messageList.clearSelection();
+        }
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: messageList.searchReady && root.canOpenMessage
+        onActivated: {
+            if (root.compact) {
+                root.clearReader();
+                root.compactPage = 1;
+            }
+            if (root.showMessages)
+                messageList.focusSearch();
+            else
+                messageList.showFilters();
         }
     }
 
