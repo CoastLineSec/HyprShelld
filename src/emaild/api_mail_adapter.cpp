@@ -1,8 +1,10 @@
 #include "api_mail_adapter.h"
+#include "email_attachment.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
 #include <QEventLoop>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -39,6 +41,9 @@ constexpr auto gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me/";
 constexpr auto graphBase = "https://graph.microsoft.com/v1.0/me/mailFolders";
 constexpr auto coreScope = "urn:ietf:params:jmap:core";
 constexpr auto mailScope = "urn:ietf:params:jmap:mail";
+constexpr auto blobScope = "urn:ietf:params:jmap:blob";
+
+enum class Payload { Metadata, Base64File, BinaryFile };
 
 bool identifier(QStringView id, qsizetype maximum = 1024) {
   return !id.isEmpty() && id.size() <= maximum &&
@@ -188,20 +193,37 @@ private:
     return false;
   }
 
+  bool selectingFile() const {
+    return request_.body && !request_.body->attachmentId.isEmpty();
+  }
+  bool recordFile(const QString &key, const QString &name, const QString &type,
+                  qint64 size, bool available = true);
+  bool selectFile();
+  bool decodeFile(const QJsonValue &data, bool urlEncoding);
+  bool rawFile(const QUrl &url);
+  void reportProgress(qsizetype received, qsizetype expected);
   ApiMailAdapter::Response download(const QNetworkRequest &request,
-                                    const QByteArray &body);
+                                    const QByteArray &body, qsizetype maximum,
+                                    qsizetype expected);
+  std::optional<QByteArray> transfer(const QUrl &url, const QByteArray &body,
+                                     bool *missing, bool graphText,
+                                     Payload payload);
   QJsonObject fetch(const QUrl &url, const QByteArray &body = {},
-                    bool *missing = nullptr, bool graphText = false);
+                    bool *missing = nullptr, bool graphText = false,
+                    Payload payload = Payload::Metadata);
   bool appendFolder(ImapFolderMetadata folder);
   bool appendMessage(const QString &id, ImapEnvelopeMetadata message);
   bool select();
   bool gmail();
-  bool gmailPart(const QJsonObject &part, const QString &messageUrl, int depth);
+  bool gmailPart(const QJsonObject &part, const QString &messageUrl, int depth,
+                 bool readText, bool resource = false);
   bool graph();
   bool graphBody(bool plain);
+  bool graphAttachments(const QString &messageUrl);
   bool finishBody();
   bool fastmail(const QString &account);
-  bool fastmailBody(const QUrl &url, const QString &account);
+  bool fastmailBody(const QUrl &url, const QString &account,
+                    const QJsonObject &session);
   QJsonObject jmap(const QUrl &url, const QString &account,
                    const QString &method, QJsonObject arguments);
 
@@ -222,10 +244,89 @@ private:
   BodyParts html_{maximumHtmlBodyBytes};
   QSet<QString> folderIds_;
   QSet<quint64> uids_;
+  QHash<QString, qsizetype> fileKeys_;
+  QString selectedId_;
+  QJsonObject selectedGmailBody_;
+  int progress_ = 0;
 };
 
+// Keep provider locators only for this operation. A selection is resolved
+// against the current message and its current attachment list on every retry.
+bool Operation::recordFile(const QString &key, const QString &name,
+                           const QString &type, qint64 size, bool available) {
+  auto &body = result_.body;
+  const auto duplicate = fileKeys_.constFind(key);
+  if (duplicate != fileKeys_.cend()) {
+    body.attachments[*duplicate].downloadable = false;
+    return false;
+  }
+  if (body.attachments.size() == EmailAttachment::maxFiles) {
+    body.moreAttachments = true;
+    return false;
+  }
+  fileKeys_.insert(key, body.attachments.size());
+  const auto file = receivedPart(request_.body->nativeId + u'/' + key, name,
+                                 type, size, false, available);
+  body.attachments.append(file);
+  return selectingFile() && file.id == request_.body->attachmentId;
+}
+
+bool Operation::selectFile() {
+  auto &body = result_.body;
+  const auto found = std::ranges::find(
+      body.attachments, request_.body->attachmentId, &ReceivedPart::id);
+  if (found == body.attachments.end())
+    return staleMessage();
+  if (found->size < 0 || found->size > EmailAttachment::maxFileBytes) {
+    failure_ = Status::BoundsExceeded;
+    return false;
+  }
+  if (!found->downloadable) {
+    failure_ = Status::DependencyUnavailable;
+    return false;
+  }
+  body.attachments = {*found};
+  body.moreAttachments = false;
+  return !cancelled();
+}
+
+bool Operation::decodeFile(const QJsonValue &data, bool urlEncoding) {
+  const auto size = result_.body.attachments.first().size;
+  if ((!data.isString() && !(urlEncoding && !size && data.isUndefined())) ||
+      data.toString().size() > ((size + 2) / 3) * 4)
+    return false;
+  auto bytes = QByteArray::fromBase64Encoding(
+      data.toString().toLatin1(), (urlEncoding ? QByteArray::Base64UrlEncoding
+                                               : QByteArray::Base64Encoding) |
+                                      QByteArray::AbortOnBase64DecodingErrors);
+  if (!bytes || bytes.decoded.size() != size)
+    return false;
+  result_.body.file = std::move(bytes.decoded);
+  return true;
+}
+
+bool Operation::rawFile(const QUrl &url) {
+  auto bytes = transfer(url, {}, nullptr, false, Payload::BinaryFile);
+  if (!bytes || bytes->size() != result_.body.attachments.first().size)
+    return false;
+  result_.body.file = std::move(bytes);
+  return true;
+}
+
+void Operation::reportProgress(qsizetype received, qsizetype expected) {
+  if (expected <= 0 || !request_.body->progress || cancelled())
+    return;
+  const int percent = std::min(99, int(received * 99 / expected));
+  if (percent > progress_) {
+    progress_ = percent;
+    request_.body->progress(percent);
+  }
+}
+
 ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
-                                             const QByteArray &body) {
+                                             const QByteArray &body,
+                                             qsizetype maximum,
+                                             qsizetype expected) {
   if (!network_)
     network_ = std::make_unique<QNetworkAccessManager>();
   std::unique_ptr<QNetworkReply> reply(
@@ -233,12 +334,19 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
   QEventLoop loop;
   QTimer check;
   QByteArray bytes;
-  reply->setReadBufferSize(maxReply + 1);
+  reply->setReadBufferSize(std::min<qsizetype>(maximum + 1, 64 * 1024));
   auto drain = [&] {
-    bytes += reply->read(maxReply + 1 - bytes.size());
-    if (bytes.size() > maxReply || bytes.size() > remainingBytes_) {
+    bytes += reply->read(
+        std::min<qint64>(reply->bytesAvailable(), maximum + 1 - bytes.size()));
+    if (bytes.size() > maximum) {
       failure_ = Status::BoundsExceeded;
       reply->abort();
+    } else if (expected > 0 &&
+               reply->attribute(QNetworkRequest::HttpStatusCodeAttribute) ==
+                   200) {
+      reportProgress(bytes.size(), expected);
+      if (cancelled())
+        reply->abort();
     }
   };
   QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, drain);
@@ -269,8 +377,10 @@ ApiMailAdapter::Response Operation::download(const QNetworkRequest &request,
   return {status, std::move(bytes)};
 }
 
-QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
-                             bool *missing, bool graphText) {
+std::optional<QByteArray> Operation::transfer(const QUrl &url,
+                                              const QByteArray &body,
+                                              bool *missing, bool graphText,
+                                              Payload payload) {
   if (cancelled() || deadline_.hasExpired())
     return {};
   if (!url.isValid() || url.scheme() != u"https" || url.hasFragment() ||
@@ -291,20 +401,33 @@ QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
                        QNetworkRequest::Manual);
   request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
   request.setTransferTimeout(10000);
-  request.setRawHeader("Accept", "application/json");
+  request.setRawHeader("Accept", payload == Payload::BinaryFile
+                                     ? "application/octet-stream"
+                                     : "application/json");
   request.setRawHeader("Authorization", "Bearer " + token_);
   if (!body.isEmpty())
     request.setHeader(QNetworkRequest::ContentTypeHeader,
                       u"application/json"_s);
   if (url.host() == u"graph.microsoft.com") {
     QByteArray prefer = "IdType=\"ImmutableId\"";
-    if (request_.body)
+    if (request_.body && !selectingFile())
       prefer += graphText ? ", outlook.body-content-type=\"text\""
                           : ", outlook.body-content-type=\"html\"";
     request.setRawHeader("Prefer", prefer);
   }
-  const auto response =
-      transport_ ? transport_(request, body) : download(request, body);
+  qsizetype maximum = maxReply;
+  qsizetype expected = 0;
+  if (payload != Payload::Metadata) {
+    expected = result_.body.attachments.first().size;
+    maximum = expected;
+    if (payload == Payload::Base64File) {
+      expected = ((expected + 2) / 3) * 4;
+      maximum = expected + 64 * 1024;
+    }
+  }
+  maximum = std::min(maximum, remainingBytes_);
+  auto response = transport_ ? transport_(request, body)
+                             : download(request, body, maximum, expected);
   if (response.status != 200) {
     if (missing && response.status == 404)
       *missing = true;
@@ -316,13 +439,22 @@ QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
       failure_ = Status::ProtocolError;
     return {};
   }
-  if (response.body.size() > maxReply ||
-      response.body.size() > remainingBytes_) {
+  if (response.body.size() > maximum) {
     failure_ = Status::BoundsExceeded;
     return {};
   }
   remainingBytes_ -= response.body.size();
-  return QJsonDocument::fromJson(response.body).object();
+  if (transport_)
+    reportProgress(response.body.size(), expected);
+  if (cancelled())
+    return {};
+  return std::move(response.body);
+}
+
+QJsonObject Operation::fetch(const QUrl &url, const QByteArray &body,
+                             bool *missing, bool graphText, Payload payload) {
+  const auto bytes = transfer(url, body, missing, graphText, payload);
+  return bytes ? QJsonDocument::fromJson(*bytes).object() : QJsonObject{};
 }
 
 bool Operation::appendFolder(ImapFolderMetadata folder) {
@@ -379,17 +511,35 @@ bool Operation::gmail() {
     const auto url = QString::fromLatin1(gmailBase) + u"messages/" +
                      QString::fromLatin1(QUrl::toPercentEncoding(id));
     bool missing = false;
-    const auto message =
-        fetch(QUrl(url + u"?format=full&fields=id,labelIds,"
-                         "payload(mimeType,filename,headers,body,parts)"),
-              {}, &missing);
+    const auto message = fetch(
+        QUrl(url + u"?format=full&fields=id,labelIds,"
+                   "payload(partId,mimeType,filename,headers,body,parts)"),
+        {}, &missing);
     if (missing)
       return staleMessage();
     if (message[u"id"] != id || !message[u"labelIds"].isArray())
       return false;
     if (!message[u"labelIds"].toArray().contains(request_.folderServerIdentity))
       return staleMessage();
-    return gmailPart(message[u"payload"].toObject(), url, 0);
+    if (!gmailPart(message[u"payload"].toObject(), url, 0, !selectingFile()))
+      return false;
+    if (!selectingFile())
+      return true;
+    if (!selectFile())
+      return false;
+    auto body = selectedGmailBody_;
+    if (body.contains(u"attachmentId"_s)) {
+      const auto part =
+          QUrl::toPercentEncoding(body[u"attachmentId"].toString());
+      body = fetch(QUrl(url + u"/attachments/" + QString::fromLatin1(part) +
+                        u"?fields=size,data"),
+                   {}, &missing, false, Payload::Base64File);
+      if (missing)
+        return staleMessage();
+    }
+    return body[u"size"].toInteger(-1) ==
+               result_.body.attachments.first().size &&
+           decodeFile(body.value(u"data"), true);
   }
   const QJsonValue labels =
       fetch(QUrl(QString::fromLatin1(gmailBase) + u"labels"))[u"labels"_s];
@@ -500,18 +650,15 @@ bool Operation::gmail() {
 // Google exposes the decoded MIME tree. A text body can be stored separately
 // behind an attachmentId, so check disposition and names before any second GET.
 bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
-                          int depth) {
+                          int depth, bool readText, bool resource) {
   if (depth > 12 || --remainingParts_ < 0)
     return false;
   const auto type = part[u"mimeType"].toString().toLower();
   if (type.isEmpty() ||
       (part.contains(u"filename"_s) && !part[u"filename"].isString()))
     return false;
-  if (!part[u"filename"].toString().isEmpty() ||
-      (type != u"text/plain" && type != u"text/html" &&
-       !type.startsWith(u"multipart/")))
-    return true;
-
+  auto filename = part[u"filename"].toString();
+  bool attached = false;
   const auto headers = part[u"headers"].toArray();
   if ((part.contains(u"headers"_s) && !part[u"headers"].isArray()) ||
       headers.size() > 256)
@@ -520,6 +667,8 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
   QSet<QString> seen;
   for (const auto &header : headers) {
     const auto name = header[u"name"].toString().toLower();
+    if (name == u"content-id")
+      resource = true;
     if (name != u"content-type" && name != u"content-disposition")
       continue;
     const auto raw = header[u"value"].toString().toUtf8();
@@ -532,10 +681,19 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
                             decltype(&camel_content_disposition_unref)>
           info(camel_content_disposition_decode(raw.constData()),
                camel_content_disposition_unref);
-      if (!info || !info->disposition ||
-          g_ascii_strcasecmp(info->disposition, "inline") ||
-          camel_header_param(info->params, "filename"))
+      if (!info || !info->disposition)
         return true;
+      if (!g_ascii_strcasecmp(info->disposition, "attachment"))
+        attached = true;
+      else if (!g_ascii_strcasecmp(info->disposition, "inline"))
+        resource = true;
+      else
+        return true;
+      if (const auto *name = camel_header_param(info->params, "filename")) {
+        if (filename.isEmpty())
+          filename = QString::fromUtf8(name);
+        attached = true;
+      }
     } else {
       const std::unique_ptr<CamelContentType,
                             decltype(&camel_content_type_unref)>
@@ -545,14 +703,43 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
           type != QString::fromLatin1(info->type).toLower() + u'/' +
                       QString::fromLatin1(info->subtype).toLower())
         return false;
-      if (camel_content_type_param(info.get(), "name"))
-        return true;
+      if (const auto *name = camel_content_type_param(info.get(), "name")) {
+        if (filename.isEmpty())
+          filename = QString::fromUtf8(name);
+        attached = true;
+      }
       if (const auto *encoding =
               camel_content_type_param(info.get(), "charset"))
         charset = encoding;
     }
   }
 
+  if (attached || !filename.isEmpty() ||
+      (!resource && !type.startsWith(u"text/") &&
+       !type.startsWith(u"multipart/") && !type.startsWith(u"message/"))) {
+    if (type.startsWith(u"multipart/"))
+      return true;
+    const auto body = part[u"body"].toObject();
+    const auto size = body[u"size"].toInteger(-1);
+    const auto partId = part[u"partId"].toString();
+    const auto id = body[u"attachmentId"].toString();
+    if (size < 0 || (!partId.isEmpty() && !identifier(partId)) ||
+        (body.contains(u"attachmentId"_s) &&
+         (!pathId(id) || !body[u"data"].toString().isEmpty())))
+      return true;
+    // The attachmentId is a temporary locator. Bind to Gmail's immutable
+    // partId instead and use the fresh locator only for the selected part.
+    // An unnumbered root has a single, unambiguous position.
+    const auto key = partId.isEmpty()
+                         ? u"gmail/position/"_s +
+                               QString::number(maxBodyParts - remainingParts_)
+                         : u"gmail/part/"_s + partId;
+    // Small embedded files stay encoded and transient until selected.
+    if (recordFile(key, filename, type, size,
+                   !id.isEmpty() || body[u"data"].isString() || size == 0))
+      selectedGmailBody_ = body;
+    return true;
+  }
   if (type.startsWith(u"multipart/")) {
     if (type != u"multipart/alternative" && type != u"multipart/mixed" &&
         type != u"multipart/related")
@@ -561,18 +748,21 @@ bool Operation::gmailPart(const QJsonObject &part, const QString &messageUrl,
     if (children.isEmpty() || children.size() > remainingParts_)
       return false;
     for (const auto &child : children) {
-      if (!gmailPart(child.toObject(), messageUrl, depth + 1))
+      if (!gmailPart(child.toObject(), messageUrl, depth + 1, readText,
+                     resource || type == u"multipart/related"))
         return false;
       // Related resources and subsequent mixed siblings are not alternatives.
       const bool hasPlain = plain_.state != BodyParts::Absent;
       const bool hasHtml = html_.state != BodyParts::Absent;
       if (type == u"multipart/related" || (hasPlain && hasHtml) ||
           (type == u"multipart/mixed" && (hasPlain || hasHtml)))
-        break;
+        readText = false;
     }
     return true;
   }
 
+  if (!readText || (type != u"text/plain" && type != u"text/html"))
+    return true;
   auto &target = type == u"text/html" ? html_ : plain_;
   if (target.state != BodyParts::Absent)
     return true;
@@ -649,11 +839,54 @@ bool graphPage(const QUrl &initial, const QString &token, QUrl &url) {
          (seen.contains(u"$skip"_s) || seen.contains(u"$skiptoken"_s));
 }
 
+bool Operation::graphAttachments(const QString &messageUrl) {
+  const auto base = messageUrl + u"/attachments";
+  const auto initial =
+      QUrl(base + u"?$select=id,name,size,contentType,isInline&$top=100");
+  QUrl url = initial;
+  QSet<QUrl> visited;
+  while (true) {
+    if (visited.contains(url))
+      return false;
+    visited.insert(url);
+    const auto page = fetch(url);
+    if (!page[u"value"].isArray() || page[u"value"].toArray().size() > 100)
+      return false;
+    for (const auto &item : page[u"value"].toArray()) {
+      // Reference attachments point at a cloud URL. Item attachments are
+      // Outlook objects. Neither is a file that we should download.
+      if (item[u"@odata.type"] != "#microsoft.graph.fileAttachment" ||
+          item[u"isInline"].toBool(true))
+        continue;
+      const auto id = item[u"id"].toString();
+      const auto size = item[u"size"].toInteger(-1);
+      if (!pathId(id) || size < 0)
+        continue;
+      if (recordFile(u"graph/"_s + id, item[u"name"].toString(),
+                     item[u"contentType"].toString(), size))
+        selectedId_ = id;
+    }
+    if (result_.body.moreAttachments || page[u"@odata.nextLink"].isUndefined())
+      break;
+    if (!graphPage(initial, page[u"@odata.nextLink"].toString(), url))
+      return false;
+  }
+  if (!selectingFile())
+    return true;
+  if (!selectFile())
+    return false;
+  return rawFile(QUrl(
+      base + u'/' + QString::fromLatin1(QUrl::toPercentEncoding(selectedId_)) +
+      u"/$value"));
+}
+
 bool Operation::graphBody(bool plain) {
   const auto &id = request_.body->nativeId;
-  const auto url = u"https://graph.microsoft.com/v1.0/me/messages/"_s +
-                   QString::fromLatin1(QUrl::toPercentEncoding(id)) +
-                   u"?$select=id,parentFolderId,body";
+  const auto base = u"https://graph.microsoft.com/v1.0/me/messages/"_s +
+                    QString::fromLatin1(QUrl::toPercentEncoding(id));
+  auto url = base + u"?$select=id,parentFolderId,hasAttachments";
+  if (!selectingFile())
+    url += u",body";
   bool missing = false;
   const auto message = fetch(QUrl(url), {}, &missing, plain);
   if (missing)
@@ -662,6 +895,17 @@ bool Operation::graphBody(bool plain) {
     return false;
   if (message[u"parentFolderId"] != request_.folderServerIdentity)
     return staleMessage();
+  if (!plain && message[u"hasAttachments"].toBool()) {
+    if (!graphAttachments(base))
+      return false;
+  } else if (selectingFile()) {
+    return staleMessage();
+  }
+  if (selectingFile())
+    return true;
+  if (!result_.body.attachments.isEmpty() &&
+      (message[u"body"].isNull() || message[u"body"].isUndefined()))
+    return true;
   const auto body = message[u"body"].toObject();
   if (!body[u"content"].isString())
     return false;
@@ -799,11 +1043,16 @@ bool Operation::graph() {
 QJsonObject Operation::jmap(const QUrl &url, const QString &account,
                             const QString &method, QJsonObject arguments) {
   arguments.insert(u"accountId"_s, account);
+  const bool blob = method == u"Blob/get";
+  QJsonArray capabilities{coreScope, mailScope};
+  if (blob)
+    capabilities.append(blobScope);
   const QJsonObject request{
-      {"using", QJsonArray{coreScope, mailScope}},
+      {"using", capabilities},
       {"methodCalls", QJsonArray{QJsonArray{method, arguments, "mail"}}}};
   const auto response =
-      fetch(url, QJsonDocument(request).toJson(QJsonDocument::Compact));
+      fetch(url, QJsonDocument(request).toJson(QJsonDocument::Compact), nullptr,
+            false, blob ? Payload::Base64File : Payload::Metadata);
   const auto results = response[u"methodResponses"].toArray();
   if (results.size() != 1)
     return {};
@@ -831,7 +1080,7 @@ bool Operation::fastmail(const QString &account) {
        url.path(QUrl::FullyEncoded) != u"/jmap/api"))
     return false;
   if (request_.body)
-    return fastmailBody(url, account);
+    return fastmailBody(url, account, session);
   const auto inventory =
       jmap(url, account, u"Mailbox/get"_s,
            {{"ids", QJsonValue::Null},
@@ -954,18 +1203,24 @@ bool Operation::fastmail(const QString &account) {
   return expected.isEmpty();
 }
 
-bool Operation::fastmailBody(const QUrl &url, const QString &account) {
+bool Operation::fastmailBody(const QUrl &url, const QString &account,
+                             const QJsonObject &session) {
   const auto &id = request_.body->nativeId;
-  const auto response = jmap(
-      url, account, u"Email/get"_s,
-      {{"ids", QJsonArray{id}},
-       {"properties",
-        QJsonArray{"id", "mailboxIds", "textBody", "htmlBody", "bodyValues"}},
-       {"bodyProperties", QJsonArray{"partId", "type", "disposition", "name"}},
-       {"fetchTextBodyValues", true},
-       {"fetchHTMLBodyValues", true},
-       {"maxBodyValueBytes",
-        std::max(maximumPlainBodyBytes, maximumHtmlBodyBytes)}});
+  QJsonObject arguments{
+      {"ids", QJsonArray{id}},
+      {"properties", QJsonArray{"id", "mailboxIds", "attachments"}},
+      {"bodyProperties",
+       QJsonArray{"partId", "type", "disposition", "name", "size", "blobId"}}};
+  if (!selectingFile()) {
+    arguments["properties"] =
+        QJsonArray{"id",       "mailboxIds", "attachments",
+                   "textBody", "htmlBody",   "bodyValues"};
+    arguments["fetchTextBodyValues"] = true;
+    arguments["fetchHTMLBodyValues"] = true;
+    arguments["maxBodyValueBytes"] =
+        std::max(maximumPlainBodyBytes, maximumHtmlBodyBytes);
+  }
+  const auto response = jmap(url, account, u"Email/get"_s, arguments);
   const auto messages = response[u"list"].toArray();
   if (response[u"list"].isArray() && messages.isEmpty() &&
       response[u"notFound"].toArray() == QJsonArray{id})
@@ -974,12 +1229,75 @@ bool Operation::fastmailBody(const QUrl &url, const QString &account) {
       !response[u"notFound"].toArray().isEmpty())
     return false;
   const auto message = messages.first().toObject();
-  const auto values = message[u"bodyValues"].toObject();
-  if (message[u"id"] != id || !message[u"mailboxIds"].isObject() ||
-      !message[u"bodyValues"].isObject())
+  if (message[u"id"] != id || !message[u"mailboxIds"].isObject())
     return false;
   if (!message[u"mailboxIds"][request_.folderServerIdentity].toBool())
     return staleMessage();
+
+  // A credential lease only authorizes api.fastmail.com. Prefer RFC 9404
+  // Blob/get on that API. Never forward the token to another download host.
+  const bool blob = session[u"accounts"][account][u"accountCapabilities"]
+                           [QString::fromLatin1(blobScope)]
+                               .isObject();
+  const auto download = session[u"downloadUrl"].toString();
+  const auto allowed =
+      u"https://api.fastmail.com/jmap/download/{accountId}/{blobId}/{name}"_s;
+  const bool sameHost =
+      pathId(account) &&
+      (download == allowed || download == allowed + u"?type={type}");
+  const auto attachments = message[u"attachments"];
+  if (!attachments.isUndefined() && !attachments.isArray())
+    return false;
+  for (const auto &part : attachments.toArray()) {
+    const auto partId = part[u"partId"].toString();
+    const auto blobId = part[u"blobId"].toString();
+    const auto size = part[u"size"].toInteger(-1);
+    if (!identifier(partId) || partId.contains(u'/') || !pathId(blobId) ||
+        size < 0)
+      continue;
+    if (recordFile(u"jmap/"_s + account + u'/' + partId + u'/' + blobId,
+                   part[u"name"].toString(), part[u"type"].toString(), size,
+                   blob || sameHost))
+      selectedId_ = blobId;
+    if (result_.body.moreAttachments)
+      break;
+  }
+  if (selectingFile()) {
+    if (!selectFile())
+      return false;
+    if (blob) {
+      const auto data =
+          jmap(url, account, u"Blob/get"_s,
+               {{"ids", QJsonArray{selectedId_}},
+                {"properties", QJsonArray{"size", "data:asBase64"}}});
+      const auto list = data[u"list"].toArray();
+      if (list.size() != 1 || !data[u"notFound"].isArray() ||
+          !data[u"notFound"].toArray().isEmpty())
+        return false;
+      const auto file = list.first().toObject();
+      return file[u"id"] == selectedId_ &&
+             (file[u"isTruncated"].isUndefined() ||
+              !file[u"isTruncated"].toBool(true)) &&
+             file[u"size"].toInteger(-1) ==
+                 result_.body.attachments.first().size &&
+             decodeFile(file[u"data:asBase64"], false);
+    }
+    auto endpoint = u"https://api.fastmail.com/jmap/download/"_s +
+                    QString::fromLatin1(QUrl::toPercentEncoding(account)) +
+                    u'/' +
+                    QString::fromLatin1(QUrl::toPercentEncoding(selectedId_)) +
+                    u"/attachment";
+    if (download.endsWith(u"?type={type}"))
+      endpoint += u"?type=application%2Foctet-stream";
+    return rawFile(QUrl(endpoint));
+  }
+  if (!result_.body.attachments.isEmpty() &&
+      message[u"textBody"].toArray().isEmpty() &&
+      message[u"htmlBody"].toArray().isEmpty())
+    return true;
+  if (!message[u"bodyValues"].isObject())
+    return false;
+  const auto values = message[u"bodyValues"].toObject();
 
   // JMAP can list the same part in both projections. Only consume each
   // representation in its own MIME type, never a referenced file.
@@ -1018,15 +1336,28 @@ bool Operation::fastmailBody(const QUrl &url, const QString &account) {
 
 bool Operation::finishBody() {
   auto &body = result_.body;
-  if (html_.state == BodyParts::Ready && !html_.text.isEmpty())
-    body = {BodyState::Html, std::move(plain_.text), std::move(html_.text)};
-  else if (plain_.state == BodyParts::Ready || html_.state == BodyParts::Ready)
-    body = {BodyState::PlainText, std::move(plain_.text), {}};
-  else if (plain_.state == BodyParts::Invalid ||
-           html_.state == BodyParts::Invalid)
-    return false;
-  else if (plain_.state == BodyParts::TooLarge ||
-           html_.state == BodyParts::TooLarge)
+  if (selectingFile()) {
+    if (!body.file || cancelled() || deadline_.hasExpired())
+      return false;
+    if (request_.body->progress)
+      request_.body->progress(100);
+    return true;
+  }
+  if (html_.state == BodyParts::Ready && !html_.text.isEmpty()) {
+    body.state = BodyState::Html;
+    body.plainText = std::move(plain_.text);
+    body.htmlText = std::move(html_.text);
+  } else if (plain_.state == BodyParts::Ready ||
+             html_.state == BodyParts::Ready) {
+    body.state = BodyState::PlainText;
+    body.plainText = std::move(plain_.text);
+  } else if (plain_.state == BodyParts::Invalid ||
+             html_.state == BodyParts::Invalid) {
+    if (body.attachments.isEmpty())
+      return false;
+    body.state = BodyState::NoPlainText;
+  } else if (plain_.state == BodyParts::TooLarge ||
+             html_.state == BodyParts::TooLarge)
     body.state = BodyState::TooLarge;
   else
     body.state = BodyState::NoPlainText;
@@ -1035,11 +1366,15 @@ bool Operation::finishBody() {
 
 ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   host_ = EmailCredentialLease::mailApiEndpoint(kind).host;
+  if (selectingFile())
+    remainingBytes_ += maxReply;
   const bool valid =
       !host_.isEmpty() && limit_ > 0 && request_.maximumMessages <= 200 &&
       (!request_.body ||
        (!request_.inventoryOnly && request_.role.isEmpty() &&
         request_.pageToken.isEmpty() && pathId(request_.body->nativeId) &&
+        (!selectingFile() ||
+         !QUuid::fromString(request_.body->attachmentId).isNull()) &&
         request_.body->uid == messageUid(request_.body->nativeId))) &&
       (request_.inventoryOnly ||
        (!request_.role.isEmpty()

@@ -181,9 +181,12 @@ alongside actual Inboxes. All Sent and All Trash use server folder roles.
 A successful activation alone says nothing about synchronization health.
 ReadMessage returns the selected message's plain text and optional sanitized
 HTML fragment in a private reply after verifying the caller and exact account
-binding. Opening a cached copy
-requires no network or credential lease. Remote content, server attachment
-viewing, outgoing submission and server mutation remain disabled.
+binding. Opening a cached copy requires no network or credential lease.
+CheckAttachments can refresh an older copy on explicit request. DownloadAttachment
+requires an opaque ID from that message's inventory. The requester receives
+directed progress and a private reply. CancelAttachment stops the identified
+request. Downloaded bytes stay in the application until saved or released.
+Remote content, outgoing submission and server mutation remain disabled.
 
 ## Files boundary
 

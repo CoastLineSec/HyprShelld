@@ -39,6 +39,7 @@ public:
     [[nodiscard]] bool exportFailed() const { return exportFailed_; }
     [[nodiscard]] QString error() const { return error_; }
 
+    bool appendReceived(const QString &scope, const QString &messageId, const QVariantMap &file);
     bool restore(const QString &scope, const QString &draftId, const QVariantList &files);
     [[nodiscard]] std::optional<QVariantList> forSave(const QString &scope, const QString &draftId) const;
     [[nodiscard]] std::optional<QVariantList> forCopy(const QString &scope, const QString &draftId) const;

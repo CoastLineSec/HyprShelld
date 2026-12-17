@@ -1,5 +1,7 @@
 #pragma once
 
+#include "received_part.h"
+
 #include <QByteArray>
 #include <QDateTime>
 #include <QString>
@@ -13,7 +15,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 9;
+inline constexpr quint32 emailStorageSchemaVersion = 10;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -282,6 +284,9 @@ struct MessageReadResult final : StorageResult {
   MessageSource source;
   std::optional<QString> cachedText;
   QString cachedHtml;
+  QString cachedState;
+  QList<ReceivedPart> attachments;
+  bool moreAttachments = false;
 };
 
 struct ImapEnvelopeBatch final {
@@ -412,7 +417,8 @@ public:
       const ProfileScope &scope, QStringView folderId, QStringView messageId) const;
   [[nodiscard]] StorageResult cacheMessageText(
       const ProfileScope &scope, const MessageSource &source, QStringView text,
-      QStringView html = {});
+      QStringView html = {}, const QList<ReceivedPart> &attachments = {},
+      bool moreAttachments = false, QStringView state = u"loaded");
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

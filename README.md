@@ -124,7 +124,9 @@ and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
 Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
 Custom delivery folders can join All Inboxes. Opening a message loads its body on
 demand. Emaild shows filtered HTML or plain text and saves a bounded offline
-copy. Scripts and remote content stay blocked. Sending remains unavailable.
+copy. You can download selected attachments, preview images and PDFs, and
+save one file or a batch. Scripts and remote content stay blocked. Sending
+remains unavailable.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays

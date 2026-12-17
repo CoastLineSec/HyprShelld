@@ -75,7 +75,22 @@ TestCase {
                     }
                     function clear() { fields = {}; }
                 }
-                property QtObject attachmentStore: QtObject {
+                property TestAttachments attachmentStore: TestAttachments {}
+                property TestAttachments receivedStore: TestAttachments {}
+                property var transfer: ({})
+                property var downloads: []
+                property int checks: 0
+                function checkAttachments() { ++checks; }
+                function downloadAttachment(id) {
+                    downloads.push(id);
+                    transfer = {id, state: "downloading", progress: -1};
+                }
+                function downloadAllAttachments() {
+                    downloads.push("all");
+                    transfer = {id: "pdf", state: "downloading", progress: 10, all: true, index: 1, total: 2};
+                }
+                function cancelAttachment() { transfer = {id: transfer.id, state: "cancelled"}; }
+                component TestAttachments: QtObject {
                     property var items: []
                     property bool importing: false
                     property bool exporting: false
@@ -119,6 +134,7 @@ TestCase {
                     function copyTo(draftId) {}
                     function preview(id, page) {
                         previewReady(id, id === "pdf" ? {page: page || 0, pageCount: 3}
+                            : id === "photo" ? {image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
                             : {text: "<b>literal</b>"});
                     }
                     function remove(id) {
@@ -197,6 +213,8 @@ TestCase {
                 }
                 function selectMessage(messageId) {
                     requestedMessageId = messageId;
+                    transfer = {};
+                    receivedStore.clear();
                     reading = messageId && messages.some(row => row.messageId === messageId && row.metadataOnly)
                         ? {messageId, state: "loading"} : {};
                 }
@@ -1471,6 +1489,221 @@ TestCase {
         window.view.selectFolder("profile-1", "sent-1");
         compare(mail.requestedMessageId, "");
         compare(body.text, "");
+    }
+
+    function receivedWindow(properties, separate) {
+        const window = openWindow(properties);
+        const mail = window.mail;
+        mail.messages = sampleMessages().map(header => Object.assign({}, header, {metadataOnly: true}));
+        if (separate)
+            window.preferences.readingPane = "hidden";
+        window.view.selectMessage("message-1");
+        if (separate)
+            tryCompare(findChild(window, "emailReadingDialog"), "opened", true);
+        mail.reading = {messageId: "message-1", state: "loaded", plainText: "Here are the files.",
+            attachments: [
+                {id: "pdf", name: "<b>notes</b>.pdf", mimeType: "application/pdf", size: 4501, downloadable: true},
+                {id: "photo", name: "photo.png", mimeType: "image/png", size: 87435, encodedSize: true, downloadable: true}
+            ]};
+        tryVerify(() => !!findChild(window, "emailReceivedAttachments")?.visible);
+        return window;
+    }
+
+    function test_receivedDownloadAndPreview() {
+        const window = receivedWindow({width: 900, height: 600});
+        const mail = window.mail;
+        const panel = findChild(window, "emailReceivedAttachments");
+        const download = findChild(panel, "emailReceivedDownload-0");
+        const preview = findChild(panel, "emailReceivedPreview-0");
+        const progress = findChild(panel, "emailReceivedProgress-0");
+        const status = findChild(panel, "emailReceivedStatus-0");
+        const name = findChild(panel, "emailReceivedName-0");
+        compare(name.textFormat, Text.PlainText);
+        compare(name.text, "<b>notes</b>.pdf");
+        verify(findChild(panel, "emailReceivedDetail-1").text.includes("encoded"));
+        compare(mail.downloads.length, 0);
+        verify(download.enabled && !preview.visible && !progress.visible);
+        download.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        compare(mail.downloads.join(), "pdf");
+        verify(progress.visible && progress.indeterminate);
+        verify(!findChild(panel, "emailReceivedDownload-1").enabled);
+        verify(!findChild(window, "emailRefresh").enabled && !window.view.canOpenMessage);
+        mail.transfer = {id: "pdf", state: "downloading", progress: 45};
+        compare(progress.value, 0.45);
+        verify(status.text.includes("45%"));
+        compare(download.text, "Cancel");
+        download.click();
+        compare(mail.transfer.state, "cancelled");
+        verify(!progress.visible && status.text.includes("cancelled"));
+        compare(download.text, "Retry");
+        download.click();
+        mail.transfer = {id: "pdf", state: "failed"};
+        verify(status.text.includes("try again"));
+        compare(download.text, "Retry");
+        download.click();
+        compare(mail.downloads.length, 3);
+        mail.receivedStore.items = [mail.reading.attachments[0]];
+        mail.transfer = {id: "pdf", state: "ready"};
+        verify(!download.visible && preview.visible && preview.enabled);
+        compare(mail.attachmentStore.items.length, 0);
+        const viewer = findChild(panel, "emailAttachmentDialog");
+        verify(!viewer.visible);
+        preview.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(viewer, "opened", true);
+        verify(!window.view.requestClose());
+        keyClick(Qt.Key_PageDown);
+        compare(viewer.page, 1);
+        keyClick(Qt.Key_Escape);
+        tryCompare(preview, "activeFocus", true);
+        findChild(panel, "emailReceivedRelease-0").click();
+        compare(mail.receivedStore.items.length, 0);
+        verify(download.visible && download.enabled && !preview.visible);
+        download.click();
+        window.view.lifecycleBlocked = true;
+        compare(mail.transfer.state, "cancelled");
+        tryVerify(() => !findChild(window, "emailReceivedAttachments"));
+    }
+
+    function test_receivedImageAndSelectionChanges() {
+        const window = receivedWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const reading = Object.assign({}, mail.reading, {plainText: "Long message.\n".repeat(80)});
+        mail.reading = reading;
+        mail.receivedStore.items = [reading.attachments[1]];
+        window.view.selectMessage("message-1");
+        compare(mail.receivedStore.items.length, 1);
+        const panel = findChild(window, "emailReceivedAttachments");
+        const preview = findChild(panel, "emailReceivedPreview-1");
+        const scroll = findChild(window, "emailReaderScroll").contentItem;
+        tryVerify(() => scroll.contentHeight > 1500 && preview.width > 10);
+        const jump = findChild(window, "emailJumpAttachments");
+        verify(jump.visible);
+        jump.click();
+        verify(scroll.contentY > 1000);
+        scroll.contentY = 0;
+        preview.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(() => scroll.contentY > 0);
+        keyClick(Qt.Key_Return);
+        const image = findChild(panel, "emailAttachmentImage");
+        tryCompare(image, "status", Image.Ready);
+        verify(image.visible && !image.cache);
+        window.view.selectMessage("message-2");
+        tryVerify(() => !findChild(window, "emailReceivedAttachments"));
+        verify(!window.view.attachmentModal);
+        compare(mail.receivedStore.items.length, 0);
+        for (let i = 0; i < 12; ++i) {
+            window.view.selectMessage("message-1");
+            mail.reading = reading;
+            const current = findChild(window, "emailReceivedAttachments");
+            verify(current !== null);
+            findChild(current, "emailReceivedSaveAll").click();
+            window.view.selectMessage("message-2");
+            tryVerify(() => !findChild(window, "emailReceivedAttachments"));
+        }
+        verify(window.view.canClose && !window.view.attachmentModal);
+        compare(mail.downloads.length, 0);
+    }
+
+    function test_receivedSaveAll() {
+        const window = receivedWindow({}, true);
+        const mail = window.mail;
+        const files = mail.receivedStore;
+        const panel = findChild(window, "emailReceivedAttachments");
+        const button = findChild(panel, "emailReceivedSaveAll");
+        const confirm = findChild(panel, "emailReceivedConfirm");
+        const folder = findChild(panel, "emailAttachmentSaveFolder");
+        const conflict = findChild(panel, "emailAttachmentConflict");
+        button.click();
+        tryCompare(confirm, "opened", true);
+        compare(mail.downloads.length, 0);
+        verify(!window.view.requestClose());
+        keyClick(Qt.Key_Escape);
+        tryCompare(confirm, "visible", false);
+        compare(mail.downloads.length, 0);
+        button.click();
+        findChild(window, "emailReceivedDownloadBatch").click();
+        compare(mail.downloads.join(), "all");
+        verify(findChild(panel, "emailReceivedStatus-0").text.includes("1 of 2"));
+        verify(button.enabled && button.text === "Cancel");
+        findChild(panel, "emailReceivedDownload-0").click();
+        compare(mail.transfer.state, "cancelled");
+        verify(!folder.visible && button.enabled);
+        button.click();
+        findChild(window, "emailReceivedDownloadBatch").click();
+        files.items = [mail.reading.attachments[0]];
+        mail.transfer = {id: "photo", state: "downloading", all: true, index: 2, total: 2, progress: 60};
+        window.width = 480;
+        tryCompare(window.view, "compact", true);
+        tryVerify(() => panel.visible && !findChild(window, "emailReadingDialog").visible);
+        verify(!folder.visible);
+        folder.currentFolder = Qt.resolvedUrl(".");
+        files.items = mail.reading.attachments;
+        mail.transfer = {id: "photo", state: "ready", all: true};
+        tryCompare(folder, "visible", true);
+        folder.accept();
+        window.requestActivate();
+        tryCompare(conflict, "opened", true);
+        compare(conflict.names.length, 2);
+        findChild(window, "emailAttachmentKeep").click();
+        compare(files.choice, "keep");
+        button.click();
+        tryCompare(folder, "visible", true);
+        verify(!confirm.visible);
+        folder.reject();
+        window.requestActivate();
+        compare(mail.downloads.length, 2);
+        const picker = findChild(panel, "emailAttachmentSaveFile");
+        findChild(panel, "emailReceivedSave-1").click();
+        tryCompare(picker, "visible", true);
+        picker.accept();
+        window.requestActivate();
+        tryCompare(conflict, "opened", true);
+        compare(files.selectedId, "photo");
+        findChild(window, "emailAttachmentReplace").click();
+        compare(files.choice, "replace");
+        files.saveAll("");
+        tryCompare(conflict, "opened", true);
+        mail.profiles = [];
+        tryVerify(() => !findChild(window, "emailReceivedAttachments"));
+        verify(!files.exporting);
+    }
+
+    function test_receivedLimitsAndLegacyCopy() {
+        const window = receivedWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const files = mail.reading.attachments;
+        mail.reading = {messageId: "message-1", state: "too-large", attachments: [files[0],
+            {id: "large", name: "huge.png", size: 12345678, mimeType: "image/png", downloadable: false}]};
+        const panel = findChild(window, "emailReceivedAttachments");
+        const button = findChild(panel, "emailReceivedSaveAll");
+        verify(!button.visible);
+        verify(!findChild(panel, "emailReceivedDownload-1").visible);
+        verify(findChild(panel, "emailReceivedStatus-1").text.includes("10 MiB"));
+        mail.receivedStore.items = [files[0]];
+        verify(button.visible && button.text.includes("downloaded"));
+        mail.reading = {messageId: "message-1", state: "no-plain-text", attachments: files, moreAttachments: true};
+        verify(findChild(panel, "emailReceivedLimits").text.includes("first 10"));
+        verify(button.text.includes("downloaded"));
+        mail.reading = {messageId: "message-1", state: "loaded", attachments: files};
+        verify(!findChild(window, "emailReaderMetadataCopy").visible);
+        mail.transfer = {id: "photo", all: true, state: "limit"};
+        verify(button.text.includes("downloaded"));
+        verify(findChild(panel, "emailReceivedStatus-1").text.includes("limit"));
+        mail.reading = {messageId: "message-1", state: "cached", plainText: "Offline", checkAttachments: true};
+        tryVerify(() => !findChild(window, "emailReceivedAttachments"));
+        compare(mail.checks, 0);
+        const check = findChild(window, "emailCheckAttachments");
+        verify(check.visible);
+        check.click();
+        compare(mail.checks, 1);
+        mail.reading = {messageId: "message-1", state: "cached", checkAttachments: true, checkFailed: true};
+        verify(findChild(window, "emailCheckAttachmentsFailure").visible && check.enabled);
+        window.view.selectMessage("message-2");
+        mail.reading = {messageId: "message-1", state: "cached", checkAttachments: true, attachments: files};
+        verify(!check.visible && !findChild(window, "emailReceivedAttachments"));
+        compare(mail.downloads.length, 0);
     }
 
     function test_closeClearsReadingAndResizePreservesIt() {

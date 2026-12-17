@@ -10,6 +10,7 @@ ShellSectionBackground {
     property var message: ({})
     property var reading: ({})
     property bool htmlAvailable: false
+    property alias attachmentArea: attachmentArea
     property string sourceAccount: ""
     property string sourceFolder: ""
     property bool lifecycleBlocked: false
@@ -24,7 +25,7 @@ ShellSectionBackground {
         if (!hasMessage)
             return "";
         if (!headersOnly)
-            return plainText ? "" : qsTr("This message is empty.");
+            return plainText || reading.attachments?.length ? "" : qsTr("This message is empty.");
         switch (readState) {
         case "loading": return qsTr("Loading message…");
         case "no-plain-text": return qsTr("This message has no readable text. Remote content stays blocked.");
@@ -40,6 +41,7 @@ ShellSectionBackground {
     readonly property string messageKey: hasMessage ? JSON.stringify([message.profileId, message.folderId, message.messageId]) : ""
     signal backRequested()
     signal readRequested()
+    signal checkAttachmentsRequested()
 
     clip: true
     onMessageKeyChanged: {
@@ -69,6 +71,7 @@ ShellSectionBackground {
             visible: root.hasMessage
             contentWidth: availableWidth
             stableGutter: true
+            revealFocus: true
             clip: true
             activeFocusOnTab: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -164,16 +167,38 @@ ShellSectionBackground {
                     color: ShellTheme.accentText
                     font.weight: Font.Medium
                 }
-                Label {
-                    objectName: "emailReaderRecipients"
+                RowLayout {
+                    id: recipientsRow
+                    readonly property bool showJump: attachmentArea.visible
+                        && (formatted.showing ? formatted.implicitHeight : body.implicitHeight) > scroll.availableHeight / 2
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    visible: !!text
-                    text: root.message.recipients ? qsTr("To / Cc  %1").arg(root.message.recipients) : ""
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: ShellTheme.onSurface
-                    font.pixelSize: 13
+                    visible: !!root.message.recipients || showJump
+                    Label {
+                        objectName: "emailReaderRecipients"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!text
+                        text: root.message.recipients ? qsTr("To / Cc  %1").arg(root.message.recipients) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurface
+                        font.pixelSize: 13
+                    }
+                    EmailButton {
+                        objectName: "emailJumpAttachments"
+                        visible: recipientsRow.showJump
+                        enabled: !root.lifecycleBlocked
+                        text: qsTr("Attachments")
+                        Accessible.name: qsTr("Go to attachments")
+                        implicitHeight: ControlMetrics.precise ? 30 : 34
+                        implicitWidth: contentItem.implicitWidth + horizontalPadding * 2 + 2
+                        onClicked: {
+                            const view = scroll.contentItem as Flickable;
+                            view.contentY = Math.max(view.originY,
+                                Math.min(attachmentArea.y, view.originY + view.contentHeight - view.height));
+                            attachmentArea.forceActiveFocus(Qt.TabFocusReason);
+                        }
+                    }
                 }
                 Rectangle {
                     Layout.fillWidth: true
@@ -249,44 +274,31 @@ ShellSectionBackground {
                     selectedTextColor: ShellTheme.primaryForeground
                 }
 
-                Rectangle {
+                Label {
+                    objectName: "emailCheckAttachmentsFailure"
                     Layout.fillWidth: true
-                    implicitHeight: attachmentLayout.implicitHeight + 24
-                    visible: !root.message.metadataOnly && root.message.hasAttachment === true
-                    radius: ControlMetrics.fieldRadius
-                    color: ShellTheme.well
-                    border.color: ShellTheme.outline
-                    RowLayout {
-                        id: attachmentLayout
-                        anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 10
-                        EmailIcon {
-                            name: "attachment"
-                            color: ShellTheme.accentText
-                            implicitWidth: 22
-                            implicitHeight: 22
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Label {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: root.message.attachmentName || qsTr("Attachment")
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                color: ShellTheme.onSurface
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Opening attachments is not available.")
-                                wrapMode: Text.Wrap
-                                color: ShellTheme.onSurfaceMuted
-                                font.pixelSize: 11
-                            }
-                        }
-                    }
+                    Layout.minimumWidth: 0
+                    visible: root.readState === "cached" && root.reading.checkFailed === true
+                    text: qsTr("Couldn’t check attachments. Check your connection and try again.")
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.error
+                }
+                EmailButton {
+                    objectName: "emailCheckAttachments"
+                    visible: root.readState === "cached" && root.reading.checkAttachments === true
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.maximumWidth: scroll.availableWidth
+                    enabled: !root.lifecycleBlocked
+                    text: qsTr("Check for attachments")
+                    Accessible.description: qsTr("Check the server for attachments to this offline copy")
+                    onClicked: root.checkAttachmentsRequested()
+                }
+                Item {
+                    id: attachmentArea
+                    implicitHeight: childrenRect.height
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: implicitHeight > 0
                 }
             }
         }

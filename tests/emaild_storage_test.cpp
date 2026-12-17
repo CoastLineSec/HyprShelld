@@ -299,7 +299,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
-           9);
+           10);
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -492,7 +492,7 @@ PRAGMA user_version=4;
   QVERIFY(storage.open().ok());
   const auto latest = storage.listDrafts(scope, 0, 1);
   QVERIFY(latest.ok() && latest.hasMore);
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   QCOMPARE(latest.drafts.front().draftId, draft.draftId);
   QCOMPARE(latest.drafts.front().createdUtcMs, 100);
   QCOMPARE(latest.drafts.front().updatedUtcMs, 300);
@@ -856,7 +856,7 @@ PRAGMA user_version=3;
   QCOMPARE(loaded.draft.revision, quint64(1));
   QCOMPARE(loaded.draft.bcc, draft.bcc);
   QCOMPARE(loaded.draft.plainBody, draft.plainBody);
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
 }
 
 void EmaildStorageTest::upgradesExistingLocalDrafts() {
@@ -892,7 +892,7 @@ PRAGMA user_version=2;
   QVERIFY(storage.open().ok());
   auto loaded = storage.readDraft(scope, draftId);
   QVERIFY(loaded.ok());
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   QCOMPARE(loaded.draft.subject, u"Before");
   QCOMPARE(loaded.draft.plainBody, u"Legacy body");
   QVERIFY(loaded.draft.to.isEmpty() && loaded.draft.cc.isEmpty() &&
@@ -1157,7 +1157,7 @@ PRAGMA user_version=1;
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
-  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 9);
+  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 10);
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
                   "name IN ('binding_generation','uid_validity','message_count',"
@@ -2005,7 +2005,7 @@ void EmaildStorageTest::imapInventoryEnvelopeQueryAndRestart() {
   QCOMPARE(messages.messages.size(), 2);
   const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
                         QStringLiteral("/mail.sqlite");
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   QCOMPARE(scalar(database, "SELECT count(*) FROM message_keywords"), qint64(3));
 }
 
@@ -2056,7 +2056,7 @@ PRAGMA user_version=6;
   QVERIFY(inventory.ok());
   QCOMPARE(inventory.folders.size(), 1);
   QCOMPARE(inventory.folders.front().oldestUid, quint64(1));
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   QSet<quint64> seen;
   QString lastId;
   qint64 lastDate = 0;
@@ -2110,22 +2110,43 @@ void EmaildStorageTest::cachedTextSurvivesRefreshAndExpiresWithItsSource() {
                         scope.profileId + QStringLiteral("/mail.sqlite");
   storage.close();
   QVERIFY(createLegacyDatabase(database,
-      "ALTER TABLE message_text DROP COLUMN html_text; PRAGMA user_version=8;"));
+      "ALTER TABLE message_text DROP COLUMN attachment_info; ALTER TABLE message_text DROP COLUMN html_text; PRAGMA user_version=8;"));
   QVERIFY(storage.open().ok());
   QCOMPARE(read().cachedText.value_or(QString{}), QStringLiteral("Offline 📨\n<literal>"));
   QVERIFY(read().cachedHtml.isEmpty());
+  QVERIFY(read().cachedState.isEmpty());
   QVERIFY(storage.cacheMessageText(scope, initial.source, u"Offline 📨\n<literal>", u"<em>Offline</em>").ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(database,
+      "ALTER TABLE message_text DROP COLUMN attachment_info; PRAGMA user_version=9;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(read().cachedHtml, QStringLiteral("<em>Offline</em>"));
+  QVERIFY(read().cachedState.isEmpty());
+  const auto part = receivedPart(u"key", u"Résumé.pdf", u"application/pdf", 192);
+  const auto unsafe = receivedPart(u"key", u"../file", u"not a media type", 11000000);
+  QVERIFY(!unsafe.downloadable);
+  QCOMPARE(unsafe.name, QStringLiteral("Attachment"));
+  QCOMPARE(unsafe.mimeType, QStringLiteral("application/octet-stream"));
+  QVERIFY(!storage.cacheMessageText(scope, initial.source, u"duplicate", {}, {part, part}).ok());
+  QVERIFY(storage.cacheMessageText(scope, initial.source, u"Offline 📨\n<literal>", u"<em>Offline</em>",
+                                   {part, unsafe}, true).ok());
   storage.close();
   QVERIFY(storage.open().ok());
   page.messages.first().systemFlags = imapMessageFlagFlagged;
   QVERIFY(apply().ok());
   QCOMPARE(read().cachedText.value_or(QString{}), QStringLiteral("Offline 📨\n<literal>"));
   QCOMPARE(read().cachedHtml, QStringLiteral("<em>Offline</em>"));
+  QCOMPARE(read().cachedState, QStringLiteral("loaded"));
+  QVERIFY(read().attachments == QList<ReceivedPart>({part, unsafe}));
+  QVERIFY(read().moreAttachments);
   page.messages.first().nativeId = QStringLiteral("changed");
   QVERIFY(apply().ok());
   QVERIFY(!read().cachedText);
   QCOMPARE(storage.cacheMessageText(scope, initial.source, u"Late").error, StorageError::Conflict);
+  QVERIFY(read().attachments.isEmpty());
   const auto changed = read().source;
+  QVERIFY(storage.cacheMessageText(scope, changed, {}, {}, {part}, false, u"no-plain-text").ok());
+  QCOMPARE(read().cachedState, QStringLiteral("no-plain-text"));
   QVERIFY(storage.cacheMessageText(scope, changed, QString{}).ok());
   QVERIFY(read().cachedText && read().cachedText->isEmpty());
   page.messages.clear();
@@ -2167,7 +2188,7 @@ PRAGMA user_version=7;
   const auto migrated = read();
   QVERIFY(migrated.ok() && !migrated.cachedText);
   QVERIFY(migrated.source.nativeId.isEmpty());
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   batch.messages.first().messageId = id();
   batch.messages.first().nativeId = QStringLiteral("opaque-provider-id");
   QVERIFY(sync().ok());
@@ -2275,7 +2296,7 @@ PRAGMA user_version=2;
       profile.profileId, profile.bindingReceipt, profile.bindingGeneration);
   QVERIFY2(hidden.ok(), qPrintable(hidden.detail));
   QVERIFY(hidden.folders.isEmpty());
-  QCOMPARE(userVersion(databasePath), 9);
+  QCOMPARE(userVersion(databasePath), 10);
   QCOMPARE(scalar(databasePath, "SELECT count(*) FROM folders"), qint64(1));
   QCOMPARE(scalar(databasePath,
                   "SELECT count(*) FROM messages WHERE subject='Legacy envelope'"),
@@ -2652,7 +2673,7 @@ void EmaildStorageTest::migratesProfileV5WithDraftAndAttachments() {
   const auto saved = storage.applyImapSync(profile.profileId, profile.bindingReceipt,
                                            1, {inbox}, batch);
   QVERIFY2(saved.ok(), qPrintable(saved.detail));
-  QCOMPARE(userVersion(database), 9);
+  QCOMPARE(userVersion(database), 10);
   const auto loaded = storage.readDraft(scope, draft.draftId);
   QVERIFY(loaded.ok() && loaded.draft.interrupted);
   QCOMPARE(loaded.draft.revision, quint64(1));

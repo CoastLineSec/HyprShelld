@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSet>
@@ -950,6 +951,11 @@ ALTER TABLE message_text ADD COLUMN html_text TEXT NOT NULL DEFAULT ''
   CHECK(length(CAST(html_text AS BLOB))<=524288);
 PRAGMA user_version=9;
 )SQL";
+  constexpr auto attachmentInventory = R"SQL(
+ALTER TABLE message_text ADD COLUMN attachment_info TEXT NOT NULL DEFAULT ''
+  CHECK(length(CAST(attachment_info AS BLOB))<=16384);
+PRAGMA user_version=10;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -958,7 +964,8 @@ PRAGMA user_version=9;
                     (version >= 6 || execute(database, imapMetadata)) &&
                     (version >= 7 || execute(database, mailboxPages)) &&
                     (version >= 8 || execute(database, messageText)) &&
-                    execute(database, formattedText) && commit(database);
+                    (version >= 9 || execute(database, formattedText)) &&
+                    execute(database, attachmentInventory) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1461,7 +1468,7 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("notification_state")}) &&
          hasColumns(database, u"message_text",
                     {QStringLiteral("message_id"), QStringLiteral("plain_text"),
-                     QStringLiteral("html_text")}) &&
+                     QStringLiteral("html_text"), QStringLiteral("attachment_info")}) &&
          hasColumns(database, u"message_keywords",
                     {QStringLiteral("message_id"),
                      QStringLiteral("keyword")}) &&
@@ -3310,7 +3317,7 @@ MessageReadResult EmailStorage::readMessage(
   Statement row;
   if (!row.prepare(database.get(),
           "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id,"
-          "t.plain_text,t.html_text FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
+          "t.plain_text,t.html_text,t.attachment_info FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
           "AND m.binding_generation=f.binding_generation "
           "LEFT JOIN message_text t ON m.message_id=t.message_id "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
@@ -3346,14 +3353,41 @@ MessageReadResult EmailStorage::readMessage(
           html.toUtf8().size() <= maximumHtmlBodyBytes)
         result.cachedHtml = html;
     }
+    // An older copy remains readable offline until the user checks for files.
+    if (result.cachedText && sqlite3_column_type(row.get(), 7) == SQLITE_TEXT &&
+        sqlite3_column_bytes(row.get(), 7) <= 16384) {
+      const auto info = QJsonDocument::fromJson(readTextColumn(row.get(), 7).toUtf8()).object();
+      const auto files = info.value(QStringLiteral("parts"));
+      const auto more = info.value(QStringLiteral("more"));
+      const auto state = info.value(QStringLiteral("state")).toString();
+      const auto parts = parseParts(files.toArray().toVariantList());
+      if (files.isArray() && parts && more.isBool() &&
+          (state == u"loaded" || ((state == u"no-plain-text" || state == u"too-large") &&
+                                  text.isEmpty() && !parts->isEmpty()))) {
+        result.cachedState = state;
+        result.attachments = *parts;
+        result.moreAttachments = more.toBool();
+      }
+    }
   }
   return result;
 }
 
 StorageResult EmailStorage::cacheMessageText(
     const ProfileScope &scope, const MessageSource &source, QStringView text,
-    QStringView html) {
+    QStringView html, const QList<ReceivedPart> &attachments, bool moreAttachments, QStringView state) {
   QMutexLocker lock(&impl_->mutex);
+  if (attachments.size() > EmailAttachment::maxFiles ||
+      (state != u"loaded" && ((state != u"no-plain-text" && state != u"too-large") ||
+                               !text.isEmpty() || attachments.isEmpty())))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-message-inventory")};
+  const auto parts = partList(attachments);
+  const auto inventory = QJsonDocument(QJsonObject{
+      {QStringLiteral("parts"), QJsonArray::fromVariantList(parts)},
+      {QStringLiteral("more"), moreAttachments},
+      {QStringLiteral("state"), state.toString()}}).toJson(QJsonDocument::Compact);
+  if (!parseParts(parts) || inventory.size() > 16384)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-message-inventory")};
   if (!validUuid(source.folderId) || !validUuid(source.messageId) ||
       !source.uid || !source.uidValidity ||
       !validBoundedText(text, maximumPlainBodyBytes, true) ||
@@ -3369,22 +3403,23 @@ StorageResult EmailStorage::cacheMessageText(
   // Recheck the exact source in the same statement that writes the cache.
   Statement save;
   if (!save.prepare(database.get(),
-          "INSERT OR REPLACE INTO message_text(message_id,plain_text,html_text) "
-          "SELECT m.message_id,?,? FROM messages m JOIN folders f "
+          "INSERT OR REPLACE INTO message_text(message_id,plain_text,html_text,attachment_info) "
+          "SELECT m.message_id,?,?,? FROM messages m JOIN folders f "
           "ON m.folder_id=f.folder_id AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
           "AND f.server_name=? AND f.selectable=1 AND f.uid_validity=? "
           "AND m.imap_uid=? AND m.rfc_size=? AND m.native_id=?") ||
       !bindText(save.get(), 1, text) ||
       !bindText(save.get(), 2, html) ||
-      !bindUnsigned(save.get(), 3, scope.generation) ||
-      !bindText(save.get(), 4, source.folderId) ||
-      !bindText(save.get(), 5, source.messageId) ||
-      !bindText(save.get(), 6, source.serverIdentity) ||
-      !bindUnsigned(save.get(), 7, source.uidValidity) ||
-      !bindUnsigned(save.get(), 8, source.uid) ||
-      !bindUnsigned(save.get(), 9, source.rfcSize) ||
-      !bindText(save.get(), 10, source.nativeId) ||
+      !bindText(save.get(), 3, QString::fromUtf8(inventory)) ||
+      !bindUnsigned(save.get(), 4, scope.generation) ||
+      !bindText(save.get(), 5, source.folderId) ||
+      !bindText(save.get(), 6, source.messageId) ||
+      !bindText(save.get(), 7, source.serverIdentity) ||
+      !bindUnsigned(save.get(), 8, source.uidValidity) ||
+      !bindUnsigned(save.get(), 9, source.uid) ||
+      !bindUnsigned(save.get(), 10, source.rfcSize) ||
+      !bindText(save.get(), 11, source.nativeId) ||
       sqlite3_step(save.get()) != SQLITE_DONE)
     return {StorageError::StorageFailure, sqliteDetail(database.get())};
   if (sqlite3_changes(database.get()) != 1)

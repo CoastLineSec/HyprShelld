@@ -11,7 +11,7 @@ qt_add_executable(hyprshelld-emaild-mailbox-service-test
 target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
-    hyprshelld-emaild-core Qt6::Test)
+    hyprshelld-emaild-core Qt6::Test SQLite3::SQLite3)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
 foreach(kind IN ITEMS imap-sync sync-coordinator api-mail html)
     string(REPLACE "-" "_" test_source "${kind}")

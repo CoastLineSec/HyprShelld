@@ -56,6 +56,17 @@ ApplicationWindow {
         property var folders: []
         property var messages: []
         property var reading: ({})
+        property var transfer: ({})
+        property QtObject receivedStore: QtObject {
+            property var items: []
+            readonly property int fileLimit: 10
+            readonly property int byteLimit: 10485760
+            readonly property int totalLimit: 26214400
+            readonly property int totalBytes: items.reduce((sum, file) => sum + file.size, 0)
+            property bool exporting: false
+            signal previewReady(string id, var content)
+            signal confirmExport(var names, bool canReplace)
+        }
         property bool hasNewer: false
         property bool hasOlder: false
         property bool canFetchOlder: false
