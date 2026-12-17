@@ -246,11 +246,16 @@ void EmailDraftsTest::replyThroughReader()
     QVERIFY(temporary.isValid() && storage.open().ok());
     const EmailProfileBinding binding{
         .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
-        .providerId = u"fixture"_s, .displayName = u"me@example.test"_s,
-        .adapterKind = u"imap-smtp"_s, .bindingReceipt = id(),
+        .providerId = u"google"_s, .displayName = u"me@example.test"_s,
+        .adapterKind = u"gmail-api"_s, .bindingReceipt = id(),
         .bindingGeneration = 1, .activationState = u"active"_s};
     QVERIFY(storage.reconcileProfile(binding).ok());
     const DraftScope scope{binding.profileId, binding.bindingReceipt, 1};
+    const auto primary = EmailIdentity::make(u"gmail", u"me@example.test", u"Me", true);
+    const auto shop = EmailIdentity::make(u"gmail", u"shop@example.test", u"Shop");
+    const auto work = EmailIdentity::make(u"gmail", u"work@example.test", u"Work");
+    QVERIFY(primary && shop && work);
+    QVERIFY(storage.replaceIdentities(scope, {*primary, *shop, *work}, true).ok());
     const ImapFolderInventoryEntry inbox{
         .folderId = id(), .serverIdentity = u"INBOX"_s, .delimiter = u"/"_s,
         .specialUse = u"inbox"_s, .uidValidity = 1, .uidNext = 2, .totalMessages = 1};
@@ -258,7 +263,9 @@ void EmailDraftsTest::replyThroughReader()
         .messageId = id(), .uid = 1, .internalDateUtcMs = 1725728376000LL, .rfcSize = 100,
         .rfcMessageId = u"<workshop@example.test>"_s, .sender = u"avery@example.test"_s,
         .recipients = {binding.displayName, u"morgan@example.test"_s}, .subject = u"Workshop"_s,
-        .replyHeaders = ReplyHeaders{.to = {binding.displayName}, .cc = {u"morgan@example.test"_s}}};
+        .nativeId = u"opaque-mail-id"_s,
+        .replyHeaders = ReplyHeaders{.to = {u"Shop <SHOP@example.test>"_s},
+                                     .cc = {u"morgan@example.test"_s, primary->address, work->address}}};
     const ImapEnvelopeBatch batch{.folderId = inbox.folderId, .uidValidity = 1, .uidNext = 2,
                                   .messages = {message}, .firstUid = 1, .endUid = 2};
     QVERIFY(storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox}, batch).ok());
@@ -294,6 +301,15 @@ void EmailDraftsTest::replyThroughReader()
     mail.start();
     QTRY_COMPARE(mail.messages().size(), 1);
     QTRY_VERIFY(!mail.busy());
+    const auto account = [&] { return mail.profiles().first().toMap(); };
+    QCOMPARE(account().value("suggestedIdentityId").toString(), primary->id);
+    const auto draftScope = account().value("draftScope").toString();
+    QSignalSpy defaults(&mail, &EmailClient::draftFinished);
+    mail.requestDraft("defaultIdentity", draftScope, {{"identityId", work->id}});
+    QTRY_COMPARE(defaults.size(), 1);
+    QCOMPARE(defaults.last()[3].toString(), "");
+    QCOMPARE(account().value("suggestedIdentityId").toString(), work->id);
+    QCOMPARE(storage.readIdentities(scope).defaultId, work->id);
     QVERIFY(QMetaObject::invokeMethod(view.get(), "selectMessage", Q_ARG(QVariant, QVariant(message.messageId))));
     QTRY_VERIFY(mail.reading().value("replyReady").toBool());
     auto *reader = view->findChild<QObject *>(u"emailWideReader"_s);
@@ -314,6 +330,8 @@ void EmailDraftsTest::replyThroughReader()
     const auto draftId = done.first().at(2).toMap().value("draftId").toString();
     const auto saved = storage.readDraft(scope, draftId);
     QVERIFY(saved.ok() && saved.draft.interrupted);
+    QCOMPARE(saved.draft.identityId, shop->id);
+    QCOMPARE(saved.draft.identityAddress, shop->address);
     QCOMPARE(saved.draft.to, message.sender);
     QCOMPARE(saved.draft.cc, "morgan@example.test");
     QVERIFY(saved.draft.bcc.isEmpty());
@@ -327,7 +345,26 @@ void EmailDraftsTest::replyThroughReader()
     const auto edited = storage.readDraft(scope, draftId);
     QCOMPARE(edited.draft.plainBody, text);
     QCOMPARE(edited.draft.inReplyTo, message.rfcMessageId);
+    QCOMPARE(edited.draft.identityId, shop->id);
     QVERIFY(edited.draft.interrupted);
+
+    // Revocation cannot silently substitute the account default on reopen.
+    QVERIFY(storage.replaceIdentities(scope, {*primary, *work}, true).ok());
+    storage.close();
+    QVERIFY(storage.open().ok());
+    mail.refresh();
+    QTRY_VERIFY(!mail.busy());
+    QCOMPARE(account().value("identities").toList().size(), 2);
+    QCOMPARE(account().value("suggestedIdentityId").toString(), work->id);
+    done.clear();
+    mail.requestDraft("get", draftScope, {{"draftId", draftId}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done.first().at(3).toString(), "");
+    QCOMPARE(done.first()[2].toMap().value("identityAddress").toString(), shop->address);
+    QCOMPARE(done.first()[2].toMap().value("identityId").toString(), shop->id);
+    mail.requestDraft("defaultIdentity", draftScope, {{"identityId", QString{}}});
+    QTRY_COMPARE(account().value("suggestedIdentityId").toString(), primary->id);
+    QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
 }
 
 void EmailDraftsTest::recoverAcrossWindows()

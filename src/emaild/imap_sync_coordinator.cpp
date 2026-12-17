@@ -397,6 +397,8 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
 
     ImapPageRequest page;
     page.maximumMessages = options_.pageSize;
+    page.discoverIdentities = visited.isEmpty() && !target.older &&
+                              EmailIdentity::supported(binding.adapterKind);
     QString forward;
     if (it == inventory.folders.cend()) {
       page.role = target.id;
@@ -426,6 +428,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     // Even a missing target can return a new inventory. Continue a group
     // after a removed folder, but stop if discovery found no matching role.
     const auto saved = savePage(binding, page, result, forward, native, cancellable);
+    if (page.discoverIdentities && (result.status == ImapSyncStatus::Ready ||
+                                    result.status == ImapSyncStatus::FolderUnavailable)) {
+      if (cancelled(cancellable))
+        return cancellationOutcome();
+      const bool valid = result.identities && EmailIdentity::valid(*result.identities);
+      const auto replaced = storage_.replaceIdentities(
+          {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
+          valid ? *result.identities : QList<SendingIdentity>{}, valid);
+      if (!replaced.ok())
+        return storageFailure(replaced, cancellable);
+    }
     if (saved.state != u"metadata-ready" || !group ||
         (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
       return saved;

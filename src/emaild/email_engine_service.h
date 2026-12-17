@@ -85,6 +85,13 @@ public slots:
       const QString &requestId, const QString &profileId,
       const QString &bindingReceipt, qulonglong bindingGeneration,
       const QString &target, bool older);
+  [[nodiscard]] QVariantMap GetIdentities(const QString &profileId,
+                                           const QString &bindingReceipt,
+                                           qulonglong bindingGeneration);
+  [[nodiscard]] QVariantMap SetDefaultIdentity(const QString &profileId,
+                                                const QString &bindingReceipt,
+                                                qulonglong bindingGeneration,
+                                                const QString &identityId);
   [[nodiscard]] bool SetInboxFolder(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId, bool included);

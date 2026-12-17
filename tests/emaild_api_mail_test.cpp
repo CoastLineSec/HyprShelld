@@ -22,6 +22,7 @@ const auto fastmail = u"fastmail-jmap-mail"_s;
 const auto graph = u"microsoft-graph-mail"_s;
 const auto token = "synthetic-test-token"_ba;
 const auto account = u"personal"_s;
+const auto submission = u"urn:ietf:params:jmap:submission"_s;
 
 Reply json(const QJsonObject &object) {
   return {200, QJsonDocument(object).toJson(QJsonDocument::Compact)};
@@ -69,6 +70,14 @@ struct Fixture {
   Reply raw;
   QString downloadUrl;
   std::optional<QJsonObject> blob;
+  QJsonArray identities;
+  int identityLookups = 0;
+  int identityStatus = 200;
+  bool wrongIdentityAccount = false;
+  bool submissionAvailable = true;
+  bool readOnly = false;
+  QString primarySubmission = account;
+  GCancellable *cancelIdentity = nullptr;
 
   ApiMailAdapter adapter(const QString &host) {
     return ApiMailAdapter([this, host](const QNetworkRequest &request,
@@ -142,6 +151,19 @@ struct Fixture {
 
   Reply google(const QUrl &url) {
     const auto path = url.path();
+    if (path == u"/gmail/v1/users/me/settings/sendAs") {
+      ++identityLookups;
+      if (QUrlQuery(url).queryItems().size() != 1 ||
+          QUrlQuery(url).queryItemValue("fields") !=
+              "sendAs(sendAsEmail,displayName,isPrimary,isDefault,"
+              "verificationStatus)")
+        validRequests = false;
+      if (cancelIdentity)
+        g_cancellable_cancel(cancelIdentity);
+      if (identityStatus != 200)
+        return {identityStatus, "private provider error"};
+      return json({{"sendAs", identities}});
+    }
     if (path == u"/gmail/v1/users/me/labels")
       return json(
           {{"labels",
@@ -192,16 +214,22 @@ struct Fixture {
     if (url.path() == u"/jmap/session" && body.isEmpty()) {
       const auto scope = u"urn:ietf:params:jmap:mail"_s;
       QJsonObject capabilities{{scope, QJsonObject{}}};
+      if (submissionAvailable)
+        capabilities[submission] = QJsonObject{};
       if (blob)
         capabilities["urn:ietf:params:jmap:blob"] = QJsonObject{};
       return json(
           {{"accounts",
             QJsonObject{
                 {account, QJsonObject{{"isPersonal", true},
+                                      {"isReadOnly", readOnly},
                                       {"accountCapabilities", capabilities}}}}},
+           {"username", "me@example.test"},
+           {"capabilities", capabilities},
            {"downloadUrl", downloadUrl},
            {"primaryAccounts",
-            QJsonObject{{scope, wrongAccount ? "other" : "personal"}}},
+            QJsonObject{{scope, wrongAccount ? "other" : "personal"},
+                        {submission, primarySubmission}}},
            {"apiUrl", unsafeRoute ? "https://unrelated.example.test/jmap/api/"
                                   : "https://api.fastmail.com/jmap/api/"}});
     }
@@ -223,7 +251,20 @@ struct Fixture {
       validRequests = false;
     const auto method = call.at(0).toString();
     QJsonObject result{{"accountId", account}};
-    if (method == u"Blob/get" && blob) {
+    if (method == u"Identity/get") {
+      ++identityLookups;
+      if (!request[u"using"].toArray().contains(submission) ||
+          !call.at(1)[u"ids"].isNull() ||
+          call.at(1)[u"properties"].toArray() !=
+              QJsonArray{"id", "email", "name"})
+        validRequests = false;
+      if (identityStatus != 200)
+        return {identityStatus, "private provider error"};
+      if (wrongIdentityAccount)
+        result["accountId"] = "other";
+      result["list"] = identities;
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"Blob/get" && blob) {
       if (!selectingFile ||
           call.at(1)[u"ids"].toArray() != QJsonArray{"GTEST"} ||
           !request[u"using"].toArray().contains("urn:ietf:params:jmap:blob") ||
@@ -386,6 +427,189 @@ struct Fixture {
 class ApiMailTest final : public QObject {
   Q_OBJECT
 private slots:
+  void gmailListsOnlyPrimaryAndVerifiedSenders() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    const QJsonObject primary{{"sendAsEmail", "me@example.test"},
+                              {"displayName", "Avery"},
+                              {"isPrimary", true}};
+    const QJsonObject alias{{"sendAsEmail", "work@example.test"},
+                            {"displayName", "Studio"},
+                            {"isDefault", true},
+                            {"verificationStatus", "accepted"},
+                            {"signature", "<b>private</b>"},
+                            {"replyToAddress", "untrusted@example.test"}};
+    fixture.identities = {
+        primary,
+        alias,
+        QJsonObject{{"sendAsEmail", "WORK@example.test"},
+                    {"verificationStatus", "accepted"}},
+        QJsonObject{{"sendAsEmail", "pending@example.test"},
+                    {"verificationStatus", "pending"}},
+        QJsonObject{{"sendAsEmail", "unknown@example.test"}},
+        QJsonObject{
+            {"sendAsEmail", "bad@example.test\nBcc: hidden@example.test"},
+            {"verificationStatus", "accepted"}}};
+    ImapPageRequest request;
+    request.role = "inbox";
+    request.discoverIdentities = true;
+    const auto result = adapter.sync(gmail, token, request);
+    QCOMPARE(result.status, Status::Ready);
+    QVERIFY(result.identities);
+    const auto &entries = *result.identities;
+    QCOMPARE(entries.size(), 2);
+    QCOMPARE(entries.first().address, "me@example.test");
+    QCOMPARE(entries.first().name, "Avery");
+    QVERIFY(!entries.first().preferred);
+    QCOMPARE(entries.last().address, "work@example.test");
+    QCOMPARE(entries.last().name, "Studio");
+    QVERIFY(entries.last().preferred);
+    QVERIFY(!QUuid(entries.last().id).isNull());
+    const auto id = entries.last().id;
+    fixture.identities = {primary,
+                          QJsonObject{{"sendAsEmail", "WORK@example.test"},
+                                      {"verificationStatus", "accepted"},
+                                      {"displayName", "New name"}},
+                          QJsonObject{{"sendAsEmail", "pending@example.test"},
+                                      {"verificationStatus", "pending"},
+                                      {"isDefault", true}}};
+    const auto changed = adapter.sync(gmail, token, request);
+    QVERIFY(changed.identities && changed.identities->size() == 2);
+    QVERIFY(changed.identities->first().preferred);
+    QCOMPARE(changed.identities->last().id, id);
+    QCOMPARE(changed.identities->last().name, "New name");
+    request.pageToken = result.nextPageToken;
+    QVERIFY(!adapter.sync(gmail, token, request).identities);
+    auto read = bodyRequest(result);
+    read.discoverIdentities = true;
+    fixture.readMessage =
+        QJsonObject{{"id", "abc"},
+                    {"labelIds", QJsonArray{"INBOX"}},
+                    {"payload", QJsonObject{{"mimeType", "text/plain"},
+                                            {"body", dataPart("Hi")}}}};
+    const auto opened = adapter.sync(gmail, token, read);
+    QCOMPARE(opened.status, Status::Ready);
+    QVERIFY(!opened.identities);
+    QCOMPARE(fixture.identityLookups, 2);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void fastmailBindsConcreteSendersToSubmissionAccount() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("api.fastmail.com");
+    const QJsonObject main{
+        {"id", "identity-A"}, {"email", "me@example.test"}, {"name", "Avery"}};
+    const QJsonObject first{
+        {"id", "identity-B"},
+        {"email", "work@example.test"},
+        {"name", "Studio"},
+        {"htmlSignature", "ignored"},
+        {"bcc", QJsonArray{QJsonObject{{"email", "hidden@example.test"}}}}};
+    const QJsonObject other{{"id", "identity-C"},
+                            {"email", "WORK@example.test"}};
+    fixture.identities = {
+        first,
+        main,
+        other,
+        QJsonObject{{"id", "wildcard"}, {"email", "*@example.test"}},
+        QJsonObject{{"email", "missing-id@example.test"}},
+        QJsonObject{{"id", "disabled"},
+                    {"email", "disabled@example.test"},
+                    {"isEnabled", false}},
+        QJsonObject{{"id", "pending"},
+                    {"email", "unverified@example.test"},
+                    {"isVerified", false}}};
+    ImapPageRequest request;
+    request.discoverIdentities = true;
+    request.folderServerIdentity = "alias";
+    const auto sync = [&] {
+      return adapter.sync(fastmail, token, request, nullptr, account);
+    };
+    const auto initial = sync();
+    QCOMPARE(initial.status, Status::Ready);
+    QVERIFY(initial.identities && initial.identities->size() == 2);
+    const auto &alias = initial.identities->first();
+    QCOMPARE(alias.address.toLower(), "work@example.test");
+    QVERIFY(!alias.preferred && !QUuid(alias.id).isNull());
+    QVERIFY(initial.identities->last().preferred);
+    QCOMPARE(initial.identities->last().address, "me@example.test");
+    fixture.identities = {other, first, main};
+    QCOMPARE(sync().identities, initial.identities);
+    fixture.identities = {main, QJsonObject{{"id", "identity-A"},
+                                            {"email", "other@example.test"}}};
+    QVERIFY(!sync().identities);
+    fixture.identities = {};
+    const auto empty = sync();
+    QVERIFY(empty.identities && empty.identities->isEmpty());
+    fixture.identities = {main};
+    fixture.wrongIdentityAccount = true;
+    const auto wrong = sync();
+    QCOMPARE(wrong.status, Status::Ready);
+    QVERIFY(!wrong.identities);
+    fixture.wrongIdentityAccount = false;
+    fixture.readOnly = true;
+    QVERIFY(!sync().identities);
+    fixture.readOnly = false;
+    fixture.primarySubmission = "other";
+    QVERIFY(!sync().identities);
+    fixture.primarySubmission = account;
+    fixture.submissionAvailable = false;
+    QVERIFY(!sync().identities);
+    fixture.submissionAvailable = true;
+    request.inventoryOnly = true;
+    QVERIFY(!sync().identities);
+    QCOMPARE(fixture.identityLookups, 5);
+    request.inventoryOnly = false;
+    const QJsonObject billing{{"id", "billing"}, {"email", "billing@example.test"}};
+    fixture.identities = {first, billing};
+    const auto alphabetical = sync();
+    QVERIFY(alphabetical.identities && alphabetical.identities->size() == 2);
+    QCOMPARE(alphabetical.identities->first().address, "billing@example.test");
+    fixture.identities = {billing, first};
+    QCOMPARE(sync().identities, alphabetical.identities);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void optionalIdentityErrorsPreserveMailAndRespectCancellation() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    ImapPageRequest request;
+    request.discoverIdentities = true;
+    const QJsonObject primary{{"isPrimary", true},
+                              {"sendAsEmail", "me@example.test"}};
+    fixture.identities = {primary};
+    for (const auto status : {302, 403, 429, 503}) {
+      fixture.identityStatus = status;
+      const auto result = adapter.sync(gmail, token, request);
+      QCOMPARE(result.status, Status::Ready);
+      QCOMPARE(result.messages.size(), 1);
+      QVERIFY(!result.identities);
+      QVERIFY(!result.diagnosticCode.contains("private"));
+    }
+    fixture.identityStatus = 200;
+    fixture.identities.append(QJsonObject{
+        {"isPrimary", true}, {"sendAsEmail", "second@example.test"}});
+    QVERIFY(!adapter.sync(gmail, token, request).identities);
+    fixture.identities = {primary};
+    for (int i = 1; i <= 100; ++i)
+      fixture.identities.append(
+          QJsonObject{{"verificationStatus", "accepted"},
+                      {"sendAsEmail", u"alias%1@example.test"_s.arg(i)}});
+    const auto oversized = adapter.sync(gmail, token, request);
+    QCOMPARE(oversized.status, Status::Ready);
+    QVERIFY(!oversized.identities);
+    fixture.identities.removeLast();
+    const auto bounded = adapter.sync(gmail, token, request);
+    QVERIFY(bounded.identities && bounded.identities->size() == 100);
+    fixture.cancelIdentity = g_cancellable_new();
+    const auto stopped =
+        adapter.sync(gmail, token, request, fixture.cancelIdentity);
+    g_clear_object(&fixture.cancelIdentity);
+    QCOMPARE(stopped.status, Status::Cancelled);
+    QVERIFY(!stopped.identities && stopped.messages.isEmpty());
+    QVERIFY(fixture.validRequests);
+  }
+
   void allGmailLabelsAndHeaderOnlyPaging() {
     Fixture fixture;
     const auto adapter = fixture.adapter("gmail.googleapis.com");

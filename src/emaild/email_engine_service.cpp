@@ -140,7 +140,11 @@ namespace {
   const auto interrupted = fields.value(QStringLiteral("interrupted"));
   const auto files = fields.constFind(QStringLiteral("attachments"));
   const bool threaded = fields.contains(QStringLiteral("inReplyTo"));
-  if (fields.size() != (files == fields.cend() ? 6 : 7) + (threaded ? 2 : 0) ||
+  draft.identitySpecified = fields.contains(QStringLiteral("identityId"));
+  if (fields.size() != (files == fields.cend() ? 6 : 7) + (threaded ? 2 : 0) +
+                           (draft.identitySpecified ? 1 : 0) ||
+      (draft.identitySpecified && (!text(QStringLiteral("identityId"), draft.identityId) ||
+          (!draft.identityId.isEmpty() && !EmailStorage::validOpaqueId(draft.identityId)))) ||
       (threaded && (!text(QStringLiteral("inReplyTo"), draft.inReplyTo) ||
                     !text(QStringLiteral("references"), draft.references))) ||
       interrupted.metaType().id() != QMetaType::Bool ||
@@ -598,6 +602,46 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
                                             const qulonglong bindingGeneration) {
   return RequestFolderSync(requestId, profileId, bindingReceipt, bindingGeneration,
                            QStringLiteral("inbox"), false);
+}
+
+// The public account snapshot never carries the provider's address book.
+// Only the verified editor can read identities for the exact active grant.
+QVariantMap EmailEngineService::GetIdentities(const QString &profileId,
+                                               const QString &bindingReceipt,
+                                               qulonglong bindingGeneration) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.readIdentities({profileId, bindingReceipt, bindingGeneration});
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("Sending identities are unavailable."));
+    return {};
+  }
+  QVariantList identities;
+  for (const auto &entry : result.identities) {
+    identities.append(QVariantMap{{QStringLiteral("id"), entry.id},
+                                  {QStringLiteral("address"), entry.address},
+                                  {QStringLiteral("name"), entry.name},
+                                  {QStringLiteral("preferred"), entry.preferred}});
+  }
+  return {{QStringLiteral("version"), 1u}, {QStringLiteral("profileId"), profileId},
+          {QStringLiteral("available"), result.available},
+          {QStringLiteral("defaultId"), result.defaultId},
+          {QStringLiteral("identities"), identities}};
+}
+
+QVariantMap EmailEngineService::SetDefaultIdentity(const QString &profileId,
+                                                    const QString &bindingReceipt,
+                                                    qulonglong bindingGeneration,
+                                                    const QString &identityId) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.setDefaultIdentity(
+      {profileId, bindingReceipt, bindingGeneration}, identityId);
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("The selected sending identity is unavailable."));
+    return {};
+  }
+  return GetIdentities(profileId, bindingReceipt, bindingGeneration);
 }
 
 bool EmailEngineService::SetInboxFolder(
@@ -1067,6 +1111,10 @@ QVariantMap EmailEngineService::GetDraft(const QString &profileId,
   fields.insert(QStringLiteral("cc"), result.draft.cc);
   fields.insert(QStringLiteral("bcc"), result.draft.bcc);
   fields.insert(QStringLiteral("plainBody"), result.draft.plainBody);
+  if (!result.draft.identityId.isEmpty()) {
+    fields.insert(QStringLiteral("identityId"), result.draft.identityId);
+    fields.insert(QStringLiteral("identityAddress"), result.draft.identityAddress);
+  }
   if (!result.draft.inReplyTo.isEmpty()) {
     fields.insert(QStringLiteral("inReplyTo"), result.draft.inReplyTo);
     fields.insert(QStringLiteral("references"), result.draft.references);

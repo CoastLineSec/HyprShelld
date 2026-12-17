@@ -56,6 +56,7 @@ qt_add_qml_module(hyprshelld-email
         EmailMessageList.qml
         EmailReader.qml
         EmailReplyDialog.qml
+        EmailIdentityBox.qml
         EmailFormattedBody.qml
         EmailPreferences.qml
         EmailButton.qml)

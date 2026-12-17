@@ -1,5 +1,6 @@
 #include "email/reply_message.h"
 #include "email_thread.h"
+#include "email_identity.h"
 
 #include <QTest>
 
@@ -31,6 +32,44 @@ class EmailReplyMessageTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void concreteSenderIdsAndBounds()
+    {
+        using namespace EmailIdentity;
+        const auto first = make(u"jmap-1", u"Me+Shop@example.test", u"Shop", true);
+        const auto again = make(u"jmap-1", u"me+shop@example.test", u"Other");
+        QVERIFY(first && again && first->id == again->id);
+        QVERIFY(make(u"jmap-2", u"me+shop@example.test")->id != first->id);
+        QVERIFY(make(u"jmap-1", u"sales@example.test")->id != first->id);
+        for (QStringView value : {u"*@example.test", u"x*foo@example.test", u"x <me@example.test>",
+                                  u"@example.test", u"x..y@example.test", u"a@domain..test", u"b@-a.test",
+                                  u"a@example.test\nCc: private@example.test", u"me@example.test,other@example.test"})
+            QVERIFY(!make(u"jmap", value));
+        QVERIFY(valid({*first}));
+        QVERIFY(!valid({*first, *again}));
+        QVERIFY(!valid({*first, *make(u"other", u"x@example.test", {}, true)}));
+        QVERIFY(!make(u"", u"me@example.test"));
+        QVERIFY(make(u"gmail", u"me@example.test", u"\u202eSpoofed")->name.isEmpty());
+    }
+
+    void chooseOnlyUnambiguousRecipientsFromThisAccount()
+    {
+        auto source = original();
+        const QStringList known{"me@example.test", "work@example.test"};
+        QCOMPARE(matchingAddress(source, known), "me@example.test");
+        source.to = {"elsewhere@example.test"};
+        QCOMPARE(matchingAddress(source, known), "work@example.test");
+        source.to = {"me@example.test, Work <WORK@example.test>"};
+        QVERIFY(matchingAddress(source, known).isEmpty());
+        source.to = {"Other <other@example.test>"};
+        source.cc.clear();
+        source.replyTo = {"me@example.test"};
+        source.sender = "work@example.test";
+        QVERIFY(matchingAddress(source, known).isEmpty());
+        source.sent = true;
+        QCOMPARE(matchingAddress(source, known), "work@example.test");
+        QVERIFY(matchingAddress(source, {"foreign@example.test"}).isEmpty());
+    }
+
     void replyUsesReplyTo()
     {
         auto source = original();

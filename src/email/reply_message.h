@@ -19,6 +19,9 @@ struct Result {
     QString error;
 };
 
+// Return only a member of the selected account's verified addresses.
+[[nodiscard]] QString matchingAddress(const Source &source, const QStringList &addresses);
+
 [[nodiscard]] Result build(const QString &operation, const Source &source, const QStringList &ownAddresses);
 
 } // namespace HyprShelld::ReplyMessage

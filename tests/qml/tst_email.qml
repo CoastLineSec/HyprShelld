@@ -146,7 +146,7 @@ TestCase {
 
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
-                    if (["reply", "replyAll", "forward"].includes(operation)) {
+                    if (["reply", "replyAll", "forward", "defaultIdentity"].includes(operation)) {
                         writes.push({scope, operation, values});
                         return;
                     }
@@ -1524,6 +1524,156 @@ TestCase {
         return window;
     }
 
+    function withSenders(profile, chosen = "") {
+        const ids = ["primary", "proofs"].map(name => ({
+            id: profile.draftScope + "-" + name,
+            address: name + "@" + profile.draftScope + ".test", preferred: name === "primary"
+        }));
+        return Object.assign({}, profile, {syncEligible: true, identities: ids, identityState: "ready",
+            defaultIdentityId: chosen, suggestedIdentityId: chosen || ids[0].id});
+    }
+
+    function test_replyIdentityTracksAccountAndStaleChoices() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const [personal, studio] = mail.profiles.map(row => withSenders(row));
+        mail.profiles = [personal, studio];
+        mail.reading = Object.assign({}, mail.reading, {replyIdentityId: "personal-proofs"});
+        keyClick(Qt.Key_R, Qt.ControlModifier | Qt.ShiftModifier);
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        const identity = findChild(dialog, "emailReplyIdentity");
+        const create = findChild(dialog, "emailReplyCreate");
+        compare(identity.displayText, "proofs@personal.test");
+        compare(identity.currentIndex, 1);
+        keyClick(Qt.Key_Down);
+        compare(identity.displayText, "primary@studio.test");
+        identity.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(identity.displayText, "proofs@studio.test");
+        mail.profiles = [withSenders(studio, "studio-primary"), personal];
+        compare(identity.displayText, "proofs@studio.test");
+        mail.profiles = [Object.assign({}, studio, {identities: [studio.identities[0]]}), personal];
+        verify(!create.enabled);
+        compare(identity.displayText, "proofs@studio.test");
+        verify(findChild(dialog, "emailReplyStatus").text.includes("unavailable"));
+        identity.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(identity.displayText, "primary@studio.test");
+        verify(create.enabled);
+        create.click();
+        compare(mail.writes[0].scope, "studio");
+        compare(mail.writes[0].values.identityId, "studio-primary");
+        verify(!("identityAddress" in mail.writes[0].values));
+        mail.draftFinished("replyAll", "studio", {draftId: "reply", revision: "1",
+            interrupted: true, identityId: "studio-primary", identityAddress: "primary@studio.test",
+            to: "friend@example.test", cc: "", bcc: "", plainBody: "Original"}, "");
+        tryCompare(dialog, "visible", false);
+        compare(draftControl(window, "Identity").displayText, "primary@studio.test");
+    }
+
+    function test_forwardIdentityUsesDefault() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.profiles = [withSenders(mail.profiles[0])];
+        mail.reading = Object.assign({}, mail.reading, {replyIdentityId: "personal-proofs"});
+        keyClick(Qt.Key_F, Qt.ControlModifier | Qt.ShiftModifier);
+        const dialog = findChild(window, "emailReplyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailReplyIdentity").displayText, "primary@personal.test");
+        const create = findChild(dialog, "emailReplyCreate");
+        waitForRendering(create);
+        verify(create.mapToItem(window.contentItem, 0, create.height).y <= window.height);
+        create.click();
+        compare(mail.writes[0].values.identityId, "personal-primary");
+    }
+
+    function test_newDraftIdentitySurvivesAutosaveAndDuplication() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const account = withSenders(mail.profiles[0], "local-proofs");
+        mail.profiles = [account];
+        window.view.selectLocalDrafts();
+        compose(window);
+        const identity = draftControl(window, "Identity");
+        compare(identity.displayText, "proofs@local.test");
+        verify(!window.view.unsavedChanges);
+        draftControl(window, "Body").text = "New study";
+        tryVerify(() => mail.writes.length === 1);
+        compare(mail.writes[0].values.identityId, "local-proofs");
+        identity.forceActiveFocus();
+        keyClick(Qt.Key_Up);
+        verify(window.view.unsavedChanges);
+        tryVerify(() => mail.writes.length === 2);
+        compare(mail.writes[1].values.identityId, "local-primary");
+        mail.profiles = [Object.assign({}, account, {identities: [account.identities[1], account.identities[0]]})];
+        compare(identity.displayText, "primary@local.test");
+        keyClick(Qt.Key_D, Qt.ControlModifier);
+        tryCompare(draftControl(window, "Title"), "text", "Draft copy");
+        compare(mail.writes[mail.writes.length - 1].operation, "duplicate");
+        compare(mail.writes[mail.writes.length - 1].values.identityId, "local-primary");
+        compare(mail.drafts[0].identityId, "local-primary");
+    }
+
+    function test_recoveredIdentityPreservesRemovedAddress() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const account = withSenders(mail.profiles[0]);
+        mail.profiles = [account];
+        window.view.selectLocalDrafts();
+        const list = draftRows(window, 1);
+        Object.assign(mail.drafts[0], {identityId: "retired", identityAddress: "retired@example.test"});
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        const identity = draftControl(window, "Identity");
+        compare(identity.displayText, "retired@example.test");
+        compare(identity.currentIndex, -1);
+        verify(draftControl(window, "Notice").text.includes("From address is unavailable"));
+        draftControl(window, "Body").text = "Keep working";
+        tryVerify(() => mail.writes.length === 1);
+        compare(mail.writes[0].values.identityId, "retired");
+        identity.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(identity.displayText, "primary@local.test");
+        verify(!draftControl(window, "Notice").text.includes("From address is unavailable"));
+        draftControl(window, "Done").click();
+        compare(mail.writes[1].values.identityId, "local-primary");
+    }
+
+    function test_reopenedUnpinnedDraftKeepsAccountFallback() {
+        const window = draftWindow();
+        const mail = window.mail;
+        mail.profiles = [withSenders(mail.profiles[0])];
+        window.view.selectLocalDrafts();
+        const list = draftRows(window, 1);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(draftControl(window, "Identity").currentIndex, -1);
+        draftControl(window, "Body").text = "Keep unpinned";
+        draftControl(window, "Done").click();
+        verify(!("identityId" in mail.writes[0].values));
+    }
+
+    function test_lateIdentityDirectoryAppliesOnceToNewDraft() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const account = mail.profiles[0];
+        window.view.selectLocalDrafts();
+        compose(window);
+        const identity = draftControl(window, "Identity");
+        verify(!identity.visible);
+        mail.profiles = [withSenders(account, "local-proofs")];
+        tryCompare(identity, "visible", true);
+        compare(identity.displayText, "proofs@local.test");
+        mail.profiles = [withSenders(account, "local-primary")];
+        compare(identity.displayText, "proofs@local.test");
+        verify(!window.view.unsavedChanges);
+        draftControl(window, "Done").click();
+        compare(mail.writes.length, 0);
+    }
+
     function test_replyAllUsesExplicitScopeAndSavesEdits() {
         const window = replyWindow({width: 900, height: 600});
         const mail = window.mail;
@@ -2049,6 +2199,67 @@ TestCase {
         tryCompare(reader, "opened", true);
         compare(window.view.selectedMessage.bodyText, "The new layout is ready for a careful review.");
         reader.close();
+    }
+
+    function test_preferenceDefaultsAreScopedAndRetryOnlyUnsavedChanges() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const [personal, studio] = mail.profiles;
+        mail.profiles = [withSenders(personal), withSenders(studio, "studio-proofs")];
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const first = findChild(dialog.contentItem, "emailDefaultIdentity-0");
+        const second = findChild(dialog.contentItem, "emailDefaultIdentity-1");
+        compare(first.currentIndex, 0);
+        compare(second.currentIndex, 2);
+        first.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        second.forceActiveFocus();
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Up);
+        compare(first.currentValue, "personal-proofs");
+        compare(second.currentValue, "");
+        verify(dialog.dirty);
+        const save = findChild(dialog, "emailPreferencesSave");
+        save.click();
+        verify(!save.enabled);
+        compare(mail.writes.length, 1);
+        compare(mail.writes[0].scope, "personal");
+        compare(mail.writes[0].values.identityId, "personal-proofs");
+        mail.profiles = [withSenders(studio, "studio-proofs"), withSenders(personal, "personal-proofs")];
+        mail.draftFinished("defaultIdentity", "studio", {}, "");
+        compare(mail.writes.length, 1);
+        mail.draftFinished("defaultIdentity", "personal", {}, "");
+        compare(mail.writes[1].scope, "studio");
+        compare(mail.writes[1].values.identityId, "");
+        mail.draftFinished("defaultIdentity", "studio", {}, "Try again");
+        verify(dialog.dirty && save.enabled);
+        compare(dialog.senderError, "Try again");
+        save.click();
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2].scope, "studio");
+        mail.draftFinished("defaultIdentity", "studio", {}, "");
+        tryCompare(dialog, "visible", false);
+        verify(!window.preferences.busy);
+    }
+
+    function test_preferenceDefaultsRejectRemovedAccounts() {
+        const window = replyWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const account = withSenders(mail.profiles[0]);
+        mail.profiles = [account];
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        findChild(dialog.contentItem, "emailDefaultIdentity-0").forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(dialog.dirty);
+        mail.profiles = [Object.assign({}, account, {draftScope: "replacement"})];
+        findChild(dialog, "emailPreferencesSave").click();
+        compare(mail.writes.length, 0);
+        verify(!dialog.awaitingSave && !!dialog.senderError && dialog.dirty);
     }
 
     function test_preferencesAcknowledgeSaveBeforeClosing() {

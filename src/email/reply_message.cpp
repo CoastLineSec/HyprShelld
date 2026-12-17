@@ -209,6 +209,27 @@ QString references(const QStringList &headers, const QString &parent)
 
 } // namespace
 
+QString matchingAddress(const Source &source, const QStringList &addresses)
+{
+    QSet<QString> known;
+    for (const auto &address : addresses)
+        known.insert(address.toLower());
+    // A sent copy identifies our address by From. For incoming mail, a
+    // direct recipient takes precedence over copied recipients. Ambiguous
+    // matches leave the choice with the account default.
+    const auto matches = [&](const QStringList &headers) {
+        QSet<QString> found;
+        for (const auto &item : mailboxes(headers))
+            if (known.contains(item.key))
+                found.insert(item.key);
+        return found;
+    };
+    auto found = source.sent ? matches({source.sender}) : matches(source.to);
+    if (found.isEmpty() && !source.sent)
+        found = matches(source.cc);
+    return found.size() == 1 ? *found.cbegin() : QString{};
+}
+
 Result build(const QString &operation, const Source &source, const QStringList &ownAddresses)
 {
     const bool forward = operation == u"forward";
