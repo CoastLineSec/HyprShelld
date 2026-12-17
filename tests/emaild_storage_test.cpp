@@ -247,6 +247,8 @@ private slots:
   void gmailSubmissionRecovery();
   void graphSubmissionRecovery();
   void graphSubmissionCannotSwitchGrant();
+  void smtpSubmissionRecovery_data();
+  void smtpSubmissionRecovery();
   void migrateProviderSubmissions_data();
   void migrateProviderSubmissions();
   void fastmailSubmissionRecovery();
@@ -642,10 +644,14 @@ void EmaildStorageTest::reviewedQueueIsAtomicAndReplaySafe() {
                         scope.profileId + QStringLiteral("/mail.sqlite");
   QVERIFY(storage.open().ok());
   QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto sender = Identity::make(u"smtp", u"me@example.test").value();
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
   LocalDraft draft{.draftId = id(), .subject = QStringLiteral("Review"),
                    .plainBody = QStringLiteral("Private"), .interrupted = true,
                    .inReplyTo = QStringLiteral("<reply@example.test>"),
                    .references = QStringLiteral("<reply@example.test>")};
+  draft.identityId = sender.id;
+  draft.identitySpecified = true;
   draft.attachments = QVector<DraftAttachment>{{id(), QStringLiteral("notes.txt"), QByteArray("Notes")}};
   const auto save = [&] {
     const auto result = storage.saveDraft(scope, draft);
@@ -1114,16 +1120,147 @@ void EmaildStorageTest::graphSubmissionCannotSwitchGrant() {
   QVERIFY(!row.canCheck && !row.canSend && row.state == u"unknown");
 }
 
+void EmaildStorageTest::smtpSubmissionRecovery_data() {
+  QTest::addColumn<QString>("adapter");
+  QTest::addColumn<bool>("lostReply");
+  QTest::newRow("imap") << QStringLiteral("imap-smtp") << false;
+  QTest::newRow("bridge") << QStringLiteral("proton-mail-bridge") << false;
+  QTest::newRow("imap-lost-reply") << QStringLiteral("imap-smtp") << true;
+  QTest::newRow("bridge-lost-reply") << QStringLiteral("proton-mail-bridge") << true;
+}
+
+void EmaildStorageTest::smtpSubmissionRecovery() {
+  QFETCH(QString, adapter);
+  QFETCH(bool, lostReply);
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath(QStringLiteral("emaild"));
+  QString fail;
+  EmailStorage storage(root, [&](QStringView point) { return point == fail; });
+  auto profile = binding();
+  profile.adapterKind = adapter;
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope stale{profile.profileId, profile.bindingReceipt, 2};
+  const auto sender = Identity::make(u"smtp", u"me@example.test").value();
+  LocalDraft draft{.draftId = id(), .to = QStringLiteral("team@example.test"),
+                   .bcc = QStringLiteral("blind@example.test"), .plainBody = QStringLiteral("Body"),
+                   .identityId = sender.id, .identitySpecified = true};
+  draft.attachments = QVector<DraftAttachment>{{id(), QStringLiteral("notes.txt"), QByteArray("Notes")}};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(!key.isEmpty());
+
+  const auto local = storage.beginSubmission(scope, key, true);
+  QVERIFY(local.ok());
+  QVERIFY(!storage.checkpointSubmission(scope, key, local.attemptId).ok());
+  QVERIFY(!storage.checkpointSubmission(scope, key, local.attemptId, u"<other@example.test>").ok());
+  QVERIFY(!storage.finishSubmission(scope, key, local.attemptId, SubmissionOutcome::Accepted).ok());
+  const auto interrupted = storage.recoverSubmission(scope, key);
+  QVERIFY(interrupted.ok() && !interrupted.checkpointed);
+  QVERIFY(storage.retryOutbox(scope, key).ok());
+
+  const auto send = storage.beginSubmission(scope, key, true);
+  QVERIFY(send.ok() && send.attemptId != local.attemptId);
+  QCOMPARE(send.message.mime, local.message.mime);
+  QCOMPARE(send.identityId, sender.id);
+  QVERIFY(send.message.hasAttachments && send.message.recipients.contains(draft.bcc));
+  const auto &attempt = send.attemptId;
+  const auto &messageId = send.message.messageId;
+  QVERIFY(!storage.checkpointSubmission(scope, key, local.attemptId, messageId).ok());
+  QVERIFY(storage.checkpointSubmission(scope, key, attempt, messageId).ok());
+  if (lostReply) {
+    storage.close();
+    QVERIFY(storage.open().ok());
+    const auto unknown = storage.recoverSubmission(scope, key);
+    QVERIFY(unknown.ok() && unknown.checkpointed && !unknown.accepted && !unknown.appendClaimed);
+    QCOMPARE(unknown.message.sender, sender.address);
+    QCOMPARE(unknown.message.messageId, messageId);
+    QVERIFY(unknown.message.mime.isEmpty() && unknown.message.recipients.isEmpty());
+    QVERIFY(!storage.claimSentAppend(scope, key, attempt).ok());
+    QVERIFY(!storage.finishSubmission(scope, key, attempt, SubmissionOutcome::TemporaryFailure).ok());
+    QVERIFY(!storage.retryOutbox(scope, key).ok());
+    QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  }
+
+  QVERIFY(storage.finishSubmission(scope, key, attempt, SubmissionOutcome::Accepted).ok());
+  QVERIFY(storage.replaceIdentities(scope, {}, false).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QVERIFY(!storage.recoverSubmission(stale, key).ok());
+  const auto accepted = storage.recoverSubmission(scope, key);
+  QVERIFY(accepted.ok() && accepted.accepted);
+  QCOMPARE(accepted.appendClaimed, lostReply);
+  QCOMPARE(accepted.message.mime, send.message.mime);
+  QVERIFY(accepted.message.recipients.isEmpty() && accepted.message.blindCount == 0);
+  QVERIFY(!accepted.message.mime.contains(draft.bcc.toUtf8()));
+  QVERIFY(!storage.claimSentAppend(stale, key, attempt).ok());
+  QVERIFY(!storage.claimSentAppend(scope, key, local.attemptId).ok());
+  if (lostReply || adapter == u"proton-mail-bridge") {
+    // A found copy or a Bridge account must never authorize an APPEND,
+    // even after a crash between recording the match and local cleanup.
+    fail = QStringLiteral("submission-complete-before-commit");
+    QVERIFY(!storage.completeSubmission(scope, key, attempt).ok());
+    fail.clear();
+    storage.close();
+    QVERIFY(storage.open().ok());
+    QVERIFY(!storage.claimSentAppend(scope, key, attempt).ok());
+    const auto found = storage.recoverSubmission(scope, key);
+    QVERIFY(found.ok() && found.accepted);
+    QCOMPARE(found.appendClaimed, lostReply);
+    QVERIFY(storage.completeSubmission(scope, key, attempt).ok());
+    return;
+  }
+  fail = QStringLiteral("sent-append-before-commit");
+  QVERIFY(!storage.claimSentAppend(scope, key, attempt).ok());
+  fail.clear();
+
+  EmailStorage second(root);
+  QVERIFY(second.open().ok());
+  auto concurrent = std::async(std::launch::async, [&] {
+    return second.claimSentAppend(scope, key, attempt);
+  });
+  const auto first = storage.claimSentAppend(scope, key, attempt);
+  QVERIFY(first.ok() != concurrent.get().ok());
+  second.close();
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto pending = storage.recoverSubmission(scope, key);
+  QVERIFY(pending.ok() && pending.accepted && pending.appendClaimed);
+  QVERIFY(!storage.claimSentAppend(scope, key, attempt).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        scope.profileId + QStringLiteral("/mail.sqlite");
+  QVERIFY(createLegacyDatabase(database, "UPDATE drafts SET plain_body='Changed'"));
+  const auto changed = storage.recoverSubmission(scope, key);
+  QVERIFY(!changed.ok() && changed.message.mime.isEmpty());
+  QVERIFY(createLegacyDatabase(database, "UPDATE drafts SET plain_body='Body'"));
+  QVERIFY(storage.completeSubmission(scope, key, attempt).ok());
+  QVERIFY(!storage.recoverSubmission(scope, key).ok());
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM provider_submissions"), 0);
+}
+
 void EmaildStorageTest::migrateProviderSubmissions_data() {
   QTest::addColumn<QString>("adapter");
   QTest::addColumn<bool>("accepted");
-  QTest::newRow("gmail-unknown") << QStringLiteral("gmail-api") << false;
-  QTest::newRow("gmail-accepted") << QStringLiteral("gmail-api") << true;
-  QTest::newRow("fastmail-unknown") << QStringLiteral("fastmail-jmap-mail") << false;
-  QTest::newRow("fastmail-accepted") << QStringLiteral("fastmail-jmap-mail") << true;
+  QTest::addColumn<int>("version");
+  QTest::newRow("gmail-unknown") << QStringLiteral("gmail-api") << false << 16;
+  QTest::newRow("gmail-accepted") << QStringLiteral("gmail-api") << true << 16;
+  QTest::newRow("fastmail-unknown") << QStringLiteral("fastmail-jmap-mail") << false << 16;
+  QTest::newRow("fastmail-accepted") << QStringLiteral("fastmail-jmap-mail") << true << 16;
+  QTest::newRow("v17-gmail-unknown") << QStringLiteral("gmail-api") << false << 17;
+  QTest::newRow("v17-gmail-accepted") << QStringLiteral("gmail-api") << true << 17;
+  QTest::newRow("v17-fastmail-unknown") << QStringLiteral("fastmail-jmap-mail") << false << 17;
+  QTest::newRow("v17-fastmail-accepted") << QStringLiteral("fastmail-jmap-mail") << true << 17;
+  QTest::newRow("v17-graph-unknown") << QStringLiteral("microsoft-graph-mail") << false << 17;
+  QTest::newRow("v17-graph-accepted") << QStringLiteral("microsoft-graph-mail") << true << 17;
 }
 
 void EmaildStorageTest::migrateProviderSubmissions() {
+  QFETCH(int, version);
   QFETCH(QString, adapter);
   QFETCH(bool, accepted);
   QTemporaryDir temporary;
@@ -1150,7 +1287,7 @@ void EmaildStorageTest::migrateProviderSubmissions() {
   storage.close();
   const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
                         scope.profileId + QStringLiteral("/mail.sqlite");
-  QVERIFY(createLegacyDatabase(database, R"SQL(
+  QByteArray prior = R"SQL(
 ALTER TABLE provider_submissions RENAME TO saved;
 CREATE TABLE provider_submissions (
   outbox_id TEXT PRIMARY KEY REFERENCES outbox_preparations(outbox_id) ON DELETE CASCADE,
@@ -1158,10 +1295,16 @@ CREATE TABLE provider_submissions (
   message_id TEXT NOT NULL, email_id TEXT NOT NULL DEFAULT '',
   checkpointed INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO provider_submissions SELECT * FROM saved;
+INSERT INTO provider_submissions
+SELECT outbox_id,adapter,message_id,email_id,checkpointed,uncertain FROM saved;
 DROP TABLE saved;
 PRAGMA user_version=16;
-)SQL"));
+)SQL";
+  if (version == 17) {
+    prior.replace("'gmail-api'", "'gmail-api','microsoft-graph-mail'");
+    prior.replace("user_version=16", "user_version=17");
+  }
+  QVERIFY(createLegacyDatabase(database, prior));
   QVERIFY(storage.open().ok());
   QVERIFY(!storage.retryOutbox(scope, key).ok());
   QCOMPARE(userVersion(database), int(emailStorageSchemaVersion));
@@ -1172,6 +1315,8 @@ PRAGMA user_version=16;
   QCOMPARE(restored.attemptId, send.attemptId);
   QCOMPARE(restored.message.messageId, send.message.messageId);
   QCOMPARE(restored.emailId, gmail && !accepted ? QString{} : remote);
+  QVERIFY(!restored.appendClaimed && restored.message.mime.isEmpty());
+  QVERIFY(!storage.claimSentAppend(scope, key, send.attemptId).ok());
   if (!accepted)
     QVERIFY(storage.finishSubmission(scope, key, send.attemptId, SubmissionOutcome::Accepted,
                                       false, gmail ? remote : QString{}).ok());
@@ -1393,10 +1538,36 @@ void EmaildStorageTest::migratedQueueCannotAcquireSubmission() {
   QVERIFY(storage.reconcileProfile(imap).ok());
   const LocalDraft local{.draftId = id(), .to = draft.to};
   QVERIFY(storage.saveDraft(account, local).ok());
-  const auto localKey = storage.queueDraft(account, {local.draftId, 1}).entry.outboxId;
-  QVERIFY(!localKey.isEmpty());
-  QVERIFY(!storage.beginSubmission(account, localKey).ok());
+  QCOMPARE(storage.queueDraft(account, {local.draftId, 1}).entry.issue, u"unavailable-identity");
+
+  // Before SMTP support a reviewed IMAP queue had neither sender nor
+  // preparation. Learning the login must not authorize those old messages.
+  const auto localKey = id();
+  QVERIFY(storage.queueOutbox(account.profileId, localKey, local.draftId, account.bindingReceipt).ok());
+  storage.close();
+  const auto imapDatabase = storage.rootPath() + QStringLiteral("/profiles/") +
+                            account.profileId + QStringLiteral("/mail.sqlite");
+  QVERIFY(createLegacyDatabase(imapDatabase, R"SQL(
+INSERT INTO outbox_reviews(outbox_id,binding_generation,draft_revision)
+SELECT outbox_id,1,1 FROM outbox;
+PRAGMA user_version=17;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  const auto sender = Identity::make(u"smtp", u"me@example.test").value();
+  QVERIFY(storage.replaceIdentities(account, {sender}, true).ok());
+  QVERIFY(!storage.listOutbox(account, 0).entries.first().canSend);
+  QVERIFY(!storage.beginSubmission(account, localKey, true).ok());
+  QCOMPARE(storage.retryOutbox(account, localKey).entry.issue, u"missing-identity");
   QVERIFY(storage.cancelOutbox(account, localKey).ok());
+  auto restored = storage.readDraft(account, local.draftId).draft;
+  QCOMPARE(restored.to, local.to);
+  QVERIFY(restored.identityId.isEmpty());
+  QCOMPARE(storage.queueDraft(account, {local.draftId, restored.revision}).entry.issue, u"missing-identity");
+  restored.identityId = sender.id;
+  restored.identitySpecified = true;
+  const auto saved = storage.saveDraft(account, restored);
+  QVERIFY(saved.ok());
+  QVERIFY(!storage.queueDraft(account, {local.draftId, saved.revision}).entry.outboxId.isEmpty());
 }
 
 void EmaildStorageTest::outboxPagesAndLegacyRecovery() {
@@ -1426,9 +1597,12 @@ PRAGMA user_version=12;
   QVERIFY(!storage.retryOutbox(scope, legacy).ok());
   QCOMPARE(storage.cancelOutbox(scope, legacy).revision, quint64(2));
   QCOMPARE(userVersion(database), int(emailStorageSchemaVersion));
+  const auto sender = Identity::make(u"smtp", u"me@example.test").value();
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
   QSet<QString> keys;
   for (int i = 0; i < 51; ++i) {
-    LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test")};
+    LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test"),
+                     .identityId = sender.id, .identitySpecified = true};
     QVERIFY(storage.saveDraft(scope, draft).ok());
     const auto item = storage.queueDraft(scope, {draft.draftId, 1});
     QVERIFY(item.ok() && !item.entry.outboxId.isEmpty());
@@ -1441,12 +1615,15 @@ PRAGMA user_version=12;
   QCOMPARE(last.entries.size(), 1);
   for (const auto &item : first.entries + last.entries)
     QVERIFY(keys.remove(item.outboxId));
-  const auto &item = first.entries.first();
+  // The legacy writer can only change entries without a prepared message.
+  QVERIFY(!storage.setOutboxState(scope.profileId, first.entries.first().outboxId, u"complete").ok());
+  const auto unprepared = id();
+  QVERIFY(storage.queueOutbox(scope.profileId, unprepared, draftId, scope.bindingReceipt).ok());
   for (const auto state : {u"preparing", u"unknown", u"submitting", u"accepted", u"filing", u"complete"}) {
-    QVERIFY(storage.setOutboxState(scope.profileId, item.outboxId, state).ok());
-    QVERIFY(!storage.retryOutbox(scope, item.outboxId).ok());
-    QVERIFY(!storage.cancelOutbox(scope, item.outboxId).ok());
-    QVERIFY(!storage.queueDraft(scope, {item.draft.draftId, item.draft.revision}).ok());
+    QVERIFY(storage.setOutboxState(scope.profileId, unprepared, state).ok());
+    QVERIFY(!storage.retryOutbox(scope, unprepared).ok());
+    QVERIFY(!storage.cancelOutbox(scope, unprepared).ok());
+    QVERIFY(!storage.queueDraft(scope, {draftId, 2}).ok());
   }
 }
 
@@ -2215,13 +2392,16 @@ void EmaildStorageTest::committedWalSurvivesAbruptProcessExit() {
   const auto root = temporary.filePath(QStringLiteral("emaild"));
   const auto profile = binding();
   const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto sender = Identity::make(u"smtp", u"me@example.test").value();
   const LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test"),
                          .subject = QStringLiteral("crash subject"),
-                         .plainBody = QStringLiteral("crash body")};
+                         .plainBody = QStringLiteral("crash body"),
+                         .identityId = sender.id, .identitySpecified = true};
   {
     EmailStorage storage(root);
     QVERIFY(storage.open().ok());
     QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
   }
 
   const pid_t child = ::fork();

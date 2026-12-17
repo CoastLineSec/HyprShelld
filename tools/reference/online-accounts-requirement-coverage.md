@@ -67,7 +67,7 @@ screen reader or physical-pointer session was used for this record.
 | Emaild access is a distinct versioned, receipt-qualified binding and is off by default for every pre-existing Email connection. Account authorization, Emaild lifecycle and background permission remain separate. | **Implemented** | [account store](../../src/accountsd/account_store.cpp), [Accounts service](../../src/accountsd/accounts_service.cpp), [Email bridge](../../src/accountsd/email_consumer_bridge.cpp), [store tests](../../tests/account_store_test.cpp), [service tests](../../tests/accounts_service_test.cpp), and [client tests](../../tests/accounts_client_test.cpp) |
 | Emaild pause/removal first stops leases, then requires exact quiescence and retirement acknowledgements. Unknown outcomes remain non-leasing and retryable; profiles with protected work are hidden as `off-retained`, never silently deleted. | **Implemented** | Two-phase, owner-loss, replay, retained-work and empty-removal cases in [service tests](../../tests/accounts_service_test.cpp), [bridge activation tests](../../tests/email_consumer_bridge_activation_test.cpp), and [Emaild storage tests](../../tests/emaild_storage_test.cpp) |
 | Emaild's credential lease is private, bounded, mutually peer-authenticated, generation-bound and zeroized. Public D-Bus, QML and durable account configuration remain secret-free. | **Implemented** | [lease server](../../src/accountsd/email_credential_lease_server.cpp), [lease client](../../src/emaild/email_credential_lease_client.cpp), and wrong-UID/PID/unit/executable/receipt/generation/challenge/size/replay/race cases in [lease tests](../../tests/email_credential_lease_test.cpp) |
-| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. Opening a message retrieves the body and attachment list. Explicit file requests use the same account binding. Local replies and forwards use the selected active draft account. Gmail, Microsoft Graph and Fastmail JMAP expose sending identities through a private lookup using the mail grant. All three accept an explicitly confirmed Outbox submission. Remote content stays blocked. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp). Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
+| Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers. Opening a message retrieves the body and attachment list. Explicit file requests use the same account binding. Local replies and forwards use the selected active draft account. Gmail, Microsoft Graph and Fastmail JMAP expose sending identities through a private lookup using the mail grant. For IMAP and Bridge, Emaild verifies the outgoing email address over TLS on refresh. All require an explicitly confirmed Outbox submission. Remote content stays blocked. Files remains connection metadata only. | **Implemented** | [API mail fixtures](../../tests/emaild_api_mail_test.cpp), [IMAP qualification](../../tests/emaild_imap_sync_test.cpp), [mailbox admission](../../tests/emaild_mailbox_service_test.cpp), [sync coordinator](../../tests/emaild_sync_coordinator_test.cpp), `emaild-smtp` and `emaild-smtp-send`. Files continues to publish `consumerEnabled=false`, `consumerState=off`, and `syncHealth=not-running` in [service tests](../../tests/accounts_service_test.cpp) and [client tests](../../tests/accounts_client_test.cpp) |
 | Saving an account never enables Searchd cloud indexing or bulk download. | **Implemented negative contract** | No account-to-Search1 data path exists; user-facing boundary is documented in [Online Accounts](../../docs/online-accounts.md) |
 
 ## Connector records
@@ -120,7 +120,7 @@ endpoints plus explicit Nextcloud, Synology, and Custom endpoints.
 | Operations | The connection probe makes at most one authentication attempt per configured endpoint, and exactly one when transport negotiation reaches authentication. SMTP performs no mail operation. Camel IMAP may perform bounded capability, namespace, subscription, and `INBOX` metadata checks while connecting; the qualified fixture rejects every message-content command, including `FETCH` and `UID`, and permits no send operation. |
 | Credential owner / type | HyprShelld Secret Service password, typed by incoming/outgoing role and transport-qualified authority |
 | Endpoint trust | Normal PKI for remote hosts; no insecure fallback. The only self-signed exception is an exact SHA-256 pin on numeric IPv4 loopback for Proton Mail Bridge. |
-| Identity / authorization | Incoming login is the local account label. Attaching a standards service to another account is explicit user grouping, not cross-service provider proof. |
+| Identity / authorization | Incoming login is the local account label. Emaild can send only as an authenticated outgoing login that is a full email address. Attaching a standards service to another account is explicit user grouping, not cross-service provider proof. |
 | Renewal / reconnect | No refresh. Both replacement endpoints must validate before the old connection changes. |
 | Pause / removal | Emaild access is off by default. When enabled, pause/removal uses the exact receipt and a two-phase quiescence barrier. Empty profiles can be removed; protected local work becomes `off-retained` and blocks Email disconnect until safely resolved. |
 | Automated evidence | `mail-probe`, provider-preset cases, and mail transaction/lifecycle cases in `accounts-service`; the fail-closed production Camel fixture covers IMAP implicit TLS, IMAP STARTTLS, SMTP implicit TLS, and SMTP STARTTLS, asserts exactly one authentication attempt on successful/auth-rejected probes and none before transport qualification, bounds every accepted command, exposes a non-empty `INBOX`, and rejects content access |
@@ -188,7 +188,7 @@ and Custom/WebDAV roots.
 | Pause / removal | Enabled Emaild profiles use private JMAP access-token leases for manual refresh and on-demand reading. Email removal requires safe Emaild pause/retirement. |
 | Automated evidence | `fastmail-provider`, Fastmail uncertainty/rotation cases in `accounts-service`, and shared CalDAV/mail/WebDAV suites |
 | Live evidence | **Pending authorized live check** — no project registration or account was used. |
-| Limits | Only selected message bodies are read. Sending through Gmail, Microsoft Graph or Fastmail JMAP requires an explicit Outbox confirmation. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
+| Limits | Only selected message bodies are read. Both JMAP and SMTP sending require an explicit Outbox confirmation. OAuth, CalDAV, IMAP/SMTP and WebDAV credentials remain independent. |
 
 ### Dropbox Files
 
@@ -216,9 +216,9 @@ and Custom/WebDAV roots.
 | Identity / authorization | Verified local mailbox label, session owner UID, and fixed `default` slot; not a verified Proton person identity |
 | Renewal / reconnect | No cloud refresh by HyprShelld. Reconnect copies currently displayed Bridge details and revalidates both endpoints. |
 | Pause / removal | Emaild may use the qualified local password-role lease only after explicit enablement. Pause/removal is receipt- and generation-bound; it never starts, stops, logs out, updates or deletes Bridge state. |
-| Automated evidence | `proton-bridge-companion`, production Camel loopback fixture, and Proton Mail lifecycle cases in `accounts-service` |
+| Automated evidence | `proton-bridge-companion`, production Camel loopback fixture, Proton Mail lifecycle cases in `accounts-service`, and encrypted Emaild fixtures in `emaild-smtp` and `emaild-smtp-send` |
 | Live evidence | **Pending authorized live check** — no real Bridge installation/account was used. |
-| Limits | Emaild reads folder and header metadata and selected HTML and plain-text parts. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
+| Limits | Emaild uses the authenticated local SMTP address and looks up the provider-filed Sent copy without appending. Supported versions are restricted. Mailbox and Proton Drive root are separate account records. |
 
 ### Proton Drive CLI
 
@@ -327,13 +327,14 @@ API. The exact current and future-consumer rules are frozen in the
 Explicitly shared CalDAV sources enter the calendar data plane through the native
 EDS credential module. Google and Microsoft Calendar grants remain
 connection-only. Emaild receives a versioned, typed, non-secret profile with
-exact service identity and receipt. Its private lease carries an incoming
-password or a short-lived provider access token for user-requested folder
-and header refreshes, selected message reads and attachment downloads.
-Reconciliation, component authority, two-phase pause, dirty/outbox retention
-and safe retirement are implemented. Gmail, Microsoft Graph and Fastmail JMAP use this lease for
-confirmed submission, status checks and Sent synchronization.
-Other providers do not submit messages. Files stays
-consumer-off until it gains an equally qualified binding and engine. No generic
+exact service identity and receipt. Its private lease carries a password
+for the requested role or a short-lived provider access token. Reconciliation,
+component authority, two-phase pause, dirty/outbox retention and safe retirement
+are implemented. Gmail, Microsoft Graph and Fastmail JMAP use the API lease for
+confirmed submission, status checks and Sent synchronization. IMAP/SMTP and
+Bridge use the outgoing role for address verification and confirmed submission,
+and the incoming role for message reads, attachment downloads and Sent checks.
+Files stays consumer-off until it gains an equally qualified binding
+and engine. No generic
 secret-returning D-Bus method, generic HTTP proxy, raw rclone command or QML
 credential path is permitted.

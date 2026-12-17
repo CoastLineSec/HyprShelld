@@ -124,6 +124,15 @@ struct BodyResult final {
   std::optional<QByteArray> file;
 };
 
+// Supplying neither MIME nor a claim callback makes this a read-only lookup.
+// The callback durably consumes the single APPEND attempt before any upload.
+struct SentRequest final {
+  QString messageId;
+  QString sender;
+  QByteArray mime;
+  std::function<bool()> claimAppend;
+};
+
 struct ImapPageRequest final {
   QString folderServerIdentity = QStringLiteral("INBOX");
   ImapPageMode mode = ImapPageMode::Newest;
@@ -137,6 +146,7 @@ struct ImapPageRequest final {
   bool discoverIdentities = false;
   // Include an older message when reconciling the Sent mailbox.
   QString sentEmailId;
+  std::optional<SentRequest> sent;
 };
 
 struct ImapSyncResult final {

@@ -127,7 +127,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIsNotNone(match)
         suites = [name.replace("_", "-") for name in match.group(1).split()]
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for suite in [*suites, "emaild-api-mail", "emaild-html", "email-renderer", "email-message-import", "email-reply-message"]:
+        for suite in [*suites, "emaild-api-mail", "emaild-smtp", "emaild-smtp-send", "emaild-html", "email-renderer", "email-message-import", "email-reply-message"]:
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
@@ -143,7 +143,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("[send a confirmed message](emaild.md#send-a-message)", guide)
         self.assertIn("profile access (`User.Read`)", guide)
         self.assertIn("emaild.md#send-with-microsoft", guide)
-        self.assertIn("Other accounts keep a local Outbox.", guide)
+        self.assertIn("[Send with SMTP](emaild.md#send-with-smtp)", guide)
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"

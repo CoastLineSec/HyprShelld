@@ -1,5 +1,6 @@
 #pragma once
 
+#include "email_identity.h"
 #include "email_mime.h"
 
 #include <QByteArray>
@@ -13,8 +14,7 @@ namespace HyprShelld::Emaild {
 struct LocalDraft;
 
 [[nodiscard]] inline bool supportsSubmission(QStringView adapter) {
-  return adapter == u"fastmail-jmap-mail" || adapter == u"gmail-api" ||
-         adapter == u"microsoft-graph-mail";
+  return EmailIdentity::supported(adapter);
 }
 
 // Keep the envelope private to the engine. The canonical MIME omits Bcc.
@@ -39,6 +39,11 @@ struct OutboundMessage final {
 
 [[nodiscard]] std::optional<OutboundMessage>
 prepareMessage(const LocalDraft &draft, QStringView outboxId, qint64 createdUtcMs);
+
+[[nodiscard]] bool validSentHeaders(const QByteArray &mime, const QString &messageId,
+                                    const QString &sender);
+[[nodiscard]] bool validSubmissionHeaders(const OutboundMessage &message,
+                                          bool detached = false);
 
 // Only for a provider that takes recipients from the uploaded headers.
 [[nodiscard]] std::optional<QByteArray>

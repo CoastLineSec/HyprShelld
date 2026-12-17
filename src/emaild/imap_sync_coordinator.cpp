@@ -1,5 +1,6 @@
 #include "imap_sync_coordinator.h"
 #include "email_recipients.h"
+#include "smtp_adapter.h"
 
 #include <QDeadlineTimer>
 
@@ -137,6 +138,8 @@ namespace {
                                      lease.loginName);
       },
       .submissionAdapter = ApiMailAdapter{},
+      .smtpVerify = SmtpAdapter::verify,
+      .smtpSubmit = SmtpAdapter::submit,
   };
 }
 
@@ -183,7 +186,8 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
       (!target.attachmentId.isEmpty() &&
        (!target.read || !EmailStorage::validOpaqueId(target.attachmentId))) ||
       (target.submission &&
-       (!supportsSubmission(binding.adapterKind) || !runtime_.submissionAdapter ||
+       (!supportsSubmission(binding.adapterKind) ||
+        (native ? !runtime_.submissionAdapter : !runtime_.smtpSubmit) ||
         target.id != u"sent" || target.read || target.older ||
         !EmailStorage::validOpaqueId(target.submission->outboxId))) ||
       active_.contains(binding.profileId) ||
@@ -232,6 +236,51 @@ void ImapSyncCoordinator::cancel(std::optional<QString> profileId) {
   }
   for (const auto &value : std::as_const(active_))
     g_cancellable_cancel(value.data());
+}
+
+EmailCredentialLeaseResult ImapSyncCoordinator::acquire(
+    const EmailProfileBinding &binding, const QString &role, MailEndpoint &endpoint) const {
+  const bool native = role == u"api";
+  EmailCredentialLease::Request leaseRequest{
+      .requestId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
+      .profileId = binding.profileId,
+      .role = role,
+      .bindingReceipt = binding.bindingReceipt,
+      .bindingGeneration = binding.bindingGeneration,
+      .challenge = randomChallenge(),
+  };
+  const auto requestId = leaseRequest.requestId;
+  auto lease = runtime_.acquireLease(std::move(leaseRequest),
+                                     native ? 45000 : options_.leaseTimeoutMs);
+  if (!lease.granted)
+    return lease;
+
+  const auto &descriptor = lease.endpoint;
+  endpoint = {
+      .protocol = descriptor.protocol,
+      .host = descriptor.host,
+      .port = descriptor.port,
+      .security = descriptor.transportSecurity == QStringLiteral("tls")
+                      ? ImapTransportSecurity::ImplicitTls
+                      : ImapTransportSecurity::StartTlsRequired,
+      .loginName = lease.loginName,
+      .certificateSha256 = descriptor.certificateSha256,
+  };
+  if (lease.requestId != requestId || lease.profileId != binding.profileId ||
+      lease.role != role || lease.bindingReceipt != binding.bindingReceipt ||
+      lease.bindingGeneration != binding.bindingGeneration || lease.secret.isEmpty() ||
+      !EmailCredentialLease::validEndpointDescriptor(descriptor, role) ||
+      lease.audience != EmailCredentialLease::canonicalEndpointAuthority(descriptor, role) ||
+      (native && (descriptor != EmailCredentialLease::mailApiEndpoint(binding.adapterKind) ||
+                  lease.loginName.isEmpty() ||
+                  !EmailCredentialLease::validApiAccessToken(lease.secret.bytes()))) ||
+      (!native && (!validMailEndpointForRole(endpoint, role) ||
+        (binding.adapterKind == u"proton-mail-bridge") != !descriptor.certificateSha256.isEmpty()))) {
+    lease.granted = false;
+    lease.secret.clear();
+    lease.errorCode = QStringLiteral("credential-authority-invalid");
+  }
+  return lease;
 }
 
 EmailSyncOutcome ImapSyncCoordinator::runSync(
@@ -291,43 +340,17 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       return result;
     }
   }
-  const auto role = native ? QStringLiteral("api") : QStringLiteral("incoming");
-  EmailCredentialLease::Request leaseRequest{
-      .requestId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
-      .profileId = binding.profileId,
-      .role = role,
-      .bindingReceipt = binding.bindingReceipt,
-      .bindingGeneration = binding.bindingGeneration,
-      .challenge = randomChallenge(),
-  };
-  auto lease = runtime_.acquireLease(std::move(leaseRequest),
-                                     native ? 45000 : options_.leaseTimeoutMs);
+  if (!native && target.submission)
+    return runSmtpSubmission(binding, *target.submission, std::move(recovery), cancellable);
+
+  MailEndpoint endpoint;
+  auto lease = acquire(binding, native ? QStringLiteral("api") : QStringLiteral("incoming"),
+                       endpoint);
   if (cancelled(cancellable))
     return cancellationOutcome();
   if (!lease.granted)
     return {QStringLiteral("degraded"), lease.errorCode.isEmpty()
             ? QStringLiteral("credential-unavailable") : lease.errorCode};
-
-  const auto &descriptor = lease.endpoint;
-  MailEndpoint endpoint{
-      .protocol = descriptor.protocol,
-      .host = descriptor.host,
-      .port = descriptor.port,
-      .security = descriptor.transportSecurity == QStringLiteral("tls")
-                      ? ImapTransportSecurity::ImplicitTls
-                      : ImapTransportSecurity::StartTlsRequired,
-      .loginName = lease.loginName,
-      .certificateSha256 = descriptor.certificateSha256,
-  };
-  if (lease.profileId != binding.profileId || lease.role != role ||
-      lease.bindingReceipt != binding.bindingReceipt ||
-      lease.bindingGeneration != binding.bindingGeneration ||
-      lease.audience != EmailCredentialLease::canonicalEndpointAuthority(descriptor, role) ||
-      (native && (descriptor != apiEndpoint || lease.loginName.isEmpty() ||
-                  !EmailCredentialLease::validApiAccessToken(lease.secret.bytes()))) ||
-      (!native && (!validMailEndpoint(endpoint) ||
-        (binding.adapterKind == u"proton-mail-bridge") != !descriptor.certificateSha256.isEmpty())))
-    return {QStringLiteral("degraded"), QStringLiteral("credential-authority-invalid")};
 
   if (target.submission)
     return runSubmission(binding, *target.submission, lease, std::move(recovery),
@@ -444,7 +467,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         page.firstUid = *cursor;
       }
     }
-    const auto result = native
+    auto result = native
         ? runtime_.apiSync(binding.adapterKind, lease, page, cancellable)
         : runtime_.sync(endpoint, lease.secret.bytes(), page, cancellable);
     if (cancelled(cancellable) || result.status == ImapSyncStatus::Cancelled)
@@ -456,6 +479,22 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
                                     result.status == ImapSyncStatus::FolderUnavailable)) {
       if (cancelled(cancellable))
         return cancellationOutcome();
+      if (!native) {
+        // Incoming credentials and the account label confer no authority
+        // to send. Only advertise an authenticated outgoing mailbox.
+        result.identities.reset();
+        if (runtime_.smtpVerify) {
+          MailEndpoint outgoing;
+          auto grant = acquire(binding, QStringLiteral("outgoing"), outgoing);
+          const auto identity = EmailIdentity::make(u"smtp", outgoing.loginName, {}, true);
+          if (grant.granted && identity && !cancelled(cancellable) &&
+              grant.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch() &&
+              runtime_.smtpVerify(outgoing, grant.secret.bytes(), cancellable))
+            result.identities = QList<SendingIdentity>{*identity};
+        }
+        if (cancelled(cancellable))
+          return cancellationOutcome();
+      }
       const bool valid = result.identities && EmailIdentity::valid(*result.identities);
       const auto replaced = storage_.replaceIdentities(
           {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
@@ -473,6 +512,96 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       return storageFailure(inventory, cancellable);
   }
   return {QStringLiteral("metadata-ready"), {}};
+}
+
+EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
+    const EmailProfileBinding &binding, const OutboxOperation &operation,
+    SubmissionResult attempt, GCancellable *cancel) const {
+  const ProfileScope scope{binding.profileId, binding.bindingReceipt,
+                           binding.bindingGeneration};
+  const auto &id = operation.outboxId;
+  const auto usable = [&](const EmailCredentialLeaseResult &lease) {
+    return lease.granted && !cancelled(cancel) &&
+           lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch();
+  };
+  EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
+  if (operation.action == OutboxOperation::Action::Send) {
+    attempt = storage_.beginSubmission(scope, id, true);
+    if (!attempt.ok())
+      return storageFailure(attempt, cancel);
+
+    MailEndpoint outgoing;
+    auto lease = acquire(binding, QStringLiteral("outgoing"), outgoing);
+    auto outcome = SubmissionOutcome::TemporaryFailure;
+    if (usable(lease)) {
+      const auto identity = EmailIdentity::make(u"smtp", outgoing.loginName, {}, true);
+      if (!identity || identity->id != attempt.identityId ||
+          identity->address != attempt.message.sender) {
+        outcome = SubmissionOutcome::Rejected;
+      } else {
+        outcome = runtime_.smtpSubmit(outgoing, lease.secret.bytes(), attempt.message, [&] {
+          return usable(lease) && storage_.checkpointSubmission(
+              scope, id, attempt.attemptId, attempt.message.messageId).ok();
+        }, cancel);
+      }
+    }
+    // Keep the server decision even when cancellation races the final reply.
+    const auto saved = storage_.finishSubmission(scope, id, attempt.attemptId, outcome);
+    if (!saved.ok())
+      return storageFailure(saved, cancel);
+    if (outcome != SubmissionOutcome::Accepted) {
+      result.submissionState = outcome == SubmissionOutcome::TemporaryFailure
+          ? QStringLiteral("retryable") : outcome == SubmissionOutcome::Rejected
+          ? QStringLiteral("user-action") : QStringLiteral("unknown");
+      return result;
+    }
+    attempt.accepted = true;
+  }
+
+  // A status check cannot reach SMTP. Only a positive final SMTP reply
+  // authorizes filing a copy. An uncertain submission is lookup-only.
+  result.submissionState = attempt.accepted ? QStringLiteral("accepted")
+                                            : QStringLiteral("unknown");
+  if (cancelled(cancel))
+    return result;
+  MailEndpoint incoming;
+  auto lease = acquire(binding, QStringLiteral("incoming"), incoming);
+  if (!usable(lease))
+    return result;
+
+  ImapPageRequest page;
+  page.role = QStringLiteral("sent");
+  page.folderServerIdentity.clear();
+  page.maximumMessages = 1;
+  const auto &message = attempt.message;
+  page.sent = SentRequest{message.messageId, message.sender, {}, {}};
+  if (attempt.accepted && !attempt.appendClaimed && binding.adapterKind == u"imap-smtp") {
+    page.sent->mime = message.mime;
+    page.sent->claimAppend = [&] {
+      return usable(lease) && storage_.claimSentAppend(scope, id, attempt.attemptId).ok();
+    };
+  }
+  const auto sent = runtime_.sync(incoming, lease.secret.bytes(), page, cancel);
+  if (sent.status != ImapSyncStatus::Ready || !usable(lease) || sent.messages.size() != 1)
+    return result;
+  const auto &copy = sent.messages.first();
+  if (copy.rfcMessageId != message.messageId ||
+      (copy.systemFlags & (ImapMessageDraft | ImapMessageDeleted)) ||
+      EmailRecipients::mailbox(copy.sender).address.compare(message.sender, Qt::CaseInsensitive) != 0)
+    return result;
+  if (savePage(binding, page, sent, {}, false, cancel).state != u"metadata-ready" ||
+      cancelled(cancel))
+    return result;
+  if (!attempt.accepted) {
+    const auto saved = storage_.finishSubmission(
+        scope, id, attempt.attemptId, SubmissionOutcome::Accepted);
+    if (!saved.ok())
+      return storageFailure(saved, cancel);
+    result.submissionState = QStringLiteral("accepted");
+  }
+  if (storage_.completeSubmission(scope, id, attempt.attemptId).ok())
+    result.submissionState = QStringLiteral("complete");
+  return result;
 }
 
 EmailSyncOutcome ImapSyncCoordinator::runSubmission(
@@ -673,6 +802,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
       .apiPage = !native ? ImapEnvelopeBatch::ApiPage::None
                  : request.pageToken.isEmpty() ? ImapEnvelopeBatch::ApiPage::First
                                                : ImapEnvelopeBatch::ApiPage::Older,
+      .exactLookup = request.sent.has_value(),
   };
   batch.messages.reserve(result.messages.size());
   for (const auto &source : result.messages) {

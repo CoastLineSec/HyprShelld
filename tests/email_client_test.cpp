@@ -661,6 +661,8 @@ private slots:
         QTest::addColumn<QString>("studioAdapter");
         QTest::newRow("fastmail") << QStringLiteral("fastmail-jmap-mail");
         QTest::newRow("graph") << QStringLiteral("microsoft-graph-mail");
+        QTest::newRow("smtp") << QStringLiteral("imap-smtp");
+        QTest::newRow("bridge") << QStringLiteral("proton-mail-bridge");
     }
 
     void replyIdentitiesAreAccountBoundAndExcludeAllActiveAliases()
@@ -1251,7 +1253,7 @@ private slots:
         QTRY_COMPARE(client.messages().size(), 1);
         const auto projected = client.profiles();
         QCOMPARE(projected.size(), 8);
-        const QStringList providers{"", "", "", "", "", "Fastmail", "Gmail", "Microsoft"};
+        const QStringList providers{"", "", "", "SMTP", "Proton Mail Bridge", "Fastmail", "Gmail", "Microsoft"};
         for (int index = 0; index < providers.size(); ++index)
             QCOMPARE(projected.at(index).toMap().value("sendingProvider").toString(), providers.at(index));
         QCOMPARE(runtime.roles.last(), QStringLiteral("inbox"));
@@ -1728,6 +1730,8 @@ private slots:
         QTest::newRow("fastmail") << QStringLiteral("fastmail-jmap-mail") << QStringLiteral("Fastmail");
         QTest::newRow("gmail") << QStringLiteral("gmail-api") << QStringLiteral("Gmail");
         QTest::newRow("graph") << QStringLiteral("microsoft-graph-mail") << QStringLiteral("Microsoft");
+        QTest::newRow("smtp") << QStringLiteral("imap-smtp") << QStringLiteral("SMTP");
+        QTest::newRow("bridge") << QStringLiteral("proton-mail-bridge") << QStringLiteral("Proton Mail Bridge");
     }
 
     void submissionNeedsExplicitConfirmationAndBoundResults()
@@ -1828,7 +1832,7 @@ private slots:
         QVERIFY(done.first()[3].toString().contains("expired"));
     }
 
-    void sendingRejectsOtherProvidersAndLateResults()
+    void sendingRejectsUnknownScopesAndLateResults()
     {
         FakeEmailRuntime runtime(imapSnapshot());
         QVERIFY(runtime.start());
@@ -1839,7 +1843,7 @@ private slots:
         const auto scope = client.profiles().first().toMap().value("draftScope").toString();
         const auto key = client.newDraftId();
         const QVariantMap send{{"outboxId", key}, {"confirmation", client.newDraftId()}};
-        client.requestDraft("sendOutbox", scope, send);
+        client.requestDraft("sendOutbox", client.newDraftId(), send);
         QCOMPARE(done.size(), 1);
         QVERIFY(!done.first()[3].toString().isEmpty());
         QVERIFY(runtime.submissions.isEmpty());

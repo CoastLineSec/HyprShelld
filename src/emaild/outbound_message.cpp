@@ -111,22 +111,23 @@ std::optional<OutboundMessage> prepareMessage(const LocalDraft &draft,
   return result;
 }
 
-std::optional<QByteArray> privateSubmissionMime(const OutboundMessage &message,
-                                                 bool detached) {
-  // This copy may contain blind addresses. Never cache or export it.
+bool validSubmissionHeaders(const OutboundMessage &message, bool detached) {
   const auto &mime = detached ? message.detachedMime : message.mime;
-  constexpr qsizetype limit = 35 * 1024 * 1024;
-  if (mime.isEmpty() || mime.size() > limit ||
-      message.recipients.isEmpty() || message.blindCount < 0 ||
-      message.blindCount > message.recipients.size() ||
-      !EmailIdentity::validAddress(message.sender) ||
-      !EmailThread::validId(message.messageId) ||
-      !EmailThread::valid(message.inReplyTo, message.references))
-    return std::nullopt;
+  return !message.recipients.isEmpty() && message.blindCount >= 0 &&
+         message.blindCount <= message.recipients.size() &&
+         EmailThread::valid(message.inReplyTo, message.references) &&
+         validSentHeaders(mime, message.messageId, message.sender);
+}
+
+bool validSentHeaders(const QByteArray &mime, const QString &messageId,
+                      const QString &sender) {
+  if (mime.isEmpty() || mime.size() > EmailMime::maxBytes ||
+      !EmailIdentity::validAddress(sender) || !EmailThread::validId(messageId))
+    return false;
 
   const auto end = mime.indexOf("\r\n\r\n");
   if (end <= 0)
-    return std::nullopt;
+    return false;
   // Require the same single sender and recovery key as the canonical
   // encoder. The API reads these from the upload itself.
   bool from = false;
@@ -134,21 +135,29 @@ std::optional<QByteArray> privateSubmissionMime(const OutboundMessage &message,
   for (const auto &line : mime.first(end).split('\n')) {
     const auto name = line.left(line.indexOf(':')).trimmed().toLower();
     if (name == "bcc" || name == "resent-bcc")
-      return std::nullopt;
+      return false;
     if (name == "from") {
-      if (from || line.trimmed() != "From: " + message.sender.toLatin1())
-        return std::nullopt;
+      if (from || line.trimmed() != "From: " + sender.toLatin1())
+        return false;
       from = true;
     }
     if (name == "message-id") {
-      if (id || line.trimmed() != "Message-ID: " + message.messageId.toLatin1())
-        return std::nullopt;
+      if (id || line.trimmed() != "Message-ID: " + messageId.toLatin1())
+        return false;
       id = true;
     }
   }
-  if (!from || !id)
-    return std::nullopt;
+  return from && id;
+}
 
+std::optional<QByteArray> privateSubmissionMime(const OutboundMessage &message,
+                                                 bool detached) {
+  // This copy may contain blind addresses. Never cache or export it.
+  const auto &mime = detached ? message.detachedMime : message.mime;
+  constexpr qsizetype limit = 35 * 1024 * 1024;
+  if (!validSubmissionHeaders(message, detached))
+    return std::nullopt;
+  const auto end = mime.indexOf("\r\n\r\n");
   QByteArray blind;
   QSet<QString> seen;
   for (qsizetype i = 0; i < message.recipients.size(); ++i) {

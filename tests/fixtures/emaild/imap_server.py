@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Deterministic loopback IMAP qualification server for Emaild's Camel adapter.
 
-Only the read-only grammar exercised by the adapter is implemented. Accepted
+Only the bounded grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
 argument. Metadata access requires a narrow allowlist of header fields.
 Only the reader modes permit bounded PEEK of known MIME parts.
-Mutations, full message requests and command floods are rejected.
+Only Sent modes permit one APPEND, after an empty Message-ID SEARCH.
+All other mutations, full message requests and command floods are rejected.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
+from email.parser import BytesHeaderParser
 from pathlib import Path
 
 
@@ -65,6 +67,7 @@ class Message:
     recipient_host: str
     message_id: str
     size: int
+    projected: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,44 @@ def mailboxes(uid_validity: int) -> tuple[Mailbox, ...]:
         Mailbox("Projects/Alpha", ("\\HasNoChildren",), True,
                 uid_validity + 6, 5, 7, ()),
     )
+
+
+class SentMailbox:
+    """Synthetic store persists across separate Camel connections."""
+    def __init__(self, mode: str, auto_file: Path | None) -> None:
+        self.auto_file = auto_file
+        self.mailbox = replace(mailboxes(777)[1], uid_next=2001)
+        if mode == "sent-no-role":
+            self.mailbox = replace(self.mailbox, attributes=("\\HasNoChildren",))
+        sample = self.mailbox.messages[0]
+        if mode == "sent-wrong-sender":
+            sample = replace(sample, sender_mailbox="other")
+        elif mode == "sent-empty-headers":
+            sample = replace(sample, projected=b"\r\n")
+        elif mode == "sent-draft":
+            sample = replace(sample, flags=("\\Draft",))
+        self.mailbox = replace(self.mailbox, messages=(sample,))
+
+    def save(self, raw: bytes, expected_id: str | None = None) -> bool:
+        if not raw.endswith(b"\r\n") or b"\r\n\r\n" not in raw:
+            return False
+        headers = BytesHeaderParser().parsebytes(raw.split(b"\r\n\r\n", 1)[0])
+        message_id = headers.get("Message-ID")
+        if (not message_id or headers.get_all("From") != [EXPECTED_LOGIN] or
+                "Bcc" in headers or "Resent-Bcc" in headers or
+                (expected_id and message_id != expected_id)):
+            return False
+        if any(item.message_id == message_id for item in self.mailbox.messages):
+            return not expected_id
+        fields = HEADER_FIELDS.lower().split()
+        projected = "".join(f"{key}: {value}\r\n" for key, value in headers.raw_items()
+                            if key.lower() in fields) + "\r\n"
+        message = replace(self.mailbox.messages[0], uid=self.mailbox.uid_next,
+                          message_id=message_id, projected=projected.encode("ascii"),
+                          size=len(raw))
+        self.mailbox = replace(self.mailbox, uid_next=message.uid + 1,
+                               messages=(*self.mailbox.messages, message))
+        return True
 
 
 class Audit:
@@ -237,7 +278,7 @@ def header_bytes(message: Message) -> bytes:
 
 
 def send_fetch(stream, sequence: int, message: Message, mode: str) -> None:
-    headers = header_bytes(message)
+    headers = message.projected or header_bytes(message)
     if mode == "header-oversized" and message.uid == 15:
         headers = b"Reply-To: " + b"A" * (96 * 1024) + b"\r\n\r\n"
     flags = " ".join(message.flags)
@@ -319,7 +360,8 @@ def display_parts(uid: int, mode: str) -> tuple[str, dict[str, bytes]]:
 
 
 def handle_connection(raw: socket.socket, context: ssl.SSLContext,
-                      audit: Audit, mode: str, connection_number: int) -> None:
+                      audit: Audit, mode: str, connection_number: int,
+                      sent: SentMailbox | None) -> None:
     implicit = "starttls" not in mode
     fallback = "fallback" in mode
     reject = "reject" in mode
@@ -328,6 +370,15 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
     uid_validity = (900 if mode == "uidvalidity-change" and
                     connection_number > 1 else 777)
     active_mailboxes = mailboxes(uid_validity)
+    missing_id = None
+    if sent:
+        if sent.auto_file and sent.auto_file.is_file():
+            if not sent.save(sent.auto_file.read_bytes()):
+                audit.unsupported("AUTO-FILE")
+                return
+        active_mailboxes = (active_mailboxes[0], sent.mailbox, *active_mailboxes[2:])
+        if mode == "sent-ambiguous":
+            active_mailboxes += (replace(sent.mailbox, name="OtherSent"),)
     if mode.startswith("refresh") and connection_number > 2:
         messages = (*MESSAGES[:-1], replace(MESSAGES[-1], flags=("\\Seen",)))
         active_mailboxes = (replace(active_mailboxes[0], messages=messages),
@@ -355,6 +406,49 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
             tag, command = parts[0], parts[1].upper()
             argument = parts[2] if len(parts) == 3 else ""
 
+            if (sent and tls_active and authenticated and selected and
+                    selected.name == "Sent"):
+                if command == "UID" and argument.startswith("SEARCH "):
+                    match = re.fullmatch(r'SEARCH HEADER Message-ID "(<[^" ]+>)"', argument)
+                    if not match or not audit.record("SEARCH"):
+                        audit.unsupported("SEARCH")
+                        return
+                    found = [item.uid for item in selected.messages
+                             if item.message_id == match.group(1)]
+                    missing_id = None if found else match.group(1)
+                    if mode == "sent-multiple":
+                        found = [2, 3]
+                    if mode == "sent-wrong-id":
+                        found = [2]
+                    if mode != "sent-missing-response":
+                        send_line(stream, "* SEARCH" + "".join(f" {uid}" for uid in found))
+                    send_line(stream, f"{tag} OK SEARCH completed")
+                    continue
+                if command == "APPEND":
+                    match = re.fullmatch(r'(?:"Sent"|Sent) \((?i:\\Seen)\) \{([0-9]+)\}', argument)
+                    if (not match or not missing_id or int(match.group(1)) > 40 * 1024 * 1024
+                            or not audit.record("APPEND")):
+                        audit.unsupported("APPEND")
+                        return
+                    send_line(stream, "+ send literal")
+                    size = int(match.group(1))
+                    data = bytearray()
+                    while len(data) < size:
+                        chunk = stream.read(min(size - len(data), 65536))
+                        if not chunk:
+                            return
+                        data.extend(chunk)
+                    if read_line(stream) != "" or not sent.save(bytes(data), missing_id):
+                        audit.unsupported("SENT-CONTENT")
+                        return
+                    if mode == "sent-lost":
+                        return
+                    missing_id = None
+                    selected = sent.mailbox
+                    mailbox_by_name["sent"] = selected
+                    send_line(stream, f"* {len(selected.messages)} EXISTS")
+                    send_line(stream, f"{tag} OK APPEND completed")
+                    continue
             if command in {"STORE", "COPY", "MOVE", "EXPUNGE", "APPEND",
                            "CREATE", "DELETE", "RENAME", "SUBSCRIBE",
                            "UNSUBSCRIBE", "IDLE"}:
@@ -590,10 +684,22 @@ def main() -> None:
                  "body-files", "body-files-starttls", "body-files-wrong-uid",
                  "body-files-wrong-part", "body-files-short", "body-files-invalid",
                  "body-files-limit", "body-files-oversized", "body-files-renamed",
-                 "body-files-bad-escape"),
+                 "body-files-bad-escape", "sent-append", "sent-append-starttls",
+                 "sent-ambiguous", "sent-no-role", "sent-wrong-sender",
+                 "sent-multiple", "sent-missing-response", "sent-lost",
+                 "sent-wrong-id", "sent-empty-headers", "sent-draft"),
     )
     parser.add_argument("openssl")
+    parser.add_argument("auto_file", type=Path, nargs="?")
     arguments = parser.parse_args()
+    sent = None
+    if arguments.mode.startswith("sent-"):
+        if arguments.auto_file and not arguments.auto_file.is_absolute():
+            parser.error("Expected absolute path to synthetic MIME file")
+        sent = SentMailbox(arguments.mode, arguments.auto_file)
+        COMMAND_LIMITS.update(CONNECT=16, TLS=16, STARTTLS=16, AUTH=8, CAPABILITY=32,
+                              LIST=24, STATUS=128, SELECT=16, UID_FETCH=8, SEARCH=12,
+                              APPEND=1, NAMESPACE=8, LSUB=16, NOOP=16, LOGOUT=16)
 
     if arguments.mode.startswith("refresh"):
         COMMAND_LIMITS["AUTH"] = 2
@@ -646,7 +752,7 @@ def main() -> None:
                 context.load_cert_chain(certificate, key)
             threading.Thread(
                 target=handle_connection,
-                args=(connection, context, audit, arguments.mode, connection_number),
+                args=(connection, context, audit, arguments.mode, connection_number, sent),
                 daemon=True,
             ).start()
 

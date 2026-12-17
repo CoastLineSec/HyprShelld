@@ -787,6 +787,10 @@ TestCase {
         const provider = mail.profiles[0].sendingProvider;
         compare(dialog.title, "Send with " + provider + "?");
         compare(findChild(dialog, "emailReviewGmailBcc").visible, provider === "Gmail" && !!bcc);
+        const smtpNotice = findChild(dialog, "emailReviewSmtp");
+        compare(smtpNotice.visible, ["SMTP", "Proton Mail Bridge"].includes(provider));
+        if (smtpNotice.visible)
+            verify(!smtpNotice.text.includes("blind@example.test"));
         const copyNotice = findChild(dialog, "emailReviewMicrosoftCopy");
         compare(copyNotice.visible, provider === "Microsoft");
         if (copyNotice.visible) {
@@ -806,7 +810,8 @@ TestCase {
 
     function submissionProviders() {
         return [{tag: "fastmail", provider: "Fastmail"}, {tag: "gmail", provider: "Gmail"},
-                {tag: "graph", provider: "Microsoft"}];
+                {tag: "graph", provider: "Microsoft"}, {tag: "smtp", provider: "SMTP"},
+                {tag: "bridge", provider: "Proton Mail Bridge"}];
     }
 
     function test_sendRequiresFreshConfirmation_data() {
@@ -2047,6 +2052,28 @@ TestCase {
         tryVerify(() => !!info()?.visible);
         verify(info().text.includes("Reauthorize Email"));
         mail.profiles = [graphProfile(profile, true)];
+        tryVerify(() => !!info()?.text.includes("primary@example.test"));
+        verify(!findChild(dialog.contentItem, "emailDefaultIdentity-0").visible);
+        verify(!dialog.dirty);
+    }
+
+    function test_smtpPrimaryAddress_data() {
+        return submissionProviders().filter(row => row.tag === "smtp" || row.tag === "bridge");
+    }
+
+    function test_smtpPrimaryAddress(data) {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const profile = mail.profiles[0];
+        const account = ready => Object.assign({}, graphProfile(profile, ready), {sendingProvider: data.provider});
+        mail.profiles = [account(false)];
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const info = () => findChild(dialog.contentItem, "emailDefaultIdentityInfo-0");
+        tryVerify(() => !!info()?.visible);
+        verify(info().text.includes(data.tag === "bridge" ? "Proton Mail Bridge" : "full email address"));
+        mail.profiles = [account(true)];
         tryVerify(() => !!info()?.text.includes("primary@example.test"));
         verify(!findChild(dialog.contentItem, "emailDefaultIdentity-0").visible);
         verify(!dialog.dirty);

@@ -162,18 +162,17 @@ use the provider's own mail application.
 
 ## Choose a From address
 
-1. Choose **Sync inbox** for **Gmail**, **Microsoft** or **Fastmail JMAP**
-   to check available senders. Gmail lists the primary address and accepted send-as aliases.
-   Fastmail lists individual addresses authorized by its mail service.
-   Microsoft uses the primary mailbox address verified by Graph.
-   Fastmail connections that use an IMAP app password and other providers
-   keep the existing account-level choice.
-2. Open **Preferences → Default From address** to see the Microsoft
-   address or choose a default for Gmail or Fastmail. Select **Save** to
-   apply changes on this device.
+1. Choose **Sync inbox** to check available senders. Gmail lists the primary
+   address and accepted send-as aliases. Fastmail JMAP lists individual
+   addresses authorized by its mail service. Microsoft uses the primary
+   mailbox address verified by Graph. IMAP/SMTP and Proton Mail Bridge use
+   the [authenticated outgoing email address](#send-with-smtp).
+2. Open **Preferences → Default From address**. For Microsoft or SMTP,
+   you can view the verified address. For Gmail or Fastmail JMAP, choose
+   a default and select **Save** to apply it on this device.
    Your provider's settings stay the same.
 3. Choose **Automatic** to follow Gmail's default, falling back to its
-   primary address. Fastmail uses the address matching your login when
+   primary address. Fastmail JMAP uses the address matching your login when
    available, otherwise the first address alphabetically. You can override
    the choice in the editor without changing your default.
 
@@ -256,9 +255,8 @@ copy in Sent.
    saving, then checks that saved version.
 2. Check **From**, **To**, **Cc** and **Bcc**. At least one recipient is
    required. A message with only Bcc recipients is valid. Complete unfinished
-   addresses and remove duplicates across all three fields. For Gmail, Microsoft
-   and Fastmail JMAP, check the verified From address. Other accounts
-   show the selected account name.
+   addresses and remove duplicates across all three fields. If no verified
+   From address is available, save the draft and choose **Sync inbox**.
 3. Check the subject, text and the names and sizes of the attached copies.
    The review flags an empty subject or body and shortens long previews.
    Choose **Back to draft** or press **Escape** to read or change the draft.
@@ -283,19 +281,20 @@ The Outbox saves a fingerprint of the prepared message and recipient list.
 **Recheck** rebuilds the same version with the same date and message ID.
 If the content or recipients have changed, return the message to drafts
 and review it again. Messages queued before this feature remain local.
-To prepare one, choose **Return to drafts**, review it and move it back
-to the Outbox. Accounts without a verified sender can still use the local
-queue. Emaild never guesses a From address from an account label.
+To prepare one, choose **Return to drafts**, select a verified From address,
+review it and move it back to the Outbox. You can save a local draft while
+your sending address is unavailable.
 
 ## Send a message
 
 Use [Google sign-in](online-accounts.md#add-a-google-account) for Gmail,
 [Microsoft sign-in](online-accounts.md#add-a-microsoft-account) for Outlook.com
 or Microsoft 365, or [Fastmail sign-in](online-accounts.md#fastmail-browser-account-sign-in)
-for JMAP. Your build needs a client registration for the provider. Choose
-**Connect Email** in Online Accounts, enable the account in Emaild and sync
-its Inbox to load your From addresses. Other connections, including Fastmail
-IMAP with an app password, keep the Outbox local.
+for JMAP. These browser sign-ins need a client registration for the provider.
+For mail accounts using a password, [connect IMAP and SMTP](online-accounts.md#connect-email)
+or [Proton Mail Bridge](online-accounts.md#connect-proton-mail-bridge).
+Enable the account in Emaild and choose **Sync inbox** to load your From
+addresses.
 
 1. [Review and queue the message](#review-and-queue-a-message). In that
    account's **Outbox**, choose **Review & send…**.
@@ -350,10 +349,34 @@ Outlook before creating another message.
 
 ### Send with Fastmail
 
-Emaild uses the account's Drafts folder to prepare the submission,
-including attached copies. Blind recipients are supplied separately to Fastmail.
+For an app-password connection, follow [Send with SMTP](#send-with-smtp).
+With Fastmail JMAP, Emaild prepares the message and attachments in the
+account's Drafts folder. It supplies blind recipients separately to Fastmail.
 The message in Sent omits Bcc. If a send fails after upload, a copy can remain
 in Fastmail's Drafts folder. Check the Outbox before sending from another app.
+
+### Send with SMTP
+
+**Sync inbox** checks the outgoing login in Online Accounts. It must be a
+full email address. Emaild offers only this address, even if you receive
+mail at several aliases. If it is missing, check the outgoing login and
+app password, then sync again. For **Proton Mail Bridge**, keep Bridge running.
+
+Emaild authenticates again before sending. The server must support implicit
+TLS or mandatory STARTTLS and password authentication using PLAIN or LOGIN.
+Emaild sends blind recipients separately from the message. The copy it
+saves in Sent omits Bcc.
+
+Your IMAP server must identify one selectable Sent folder using the `\Sent`
+attribute. Emaild checks it for the matching message ID and sender. After
+the SMTP server confirms acceptance, Emaild saves one copy marked as read
+if the server has not filed one. With Bridge, Proton files the copy.
+
+If the Outbox still shows **Accepted** or **Status unknown**, choose
+**Check status**. This never resends the message. After a lost SMTP reply
+or an interrupted Sent upload, Emaild only looks for an existing copy.
+If it cannot identify the Sent folder or find the copy, the entry stays in
+the Outbox. Check your account before composing another copy.
 
 ### After sending
 
@@ -376,7 +399,7 @@ reply information and attached files.
 
 | Status | What to do |
 | --- | --- |
-| **Pending** | Use **Review & send…** for eligible Gmail, Microsoft and Fastmail messages. **Recheck**, where shown, validates a local entry without sending it. |
+| **Pending** | Use **Review & send…** when the message is ready. **Recheck**, where shown, validates a local entry without sending it. |
 | **Retry available** | If needed, sync the Inbox to refresh From addresses. **Retry** checks the entry again. Sending still requires a new confirmation. |
 | **Needs attention** | Follow the message beside the entry. If the sender has been removed, return to drafts and choose a new From address. If account access changed, review the draft again before queueing. |
 | **Accepted** | The provider accepted the message. Choose **Check status** to sync its Sent copy without sending again. |
