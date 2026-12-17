@@ -6,13 +6,47 @@ target_link_libraries(hyprshelld-emaild-storage-test PRIVATE
 add_test(NAME emaild-storage COMMAND hyprshelld-emaild-storage-test)
 set_tests_properties(emaild-storage PROPERTIES TIMEOUT 45)
 
+qt_add_executable(hyprshelld-emaild-mailbox-service-test
+    emaild_mailbox_service_test.cpp)
+target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
+    "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
+    hyprshelld-emaild-core Qt6::Test)
+find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
+foreach(kind IN ITEMS imap-sync sync-coordinator)
+    string(REPLACE "-" "_" test_source "${kind}")
+    qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
+    target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE
+        hyprshelld-emaild-core PkgConfig::ACCOUNTS_CAMEL Qt6::Test)
+    add_test(NAME emaild-${kind} COMMAND
+        "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
+        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+        -- "$<TARGET_FILE:hyprshelld-emaild-${kind}-test>")
+    set_tests_properties(emaild-${kind} PROPERTIES TIMEOUT 90 LABELS email)
+endforeach()
+qt_add_dbus_adaptor(email_test_adaptor
+    "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
+    email_engine_service.h HyprShelld::Emaild::EmailEngineService
+    email1_test_adaptor Email1Adaptor)
+target_sources(hyprshelld-emaild-imap-sync-test PRIVATE ${email_test_adaptor})
+target_include_directories(hyprshelld-emaild-imap-sync-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hyprshelld-emaild-imap-sync-test PRIVATE hyprshelld-email-client Qt6::Gui)
+target_compile_definitions(hyprshelld-emaild-imap-sync-test PRIVATE
+    HYPRSHELLD_TEST_PYTHON="${Python3_EXECUTABLE}"
+    HYPRSHELLD_TEST_OPENSSL="${HYPRSHELLD_TEST_OPENSSL}"
+    HYPRSHELLD_EMAILD_IMAP_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/emaild/imap_server.py")
+
 qt_add_executable(hyprshelld-emaild-authorization-test
     emaild_authorization_test.cpp)
 target_include_directories(hyprshelld-emaild-authorization-test PRIVATE
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-emaild-authorization-test PRIVATE
     hyprshelld-emaild-core Qt6::DBus Qt6::Test)
-find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
+add_test(NAME emaild-mailbox-service COMMAND
+    "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "$<TARGET_FILE:hyprshelld-emaild-mailbox-service-test>")
+set_tests_properties(emaild-mailbox-service PROPERTIES TIMEOUT 45 LABELS "email;dbus")
 add_test(NAME emaild-authorization COMMAND
     "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"

@@ -42,6 +42,7 @@ TestCase {
                 property var folders: []
                 property var messages: []
                 property int refreshCount: 0
+                property var syncRequests: []
                 property int accountsOpenCount: 0
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
@@ -187,6 +188,7 @@ TestCase {
                 }
                 function selectMessage(messageId) { requestedMessageId = messageId; }
                 function refresh() { refreshCount += 1; }
+                function synchronize(profileId) { syncRequests = syncRequests.concat([profileId]); }
                 function openOnlineAccounts() { accountsOpenCount += 1; }
             }
 
@@ -1272,6 +1274,128 @@ TestCase {
         verify(manageAccounts.visible);
         mouseClick(manageAccounts);
         compare(window.mail.accountsOpenCount, 1);
+    }
+
+    function test_manualSyncBeforeInventoryAndWhileBusy() {
+        const window = openWindow({}, false);
+        const account = {profileId: "one", accountName: "Personal", draftScope: "local", syncEligible: true};
+        window.mail.profiles = [account];
+        tryCompare(window.view, "selectedProfileId", "one");
+        verify(findChild(window, "emailAccountState").visible);
+        const sync = findChild(window, "emailRefresh");
+        compare(sync.text, "Sync inbox");
+        compare(window.mail.syncRequests, []);
+        sync.click();
+        compare(window.mail.syncRequests, ["one"]);
+        compare(window.mail.refreshCount, 0);
+        window.mail.profiles = [Object.assign({}, account, {syncing: true})];
+        verify(!sync.enabled);
+        window.view.refresh();
+        window.mail.profiles = [account];
+        window.mail.available = false;
+        verify(!sync.enabled);
+        window.view.refresh();
+        window.mail.available = true;
+        window.view.lifecycleBlocked = true;
+        window.view.refresh();
+        compare(window.mail.syncRequests, ["one"]);
+        window.view.lifecycleBlocked = false;
+        window.mail.profiles = [Object.assign({}, account, {syncEligible: false})];
+        compare(sync.text, "Reload status");
+        sync.click();
+        compare(window.mail.refreshCount, 1);
+        compare(window.mail.syncRequests, ["one"]);
+    }
+
+    function test_localDraftsStaySeparateFromServerFolders() {
+        const window = openWindow({}, false);
+        const mail = window.mail;
+        mail.profiles = [{profileId: "one", draftScope: "local", accountName: "Personal", syncEligible: true}];
+        mail.folders = [
+            {profileId: "one", folderId: "root", name: "All", selectable: false},
+            {profileId: "one", folderId: "server", role: "drafts", name: "Drafts", totalKnown: true, total: 9},
+            {profileId: "one", folderId: "in", role: "inbox", name: "Inbox"}
+        ];
+        tryCompare(window.view, "selectedFolderId", "in");
+        const sidebar = findChild(window, "emailWideSidebar");
+        tryVerify(() => !!findChild(sidebar, "emailFolder-root"));
+        verify(!findChild(sidebar, "emailFolder-root").enabled);
+        window.view.selectFolder("one", "root");
+        compare(mail.requestedFolderId, "");
+        findChild(sidebar, "emailFolder-server").click();
+        compare(mail.requestedFolderId, "server");
+        verify(!window.view.showDrafts);
+        const panel = findChild(window, "emailWideMessages");
+        compare(panel.total, 9);
+        verify(panel.inventoryOnly);
+        verify(!findChild(window, "emailWideReader").visible);
+        verify(findChild(panel, "emailEmptyFolder").text.includes("server"));
+        findChild(sidebar, "emailLocalDrafts").click();
+        tryCompare(window.view, "showDrafts", true);
+        compare(mail.requestedFolderId, "server");
+        mail.folders = mail.folders.slice(1);
+        waitForRendering(window.view);
+        verify(window.view.showDrafts);
+        compare(window.view.selectedFolderId, "");
+        verify(findChild(window, "emailCompose").enabled);
+        window.view.refresh();
+        compare(mail.syncRequests.length, 0);
+        findChild(sidebar, "emailFolder-in").click();
+        compare(mail.requestedFolderId, "in");
+        verify(!window.view.showDrafts);
+    }
+
+    function test_compactMailboxRetainsLocalDraftsDuringSync() {
+        const window = openWindow({width: 480, height: 480}, false);
+        const mail = window.mail;
+        mail.profiles = [{profileId: "one", draftScope: "local", accountName: "Personal",
+            syncEligible: true, syncing: true}];
+        tryCompare(window.view, "selectedProfileId", "one");
+        compare(window.view.compactPage, 0);
+        const sidebar = findChild(window, "emailCompactSidebar");
+        tryVerify(() => !!findChild(sidebar, "emailLocalDrafts"));
+        findChild(sidebar, "emailLocalDrafts").click();
+        verify(window.view.showDrafts);
+        compare(window.view.compactPage, 1);
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncing: false})];
+        mail.folders = [{profileId: "one", folderId: "in", role: "inbox", name: "Inbox"}];
+        waitForRendering(window.view);
+        verify(window.view.showDrafts);
+        findChild(window, "emailCompactBack").click();
+        tryVerify(() => !!findChild(sidebar, "emailFolder-in"));
+        findChild(sidebar, "emailFolder-in").click();
+        compare(mail.requestedFolderId, "in");
+        verify(findChild(window, "emailCompactMessages").visible);
+        verify(!window.view.showDrafts);
+    }
+
+    function test_unifiedInboxShowsSourceAndNeverRendersPreviewAsBody() {
+        const window = openWindow({}, false);
+        const unified = {profileId: "unified-inbox", accountName: "Unified Inbox", unified: true, syncEligible: true};
+        window.mail.profiles = [unified].concat(sampleProfiles());
+        window.mail.folders = [{profileId: "unified-inbox", folderId: "unified-inbox", role: "inbox", name: "Unified Inbox"}];
+        window.mail.messages = [Object.assign({}, sampleMessages()[0], {
+            profileId: "unified-inbox", folderId: "unified-inbox", accountName: "<b>Studio</b>",
+            metadataOnly: true, receivedAtUtcMs: 1720000000000
+        })];
+        tryCompare(window.view, "selectedFolderId", "unified-inbox");
+        const sync = findChild(window, "emailRefresh");
+        compare(sync.text, "Sync all");
+        sync.click();
+        compare(window.mail.syncRequests, ["unified-inbox"]);
+        const panel = findChild(window, "emailWideMessages");
+        panel.query = "layout";
+        compare(panel.visibleMessages.length, 0);
+        panel.query = "studio";
+        compare(panel.visibleMessages.length, 1);
+        window.view.selectMessage("message-1");
+        const reader = findChild(window, "emailWideReader");
+        compare(findChild(reader, "emailReaderSafetyLabel").text, "Headers only");
+        verify(findChild(reader, "emailReaderMetadataCopy").visible);
+        compare(findChild(reader, "emailReaderAccount").text, "<b>Studio</b>");
+        compare(findChild(reader, "emailReaderAccount").textFormat, Text.PlainText);
+        verify(!findChild(reader, "emailBody").visible);
+        compare(findChild(reader, "emailBody").text, "");
     }
 
     function test_compactConnectedProfileKeepsOnlineAccountsRoute() {

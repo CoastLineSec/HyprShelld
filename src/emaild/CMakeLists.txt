@@ -2,15 +2,20 @@ qt_add_library(hyprshelld-emaild-core STATIC
     email_storage.cpp email_storage.h
     email_quiescence_recovery.cpp email_quiescence_recovery.h
     email_credential_lease_client.cpp email_credential_lease_client.h
+    mail_endpoint.h
+    camel_imap_adapter.cpp camel_imap_adapter.h
+    imap_sync_coordinator.cpp imap_sync_coordinator.h
     email_engine_service.cpp email_engine_service.h)
 set_target_properties(hyprshelld-emaild-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-emaild-core PUBLIC
     "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
+pkg_get_variable(emaild_camel_provider_dir camel-1.2 camel_providerdir)
 target_compile_definitions(hyprshelld-emaild-core PRIVATE
+    HYPRSHELLD_CAMEL_PROVIDER_DIR="${emaild_camel_provider_dir}"
     HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_ACCOUNTSD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
-target_link_libraries(hyprshelld-emaild-core PUBLIC Qt6::Core Qt6::DBus
-    PRIVATE Qt6::Network SQLite3::SQLite3 PkgConfig::Systemd hyprshelld-application-gate)
+target_link_libraries(hyprshelld-emaild-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
+    PRIVATE SQLite3::SQLite3 PkgConfig::Systemd PkgConfig::ACCOUNTS_CAMEL hyprshelld-application-gate)
 
 qt_add_dbus_adaptor(email1_adaptor_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/org.hyprshelld.Email1.xml"

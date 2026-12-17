@@ -1,8 +1,8 @@
 # Emaild foundation requirement coverage
 
 This record defines the accepted boundary for Emaild's product and consumer
-foundation. It distinguishes a working application, account handoff and local
-storage lifecycle from later mailbox synchronization and sending work. A row
+foundation. It covers account handoff, local drafts and on-demand read-only
+IMAP folder and Inbox header synchronization. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -21,11 +21,20 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 5 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 6 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
-| Credential channel | Private, bounded AF_UNIX lease protocol version 1; no credential-returning public D-Bus method |
+| Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
 ## Automated qualification
+
+Run `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-mailbox-service`,
+`email-credential-lease`, `emaild-storage`, `email-client` and `qml-email-basic`
+for the mailbox path. The [loopback server](../../tests/fixtures/emaild/imap_server.py)
+uses temporary certificates and synthetic messages. It rejects mutations,
+body requests and unbounded fetches. The end-to-end test exercises the
+Email1 adaptor, client, worker, encrypted IMAP session and persistent cache.
+It substitutes a synthetic lease and test peer identity. Separate tests
+exercise lease admission, cancellation and account replacement.
 
 The 2026-09-28 source qualification used a clean configure and complete build.
 On the pre-schema-correction tree, the complete 233-target run passed 232 tests;
@@ -86,7 +95,7 @@ mutation rejection, and exact request binding for denial replies.
 | Drafts are scoped to one active profile, receipt and generation. Summary pages omit the body, Cc and Bcc. Saves and confirmed discards check the exact revision and cannot modify a queued draft. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp), [Email1 methods](../../src/emaild/org.hyprshelld.Email1.xml), storage, authorization and client tests. The application and engine verify the peer's service and executable. Installed identity checks still require live qualification. |
 | Catalog/profile migration, WAL recovery and restart preserve a valid last state or fail closed. | **Implemented** | [Emaild storage](../../src/emaild/email_storage.cpp) and migration/crash/recovery storage tests |
 | Disable, pause and profile retirement preserve dirty drafts, queued outbox work, unknown submission outcomes and pending local mutations. | **Implemented** | [storage barriers](../../src/emaild/email_storage.cpp) and storage/lifecycle tests |
-| Folder, message, MIME and synchronization stores are populated, and mail is indexed. | **Deferred** | The schema contains unpopulated folder/message/MIME/synchronization tables, but no full-text index. Adapter-backed population and any accepted indexing path belong to later work. |
+| Folder inventory, Inbox headers, flags and cursor commit together under the current account binding. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) and [tests](../../tests/emaild_storage_test.cpp) cover migration, restart, rollback, UID validity changes, removal and stale bindings. No message bodies or full-text index are populated. |
 
 ## Visible application
 
@@ -104,14 +113,15 @@ mutation rejection, and exact request binding for denial replies.
 | To, Cc and Bcc support editable recipient chips, pasted lists, format checks and cross-field duplicate warnings. The existing text fields retain partial edits and continue to exclude Cc and Bcc from draft summaries. | **Implemented** | [Recipient field](../../src/email/EmailRecipientField.qml), [address parsing](../../src/email/EmailRecipients.js), `qml-email-recipients-basic`, `qml-email-basic` and `email-drafts` |
 | Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
 | Local attachments support individual and batch saves, numbered copies and explicit overwrite decisions. The preview renders one PDF page at a time. Keyboard controls cover attachment selection, page navigation, saving, cancellation and removal. | **Implemented** | [Destination checks](../../src/email/attachment_export.cpp), [PDF rendering](../../src/email/attachment_pdf.cpp), [preview](../../src/email/EmailAttachmentViewer.qml), `email-attachment-export`, `email-attachment-pdf`, `email-drafts` and `qml-email-basic` |
-| Production mailbox-backed reading, remote images, provider attachments, provider draft synchronization, sending, notifications, spam actions, search and calendar handoff work. | **Deferred** | Fixture QML can render and filter synthetic plain-text rows. Production Email1 exposes no provider operation. |
+| Manual refresh, folder inventory, per-account and Unified Inbox headers, and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
+| Provider message bodies, remote images, attachments, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader shows headers and status only. |
 
 ## Adapter operation matrix
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Deferred**: no connect, folder listing, sync, mutation or send |
-| Proton Mail Bridge | **Implemented** typed binding to the qualified local companion record | **Implemented prototype** through the shared resolver; companion and lease halves have separate synthetic tests, while a combined Bridge lease fixture remains pending | **Deferred**: no Bridge mail session, sync or send |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded Inbox headers with implicit TLS or mandatory STARTTLS. No SMTP or server edits. |
+| Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
 | Gmail API | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no history, labels, messages, drafts or send |
 | Microsoft Graph Mail | **Implemented** typed binding | **Deferred safely**: refresh credentials never leave accountsd; access-token minting is not in this slice | **Deferred**: no delta, folders, messages, drafts or send |
 | Fastmail JMAP Mail | **Implemented** typed binding | **Deferred safely**: no JMAP access-token/password adapter consumes a lease yet | **Deferred**: no state sync, mailboxes, messages, drafts or send |
@@ -119,9 +129,9 @@ mutation rejection, and exact request binding for denial replies.
 ## Acceptance boundary
 
 Synthetic tests use temporary storage, private D-Bus sessions, reserved example
-identities and controlled fake secrets. They do not qualify a provider, a real
-Secret Service session, installed-system peer evidence, network behavior or
-mail correctness.
+identities and controlled fake secrets. They exercise local TLS and protocol
+behavior. Provider interoperability, a real Secret Service session and
+installed-system peer evidence require separate qualification.
 
 Foundation-level manual acceptance still covers physical interaction and
 accessibility review; installed desktop/Searchd/component activation; real

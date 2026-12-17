@@ -6,6 +6,26 @@
       <arg name="snapshot" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="GetMailbox">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="folderId" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="mailbox" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="GetUnifiedInbox">
+      <arg name="limit" type="u" direction="in"/>
+      <arg name="mailbox" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="RequestSync">
+      <arg name="requestId" type="s" direction="in"/>
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="acknowledgement" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="SetPreferences">
       <arg name="requestId" type="s" direction="in"/>
       <arg name="expectedRevision" type="t" direction="in"/>
@@ -106,6 +126,11 @@
     </signal>
     <signal name="AuthorityChanged">
       <arg name="available" type="b"/>
+    </signal>
+    <signal name="MailboxChanged">
+      <arg name="profileId" type="s"/>
+      <arg name="state" type="s"/>
+      <arg name="errorCode" type="s"/>
     </signal>
   </interface>
 </node>

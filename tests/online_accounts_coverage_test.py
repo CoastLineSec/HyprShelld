@@ -93,7 +93,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
             "Emaild access is a distinct versioned, receipt-qualified binding",
             "off-retained",
             "credential lease is private, bounded, mutually peer-authenticated",
-            "No mailbox folder, label, message, body or attachment is requested",
+            "Manual IMAP and Bridge refreshes load folder inventory and bounded Inbox headers.",
             "consumerEnabled=false",
             "consumerState=off",
             "syncHealth=not-running",
@@ -130,7 +130,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         guide = (ROOT / "docs/online-accounts.md").read_text()
         self.assertIn("## What applications can use today", guide)
         self.assertIn(
-            "Emaild does not request folders, labels, messages or bodies, and does not send mail.",
+            "Emaild does not download message bodies or attachments or send mail.",
             guide,
         )
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)

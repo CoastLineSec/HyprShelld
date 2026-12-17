@@ -592,7 +592,7 @@ Item {
             Label {
                 Layout.fillWidth: true
                 visible: !root.small
-                text: qsTr("Drafts stay on this device. Sending and mailbox sync are unavailable.")
+                text: qsTr("Drafts stay on this device. Sending is unavailable.")
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12

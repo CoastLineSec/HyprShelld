@@ -1935,6 +1935,15 @@ TestCase {
 
         window.page.accounts = [emaildAccount("active", true)];
         tryVerify(() => policy.text.indexOf("background operation allowed") >= 0);
+        verify(window.page.emailServiceSummary(window.page.selectedAccount,
+            window.page.selectedEmailService).indexOf("local drafts") >= 0);
+        const imap = standardsAccount("mailbox", true);
+        const imapService = Object.assign({}, imap.services.email, {
+            activationState: "active", consumerAdapter: "imap-smtp", backgroundEnabled: true
+        });
+        verify(window.page.emailServiceSummary(imap, imapService).indexOf("Sync inbox") >= 0);
+        imapService.backgroundEnabled = false;
+        verify(window.page.emailServiceSummary(imap, imapService).indexOf("cancels") >= 0);
         verify(policy.text.indexOf("generation") < 0);
         const background = control(window, "onlineAccountsEmaildBackground");
         verify(background.visible); verify(background.checked);

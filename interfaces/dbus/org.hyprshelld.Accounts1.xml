@@ -76,8 +76,9 @@
          opaque, non-secret coordination values; activationState is off, active,
          pausing, paused, pause-unconfirmed or off-retained; backgroundEnabled records
          explicit user policy; and
-         mailboxMetadataState is not-requested until a bounded Emaild consumer
-         performs discovery. An existing Email connection migrates with
+         mailboxMetadataState is not-requested for the Accounts1 handoff.
+         Email1 reports its own cached inventory and manual refresh state.
+         An existing Email connection migrates with
          activationState off. The projection never contains a credential or a
          vault generation. consumerState starting means activation is durably
          requested, not that background work or synchronization was observed.

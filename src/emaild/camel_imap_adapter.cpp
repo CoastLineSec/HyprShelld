@@ -1,0 +1,1361 @@
+#include "camel_imap_adapter.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QLibrary>
+#include <QSet>
+#include <QSslCertificate>
+#include <QTemporaryDir>
+
+#ifdef signals
+#undef signals
+#endif
+#include <camel/camel.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <type_traits>
+
+// Emaild uses a small portion of the Camel IMAPX provider ABI.
+// Camel's public folder API cannot express a bounded
+// UID metadata fetch, while the provider command path gives us a numeric UID
+// window without fetching bodies. Keep these declarations together so a Camel
+// upgrade has one obvious qualification surface.
+typedef struct _CamelIMAPXConnManager CamelIMAPXConnManager;
+typedef struct _CamelIMAPXServer CamelIMAPXServer;
+typedef struct _CamelIMAPXMailbox CamelIMAPXMailbox;
+typedef struct _CamelIMAPXCommand CamelIMAPXCommand;
+
+struct HsdImapxCapabilityInfo {
+  guint32 capabilities;
+  GHashTable *authenticationTypes;
+};
+
+namespace {
+
+using HyprShelld::Emaild::CamelImapAdapter;
+using HyprShelld::Emaild::ImapEnvelopeMetadata;
+using HyprShelld::Emaild::ImapFolderMetadata;
+using HyprShelld::Emaild::ImapPageMode;
+using HyprShelld::Emaild::ImapPageRequest;
+using HyprShelld::Emaild::ImapSpecialUse;
+using HyprShelld::Emaild::ImapSyncResult;
+using HyprShelld::Emaild::ImapSyncStatus;
+using HyprShelld::Emaild::ImapTransportSecurity;
+using HyprShelld::Emaild::MailEndpoint;
+
+constexpr guint32 imapxJobStatus = 8;
+constexpr guint32 imapxJobRefreshInfo = 17;
+constexpr guint32 imapxCapabilityImap4 = 1U << 0U;
+constexpr guint32 imapxCapabilityImap4Rev1 = 1U << 1U;
+constexpr guint32 imapxCapabilityStatus = 1U << 2U;
+constexpr guint32 imapxCapabilityNamespace = 1U << 3U;
+constexpr guint32 imapxCapabilityUidPlus = 1U << 4U;
+constexpr guint32 imapxCapabilityLiteralPlus = 1U << 5U;
+constexpr guint32 imapxCapabilityStartTls = 1U << 6U;
+constexpr guint32 imapxCapabilityIdle = 1U << 7U;
+constexpr guint32 imapxCapabilityCondStore = 1U << 8U;
+constexpr guint32 imapxCapabilityQResync = 1U << 9U;
+constexpr guint32 imapxCapabilityListStatus = 1U << 10U;
+constexpr guint32 imapxCapabilityListExtended = 1U << 11U;
+constexpr guint32 imapxCapabilityQuota = 1U << 12U;
+constexpr guint32 imapxCapabilityMove = 1U << 13U;
+constexpr guint32 imapxCapabilityNotify = 1U << 14U;
+constexpr guint32 imapxCapabilitySpecialUse = 1U << 15U;
+constexpr guint32 imapxCapabilityGmail = 1U << 16U;
+constexpr guint32 imapxCapabilityUtf8Accept = 1U << 17U;
+constexpr guint32 imapxCapabilityUtf8Only = 1U << 18U;
+constexpr guint32 imapxCapabilityLoginDisabled = 1U << 19U;
+constexpr guint32 imapxCapabilityPreview = 1U << 20U;
+constexpr quint16 maximumPageMessages = 200;
+constexpr qsizetype maximumFolderIdentity = 1024;
+constexpr qsizetype maximumDisplayName = 1024;
+constexpr qsizetype maximumHeaderText = 8192;
+constexpr qsizetype maximumKeywords = 64;
+constexpr qsizetype maximumKeywordLength = 255;
+
+struct ImapxApi final {
+  using StoreGetConnectionManager =
+      CamelIMAPXConnManager *(*)(gpointer);
+  using ServerGetCapabilityInfo =
+      const HsdImapxCapabilityInfo *(*)(CamelIMAPXServer *);
+  using FolderListMailbox = CamelIMAPXMailbox *(*)(gpointer, GCancellable *,
+                                                    GError **);
+  using MailboxGetName = const gchar *(*)(CamelIMAPXMailbox *);
+  using MailboxGetSeparator = gchar (*)(CamelIMAPXMailbox *);
+  using MailboxGetUint32 = guint32 (*)(CamelIMAPXMailbox *);
+  using MailboxGetUint64 = guint64 (*)(CamelIMAPXMailbox *);
+  using ServerEnsureSelected = gboolean (*)(CamelIMAPXServer *,
+                                             CamelIMAPXMailbox *,
+                                             GCancellable *, GError **);
+  using CommandNew = CamelIMAPXCommand *(*)(CamelIMAPXServer *, guint32,
+                                             const gchar *, ...);
+  using CommandUnref = void (*)(CamelIMAPXCommand *);
+  using ServerProcessCommand = gboolean (*)(CamelIMAPXServer *,
+                                              CamelIMAPXCommand *,
+                                              const gchar *, GCancellable *,
+                                              GError **);
+
+  QLibrary library;
+  StoreGetConnectionManager storeGetConnectionManager = nullptr;
+  ServerGetCapabilityInfo serverGetCapabilityInfo = nullptr;
+  FolderListMailbox folderListMailbox = nullptr;
+  MailboxGetName mailboxGetName = nullptr;
+  MailboxGetSeparator mailboxGetSeparator = nullptr;
+  MailboxGetUint32 mailboxGetMessages = nullptr;
+  MailboxGetUint32 mailboxGetUnseen = nullptr;
+  MailboxGetUint32 mailboxGetUidNext = nullptr;
+  MailboxGetUint32 mailboxGetUidValidity = nullptr;
+  MailboxGetUint64 mailboxGetHighestModSequence = nullptr;
+  ServerEnsureSelected serverEnsureSelected = nullptr;
+  CommandNew commandNew = nullptr;
+  CommandUnref commandUnref = nullptr;
+  ServerProcessCommand serverProcessCommand = nullptr;
+  bool ready = false;
+
+  ImapxApi() {
+    QString providerDirectory;
+#ifdef HYPRSHELLD_CAMEL_PROVIDER_DIR
+    providerDirectory = QString::fromUtf8(HYPRSHELLD_CAMEL_PROVIDER_DIR);
+#endif
+    // This fallback is useful only for direct developer compilation. Packaged
+    // builds provide the pkg-config camel_providerdir above, so a relocated
+    // provider never depends on this conventional path.
+    if (providerDirectory.isEmpty())
+      providerDirectory =
+          QStringLiteral("/usr/lib/evolution-data-server/camel-providers");
+    library.setFileName(
+        QDir(providerDirectory).filePath(QStringLiteral("libcamelimapx.so")));
+    library.setLoadHints(QLibrary::ResolveAllSymbolsHint |
+                         QLibrary::PreventUnloadHint);
+    if (!library.load())
+      return;
+
+    const auto resolve = [this](auto &target, const char *name) {
+      using Function = std::remove_reference_t<decltype(target)>;
+      target = reinterpret_cast<Function>(library.resolve(name));
+      return target != nullptr;
+    };
+    ready =
+        resolve(storeGetConnectionManager,
+                "camel_imapx_store_get_conn_manager") &&
+        resolve(serverGetCapabilityInfo,
+                "camel_imapx_server_get_capability_info") &&
+        resolve(folderListMailbox, "camel_imapx_folder_list_mailbox") &&
+        resolve(mailboxGetName, "camel_imapx_mailbox_get_name") &&
+        resolve(mailboxGetSeparator,
+                "camel_imapx_mailbox_get_separator") &&
+        resolve(mailboxGetMessages, "camel_imapx_mailbox_get_messages") &&
+        resolve(mailboxGetUnseen, "camel_imapx_mailbox_get_unseen") &&
+        resolve(mailboxGetUidNext, "camel_imapx_mailbox_get_uidnext") &&
+        resolve(mailboxGetUidValidity,
+                "camel_imapx_mailbox_get_uidvalidity") &&
+        resolve(mailboxGetHighestModSequence,
+                "camel_imapx_mailbox_get_highestmodseq") &&
+        resolve(serverEnsureSelected,
+                "camel_imapx_server_ensure_selected_sync") &&
+        resolve(commandNew, "camel_imapx_command_new") &&
+        resolve(commandUnref, "camel_imapx_command_unref") &&
+        resolve(serverProcessCommand,
+                "camel_imapx_server_process_command_sync");
+  }
+};
+
+ImapxApi &imapxApi() {
+  static ImapxApi api;
+  return api;
+}
+
+typedef struct _HsdEmaildImapSession HsdEmaildImapSession;
+typedef struct _HsdEmaildImapSessionClass HsdEmaildImapSessionClass;
+
+struct _HsdEmaildImapSession {
+  CamelSession parentInstance;
+  guint authenticationAttempts;
+  CamelAuthenticationResult authenticationResult;
+  gboolean repeatedAttempt;
+  gboolean requirePinnedLoopback;
+  gboolean certificatePrompted;
+  gboolean certificateMatch;
+  guint8 certificateSha256[32];
+};
+
+struct _HsdEmaildImapSessionClass {
+  CamelSessionClass parentClass;
+};
+
+G_DEFINE_TYPE(HsdEmaildImapSession, hsd_emaild_imap_session,
+              CAMEL_TYPE_SESSION)
+
+void setClosedAuthenticationError(GError **error) {
+  if (error && !*error) {
+    g_set_error_literal(error, CAMEL_SERVICE_ERROR,
+                        CAMEL_SERVICE_ERROR_CANT_AUTHENTICATE,
+                        "Mail authentication failed");
+  }
+}
+
+gchar *getPassword(CamelSession *, CamelService *, const gchar *,
+                   const gchar *, guint32, GError **error) {
+  setClosedAuthenticationError(error);
+  return nullptr;
+}
+
+gboolean forgetPassword(CamelSession *, CamelService *service, const gchar *,
+                        GError **) {
+  camel_service_set_password(service, nullptr);
+  return TRUE;
+}
+
+QByteArray certificateSha256(GTlsCertificate *certificate) {
+  if (!certificate)
+    return {};
+  gchar *rawPem = nullptr;
+  g_object_get(G_OBJECT(certificate), "certificate-pem", &rawPem, nullptr);
+  std::unique_ptr<gchar, decltype(&g_free)> pem(rawPem, &g_free);
+  if (!pem)
+    return {};
+  const QSslCertificate parsed(QByteArray(pem.get()), QSsl::Pem);
+  return parsed.isNull() ? QByteArray{}
+                         : parsed.digest(QCryptographicHash::Sha256);
+}
+
+CamelCertTrust trustPrompt(CamelSession *base, CamelService *,
+                           GTlsCertificate *certificate,
+                           GTlsCertificateFlags errors) {
+  auto *session = reinterpret_cast<HsdEmaildImapSession *>(base);
+  if (!session->requirePinnedLoopback)
+    return CAMEL_CERT_TRUST_NEVER;
+
+  session->certificatePrompted = TRUE;
+  constexpr auto allowedErrors = static_cast<GTlsCertificateFlags>(
+      G_TLS_CERTIFICATE_UNKNOWN_CA | G_TLS_CERTIFICATE_BAD_IDENTITY);
+  const auto unexpectedErrors =
+      static_cast<GTlsCertificateFlags>(errors & ~allowedErrors);
+  const auto digest = certificateSha256(certificate);
+  const bool matches =
+      unexpectedErrors == 0 && digest.size() == 32 &&
+      std::memcmp(digest.constData(), session->certificateSha256, 32) == 0;
+  if (!matches)
+    session->certificateMatch = FALSE;
+  return matches ? CAMEL_CERT_TRUST_TEMPORARY : CAMEL_CERT_TRUST_NEVER;
+}
+
+gboolean authenticate(CamelSession *base, CamelService *service,
+                      const gchar *mechanism, GCancellable *cancellable,
+                      GError **error) {
+  auto *session = reinterpret_cast<HsdEmaildImapSession *>(base);
+  if (session->requirePinnedLoopback &&
+      (!session->certificatePrompted || !session->certificateMatch)) {
+    session->certificateMatch = FALSE;
+    setClosedAuthenticationError(error);
+    return FALSE;
+  }
+  if (session->authenticationAttempts != 0) {
+    session->repeatedAttempt = TRUE;
+    setClosedAuthenticationError(error);
+    return FALSE;
+  }
+
+  session->authenticationAttempts = 1;
+  session->authenticationResult = camel_service_authenticate_sync(
+      service, mechanism, cancellable, error);
+  if (session->authenticationResult == CAMEL_AUTHENTICATION_REJECTED ||
+      (session->authenticationResult == CAMEL_AUTHENTICATION_ERROR && error &&
+       !*error))
+    setClosedAuthenticationError(error);
+  return session->authenticationResult == CAMEL_AUTHENTICATION_ACCEPTED;
+}
+
+void hsd_emaild_imap_session_class_init(HsdEmaildImapSessionClass *klass) {
+  auto *sessionClass = CAMEL_SESSION_CLASS(klass);
+  sessionClass->get_password = getPassword;
+  sessionClass->forget_password = forgetPassword;
+  sessionClass->trust_prompt = trustPrompt;
+  sessionClass->authenticate_sync = authenticate;
+}
+
+void hsd_emaild_imap_session_init(HsdEmaildImapSession *session) {
+  session->authenticationAttempts = 0;
+  session->authenticationResult = CAMEL_AUTHENTICATION_ERROR;
+  session->repeatedAttempt = FALSE;
+  session->requirePinnedLoopback = FALSE;
+  session->certificatePrompted = FALSE;
+  session->certificateMatch = TRUE;
+  std::memset(session->certificateSha256, 0,
+              sizeof(session->certificateSha256));
+}
+
+template <typename T> struct GObjectDeleter {
+  void operator()(T *value) const {
+    if (value)
+      g_object_unref(value);
+  }
+};
+
+template <typename T>
+using GObjectPointer = std::unique_ptr<T, GObjectDeleter<T>>;
+
+struct FolderInfoDeleter {
+  void operator()(CamelFolderInfo *value) const {
+    if (value)
+      camel_folder_info_free(value);
+  }
+};
+
+using FolderInfoPointer =
+    std::unique_ptr<CamelFolderInfo, FolderInfoDeleter>;
+
+void eraseSecret(QByteArray &secret) {
+  secret.detach();
+  volatile char *bytes = secret.data();
+  for (qsizetype index = 0; index < secret.size(); ++index)
+    bytes[index] = 0;
+  secret.clear();
+  secret.squeeze();
+}
+
+class SecretEraser final {
+public:
+  explicit SecretEraser(QByteArray &secret) : secret_(secret) {}
+  ~SecretEraser() { eraseSecret(secret_); }
+
+private:
+  QByteArray &secret_;
+};
+
+bool validPassword(const QByteArray &password) {
+  if (password.isEmpty() || password.size() > 4096 || password.contains('\0') ||
+      !g_utf8_validate(password.constData(), password.size(), nullptr))
+    return false;
+  for (const char *cursor = password.constData(),
+                  *end = cursor + password.size();
+       cursor < end; cursor = g_utf8_next_char(cursor)) {
+    const auto character = g_utf8_get_char(cursor);
+    const auto category = g_unichar_type(character);
+    if (character == 0 || category == G_UNICODE_CONTROL ||
+        category == G_UNICODE_FORMAT ||
+        category == G_UNICODE_LINE_SEPARATOR ||
+        category == G_UNICODE_PARAGRAPH_SEPARATOR)
+      return false;
+  }
+  return true;
+}
+
+bool validRequestText(const QString &text, qsizetype maximum,
+                      bool allowEmpty = false) {
+  if ((!allowEmpty && text.isEmpty()) || text.size() > maximum ||
+      !text.isValidUtf16())
+    return false;
+  for (const auto character : text) {
+    if (character.category() == QChar::Other_Control ||
+        (character.category() == QChar::Other_Format &&
+         character != u'\u200c' && character != u'\u200d') ||
+        character.category() == QChar::Separator_Line ||
+        character.category() == QChar::Separator_Paragraph)
+      return false;
+  }
+  return true;
+}
+
+std::optional<QString> checkedUtf8(const gchar *value, qsizetype maximum,
+                                   bool allowEmpty = true) {
+  if (!value)
+    return allowEmpty ? std::optional<QString>(QString{}) : std::nullopt;
+  const auto length = std::strlen(value);
+  if (length > static_cast<std::size_t>(maximum) * 4 ||
+      !g_utf8_validate(value, static_cast<gssize>(length), nullptr))
+    return std::nullopt;
+  const auto text = QString::fromUtf8(value, static_cast<qsizetype>(length));
+  return validRequestText(text, maximum, allowEmpty)
+             ? std::optional<QString>(text)
+             : std::nullopt;
+}
+
+// A resumed TLS handshake can skip Camel's trust prompt. GIO owns both
+// connections (including STARTTLS), so turn off session ticket storage when
+// an untrusted loopback certificate is presented. This hook cannot grant
+// trust. The session still requires an exact pin on each connection.
+gboolean preventBridgeResumption(GSignalInvocationHint *, guint count,
+                                 const GValue *values, gpointer) {
+  if (count == 0)
+    return TRUE;
+  auto *connection = G_OBJECT(g_value_get_object(&values[0]));
+  if (!G_IS_TLS_CLIENT_CONNECTION(connection))
+    return TRUE;
+  auto *identity = g_tls_client_connection_get_server_identity(
+      G_TLS_CLIENT_CONNECTION(connection));
+  if (!G_IS_NETWORK_ADDRESS(identity) ||
+      g_strcmp0(g_network_address_get_hostname(G_NETWORK_ADDRESS(identity)),
+                "127.0.0.1") != 0)
+    return TRUE;
+  auto *property = g_object_class_find_property(
+      G_OBJECT_GET_CLASS(connection), "session-resumption-enabled");
+  if (property && (property->flags & G_PARAM_WRITABLE))
+    g_object_set(connection, "session-resumption-enabled", FALSE, nullptr);
+  return TRUE;
+}
+
+struct CamelRuntime final {
+  QTemporaryDir state{
+      QDir::tempPath() + QStringLiteral("/hyprshelld-emaild-imap-XXXXXX")};
+  bool ready = false;
+  std::mutex operationMutex;
+  guint certificateSignal = 0;
+  gulong certificateHook = 0;
+
+  CamelRuntime() {
+    if (!state.isValid() ||
+        !QFile::setPermissions(state.path(),
+                               QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                   QFileDevice::ExeOwner))
+      return;
+    const auto path = QFile::encodeName(state.path());
+    ready = camel_init(path.constData(), FALSE) == 0;
+    if (ready) {
+      camel_provider_init();
+      // Class initialization registers the signal before the first handshake.
+      auto *tlsClass = g_type_class_ref(G_TYPE_TLS_CONNECTION);
+      certificateSignal =
+          g_signal_lookup("accept-certificate", G_TYPE_TLS_CONNECTION);
+      g_type_class_unref(tlsClass);
+      if (certificateSignal)
+        certificateHook = g_signal_add_emission_hook(
+            certificateSignal, 0, preventBridgeResumption, nullptr, nullptr);
+    }
+  }
+
+  ~CamelRuntime() {
+    if (certificateHook)
+      g_signal_remove_emission_hook(certificateSignal, certificateHook);
+    if (ready)
+      camel_shutdown();
+  }
+};
+
+CamelRuntime &camelRuntime() {
+  static CamelRuntime runtime;
+  return runtime;
+}
+
+ImapSyncResult result(ImapSyncStatus status) {
+  return {status,
+          HyprShelld::Emaild::imapSyncStatusCode(status),
+          {},
+          {},
+          {},
+          std::nullopt,
+          {},
+          0,
+          false,
+          QDateTime::currentDateTimeUtc()};
+}
+
+ImapSyncStatus mapError(const GError *error,
+                        ImapTransportSecurity security,
+                        bool authenticationRejected, bool repeatedAttempt,
+                        bool queryingAuthentication) {
+  if (authenticationRejected)
+    return ImapSyncStatus::AuthenticationRejected;
+  if (repeatedAttempt)
+    return ImapSyncStatus::ProtocolError;
+  if (!error)
+    return ImapSyncStatus::ProtocolError;
+  if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return ImapSyncStatus::Cancelled;
+  if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
+    return ImapSyncStatus::TimedOut;
+  const auto *domainName = g_quark_to_string(error->domain);
+  if (domainName &&
+      std::strcmp(domainName, "camel-imapx-error-quark") == 0 &&
+      error->code == 1)
+    return ImapSyncStatus::MalformedResponse;
+  if (error->domain == G_TLS_ERROR)
+    return ImapSyncStatus::TlsFailed;
+  if (error->domain == G_RESOLVER_ERROR)
+    return ImapSyncStatus::Offline;
+  if (error->domain == G_IO_ERROR) {
+    switch (error->code) {
+    case G_IO_ERROR_HOST_NOT_FOUND:
+    case G_IO_ERROR_HOST_UNREACHABLE:
+    case G_IO_ERROR_NETWORK_UNREACHABLE:
+    case G_IO_ERROR_CONNECTION_REFUSED:
+    case G_IO_ERROR_PROXY_FAILED:
+    case G_IO_ERROR_PROXY_AUTH_FAILED:
+    case G_IO_ERROR_PROXY_NEED_AUTH:
+    case G_IO_ERROR_PROXY_NOT_ALLOWED:
+    case G_IO_ERROR_NOT_CONNECTED:
+      return ImapSyncStatus::Offline;
+    default:
+      break;
+    }
+  }
+  if (g_error_matches(error, CAMEL_SERVICE_ERROR,
+                      CAMEL_SERVICE_ERROR_CANT_AUTHENTICATE))
+    return ImapSyncStatus::AuthenticationUnavailable;
+  if (queryingAuthentication &&
+      security == ImapTransportSecurity::StartTlsRequired)
+    return ImapSyncStatus::StartTlsUnavailable;
+  return ImapSyncStatus::ProtocolError;
+}
+
+QByteArray chooseMechanism(GList *types) {
+  QByteArray plain;
+  QByteArray login;
+  QByteArray password;
+  for (auto *node = types; node; node = node->next) {
+    const auto *type = static_cast<const CamelServiceAuthType *>(node->data);
+    if (!type || !type->need_password || !type->authproto)
+      continue;
+    const QByteArray candidate(type->authproto);
+    if (candidate.compare("PLAIN", Qt::CaseInsensitive) == 0)
+      plain = "PLAIN";
+    else if (candidate.compare("LOGIN", Qt::CaseInsensitive) == 0)
+      login = "LOGIN";
+    else if (candidate.isEmpty())
+      password = "PASSWORD";
+  }
+  if (!plain.isEmpty())
+    return plain;
+  if (!login.isEmpty())
+    return login;
+  return password;
+}
+
+const char *camelMechanism(const QByteArray &mechanism) {
+  return mechanism == "PASSWORD" ? "" : mechanism.constData();
+}
+
+struct ServerCapture final {
+  CamelIMAPXServer *server = nullptr;
+
+  ~ServerCapture() {
+    if (server)
+      g_object_unref(server);
+  }
+
+  void replace(CamelIMAPXServer *value) {
+    if (value)
+      g_object_ref(value);
+    if (server)
+      g_object_unref(server);
+    server = value;
+  }
+};
+
+void connectionCreated(CamelIMAPXConnManager *, CamelIMAPXServer *server,
+                       gpointer data) {
+  static_cast<ServerCapture *>(data)->replace(server);
+}
+
+class SignalGuard final {
+public:
+  SignalGuard(gpointer instance, gulong handler)
+      : instance_(instance), handler_(handler) {}
+  ~SignalGuard() {
+    if (instance_ && handler_)
+      g_signal_handler_disconnect(instance_, handler_);
+  }
+
+private:
+  gpointer instance_;
+  gulong handler_;
+};
+
+class ConnectionGuard final {
+public:
+  explicit ConnectionGuard(CamelService *service) : service_(service) {}
+  void activate() { connected_ = true; }
+  ~ConnectionGuard() {
+    if (connected_)
+      camel_service_disconnect_sync(service_, FALSE, nullptr, nullptr);
+  }
+
+private:
+  CamelService *service_;
+  bool connected_ = false;
+};
+
+QStringList capabilityNames(guint32 capabilities) {
+  struct Entry {
+    guint32 flag;
+    const char *name;
+  };
+  static constexpr Entry entries[]{
+      {imapxCapabilityImap4, "IMAP4"},
+      {imapxCapabilityImap4Rev1, "IMAP4REV1"},
+      {imapxCapabilityStatus, "STATUS"},
+      {imapxCapabilityNamespace, "NAMESPACE"},
+      {imapxCapabilityUidPlus, "UIDPLUS"},
+      {imapxCapabilityLiteralPlus, "LITERAL+"},
+      {imapxCapabilityStartTls, "STARTTLS"},
+      {imapxCapabilityIdle, "IDLE"},
+      {imapxCapabilityCondStore, "CONDSTORE"},
+      {imapxCapabilityQResync, "QRESYNC"},
+      {imapxCapabilityListStatus, "LIST-STATUS"},
+      {imapxCapabilityListExtended, "LIST-EXTENDED"},
+      {imapxCapabilityQuota, "QUOTA"},
+      {imapxCapabilityMove, "MOVE"},
+      {imapxCapabilityNotify, "NOTIFY"},
+      {imapxCapabilitySpecialUse, "SPECIAL-USE"},
+      {imapxCapabilityGmail, "X-GM-EXT-1"},
+      {imapxCapabilityUtf8Accept, "UTF8=ACCEPT"},
+      {imapxCapabilityUtf8Only, "UTF8=ONLY"},
+      {imapxCapabilityLoginDisabled, "LOGINDISABLED"},
+      {imapxCapabilityPreview, "PREVIEW"},
+  };
+  QStringList output;
+  for (const auto &entry : entries) {
+    if ((capabilities & entry.flag) != 0)
+      output.append(QString::fromLatin1(entry.name));
+  }
+  return output;
+}
+
+QStringList folderAttributes(CamelFolderInfoFlags flags) {
+  QStringList output;
+  const auto add = [&](CamelFolderInfoFlags flag, const char *name) {
+    if ((flags & flag) != 0)
+      output.append(QString::fromLatin1(name));
+  };
+  add(CAMEL_FOLDER_NOSELECT, "\\Noselect");
+  add(CAMEL_FOLDER_NOINFERIORS, "\\Noinferiors");
+  add(CAMEL_FOLDER_CHILDREN, "\\HasChildren");
+  add(CAMEL_FOLDER_NOCHILDREN, "\\HasNoChildren");
+  add(CAMEL_FOLDER_SUBSCRIBED, "\\Subscribed");
+  add(CAMEL_FOLDER_VIRTUAL, "\\Virtual");
+  add(CAMEL_FOLDER_SYSTEM, "\\System");
+  add(CAMEL_FOLDER_SHARED_TO_ME, "\\SharedToMe");
+  add(CAMEL_FOLDER_SHARED_BY_ME, "\\SharedByMe");
+  add(CAMEL_FOLDER_READONLY, "\\ReadOnly");
+  add(CAMEL_FOLDER_WRITEONLY, "\\WriteOnly");
+  add(CAMEL_FOLDER_FLAGGED, "\\Flagged");
+  return output;
+}
+
+ImapSpecialUse specialUse(CamelFolderInfoFlags flags,
+                          const QString &identity) {
+  switch (flags & CAMEL_FOLDER_TYPE_MASK) {
+  case CAMEL_FOLDER_TYPE_INBOX:
+    return ImapSpecialUse::Inbox;
+  case CAMEL_FOLDER_TYPE_SENT:
+    return ImapSpecialUse::Sent;
+  case CAMEL_FOLDER_TYPE_DRAFTS:
+    return ImapSpecialUse::Drafts;
+  case CAMEL_FOLDER_TYPE_ARCHIVE:
+    return ImapSpecialUse::Archive;
+  case CAMEL_FOLDER_TYPE_JUNK:
+    return ImapSpecialUse::Junk;
+  case CAMEL_FOLDER_TYPE_TRASH:
+    return ImapSpecialUse::Trash;
+  case CAMEL_FOLDER_TYPE_ALL:
+    return ImapSpecialUse::All;
+  default:
+    break;
+  }
+  if ((flags & CAMEL_FOLDER_FLAGGED) != 0)
+    return ImapSpecialUse::Flagged;
+  return identity.compare(QStringLiteral("INBOX"), Qt::CaseInsensitive) == 0
+             ? ImapSpecialUse::Inbox
+             : ImapSpecialUse::None;
+}
+
+void flattenFolderInfo(CamelFolderInfo *node,
+                       QVector<CamelFolderInfo *> &output,
+                       quint16 maximumFolders, bool &exceeded) {
+  for (auto *current = node; current; current = current->next) {
+    if (output.size() >= maximumFolders) {
+      exceeded = true;
+      return;
+    }
+    output.append(current);
+    if (current->child)
+      flattenFolderInfo(current->child, output, maximumFolders, exceeded);
+    if (exceeded)
+      return;
+  }
+}
+
+bool runStatus(ImapxApi &api, CamelIMAPXServer *server,
+               CamelIMAPXMailbox *mailbox,
+               bool condStore, GCancellable *cancellable,
+               std::unique_ptr<GError, decltype(&g_error_free)> &error) {
+  auto *command = api.commandNew(
+      server, imapxJobStatus,
+      condStore
+          ? "STATUS %M (MESSAGES UNSEEN UIDVALIDITY UIDNEXT HIGHESTMODSEQ)"
+          : "STATUS %M (MESSAGES UNSEEN UIDVALIDITY UIDNEXT)",
+      mailbox);
+  if (!command)
+    return false;
+  GError *rawError = nullptr;
+  const bool success = api.serverProcessCommand(
+      server, command, "Mailbox status failed", cancellable, &rawError);
+  api.commandUnref(command);
+  error.reset(rawError);
+  return success;
+}
+
+bool runBoundedFetch(
+    ImapxApi &api, CamelIMAPXServer *server, quint64 firstUid,
+    quint64 lastUid,
+    GCancellable *cancellable,
+    std::unique_ptr<GError, decltype(&g_error_free)> &error) {
+  auto *command = api.commandNew(
+      server, imapxJobRefreshInfo,
+      "UID FETCH %lld:%lld (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE "
+      "RFC822.HEADER)",
+      static_cast<gint64>(firstUid), static_cast<gint64>(lastUid));
+  if (!command)
+    return false;
+  GError *rawError = nullptr;
+  const bool success = api.serverProcessCommand(
+      server, command, "Mailbox metadata fetch failed", cancellable,
+      &rawError);
+  api.commandUnref(command);
+  error.reset(rawError);
+  return success;
+}
+
+quint32 messageFlags(guint32 camelFlags) {
+  quint32 output = 0;
+  const auto add = [&](guint32 source, quint32 target) {
+    if ((camelFlags & source) != 0)
+      output |= target;
+  };
+  add(CAMEL_MESSAGE_ANSWERED, HyprShelld::Emaild::ImapMessageAnswered);
+  add(CAMEL_MESSAGE_DELETED, HyprShelld::Emaild::ImapMessageDeleted);
+  add(CAMEL_MESSAGE_DRAFT, HyprShelld::Emaild::ImapMessageDraft);
+  add(CAMEL_MESSAGE_FLAGGED, HyprShelld::Emaild::ImapMessageFlagged);
+  add(CAMEL_MESSAGE_SEEN, HyprShelld::Emaild::ImapMessageSeen);
+  add(CAMEL_MESSAGE_JUNK, HyprShelld::Emaild::ImapMessageJunk);
+  add(CAMEL_MESSAGE_NOTJUNK, HyprShelld::Emaild::ImapMessageNotJunk);
+  return output;
+}
+
+bool appendKeywords(const CamelNamedFlags *flags, QStringList &output) {
+  if (!flags)
+    return true;
+  const auto count = camel_named_flags_get_length(flags);
+  if (count > static_cast<guint>(maximumKeywords))
+    return false;
+  QSet<QString> unique;
+  for (guint index = 0; index < count; ++index) {
+    const auto keyword = checkedUtf8(camel_named_flags_get(flags, index),
+                                     maximumKeywordLength, false);
+    if (!keyword || unique.contains(*keyword))
+      return false;
+    unique.insert(*keyword);
+    output.append(*keyword);
+  }
+  output.sort(Qt::CaseSensitive);
+  return true;
+}
+
+std::optional<ImapEnvelopeMetadata> envelope(CamelMessageInfo *info) {
+  const auto uidText = checkedUtf8(camel_message_info_get_uid(info), 20, false);
+  bool validUid = false;
+  const auto uid = uidText ? uidText->toULongLong(&validUid) : 0;
+  const auto subject =
+      checkedUtf8(camel_message_info_get_subject(info), maximumHeaderText);
+  const auto sender =
+      checkedUtf8(camel_message_info_get_from(info), maximumHeaderText);
+  const auto to = checkedUtf8(camel_message_info_get_to(info), maximumHeaderText);
+  const auto cc = checkedUtf8(camel_message_info_get_cc(info), maximumHeaderText);
+  if (!validUid || uid == 0 || !subject || !sender || !to || !cc)
+    return std::nullopt;
+
+  ImapEnvelopeMetadata output;
+  output.uid = uid;
+  output.systemFlags = messageFlags(camel_message_info_get_flags(info));
+  if (!appendKeywords(camel_message_info_get_user_flags(info), output.keywords))
+    return std::nullopt;
+
+  // Some servers omit Received headers. Camel then exposes only the Date
+  // header even when the server returned an IMAP INTERNALDATE.
+  auto receivedSeconds = camel_message_info_get_date_received(info);
+  if (receivedSeconds <= 0)
+    receivedSeconds = std::max<gint64>(0, camel_message_info_get_date_sent(info));
+  if (receivedSeconds < 0 ||
+      receivedSeconds > std::numeric_limits<qint64>::max() / 1000)
+    return std::nullopt;
+  output.internalDateUtcMs = receivedSeconds * 1000;
+  output.rfcSize = camel_message_info_get_size(info);
+  output.subject = *subject;
+  output.sender = *sender;
+  if (!to->isEmpty())
+    output.recipients.append(*to);
+  if (!cc->isEmpty())
+    output.recipients.append(*cc);
+
+  const auto *headers = camel_message_info_get_headers(info);
+  const auto *rawMessageId = headers
+      ? camel_name_value_array_get_named(headers, CAMEL_COMPARE_CASE_INSENSITIVE,
+                                         "Message-ID")
+      : nullptr;
+  const auto messageId = checkedUtf8(rawMessageId, maximumHeaderText);
+  if (!messageId)
+    return std::nullopt;
+  output.rfcMessageId = messageId->trimmed();
+  return output;
+}
+
+bool requestedFolderMatches(const QString &requested, const QString &identity,
+                            const QString &folderPath) {
+  if (requested == identity || requested == folderPath)
+    return true;
+  return requested.compare(QStringLiteral("INBOX"), Qt::CaseInsensitive) == 0 &&
+         identity.compare(QStringLiteral("INBOX"), Qt::CaseInsensitive) == 0;
+}
+
+ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
+                       const ImapPageRequest &request,
+                       const CamelImapAdapter::Options &options,
+                       GCancellable *cancellable) {
+  auto &runtime = camelRuntime();
+  if (!runtime.ready)
+    return result(ImapSyncStatus::DependencyUnavailable);
+
+  std::lock_guard operationLock(runtime.operationMutex);
+  if (cancellable && g_cancellable_is_cancelled(cancellable))
+    return result(ImapSyncStatus::Cancelled);
+
+  // Camel caches temporary trust by hostname. This private, serialized
+  // process must validate each connection against its own account's pin.
+  GObjectPointer<CamelCertDB> certificates(camel_certdb_get_default());
+  if (!certificates)
+    return result(ImapSyncStatus::DependencyUnavailable);
+  camel_certdb_clear(certificates.get());
+
+  QTemporaryDir operation(runtime.state.path() +
+                          QStringLiteral("/sync-XXXXXX"));
+  if (!operation.isValid() ||
+      !QFile::setPermissions(operation.path(),
+                             QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                 QFileDevice::ExeOwner))
+    return result(ImapSyncStatus::DependencyUnavailable);
+  const auto dataPath = operation.path() + QStringLiteral("/data");
+  const auto cachePath = operation.path() + QStringLiteral("/cache");
+  if (!QDir().mkpath(dataPath) || !QDir().mkpath(cachePath) ||
+      !QFile::setPermissions(dataPath,
+                             QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                 QFileDevice::ExeOwner) ||
+      !QFile::setPermissions(cachePath,
+                             QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                 QFileDevice::ExeOwner))
+    return result(ImapSyncStatus::DependencyUnavailable);
+
+  const auto dataBytes = QFile::encodeName(dataPath);
+  const auto cacheBytes = QFile::encodeName(cachePath);
+  GObjectPointer<HsdEmaildImapSession> session(
+      reinterpret_cast<HsdEmaildImapSession *>(g_object_new(
+          hsd_emaild_imap_session_get_type(), "user-data-dir",
+          dataBytes.constData(), "user-cache-dir", cacheBytes.constData(),
+          "online", TRUE, nullptr)));
+  if (!session)
+    return result(ImapSyncStatus::DependencyUnavailable);
+  if (!endpoint.certificateSha256.isEmpty()) {
+    session->requirePinnedLoopback = TRUE;
+    std::memcpy(session->certificateSha256,
+                endpoint.certificateSha256.constData(), 32);
+  }
+
+  GError *rawError = nullptr;
+  GObjectPointer<CamelService> service(camel_session_add_service(
+      CAMEL_SESSION(session.get()), "emaild-imap-sync", "imapx",
+      CAMEL_PROVIDER_STORE, &rawError));
+  std::unique_ptr<GError, decltype(&g_error_free)> error(rawError,
+                                                         &g_error_free);
+  if (!service)
+    return result(ImapSyncStatus::DependencyUnavailable);
+  ConnectionGuard connectionGuard(service.get());
+  auto &api = imapxApi();
+  if (!api.ready)
+    return result(ImapSyncStatus::DependencyUnavailable);
+
+  GObjectPointer<CamelSettings> settings(
+      camel_service_ref_settings(service.get()));
+  if (!settings || !CAMEL_IS_NETWORK_SETTINGS(settings.get()))
+    return result(ImapSyncStatus::DependencyUnavailable);
+  auto *network = CAMEL_NETWORK_SETTINGS(settings.get());
+  const auto host = endpoint.host.toUtf8();
+  const auto login = endpoint.loginName.toUtf8();
+  camel_network_settings_set_host(network, host.constData());
+  camel_network_settings_set_port(network, endpoint.port);
+  camel_network_settings_set_user(network, login.constData());
+  camel_network_settings_set_security_method(
+      network,
+      endpoint.security == ImapTransportSecurity::ImplicitTls
+          ? CAMEL_NETWORK_SECURITY_METHOD_SSL_ON_ALTERNATE_PORT
+          : CAMEL_NETWORK_SECURITY_METHOD_STARTTLS_ON_STANDARD_PORT);
+  // Keep the selected mailbox and the bounded fetch on the same server
+  // connection. A manual refresh must never leave an IDLE listener behind.
+  g_object_set(G_OBJECT(settings.get()), "concurrent-connections", 1U,
+               "single-client-mode", TRUE, "use-subscriptions", FALSE,
+               "use-idle", FALSE, nullptr);
+
+  auto *connectionManager = api.storeGetConnectionManager(service.get());
+  if (!connectionManager)
+    return result(ImapSyncStatus::DependencyUnavailable);
+  ServerCapture capture;
+  const auto signal = g_signal_connect(connectionManager, "connection-created",
+                                       G_CALLBACK(connectionCreated), &capture);
+  SignalGuard signalGuard(connectionManager, signal);
+
+  rawError = nullptr;
+  GList *authenticationTypes = camel_service_query_auth_types_sync(
+      service.get(), cancellable, &rawError);
+  error.reset(rawError);
+  if (error) {
+    if (session->requirePinnedLoopback && session->certificatePrompted &&
+        !session->certificateMatch)
+      return result(ImapSyncStatus::CertificateChanged);
+    return result(mapError(error.get(), endpoint.security, false, false, true));
+  }
+  const auto mechanism = chooseMechanism(authenticationTypes);
+  g_list_free(authenticationTypes);
+  if (mechanism.isEmpty())
+    return result(ImapSyncStatus::AuthenticationUnavailable);
+
+  camel_network_settings_set_auth_mechanism(network,
+                                            camelMechanism(mechanism));
+  // The probe and login are distinct connections. Neither the probe nor
+  // another account may vouch for the peer on the login connection.
+  if (session->requirePinnedLoopback) {
+    if (!session->certificatePrompted || !session->certificateMatch)
+      return result(ImapSyncStatus::CertificateChanged);
+    camel_certdb_clear(certificates.get());
+    session->certificatePrompted = FALSE;
+  }
+  QByteArray secret(password.data(), password.size());
+  SecretEraser erase(secret);
+  camel_service_set_password(service.get(), secret.constData());
+
+  rawError = nullptr;
+  const bool connected = camel_offline_store_set_online_sync(
+      CAMEL_OFFLINE_STORE(service.get()), TRUE, cancellable, &rawError);
+  error.reset(rawError);
+  camel_service_set_password(service.get(), nullptr);
+  const bool attempted = session->authenticationAttempts == 1;
+  const bool rejected = attempted &&
+      session->authenticationResult == CAMEL_AUTHENTICATION_REJECTED;
+  const bool repeated = session->repeatedAttempt;
+  if (!connected) {
+    if (session->requirePinnedLoopback && !session->certificateMatch)
+      return result(ImapSyncStatus::CertificateChanged);
+    return result(mapError(error.get(), endpoint.security, rejected, repeated,
+                           false));
+  }
+  connectionGuard.activate();
+
+  if (session->requirePinnedLoopback &&
+      (!session->certificatePrompted || !session->certificateMatch))
+    return result(ImapSyncStatus::CertificateChanged);
+  if (!attempted || repeated ||
+      session->authenticationResult != CAMEL_AUTHENTICATION_ACCEPTED)
+    return result(ImapSyncStatus::ProtocolError);
+  if (!capture.server)
+    return result(ImapSyncStatus::ProtocolError);
+
+  const auto *capabilityInfo = api.serverGetCapabilityInfo(capture.server);
+  if (!capabilityInfo)
+    return result(ImapSyncStatus::ProtocolError);
+  const auto capabilities = capabilityInfo->capabilities;
+
+  rawError = nullptr;
+  FolderInfoPointer folderInfo(camel_store_get_folder_info_sync(
+      CAMEL_STORE(service.get()), nullptr,
+      static_cast<CamelStoreGetFolderInfoFlags>(
+          CAMEL_STORE_FOLDER_INFO_RECURSIVE |
+          CAMEL_STORE_FOLDER_INFO_SUBSCRIPTION_LIST |
+          CAMEL_STORE_FOLDER_INFO_NO_VIRTUAL),
+      cancellable, &rawError));
+  error.reset(rawError);
+  if (!folderInfo)
+    return result(mapError(error.get(), endpoint.security, false, false,
+                           false));
+
+  QVector<CamelFolderInfo *> flattened;
+  bool folderBoundExceeded = false;
+  flattenFolderInfo(folderInfo.get(), flattened, options.maximumFolders,
+                    folderBoundExceeded);
+  if (folderBoundExceeded)
+    return result(ImapSyncStatus::BoundsExceeded);
+
+  QVector<ImapFolderMetadata> folders;
+  folders.reserve(flattened.size());
+  QSet<QString> identities;
+  QString selectedFolderPath;
+  qsizetype selectedIndex = -1;
+  const bool listStatus = (capabilities & imapxCapabilityListStatus) != 0;
+  const bool condStore = (capabilities & imapxCapabilityCondStore) != 0;
+
+  for (const auto *info : flattened) {
+    const auto path = checkedUtf8(info->full_name, maximumFolderIdentity,
+                                  false);
+    const auto display = checkedUtf8(info->display_name, maximumDisplayName);
+    if (!path || !display)
+      return result(ImapSyncStatus::MalformedResponse);
+
+    ImapFolderMetadata folder;
+    folder.serverIdentity = *path;
+    folder.displayName = *display;
+    folder.attributes = folderAttributes(info->flags);
+    folder.selectable = (info->flags & CAMEL_FOLDER_NOSELECT) == 0;
+    folder.subscribed = (info->flags & CAMEL_FOLDER_SUBSCRIBED) != 0;
+    folder.specialUse = specialUse(info->flags, folder.serverIdentity);
+
+    if (folder.selectable) {
+      rawError = nullptr;
+      GObjectPointer<CamelFolder> camelFolder(camel_store_get_folder_sync(
+          CAMEL_STORE(service.get()), info->full_name, CAMEL_STORE_FOLDER_NONE,
+          cancellable, &rawError));
+      error.reset(rawError);
+      if (!camelFolder)
+        return result(mapError(error.get(), endpoint.security, false, false,
+                               false));
+      rawError = nullptr;
+      GObjectPointer<CamelIMAPXMailbox> mailbox(api.folderListMailbox(
+          camelFolder.get(), cancellable, &rawError));
+      error.reset(rawError);
+      if (!mailbox)
+        return result(mapError(error.get(), endpoint.security, false, false,
+                               false));
+
+      const auto identity = checkedUtf8(api.mailboxGetName(mailbox.get()),
+                                        maximumFolderIdentity, false);
+      if (!identity)
+        return result(ImapSyncStatus::MalformedResponse);
+      folder.serverIdentity = *identity;
+      const auto separator = api.mailboxGetSeparator(mailbox.get());
+      if (separator != 0)
+        folder.delimiter = QString(QChar::fromLatin1(separator));
+
+      // LIST-STATUS is trusted only when it actually supplied UID metadata.
+      // Otherwise issue the ordinary IMAP4rev1 STATUS fallback explicitly.
+      if (!listStatus ||
+          api.mailboxGetUidValidity(mailbox.get()) == 0) {
+        if (!runStatus(api, capture.server, mailbox.get(), condStore,
+                       cancellable, error))
+          return result(mapError(error.get(), endpoint.security, false, false,
+                                 false));
+      }
+
+      folder.uidValidity = api.mailboxGetUidValidity(mailbox.get());
+      folder.uidNext = api.mailboxGetUidNext(mailbox.get());
+      folder.highestModSequence =
+          api.mailboxGetHighestModSequence(mailbox.get());
+      folder.totalMessages = api.mailboxGetMessages(mailbox.get());
+      folder.unreadMessages = api.mailboxGetUnseen(mailbox.get());
+      if (folder.uidValidity == 0 || folder.uidNext == 0 ||
+          *folder.unreadMessages > *folder.totalMessages)
+        return result(ImapSyncStatus::MalformedResponse);
+    }
+
+    const auto identityKey =
+        folder.serverIdentity.compare(u"INBOX", Qt::CaseInsensitive) == 0
+            ? QStringLiteral("INBOX") : folder.serverIdentity;
+    if (identities.contains(identityKey))
+      return result(ImapSyncStatus::MalformedResponse);
+    identities.insert(identityKey);
+    if (folder.selectable &&
+        requestedFolderMatches(request.folderServerIdentity,
+                               folder.serverIdentity, *path)) {
+      if (selectedIndex >= 0)
+        return result(ImapSyncStatus::MalformedResponse);
+      selectedFolderPath = *path;
+      selectedIndex = folders.size();
+    }
+    folders.append(std::move(folder));
+  }
+
+  if (selectedIndex < 0)
+    return result(ImapSyncStatus::ProtocolError);
+
+  rawError = nullptr;
+  GObjectPointer<CamelFolder> selectedCamelFolder(
+      camel_store_get_folder_sync(CAMEL_STORE(service.get()),
+                                  selectedFolderPath.toUtf8().constData(),
+                                  CAMEL_STORE_FOLDER_NONE, cancellable,
+                                  &rawError));
+  error.reset(rawError);
+  if (!selectedCamelFolder)
+    return result(mapError(error.get(), endpoint.security, false, false,
+                           false));
+  rawError = nullptr;
+  GObjectPointer<CamelIMAPXMailbox> selectedMailbox(api.folderListMailbox(
+      selectedCamelFolder.get(), cancellable, &rawError));
+  error.reset(rawError);
+  if (!selectedMailbox)
+    return result(mapError(error.get(), endpoint.security, false, false,
+                           false));
+
+  rawError = nullptr;
+  const bool selected = api.serverEnsureSelected(
+      capture.server, selectedMailbox.get(), cancellable, &rawError);
+  error.reset(rawError);
+  if (!selected)
+    return result(mapError(error.get(), endpoint.security, false, false,
+                           false));
+
+  auto selectedMetadata = folders[selectedIndex];
+  selectedMetadata.uidValidity =
+      api.mailboxGetUidValidity(selectedMailbox.get());
+  selectedMetadata.uidNext = api.mailboxGetUidNext(selectedMailbox.get());
+  selectedMetadata.highestModSequence =
+      api.mailboxGetHighestModSequence(selectedMailbox.get());
+  selectedMetadata.totalMessages =
+      api.mailboxGetMessages(selectedMailbox.get());
+  selectedMetadata.unreadMessages =
+      api.mailboxGetUnseen(selectedMailbox.get());
+  if (selectedMetadata.uidValidity == 0 || selectedMetadata.uidNext == 0 ||
+      *selectedMetadata.unreadMessages > *selectedMetadata.totalMessages)
+    return result(ImapSyncStatus::MalformedResponse);
+  folders[selectedIndex] = selectedMetadata;
+
+  const quint64 uidNext = selectedMetadata.uidNext;
+  quint64 firstUid = request.firstUid;
+  quint64 lastUid = request.firstUid;
+  bool pageComplete = false;
+  // A saved cursor applies to exactly one UIDVALIDITY. When caught up,
+  // revisit the most recent window for flag changes and vanished messages.
+  const bool newest = request.mode == ImapPageMode::Newest ||
+      (request.expectedUidValidity &&
+       (request.expectedUidValidity != selectedMetadata.uidValidity ||
+        request.firstUid >= uidNext));
+  if (newest) {
+    firstUid = uidNext > request.maximumMessages
+                   ? uidNext - request.maximumMessages
+                   : 1;
+    lastUid = uidNext > 1 ? uidNext - 1 : 0;
+    pageComplete = firstUid == 1;
+  } else {
+    const auto requestedLast =
+        request.firstUid >
+                std::numeric_limits<quint64>::max() -
+                    (request.maximumMessages - 1)
+            ? std::numeric_limits<quint64>::max()
+            : request.firstUid + request.maximumMessages - 1;
+    lastUid = uidNext > 1 ? std::min(requestedLast, uidNext - 1) : 0;
+    pageComplete = request.firstUid >= uidNext ||
+                   (lastUid != 0 && lastUid + 1 >= uidNext);
+  }
+
+  if (lastUid >= firstUid) {
+    if (!runBoundedFetch(api, capture.server, firstUid, lastUid, cancellable,
+                         error))
+      return result(mapError(error.get(), endpoint.security, false, false,
+                             false));
+  }
+
+  QVector<ImapEnvelopeMetadata> messages;
+  GPtrArray *uids = camel_folder_dup_uids(selectedCamelFolder.get());
+  if (!uids)
+    return result(ImapSyncStatus::ProtocolError);
+  std::unique_ptr<GPtrArray, decltype(&g_ptr_array_unref)> ownedUids(
+      uids, &g_ptr_array_unref);
+  messages.reserve(std::min<qsizetype>(uids->len, request.maximumMessages));
+  QSet<quint64> uniqueUids;
+  for (guint index = 0; index < uids->len; ++index) {
+    const auto *rawUid = static_cast<const gchar *>(uids->pdata[index]);
+    const auto uidText = checkedUtf8(rawUid, 20, false);
+    bool validUid = false;
+    const auto uid = uidText ? uidText->toULongLong(&validUid) : 0;
+    if (!validUid || uid == 0)
+      return result(ImapSyncStatus::MalformedResponse);
+    if (lastUid < firstUid || uid < firstUid || uid > lastUid)
+      continue;
+    if (uniqueUids.contains(uid) ||
+        messages.size() >= request.maximumMessages)
+      return result(ImapSyncStatus::BoundsExceeded);
+
+    GObjectPointer<CamelMessageInfo> info(
+        camel_folder_get_message_info(selectedCamelFolder.get(), rawUid));
+    if (!info)
+      return result(ImapSyncStatus::MalformedResponse);
+    const auto parsed = envelope(info.get());
+    if (!parsed || parsed->uid != uid)
+      return result(ImapSyncStatus::MalformedResponse);
+    uniqueUids.insert(uid);
+    messages.append(*parsed);
+  }
+  std::ranges::sort(messages, {}, &ImapEnvelopeMetadata::uid);
+
+  auto output = result(ImapSyncStatus::Ready);
+  output.authenticationMechanism = QString::fromLatin1(mechanism);
+  output.capabilities = capabilityNames(capabilities);
+  output.folders = std::move(folders);
+  output.selectedFolder = selectedMetadata;
+  output.messages = std::move(messages);
+  output.firstFetchedUid = firstUid;
+  output.nextFirstUid = newest
+                            ? uidNext
+                            : (lastUid >= firstUid &&
+                                       lastUid !=
+                                           std::numeric_limits<quint64>::max()
+                                   ? lastUid + 1
+                                   : request.firstUid);
+  output.pageComplete = pageComplete;
+  return output;
+}
+
+void cancelChild(GCancellable *, gpointer data) {
+  g_cancellable_cancel(G_CANCELLABLE(data));
+}
+
+void clearPayload(ImapSyncResult &value) {
+  value.authenticationMechanism.clear();
+  value.capabilities.clear();
+  value.folders.clear();
+  value.selectedFolder.reset();
+  value.messages.clear();
+  value.nextFirstUid = 0;
+  value.pageComplete = false;
+}
+
+} // namespace
+
+namespace HyprShelld::Emaild {
+
+QString imapSyncStatusCode(ImapSyncStatus status) {
+  switch (status) {
+  case ImapSyncStatus::Ready:
+    return QStringLiteral("ready");
+  case ImapSyncStatus::Invalid:
+    return QStringLiteral("invalid-request");
+  case ImapSyncStatus::DependencyUnavailable:
+    return QStringLiteral("dependency-unavailable");
+  case ImapSyncStatus::Offline:
+    return QStringLiteral("offline");
+  case ImapSyncStatus::TlsFailed:
+    return QStringLiteral("tls-error");
+  case ImapSyncStatus::CertificateChanged:
+    return QStringLiteral("certificate-changed");
+  case ImapSyncStatus::StartTlsUnavailable:
+    return QStringLiteral("starttls-unavailable");
+  case ImapSyncStatus::AuthenticationRejected:
+    return QStringLiteral("authentication-rejected");
+  case ImapSyncStatus::AuthenticationUnavailable:
+    return QStringLiteral("authentication-method-unavailable");
+  case ImapSyncStatus::ProtocolError:
+    return QStringLiteral("protocol-error");
+  case ImapSyncStatus::MalformedResponse:
+    return QStringLiteral("malformed-response");
+  case ImapSyncStatus::TimedOut:
+    return QStringLiteral("timed-out");
+  case ImapSyncStatus::Cancelled:
+    return QStringLiteral("cancelled");
+  case ImapSyncStatus::BoundsExceeded:
+    return QStringLiteral("bounds-exceeded");
+  }
+  return QStringLiteral("protocol-error");
+}
+
+QString imapSpecialUseCode(ImapSpecialUse specialUse) {
+  switch (specialUse) {
+  case ImapSpecialUse::None:
+    return QStringLiteral("none");
+  case ImapSpecialUse::Inbox:
+    return QStringLiteral("inbox");
+  case ImapSpecialUse::Sent:
+    return QStringLiteral("sent");
+  case ImapSpecialUse::Drafts:
+    return QStringLiteral("drafts");
+  case ImapSpecialUse::Archive:
+    return QStringLiteral("archive");
+  case ImapSpecialUse::Junk:
+    return QStringLiteral("junk");
+  case ImapSpecialUse::Trash:
+    return QStringLiteral("trash");
+  case ImapSpecialUse::All:
+    return QStringLiteral("all");
+  case ImapSpecialUse::Flagged:
+    return QStringLiteral("flagged");
+  }
+  return QStringLiteral("none");
+}
+
+CamelImapAdapter::CamelImapAdapter() : CamelImapAdapter(Options{}) {}
+
+CamelImapAdapter::CamelImapAdapter(Options options) : options_(options) {}
+
+ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
+                                      QByteArray password,
+                                      const ImapPageRequest &request,
+                                      GCancellable *cancel) const {
+  SecretEraser erase(password);
+  const auto validMode = request.mode == ImapPageMode::Newest ||
+                         request.mode == ImapPageMode::StartingAtUid;
+  if (options_.timeoutMs < 1 || options_.timeoutMs > 60000 ||
+      options_.maximumFolders < 1 || options_.maximumFolders > 4096 ||
+      !validMailEndpoint(endpoint) || !validPassword(password) || !validMode ||
+      !validRequestText(request.folderServerIdentity, maximumFolderIdentity) ||
+      request.firstUid == 0 || request.maximumMessages == 0 ||
+      request.maximumMessages > maximumPageMessages)
+    return result(ImapSyncStatus::Invalid);
+  if (cancel && g_cancellable_is_cancelled(cancel))
+    return result(ImapSyncStatus::Cancelled);
+
+  GObjectPointer<GCancellable> child(g_cancellable_new());
+  gulong cancellationHandler = 0;
+  if (cancel) {
+    cancellationHandler = g_cancellable_connect(
+        cancel, G_CALLBACK(cancelChild), g_object_ref(child.get()),
+        reinterpret_cast<GDestroyNotify>(g_object_unref));
+  }
+
+  std::mutex timerMutex;
+  std::condition_variable timerChanged;
+  bool done = false;
+  std::atomic_bool timedOut = false;
+  auto *timerCancel = G_CANCELLABLE(g_object_ref(child.get()));
+  std::thread timer([&, timerCancel] {
+    std::unique_lock lock(timerMutex);
+    if (!timerChanged.wait_for(
+            lock, std::chrono::milliseconds(options_.timeoutMs),
+            [&] { return done; })) {
+      timedOut.store(true, std::memory_order_release);
+      g_cancellable_cancel(timerCancel);
+    }
+    g_object_unref(timerCancel);
+  });
+
+  auto output = runSync(endpoint, QByteArrayView(password), request, options_,
+                        child.get());
+  {
+    std::lock_guard lock(timerMutex);
+    done = true;
+  }
+  timerChanged.notify_one();
+  timer.join();
+  if (cancel && cancellationHandler)
+    g_cancellable_disconnect(cancel, cancellationHandler);
+
+  if (timedOut.load(std::memory_order_acquire))
+    output = result(ImapSyncStatus::TimedOut);
+  else if (cancel && g_cancellable_is_cancelled(cancel))
+    output = result(ImapSyncStatus::Cancelled);
+  else if (output.status == ImapSyncStatus::Ready) {
+    static const QStringList mechanisms{
+        QStringLiteral("PLAIN"), QStringLiteral("LOGIN"),
+        QStringLiteral("PASSWORD")};
+    if (!mechanisms.contains(output.authenticationMechanism) ||
+        output.messages.size() > request.maximumMessages ||
+        output.folders.size() > options_.maximumFolders)
+      output = result(ImapSyncStatus::ProtocolError);
+  } else {
+    clearPayload(output);
+    output.diagnosticCode = imapSyncStatusCode(output.status);
+    output.checkedUtc = QDateTime::currentDateTimeUtc();
+  }
+  return output;
+}
+
+} // namespace HyprShelld::Emaild

@@ -83,6 +83,7 @@ struct Fixture {
     std::shared_ptr<FakeVault> vault = std::make_shared<FakeVault>();
     Lease::Request request;
     QByteArray secret = QByteArrayLiteral("PRIVATE_LEASE_SENTINEL");
+    QByteArray pin = QByteArray(32, 'P');
 
     Fixture()
     {
@@ -164,6 +165,60 @@ struct Fixture {
         request.bindingGeneration = 7;
         request.challenge = QByteArray(Lease::challengeSize, 'c');
         request.serviceInvocationId = QByteArray(Lease::invocationIdSize, 'i');
+    }
+
+    void useRole(const QString &role)
+    {
+        request.role = role;
+        for (const auto &grant : snapshot.grants) {
+            if (!grant.roles.contains(role))
+                continue;
+            vault->reference = grant.credential;
+            vault->credential.authorities = grant.audiences;
+            return;
+        }
+        QFAIL("fixture has no grant for requested role");
+    }
+
+    void makeProtonBridge()
+    {
+        const auto login = QStringLiteral("bridge-user");
+        auto &account = snapshot.accounts[0];
+        account.providerId = QStringLiteral("proton");
+        account.identity = login;
+        account.displayName = QStringLiteral("Proton Mail");
+
+        auto &connection = snapshot.serviceConnections[0];
+        connection.adapter = QStringLiteral("proton-mail-bridge");
+        const auto fingerprint = QString::fromLatin1(pin.toHex());
+        connection.email = EmailServiceDetails{
+            {QStringLiteral("imap"), QStringLiteral("127.0.0.1"), 1143,
+             QStringLiteral("starttls"), QStringLiteral("PLAIN"), login,
+             fingerprint},
+            {QStringLiteral("smtp"), QStringLiteral("127.0.0.1"), 1025,
+             QStringLiteral("starttls"), QStringLiteral("PLAIN"), login,
+             fingerprint}};
+        connection.companion = CompanionServiceDetails{
+            QStringLiteral("proton-mail-bridge"), QStringLiteral("3.27.0"),
+            QString::number(::getuid()), QStringLiteral("default"),
+            QStringLiteral("external-companion"), login,
+            QStringLiteral("Proton Mail Bridge")};
+
+        snapshot.grants.resize(1);
+        auto &grant = snapshot.grants[0];
+        grant.roles = {QStringLiteral("incoming"), QStringLiteral("outgoing")};
+        grant.audiences = {
+            canonicalMailAuthority(connection.email->incoming),
+            canonicalMailAuthority(connection.email->outgoing)};
+        connection.grantIds = {grant.id};
+        snapshot.emailConsumerBindings[0].adapterKind = connection.adapter;
+        snapshot.emailConsumerBindings[0].credentialGenerations = {
+            grant.credential.generation};
+
+        vault->reference = grant.credential;
+        vault->credential.loginName = login;
+        vault->credential.authorities = grant.audiences;
+        useRole(QStringLiteral("incoming"));
     }
 };
 
@@ -291,9 +346,13 @@ private slots:
     void protocolIsExactBoundedAndSecretFree()
     {
         Fixture fixture;
+        QCOMPARE(Lease::protocolVersion, qint64(2));
+        QCOMPARE(QString::fromLatin1(Lease::defaultSocketName),
+                 QStringLiteral("accountsd-email-credential-v2.sock"));
         const auto encoded = Lease::encodeRequest(fixture.request);
         QVERIFY(!encoded.isEmpty());
         QVERIFY(!encoded.contains(fixture.secret));
+        QVERIFY(!encoded.contains(fixture.pin));
         Lease::Request decoded;
         QVERIFY(Lease::decodeRequest(encoded, decoded));
         QCOMPARE(decoded.bindingGeneration, quint64(7));
@@ -307,11 +366,91 @@ private slots:
         auto wrongChallenge = fixture.request;
         wrongChallenge.challenge.chop(1);
         QVERIFY(Lease::encodeRequest(wrongChallenge).isEmpty());
+        map = QCborValue::fromCbor(encoded).toMap();
+        map.insert(QStringLiteral("version"), 1);
+        QVERIFY(!Lease::decodeRequest(QCborValue(map).toCbor(), decoded));
 
         QByteArray oversized(4, '\0');
         qToBigEndian<quint32>(Lease::maximumFrameBytes + 1, oversized.data());
         QByteArray payload;
         QCOMPARE(Lease::takeFrame(oversized, payload), Lease::FrameState::Invalid);
+    }
+
+    void grantedEndpointIsExactCanonicalAndClosed()
+    {
+        Fixture fixture;
+        QVERIFY(validAccountSnapshot(fixture.snapshot));
+        auto result = resolveEmailCredentialLease(fixture.snapshot, *fixture.vault,
+                                                  fixture.request);
+        QVERIFY(result.granted);
+        QCOMPARE(result.lease.endpoint.protocol, QStringLiteral("imap"));
+        QCOMPARE(result.lease.endpoint.host, QStringLiteral("imap.mail.yahoo.com"));
+        QCOMPARE(result.lease.endpoint.port, quint16(993));
+        QCOMPARE(result.lease.endpoint.transportSecurity, QStringLiteral("tls"));
+        QVERIFY(result.lease.endpoint.certificateSha256.isEmpty());
+        QCOMPARE(Lease::canonicalEndpointAuthority(result.lease.endpoint,
+                                                    result.lease.role),
+                 result.lease.audience);
+
+        auto payload = Lease::encodeGranted(result.lease);
+        QVERIFY(!payload.isEmpty());
+        QVERIFY(payload.contains(fixture.secret));
+        QVERIFY(!payload.contains(fixture.pin));
+        Lease::Granted decoded;
+        QVERIFY(Lease::decodeGranted(payload, decoded));
+        QCOMPARE(decoded.endpoint.protocol, result.lease.endpoint.protocol);
+        QCOMPARE(decoded.endpoint.host, result.lease.endpoint.host);
+        QCOMPARE(decoded.endpoint.port, result.lease.endpoint.port);
+        QCOMPARE(decoded.endpoint.transportSecurity,
+                 result.lease.endpoint.transportSecurity);
+        QVERIFY(decoded.endpoint.certificateSha256.isEmpty());
+        decoded.secret.fill('\0');
+
+        auto outer = QCborValue::fromCbor(payload).toMap();
+        outer.insert(QStringLiteral("refreshToken"), QByteArrayLiteral("REFRESH_SENTINEL"));
+        QVERIFY(!Lease::decodeGranted(QCborValue(outer).toCbor(), decoded));
+        QVERIFY(decoded.secret.isEmpty());
+        QVERIFY(decoded.endpoint.certificateSha256.isEmpty());
+        outer = QCborValue::fromCbor(payload).toMap();
+        auto endpoint = outer.value(QStringLiteral("endpoint")).toMap();
+        endpoint.insert(QStringLiteral("authentication"), QStringLiteral("PLAIN"));
+        outer.insert(QStringLiteral("endpoint"), endpoint);
+        QVERIFY(!Lease::decodeGranted(QCborValue(outer).toCbor(), decoded));
+
+        const auto rejectsEndpoint = [&](const QString &key, const QCborValue &value) {
+            auto candidate = QCborValue::fromCbor(payload).toMap();
+            auto changed = candidate.value(QStringLiteral("endpoint")).toMap();
+            changed.insert(key, value);
+            candidate.insert(QStringLiteral("endpoint"), changed);
+            Lease::Granted rejected;
+            QVERIFY(!Lease::decodeGranted(QCborValue(candidate).toCbor(), rejected));
+        };
+        rejectsEndpoint(QStringLiteral("protocol"), QStringLiteral("smtp"));
+        rejectsEndpoint(QStringLiteral("host"), QStringLiteral("IMAP.mail.yahoo.com"));
+        rejectsEndpoint(QStringLiteral("port"), qint64(0));
+        rejectsEndpoint(QStringLiteral("port"), qint64(65536));
+        rejectsEndpoint(QStringLiteral("transportSecurity"), QStringLiteral("opportunistic"));
+        rejectsEndpoint(QStringLiteral("certificateSha256"), QByteArray(31, 'P'));
+        rejectsEndpoint(QStringLiteral("certificateSha256"), fixture.pin);
+
+        auto wrongAudience = result.lease;
+        wrongAudience.audience = QStringLiteral("imaps://other.example.test:993");
+        QVERIFY(Lease::encodeGranted(wrongAudience).isEmpty());
+        auto apiGrant = result.lease;
+        apiGrant.role = QStringLiteral("api");
+        QVERIFY(Lease::encodeGranted(apiGrant).isEmpty());
+        result.lease.secret.fill('\0');
+
+        fixture.useRole(QStringLiteral("outgoing"));
+        result = resolveEmailCredentialLease(fixture.snapshot, *fixture.vault,
+                                             fixture.request);
+        QVERIFY(result.granted);
+        QCOMPARE(result.lease.endpoint.protocol, QStringLiteral("smtp"));
+        QCOMPARE(result.lease.endpoint.host, QStringLiteral("smtp.mail.yahoo.com"));
+        QCOMPARE(result.lease.endpoint.port, quint16(465));
+        QCOMPARE(result.lease.endpoint.transportSecurity, QStringLiteral("tls"));
+        QVERIFY(result.lease.endpoint.certificateSha256.isEmpty());
+        result.lease.secret.fill('\0');
     }
 
     void resolverRequiresExactActiveReceiptRoleAndGeneration()
@@ -357,6 +496,66 @@ private slots:
         // Every rejected variant above is denied before Secret Service. Only
         // the initial exact request is allowed to read the credential.
         QCOMPARE(fixture.vault->reads, 1);
+    }
+
+    void protonBridgeLeaseCarriesOnlyItsExactStoredPin()
+    {
+        Fixture fixture;
+        fixture.makeProtonBridge();
+        QVERIFY(validAccountSnapshot(fixture.snapshot));
+
+        auto incoming = resolveEmailCredentialLease(
+            fixture.snapshot, *fixture.vault, fixture.request);
+        QVERIFY(incoming.granted);
+        QCOMPARE(incoming.lease.endpoint.protocol, QStringLiteral("imap"));
+        QCOMPARE(incoming.lease.endpoint.host, QStringLiteral("127.0.0.1"));
+        QCOMPARE(incoming.lease.endpoint.port, quint16(1143));
+        QCOMPARE(incoming.lease.endpoint.transportSecurity,
+                 QStringLiteral("starttls"));
+        QCOMPARE(incoming.lease.endpoint.certificateSha256, fixture.pin);
+        QVERIFY(emailCredentialLeaseStillAuthorized(fixture.snapshot,
+                                                    incoming.lease));
+        auto payload = Lease::encodeGranted(incoming.lease);
+        QVERIFY(payload.contains(fixture.secret));
+        QVERIFY(payload.contains(fixture.pin));
+        Lease::Granted decoded;
+        QVERIFY(Lease::decodeGranted(payload, decoded));
+        QCOMPARE(decoded.endpoint.certificateSha256, fixture.pin);
+        decoded.secret.fill('\0');
+
+        const QByteArray replacementPin(32, 'Q');
+        const auto replacementFingerprint = QString::fromLatin1(
+            replacementPin.toHex());
+        fixture.snapshot.serviceConnections[0].email->incoming.certificateSha256 =
+            replacementFingerprint;
+        fixture.snapshot.serviceConnections[0].email->outgoing.certificateSha256 =
+            replacementFingerprint;
+        QVERIFY(validAccountSnapshot(fixture.snapshot));
+        QVERIFY(!emailCredentialLeaseStillAuthorized(fixture.snapshot,
+                                                     incoming.lease));
+        incoming.lease.secret.fill('\0');
+
+        fixture.snapshot.serviceConnections[0].email->incoming.certificateSha256 =
+            QString::fromLatin1(fixture.pin.toHex());
+        fixture.snapshot.serviceConnections[0].email->outgoing.certificateSha256 =
+            QString::fromLatin1(fixture.pin.toHex());
+        fixture.useRole(QStringLiteral("outgoing"));
+        auto outgoing = resolveEmailCredentialLease(
+            fixture.snapshot, *fixture.vault, fixture.request);
+        QVERIFY(outgoing.granted);
+        QCOMPARE(outgoing.lease.endpoint.protocol, QStringLiteral("smtp"));
+        QCOMPARE(outgoing.lease.endpoint.port, quint16(1025));
+        QCOMPARE(outgoing.lease.endpoint.certificateSha256, fixture.pin);
+        outgoing.lease.secret.fill('\0');
+
+        fixture.vault->credential.refreshToken =
+            QByteArrayLiteral("REFRESH_CREDENTIAL_SENTINEL");
+        auto forbidden = resolveEmailCredentialLease(
+            fixture.snapshot, *fixture.vault, fixture.request);
+        QVERIFY(!forbidden.granted);
+        QCOMPARE(forbidden.errorCode, QStringLiteral("credential-invalid"));
+        QVERIFY(forbidden.lease.secret.isEmpty());
+        QVERIFY(forbidden.lease.endpoint.certificateSha256.isEmpty());
     }
 
     void clientAcceptsOnlyRequestBoundDenials()
@@ -405,6 +604,10 @@ private slots:
         Lease::Granted granted;
         QVERIFY(Lease::decodeGranted(grantedPayload, granted));
         QCOMPARE(granted.secret, fixture.secret);
+        QCOMPARE(granted.endpoint.protocol, QStringLiteral("imap"));
+        QCOMPARE(granted.endpoint.host, QStringLiteral("imap.mail.yahoo.com"));
+        QCOMPARE(granted.endpoint.port, quint16(993));
+        QVERIFY(granted.endpoint.certificateSha256.isEmpty());
         granted.secret.fill('\0');
 
         QByteArray replayPayload;
@@ -467,6 +670,34 @@ private slots:
         QCOMPARE(denied.requestId, ownerFixture.request.requestId);
         QVERIFY(providerPointer->calls >= 2);
         QVERIFY(!payload.contains(ownerFixture.secret));
+
+        Fixture pinFixture;
+        pinFixture.makeProtonBridge();
+        const auto pinSocketPath = directory.filePath(QStringLiteral("pin.sock"));
+        const QByteArray replacementPin(32, 'Q');
+        pinFixture.vault->readHook = [&pinFixture, replacementPin] {
+            QMetaObject::invokeMethod(QCoreApplication::instance(),
+                [&pinFixture, replacementPin] {
+                    const auto fingerprint = QString::fromLatin1(
+                        replacementPin.toHex());
+                    pinFixture.snapshot.serviceConnections[0]
+                        .email->incoming.certificateSha256 = fingerprint;
+                    pinFixture.snapshot.serviceConnections[0]
+                        .email->outgoing.certificateSha256 = fingerprint;
+                }, Qt::BlockingQueuedConnection);
+        };
+        EmailCredentialLeaseServer pinServer(
+            pinSocketPath, std::make_unique<FakeEvidenceProvider>(),
+            [&pinFixture] { return pinFixture.snapshot; }, pinFixture.vault);
+        QVERIFY(pinServer.start());
+        payload.clear();
+        QVERIFY(exchange(pinSocketPath, pinFixture.request, payload));
+        QVERIFY(Lease::decodeDenied(payload, denied));
+        QCOMPARE(denied.errorCode, QStringLiteral("binding-changed"));
+        QCOMPARE(denied.requestId, pinFixture.request.requestId);
+        QVERIFY(!payload.contains(pinFixture.secret));
+        QVERIFY(!payload.contains(pinFixture.pin));
+        QVERIFY(!payload.contains(replacementPin));
     }
 
     void emaildSecretContainerIsMoveOnlyAndExplicitlyZeroizable()

@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Deterministic loopback IMAP qualification server for Emaild's Camel adapter.
+
+Only the read-only grammar exercised by the adapter is implemented. Accepted
+commands are recorded by safe command class, never by credential or mailbox
+argument. Mutations, message bodies, unbounded UID FETCH ranges, and command
+floods are rejected as fixture violations.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import re
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+
+EXPECTED_LOGIN = "person@example.test"
+EXPECTED_PASSWORD = "synthetic-emaild-password"
+MAXIMUM_FETCH_WINDOW = 200
+
+COMMAND_LIMITS = {
+    "CONNECT": 4,
+    "TLS": 4,
+    "CAPABILITY": 8,
+    "STARTTLS": 4,
+    "AUTH": 1,
+    "NAMESPACE": 4,
+    "LIST": 8,
+    "LSUB": 8,
+    "STATUS": 32,
+    "SELECT": 4,
+    "UID_FETCH": 4,
+    "NOOP": 4,
+    "LOGOUT": 4,
+}
+
+
+@dataclass(frozen=True)
+class Message:
+    uid: int
+    flags: tuple[str, ...]
+    internal_date: str
+    date_header: str
+    subject: str
+    sender_name: str
+    sender_mailbox: str
+    sender_host: str
+    recipient_name: str
+    recipient_mailbox: str
+    recipient_host: str
+    message_id: str
+    size: int
+
+
+@dataclass(frozen=True)
+class Mailbox:
+    name: str
+    attributes: tuple[str, ...]
+    subscribed: bool
+    uid_validity: int
+    uid_next: int
+    highest_mod_sequence: int
+    messages: tuple[Message, ...]
+
+    @property
+    def unseen(self) -> int:
+        return sum("\\Seen" not in message.flags for message in self.messages)
+
+
+MESSAGES = (
+    Message(3, ("\\Seen",), "20-Sep-2025 09:15:00 -0400",
+            "Sat, 20 Sep 2025 09:15:00 -0400", "Welcome to Emaild", "Avery",
+            "avery", "example.test", "Person", "person", "example.test",
+            "<welcome-3@example.test>", 731),
+    Message(7, ("\\Seen", "\\Answered"), "21-Sep-2025 10:30:00 -0400",
+            "Sun, 21 Sep 2025 10:30:00 -0400", "Design notes", "Morgan",
+            "morgan", "example.test", "Person", "person", "example.test",
+            "<design-7@example.test>", 912),
+    Message(11, ("\\Seen", "$project"), "22-Sep-2025 11:45:00 -0400",
+            "Mon, 22 Sep 2025 11:45:00 -0400", "Calendar handoff", "Jordan",
+            "jordan", "example.test", "Person", "person", "example.test",
+            "<calendar-11@example.test>", 1081),
+    Message(14, ("\\Flagged",), "23-Sep-2025 12:00:00 -0400",
+            "Tue, 23 Sep 2025 12:00:00 -0400", "Release review", "Riley",
+            "riley", "example.test", "Person", "person", "example.test",
+            "<review-14@example.test>", 1250),
+    Message(15, (), "24-Sep-2025 13:05:00 -0400",
+            "Wed, 24 Sep 2025 13:05:00 -0400", "Newest bounded message",
+            "Casey", "casey", "example.test", "Person", "person",
+            "example.test", "<newest-15@example.test>", 1440),
+)
+
+
+def mailboxes(uid_validity: int) -> tuple[Mailbox, ...]:
+    return (
+        Mailbox("INBOX", ("\\Inbox", "\\HasNoChildren"), True,
+                uid_validity, 16, 25, MESSAGES),
+        Mailbox("Sent", ("\\Sent", "\\HasNoChildren"), True,
+                uid_validity + 1, 3, 4,
+                (Message(2, ("\\Seen",), "19-Sep-2025 08:00:00 -0400",
+                         "Fri, 19 Sep 2025 08:00:00 -0400", "Sent sample",
+                         "Person", "person", "example.test", "Avery", "avery",
+                         "example.test", "<sent-2@example.test>", 620),)),
+        Mailbox("Drafts", ("\\Drafts", "\\HasNoChildren"), True,
+                uid_validity + 2, 2, 2, ()),
+        Mailbox("Archive", ("\\Archive", "\\HasNoChildren"), False,
+                uid_validity + 3, 1, 1, ()),
+        Mailbox("Junk", ("\\Junk", "\\HasNoChildren"), True,
+                uid_validity + 4, 1, 1, ()),
+        Mailbox("Trash", ("\\Trash", "\\HasNoChildren"), True,
+                uid_validity + 5, 1, 1, ()),
+        Mailbox("Projects", ("\\Noselect", "\\HasChildren"), True,
+                0, 0, 0, ()),
+        Mailbox("Projects/Alpha", ("\\HasNoChildren",), True,
+                uid_validity + 6, 5, 7, ()),
+    )
+
+
+class Audit:
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.lock = threading.Lock()
+
+    def record(self, event: str, detail: str = "") -> bool:
+        with self.lock:
+            count = self.counts.get(event, 0) + 1
+            self.counts[event] = count
+            if count > COMMAND_LIMITS.get(event, 0):
+                print(f"VIOLATION imap LIMIT-{event}", file=sys.stderr,
+                      flush=True)
+                return False
+            suffix = f" {detail}" if detail else ""
+            print(f"AUDIT imap {event}{suffix}", file=sys.stderr, flush=True)
+            return True
+
+    def unsupported(self, command: str) -> None:
+        safe = command if command.replace("-", "").replace("_", "").isalnum() else "INVALID"
+        print(f"VIOLATION imap UNSUPPORTED-{safe}", file=sys.stderr,
+              flush=True)
+
+
+def send_line(stream, value: str) -> None:
+    stream.write(value.encode("ascii") + b"\r\n")
+    stream.flush()
+
+
+def read_line(stream) -> str | None:
+    value = stream.readline(32769)
+    if not value or len(value) > 32768:
+        return None
+    try:
+        return value.rstrip(b"\r\n").decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def parse_mailbox(value: str) -> str | None:
+    value = value.strip()
+    if value.startswith('"'):
+        match = re.match(r'^"((?:[^"\\]|\\.)*)"', value)
+        if not match:
+            return None
+        return match.group(1).replace('\\"', '"').replace('\\\\', '\\')
+    match = re.match(r'^([^ ()]+)', value)
+    return match.group(1) if match else None
+
+
+def plain_credential(value: str) -> tuple[str, str] | None:
+    try:
+        decoded = base64.b64decode(value, validate=True)
+        parts = decoded.split(b"\0")
+        if len(parts) != 3:
+            return None
+        return parts[1].decode("utf-8"), parts[2].decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def capabilities(tls_active: bool, starttls: bool, fallback: bool) -> str:
+    if not tls_active:
+        return "IMAP4rev1 STARTTLS LOGINDISABLED" if starttls else "IMAP4rev1 LOGINDISABLED"
+    base = "IMAP4rev1 AUTH=PLAIN AUTH=LOGIN NAMESPACE"
+    if fallback:
+        return base
+    return base + " LIST-EXTENDED LIST-STATUS SPECIAL-USE CONDSTORE"
+
+
+def status_line(mailbox: Mailbox, include_modseq: bool) -> str:
+    fields = (f"MESSAGES {len(mailbox.messages)} UNSEEN {mailbox.unseen} "
+              f"UIDVALIDITY {mailbox.uid_validity} UIDNEXT {mailbox.uid_next}")
+    if include_modseq:
+        fields += f" HIGHESTMODSEQ {mailbox.highest_mod_sequence}"
+    return f"* STATUS {quote(mailbox.name)} ({fields})"
+
+
+def header_bytes(message: Message) -> bytes:
+    headers = (
+        f"Date: {message.date_header}\r\n"
+        f"From: {message.sender_name} <{message.sender_mailbox}@{message.sender_host}>\r\n"
+        f"To: {message.recipient_name} <{message.recipient_mailbox}@{message.recipient_host}>\r\n"
+        f"Subject: {message.subject}\r\n"
+        f"Message-ID: {message.message_id}\r\n"
+        "\r\n"
+    )
+    return headers.encode("ascii")
+
+
+def address(name: str, mailbox: str, host: str) -> str:
+    return f"(({quote(name)} NIL {quote(mailbox)} {quote(host)}))"
+
+
+def send_fetch(stream, sequence: int, message: Message) -> None:
+    headers = header_bytes(message)
+    flags = " ".join(message.flags)
+    envelope = (
+        f"({quote(message.date_header)} {quote(message.subject)} "
+        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
+        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
+        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
+        f"{address(message.recipient_name, message.recipient_mailbox, message.recipient_host)} "
+        f"NIL NIL NIL {quote(message.message_id)})"
+    )
+    prefix = (f"* {sequence} FETCH (UID {message.uid} FLAGS ({flags}) "
+              f"RFC822.SIZE {message.size} INTERNALDATE {quote(message.internal_date)} "
+              f"ENVELOPE {envelope} RFC822.HEADER {{{len(headers)}}}\r\n")
+    stream.write(prefix.encode("ascii"))
+    stream.write(headers)
+    stream.write(b")\r\n")
+    stream.flush()
+
+
+def handle_connection(raw: socket.socket, context: ssl.SSLContext,
+                      audit: Audit, mode: str, connection_number: int) -> None:
+    implicit = "starttls" not in mode
+    fallback = "fallback" in mode
+    reject = "reject" in mode
+    malformed = "malformed" in mode
+    stall = "stall" in mode
+    uid_validity = (900 if mode == "uidvalidity-change" and
+                    connection_number > 1 else 777)
+    active_mailboxes = mailboxes(uid_validity)
+    if mode.startswith("refresh") and connection_number > 2:
+        messages = (*MESSAGES[:-1], replace(MESSAGES[-1], flags=("\\Seen",)))
+        active_mailboxes = (replace(active_mailboxes[0], messages=messages),
+                            *active_mailboxes[1:])
+    mailbox_by_name = {mailbox.name.casefold(): mailbox
+                       for mailbox in active_mailboxes}
+    channel = raw
+    tls_active = False
+    authenticated = False
+    selected: Mailbox | None = None
+    try:
+        if implicit:
+            channel = context.wrap_socket(channel, server_side=True)
+            tls_active = True
+            if not audit.record("TLS"):
+                return
+        stream = channel.makefile("rwb", buffering=0)
+        send_line(stream, f"* OK [CAPABILITY {capabilities(tls_active, not implicit, fallback)}] Emaild fixture")
+
+        while (line := read_line(stream)) is not None:
+            parts = line.split(" ", 2)
+            if len(parts) < 2:
+                audit.unsupported("MALFORMED")
+                return
+            tag, command = parts[0], parts[1].upper()
+            argument = parts[2] if len(parts) == 3 else ""
+
+            if command in {"STORE", "COPY", "MOVE", "EXPUNGE", "APPEND",
+                           "CREATE", "DELETE", "RENAME", "SUBSCRIBE",
+                           "UNSUBSCRIBE", "IDLE"}:
+                audit.unsupported(command)
+                send_line(stream, f"{tag} BAD mutations and IDLE are disabled")
+                return
+            if "BODY[" in line.upper() or "BODY.PEEK[" in line.upper():
+                audit.unsupported("BODY")
+                send_line(stream, f"{tag} BAD message bodies are disabled")
+                return
+
+            if command == "CAPABILITY" and not argument:
+                if not audit.record("CAPABILITY"):
+                    return
+                send_line(stream, f"* CAPABILITY {capabilities(tls_active, not implicit, fallback)}")
+                send_line(stream, f"{tag} OK CAPABILITY completed")
+            elif command == "STARTTLS" and not argument:
+                if implicit or tls_active or not audit.record("STARTTLS"):
+                    audit.unsupported("STARTTLS")
+                    send_line(stream, f"{tag} BAD STARTTLS unavailable")
+                    return
+                send_line(stream, f"{tag} OK Begin TLS negotiation")
+                stream.close()
+                channel = context.wrap_socket(channel, server_side=True)
+                stream = channel.makefile("rwb", buffering=0)
+                tls_active = True
+                if not audit.record("TLS"):
+                    return
+            elif command == "AUTHENTICATE":
+                auth_parts = argument.split(" ", 1)
+                if (not tls_active or not auth_parts or
+                        auth_parts[0].upper() != "PLAIN" or
+                        not audit.record("AUTH")):
+                    audit.unsupported("AUTHENTICATE")
+                    send_line(stream, f"{tag} BAD AUTHENTICATE unavailable")
+                    return
+                if len(auth_parts) == 1:
+                    send_line(stream, "+")
+                    encoded = read_line(stream) or ""
+                else:
+                    encoded = auth_parts[1]
+                accepted = (plain_credential(encoded) ==
+                            (EXPECTED_LOGIN, EXPECTED_PASSWORD) and not reject)
+                authenticated = accepted
+                send_line(stream, f"{tag} {'OK' if accepted else 'NO'} AUTHENTICATE completed")
+            elif command == "NAMESPACE" and not argument and authenticated:
+                if not audit.record("NAMESPACE"):
+                    return
+                send_line(stream, '* NAMESPACE (("" "/")) NIL NIL')
+                send_line(stream, f"{tag} OK NAMESPACE completed")
+            elif command == "LIST" and authenticated:
+                if not audit.record("LIST"):
+                    return
+                pattern = parse_mailbox(argument.split(" ", 1)[1]
+                                        if " " in argument else "")
+                selected_mailboxes = active_mailboxes
+                if pattern and pattern.upper() == "INBOX":
+                    selected_mailboxes = (active_mailboxes[0],)
+                for mailbox in selected_mailboxes:
+                    attributes = list(mailbox.attributes)
+                    if mailbox.subscribed and not fallback:
+                        attributes.append("\\Subscribed")
+                    send_line(stream, f"* LIST ({' '.join(attributes)}) \"/\" {quote(mailbox.name)}")
+                    if not fallback and mailbox.uid_validity:
+                        send_line(stream, status_line(mailbox, True))
+                send_line(stream, f"{tag} OK LIST completed")
+            elif command == "LSUB" and authenticated:
+                if not audit.record("LSUB"):
+                    return
+                for mailbox in active_mailboxes:
+                    if mailbox.subscribed:
+                        send_line(stream, f"* LSUB () \"/\" {quote(mailbox.name)}")
+                send_line(stream, f"{tag} OK LSUB completed")
+            elif command == "STATUS" and authenticated:
+                name = parse_mailbox(argument)
+                mailbox = mailbox_by_name.get((name or "").casefold())
+                if not mailbox or not mailbox.uid_validity or not audit.record("STATUS"):
+                    audit.unsupported("STATUS")
+                    send_line(stream, f"{tag} BAD restricted STATUS request")
+                    return
+                send_line(stream, status_line(mailbox, "HIGHESTMODSEQ" in argument.upper()))
+                send_line(stream, f"{tag} OK STATUS completed")
+            elif command in {"SELECT", "EXAMINE"} and authenticated:
+                name = parse_mailbox(argument)
+                mailbox = mailbox_by_name.get((name or "").casefold())
+                if not mailbox or not mailbox.uid_validity or not audit.record("SELECT"):
+                    audit.unsupported(command)
+                    send_line(stream, f"{tag} BAD restricted mailbox selection")
+                    return
+                selected = mailbox
+                send_line(stream, "* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $project)")
+                send_line(stream, f"* {len(mailbox.messages)} EXISTS")
+                send_line(stream, "* 0 RECENT")
+                send_line(stream, f"* OK [UNSEEN {mailbox.unseen}] unseen")
+                send_line(stream, f"* OK [UIDVALIDITY {mailbox.uid_validity}] UIDs valid")
+                send_line(stream, f"* OK [UIDNEXT {mailbox.uid_next}] next UID")
+                if not fallback:
+                    send_line(stream, f"* OK [HIGHESTMODSEQ {mailbox.highest_mod_sequence}] modseq")
+                send_line(stream, f"{tag} OK [READ-{'ONLY' if command == 'EXAMINE' else 'WRITE'}] {command} completed")
+            elif command == "UID" and authenticated and selected:
+                match = re.fullmatch(
+                    r"FETCH ([0-9]+):([0-9]+) \(UID FLAGS RFC822\.SIZE INTERNALDATE ENVELOPE RFC822\.HEADER\)",
+                    argument, re.IGNORECASE)
+                if not match:
+                    audit.unsupported("UID")
+                    send_line(stream, f"{tag} BAD restricted UID FETCH request")
+                    return
+                first_uid, last_uid = int(match.group(1)), int(match.group(2))
+                if (first_uid < 1 or last_uid < first_uid or
+                        last_uid - first_uid + 1 > MAXIMUM_FETCH_WINDOW or
+                        not audit.record("UID_FETCH", f"{first_uid}:{last_uid}")):
+                    print("VIOLATION imap UNBOUNDED-UID_FETCH", file=sys.stderr,
+                          flush=True)
+                    send_line(stream, f"{tag} BAD UID window exceeds fixture bound")
+                    return
+                if stall:
+                    time.sleep(30)
+                    return
+                if malformed:
+                    send_line(stream, "* 1 FETCH (UID broken FLAGS ())")
+                    send_line(stream, f"{tag} OK malformed response injected")
+                    continue
+                for sequence, message in enumerate(selected.messages, start=1):
+                    if first_uid <= message.uid <= last_uid:
+                        send_fetch(stream, sequence, message)
+                send_line(stream, f"{tag} OK UID FETCH completed")
+            elif command == "NOOP" and not argument and authenticated:
+                if not audit.record("NOOP"):
+                    return
+                send_line(stream, f"{tag} OK NOOP completed")
+            elif command == "LOGOUT" and not argument:
+                if not audit.record("LOGOUT"):
+                    return
+                send_line(stream, "* BYE fixture closing")
+                send_line(stream, f"{tag} OK LOGOUT completed")
+                return
+            else:
+                audit.unsupported(command)
+                send_line(stream, f"{tag} BAD unsupported command")
+                return
+    except (OSError, ssl.SSLError) as error:
+        print(f"FIXTURE imap connection-closed {type(error).__name__}",
+              file=sys.stderr, flush=True)
+    finally:
+        try:
+            channel.close()
+        except OSError:
+            pass
+
+
+def generate_certificate(openssl: str, directory: Path,
+                         trusted_hostname: bool) -> tuple[Path, Path, str]:
+    certificate = directory / "certificate.pem"
+    key = directory / "key.pem"
+    common_name = "localhost" if trusted_hostname else "127.0.0.1"
+    subject_alt_name = "DNS:localhost" if trusted_hostname else "IP:127.0.0.1"
+    subprocess.run(
+        [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+         "-sha256", "-days", "1", "-subj", f"/CN={common_name}",
+         "-addext", f"subjectAltName={subject_alt_name}",
+         "-addext", "basicConstraints=critical,CA:TRUE",
+         "-keyout", str(key), "-out", str(certificate)],
+        check=True, timeout=15, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pem = certificate.read_text(encoding="ascii")
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    return certificate, key, digest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "mode",
+        choices=("implicit", "starttls", "fallback", "trusted-implicit",
+                 "reject", "malformed", "stall", "uidvalidity-change",
+                 "refresh", "refresh-starttls", "rotate-before-login"),
+    )
+    parser.add_argument("openssl")
+    arguments = parser.parse_args()
+
+    if arguments.mode.startswith("refresh"):
+        COMMAND_LIMITS["AUTH"] = 2
+    audit = Audit()
+    with tempfile.TemporaryDirectory(prefix="hyprshelld-emaild-imap-") as temporary:
+        certificate, key, digest = generate_certificate(
+            arguments.openssl, Path(temporary),
+            arguments.mode == "trusted-implicit")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certificate, key)
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        listener.settimeout(1)
+        running = True
+        connection_number = 0
+
+        def stop(_signum: int, _frame: object) -> None:
+            nonlocal running
+            running = False
+            listener.close()
+
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        print(f"READY {listener.getsockname()[1]} {digest} {certificate}",
+              flush=True)
+        while running:
+            try:
+                connection, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            connection.settimeout(35)
+            if not audit.record("CONNECT"):
+                connection.close()
+                continue
+            connection_number += 1
+            if arguments.mode == "rotate-before-login" and connection_number == 2:
+                certificate, key, _ = generate_certificate(
+                    arguments.openssl, Path(temporary), False)
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                context.load_cert_chain(certificate, key)
+            threading.Thread(
+                target=handle_connection,
+                args=(connection, context, audit, arguments.mode, connection_number),
+                daemon=True,
+            ).start()
+
+
+if __name__ == "__main__":
+    main()

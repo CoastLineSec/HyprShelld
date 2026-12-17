@@ -12,10 +12,12 @@ ShellSectionBackground {
     required property var folders
     property string selectedProfileId: ""
     property string selectedFolderId: ""
+    property bool localDrafts: false
     property string manageAccountsObjectName: "emailManageAccounts"
     property bool lifecycleBlocked: false
     signal profileSelected(string profileId)
     signal folderSelected(string profileId, string folderId)
+    signal localDraftsRequested()
     signal accountsRequested()
 
     color: ControlMetrics.structured ? ShellTheme.canvas : ShellTheme.card
@@ -38,7 +40,7 @@ ShellSectionBackground {
                 Accessible.role: Accessible.Heading
             }
             Label {
-                text: root.profiles.length
+                text: root.profiles.filter(profile => !profile.unified).length
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
@@ -65,6 +67,20 @@ ShellSectionBackground {
                         readonly property bool selected: root.selectedProfileId === modelData.profileId
                         readonly property string name: modelData.accountName || qsTr("Mail account")
                         readonly property string detail: modelData.identity || modelData.statusText || ""
+                        readonly property var entries: {
+                            if (!selected || modelData.unified)
+                                return [];
+                            const folders = root.folders.filter(folder => folder.profileId === modelData.profileId);
+                            const inbox = folders.findIndex(folder => folder.role === "inbox");
+                            if (inbox > 0)
+                                folders.unshift(folders.splice(inbox, 1)[0]);
+                            // A server's Drafts folder never owns the local composer.
+                            if (modelData.draftScope)
+                                folders.splice(inbox >= 0 ? 1 : 0, 0, {
+                                    local: true, role: "drafts", name: qsTr("Local drafts")
+                                });
+                            return folders;
+                        }
                         Layout.fillWidth: true
                         spacing: 5
 
@@ -135,25 +151,32 @@ ShellSectionBackground {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.leftMargin: 10
-                            visible: group.selected
+                            visible: group.entries.length > 0
                             spacing: ControlMetrics.precise ? 1 : 3
 
                             Repeater {
-                                model: group.selected ? root.folders.filter(folder => folder.profileId === group.modelData.profileId) : []
+                                model: group.entries
                                 ShellItemDelegate {
                                     id: folderButton
                                     required property var modelData
-                                    readonly property bool selected: root.selectedFolderId === modelData.folderId
-                                    objectName: "emailFolder-" + modelData.folderId
+                                    readonly property bool selected: modelData.local ? root.localDrafts
+                                        : root.selectedFolderId === modelData.folderId
+                                    readonly property bool showUnread: modelData.unreadKnown !== false && Number(modelData.unread || 0) > 0
+                                    objectName: modelData.local ? "emailLocalDrafts" : "emailFolder-" + modelData.folderId
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
                                     implicitHeight: ControlMetrics.precise ? 36 : 40
-                                    enabled: !root.lifecycleBlocked
+                                    enabled: !root.lifecycleBlocked && modelData.selectable !== false
                                     horizontalPadding: 10
-                                    Accessible.name: modelData.unread ? qsTr("%1 · %2 unread").arg(modelData.name).arg(modelData.unread)
+                                    Accessible.name: showUnread ? qsTr("%1 · %2 unread").arg(modelData.name).arg(modelData.unread)
                                         : modelData.name
                                     Accessible.selected: selected
-                                    onClicked: root.folderSelected(modelData.profileId, modelData.folderId)
+                                    onClicked: {
+                                        if (modelData.local)
+                                            root.localDraftsRequested();
+                                        else
+                                            root.folderSelected(modelData.profileId, modelData.folderId);
+                                    }
                                     background: EmailHighlight {
                                         selected: folderButton.selected
                                         hovered: folderButton.hovered
@@ -173,10 +196,10 @@ ShellSectionBackground {
                                             textFormat: Text.PlainText
                                             elide: Text.ElideRight
                                             font.weight: folderButton.selected ? Font.DemiBold : Font.Normal
-                                            color: ShellTheme.onSurface
+                                            color: folderButton.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
                                         }
                                         Label {
-                                            visible: Number(folderButton.modelData.unread || 0) > 0
+                                            visible: folderButton.showUnread
                                             text: folderButton.modelData.unread || 0
                                             color: ShellTheme.accentText
                                             font.pixelSize: 12

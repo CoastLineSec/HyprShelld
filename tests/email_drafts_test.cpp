@@ -282,6 +282,9 @@ void EmailDraftsTest::recoverAcrossWindows()
         window.show();
         mail.start();
         QTRY_VERIFY(mail.available());
+        QTRY_COMPARE(view->property("selectedProfileId").toString(), binding.profileId);
+        QVERIFY(QMetaObject::invokeMethod(view.get(), "selectLocalDrafts"));
+        QTRY_VERIFY(view->property("localDrafts").toBool());
         const auto control = [&](const char *name) {
             return view->findChild<QQuickItem *>(QString::fromLatin1(name));
         };

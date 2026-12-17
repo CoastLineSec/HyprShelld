@@ -20,7 +20,7 @@ On first launch, choose **Open Online Accounts** to set up an account. If
 Emaild cannot read your local account information, it shows an error and
 offers **Reload status**. Reloading checks the local service.
 
-After setup, select an enabled account to see **Local drafts**. Paused accounts
+After setup, select an enabled account to sync its Inbox or open **Local drafts**. Paused accounts
 and accounts with a storage problem show their status instead. In a narrow
 window, use **Back** to return to the account list. Choose **Manage Online
 Accounts** there to change access or pause an account.
@@ -34,17 +34,44 @@ Email connection and Emaild access are two separate decisions:
    mail endpoints described in [Connect Email](online-accounts.md#connect-email).
 2. Open that account's **Email** card and choose **Enable in Emaild**.
 3. Use **Allow Emaild to run in the background** to choose whether that
-   account may operate while the Emaild window is closed. This records a
-   separate permission; Emaild currently does not start mailbox synchronization.
+   account may finish a requested refresh while the Emaild window is closed.
+   Closing the application cancels foreground-only refreshes. This option
+   does not start scheduled polling.
 
 The saved activation is bound to that exact account connection and credential
 generation. Emaild receives a non-secret profile description. Passwords and
 provider tokens stay under Online Accounts' control; they are not exposed to
 the Emaild window or saved in Emaild's database.
 
+## Check your inbox
+
+Choose a connected **IMAP/SMTP** or **Proton Mail Bridge** account and select
+**Sync inbox**. Emaild loads the folder list and a limited set of Inbox headers.
+Keep Bridge running for a Proton account. Accounts connected through the Gmail,
+Microsoft Graph or Fastmail JMAP APIs can use local drafts. Inbox sync for
+those APIs is unavailable.
+
+With two or more eligible accounts, choose **Unified Inbox** to see their
+saved headers together, newest first. **Sync all** refreshes those inboxes.
+Check the account name on each row to see where a message came from.
+Search checks only the messages currently loaded in the list.
+
+The first refresh covers the latest 50 Inbox message identifiers. Gaps can
+mean fewer than 50 messages. Later refreshes pick up the next batch of new
+identifiers or recheck the latest window when caught up. The list shows up
+to 100 saved headers. Counts reported by the server may cover a larger folder.
+Other folders show inventory information only. The server's Drafts folder
+is separate from **Local drafts**.
+
+**Headers only** shows the sender, subject, date and message status. Opening
+a header leaves its read status on the server unchanged. Emaild does not
+download message bodies or attachments, send mail or change server folders.
+Previously saved headers stay available if a refresh fails. Check the Email
+connection in Online Accounts, then retry **Sync inbox**.
+
 ## Write a local draft
 
-1. Choose an enabled account and select **New draft**.
+1. Choose an enabled account, open **Local drafts** and select **New draft**.
 2. Enter any recipients, a subject and your message. Use **Cc / Bcc** to show
    the extra recipient fields. You can leave fields empty and finish later.
 3. Look for **Saved locally**. Emaild starts an autosave about 650 milliseconds
@@ -59,7 +86,7 @@ the draft and its local revision history. Choose **Cancel** to continue editing.
 
 Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Emaild does not contact
-recipients, send messages, synchronize drafts or download mail.
+recipients, send messages or synchronize drafts.
 
 ## Find and organize drafts
 
@@ -266,7 +293,7 @@ Emaild follows the [desktop control style](appearance.md#choose-a-control-style)
 for account selections, panels, dialogs and buttons. Change it in
 **Settings → Appearance**. The choice applies while Emaild is open.
 
-Choose **Preferences** to change list spacing and the future reading layout.
+Choose **Preferences** to change list spacing and the reading layout.
 
 - **Message list density** — Compact reduces spacing in Local drafts. For
   messages, Comfortable includes previews and Compact hides them.
@@ -292,7 +319,8 @@ Use the account's Email card in **Settings → Online Accounts**:
 - **Retry pause** appears when that safety acknowledgement could not be
   confirmed. Access remains fail-closed while you retry.
 - **Remove from Emaild** safely pauses first, then removes the Emaild binding.
-  An empty local profile is removed. A profile containing protected local work
+  An empty profile or one containing only cached IMAP folder data and headers
+  is removed. A profile containing protected local work
   is retained without account access so drafts or uncertain queued work are not
   silently destroyed. The underlying Online Account Email authorization
   remains connected.

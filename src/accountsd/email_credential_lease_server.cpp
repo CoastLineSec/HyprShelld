@@ -132,6 +132,32 @@ void clearCredential(Credential &credential)
     credential.oidcNonce.fill(QChar{});
 }
 
+std::optional<EmailCredentialLease::EndpointDescriptor> leaseEndpoint(
+    const StoredMailEndpoint &endpoint, const QString &role,
+    const QString &adapter)
+{
+    QByteArray certificateSha256;
+    if (!endpoint.certificateSha256.isEmpty()) {
+        const auto encoded = endpoint.certificateSha256.toLatin1();
+        certificateSha256 = QByteArray::fromHex(encoded);
+        if (certificateSha256.size() != 32
+            || certificateSha256.toHex() != encoded)
+            return std::nullopt;
+    }
+    if ((adapter == QStringLiteral("proton-mail-bridge"))
+        != !certificateSha256.isEmpty())
+        return std::nullopt;
+
+    EmailCredentialLease::EndpointDescriptor descriptor{
+        endpoint.protocol, endpoint.host, endpoint.port, endpoint.transport,
+        certificateSha256};
+    if (!EmailCredentialLease::validEndpointDescriptor(descriptor, role)
+        || EmailCredentialLease::canonicalEndpointAuthority(descriptor, role)
+            != canonicalMailAuthority(endpoint))
+        return std::nullopt;
+    return descriptor;
+}
+
 } // namespace
 
 bool validEmailCredentialPeerEvidence(const EmailCredentialPeerEvidence &evidence,
@@ -289,6 +315,12 @@ EmailCredentialLeaseResolution resolveEmailCredentialLease(
     const auto &endpoint = incoming ? connection->email->incoming
                                     : connection->email->outgoing;
     const auto audience = canonicalMailAuthority(endpoint);
+    const auto descriptor = leaseEndpoint(endpoint, request.role,
+                                          connection->adapter);
+    if (!descriptor || audience.isEmpty()) {
+        result.errorCode = QStringLiteral("role-unavailable");
+        return result;
+    }
     const AuthorizationGrant *grant = nullptr;
     for (const auto &grantId : connection->grantIds) {
         const auto *candidate = findGrant(snapshot, grantId);
@@ -336,6 +368,7 @@ EmailCredentialLeaseResolution resolveEmailCredentialLease(
         grant->credential.generation,
         audience,
         credential.loginName,
+        *descriptor,
         QDateTime::currentMSecsSinceEpoch() + 5 * 60 * 1000,
         credential.password,
     };
@@ -364,11 +397,27 @@ bool emailCredentialLeaseStillAuthorized(
                                                     binding->serviceConnectionId);
     if (!connection || connection->accountId != binding->accountId
         || connection->kind != QStringLiteral("email")
-        || connection->adapter != binding->adapterKind)
+        || connection->adapter != binding->adapterKind || !connection->email
+        || (connection->adapter != QStringLiteral("imap-smtp")
+            && connection->adapter != QStringLiteral("proton-mail-bridge")))
+        return false;
+    const StoredMailEndpoint *endpoint = nullptr;
+    if (lease.role == QStringLiteral("incoming"))
+        endpoint = &connection->email->incoming;
+    else if (lease.role == QStringLiteral("outgoing"))
+        endpoint = &connection->email->outgoing;
+    else
+        return false;
+    const auto descriptor = leaseEndpoint(*endpoint, lease.role,
+                                          connection->adapter);
+    if (!descriptor || *descriptor != lease.endpoint
+        || endpoint->loginName != lease.loginName
+        || canonicalMailAuthority(*endpoint) != lease.audience)
         return false;
     for (const auto &grantId : connection->grantIds) {
         const auto *grant = findGrant(snapshot, grantId);
-        if (grant && grant->roles.contains(lease.role)
+        if (grant && grant->authType == QStringLiteral("mail-password")
+            && grant->roles.contains(lease.role)
             && grant->credential.generation == lease.credentialGeneration
             && grant->audiences.contains(lease.audience)
             && binding->credentialGenerations.contains(lease.credentialGeneration))

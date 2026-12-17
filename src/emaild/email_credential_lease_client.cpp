@@ -230,8 +230,14 @@ EmailCredentialLeaseResult EmailCredentialLeaseClient::acquire(
         || granted.role != request.role
         || granted.bindingReceipt != request.bindingReceipt
         || granted.bindingGeneration != request.bindingGeneration
+        || !EmailCredentialLease::validEndpointDescriptor(granted.endpoint,
+                                                           granted.role)
+        || EmailCredentialLease::canonicalEndpointAuthority(granted.endpoint,
+                                                             granted.role)
+            != granted.audience
         || granted.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch()) {
         granted.secret.fill('\0');
+        granted.endpoint.certificateSha256.fill('\0');
         return failed(QStringLiteral("response-binding-mismatch"));
     }
 
@@ -245,6 +251,7 @@ EmailCredentialLeaseResult EmailCredentialLeaseClient::acquire(
     result.credentialGeneration = std::move(granted.credentialGeneration);
     result.audience = std::move(granted.audience);
     result.loginName = std::move(granted.loginName);
+    result.endpoint = std::move(granted.endpoint);
     result.expiresAtUnixMs = granted.expiresAtUnixMs;
     result.secret = SecureLeaseBytes(std::move(granted.secret));
     return result;

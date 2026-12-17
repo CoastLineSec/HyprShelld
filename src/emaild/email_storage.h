@@ -13,8 +13,27 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 5;
+inline constexpr quint32 emailStorageSchemaVersion = 6;
 inline constexpr qsizetype maximumEmailProfiles = 64;
+
+inline constexpr qsizetype maximumImapFolders = 512;
+inline constexpr qsizetype maximumImapFolderAttributes = 32;
+inline constexpr qsizetype maximumImapEnvelopesPerBatch = 512;
+inline constexpr qsizetype maximumImapMessagesPerQuery = 512;
+inline constexpr qsizetype maximumImapKeywordsPerMessage = 64;
+
+inline constexpr quint32 imapMessageFlagAnswered = 1U << 0U;
+inline constexpr quint32 imapMessageFlagDeleted = 1U << 1U;
+inline constexpr quint32 imapMessageFlagDraft = 1U << 2U;
+inline constexpr quint32 imapMessageFlagFlagged = 1U << 3U;
+inline constexpr quint32 imapMessageFlagSeen = 1U << 4U;
+inline constexpr quint32 imapMessageFlagJunk = 1U << 5U;
+inline constexpr quint32 imapMessageFlagNotJunk = 1U << 6U;
+inline constexpr quint32 imapMessageFlagRecent = 1U << 7U;
+inline constexpr quint32 imapMessageFlagsMask =
+    imapMessageFlagSeen | imapMessageFlagAnswered | imapMessageFlagFlagged |
+    imapMessageFlagDeleted | imapMessageFlagDraft | imapMessageFlagJunk |
+    imapMessageFlagNotJunk | imapMessageFlagRecent;
 
 enum class StorageError {
   None,
@@ -183,11 +202,90 @@ struct ProfileRetirementSnapshot final : StorageResult {
   bool removed = false;
 };
 
+struct ImapFolderInventoryEntry final {
+  QString folderId;
+  QString serverIdentity;
+  QString delimiter;
+  QStringList attributes;
+  bool selectable = true;
+  bool subscribed = false;
+  QString specialUse = QStringLiteral("none");
+  quint64 uidValidity = 0;
+  quint64 uidNext = 0;
+  quint64 highestModSequence = 0;
+  std::optional<quint64> totalMessages;
+  std::optional<quint64> unreadMessages;
+
+  friend bool operator==(const ImapFolderInventoryEntry &,
+                         const ImapFolderInventoryEntry &) = default;
+};
+
+struct ImapFolderSnapshot final {
+  ImapFolderInventoryEntry folder;
+  QString localAlias;
+  QString syncCursor;
+  quint64 bindingGeneration = 0;
+
+  friend bool operator==(const ImapFolderSnapshot &,
+                         const ImapFolderSnapshot &) = default;
+};
+
+struct ImapMessageEnvelope final {
+  QString messageId;
+  quint64 uid = 0;
+  quint64 modSequence = 0;
+  qint64 internalDateUtcMs = 0;
+  quint64 rfcSize = 0;
+  QString rfcMessageId;
+  QString threadId;
+  QString sender;
+  QStringList recipients;
+  QString subject;
+  quint32 systemFlags = 0;
+  QStringList keywords;
+
+  friend bool operator==(const ImapMessageEnvelope &,
+                         const ImapMessageEnvelope &) = default;
+};
+
+struct ImapEnvelopeBatch final {
+  QString folderId;
+  quint64 uidValidity = 0;
+  quint64 uidNext = 0;
+  quint64 highestModSequence = 0;
+  QString cursor;
+  QVector<ImapMessageEnvelope> messages;
+  // A complete fetch covers [firstUid, endUid). Incremental updates that
+  // have no authority over missing messages leave both bounds at zero.
+  quint64 firstUid = 0;
+  quint64 endUid = 0;
+};
+
+struct ImapFolderInventoryResult final : StorageResult {
+  quint64 folderCount = 0;
+};
+
+struct ImapEnvelopeBatchResult final : StorageResult {
+  quint64 storedMessages = 0;
+  quint64 duplicateMessages = 0;
+  QString cursor;
+  bool uidValidityReset = false;
+};
+
+struct ImapFolderQueryResult final : StorageResult {
+  QVector<ImapFolderSnapshot> folders;
+};
+
+struct ImapMessageQueryResult final : StorageResult {
+  QVector<ImapMessageEnvelope> messages;
+};
+
 class EmailStorage final {
 public:
   // The optional hook is an internal deterministic crash/failure seam used by
   // storage tests. Production constructs EmailStorage without it.
   using FailureInjection = std::function<bool(QStringView)>;
+  using CancellationCheck = std::function<bool()>;
   explicit EmailStorage(QString rootPath,
                         FailureInjection failureInjection = {});
   ~EmailStorage();
@@ -243,6 +341,30 @@ public:
   [[nodiscard]] StorageResult addPendingMutation(QStringView profileId,
                                                  QStringView mutationId,
                                                  QStringView kind);
+
+  // One server response replaces the inventory and the fetched UID range
+  // atomically. A failed or cancelled response keeps the previous snapshot.
+  [[nodiscard]] ImapEnvelopeBatchResult applyImapSync(
+      QStringView profileId, QStringView bindingReceipt,
+      quint64 bindingGeneration,
+      const QVector<ImapFolderInventoryEntry> &folders,
+      const ImapEnvelopeBatch &batch, CancellationCheck cancelled = {});
+  [[nodiscard]] ImapFolderInventoryResult replaceImapFolderInventory(
+      QStringView profileId, QStringView bindingReceipt,
+      quint64 bindingGeneration,
+      const QVector<ImapFolderInventoryEntry> &folders,
+      CancellationCheck cancelled = {});
+  [[nodiscard]] ImapEnvelopeBatchResult applyImapEnvelopeBatch(
+      QStringView profileId, QStringView bindingReceipt,
+      quint64 bindingGeneration, const ImapEnvelopeBatch &batch,
+      CancellationCheck cancelled = {});
+  [[nodiscard]] ImapFolderQueryResult queryImapFolders(
+      QStringView profileId, QStringView bindingReceipt,
+      quint64 bindingGeneration) const;
+  [[nodiscard]] ImapMessageQueryResult queryImapMessages(
+      QStringView profileId, QStringView bindingReceipt,
+      quint64 bindingGeneration, QStringView folderId,
+      qsizetype limit) const;
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

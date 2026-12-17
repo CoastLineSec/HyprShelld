@@ -11,6 +11,7 @@ ShellSectionBackground {
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     readonly property bool hasMessage: !!message && !!message.messageId
+    readonly property bool headersOnly: message.metadataOnly === true
     readonly property string sender: message.senderName || message.senderAddress || qsTr("Unknown sender")
     readonly property string messageKey: hasMessage ? JSON.stringify([message.profileId, message.folderId, message.messageId]) : ""
     signal backRequested()
@@ -89,7 +90,8 @@ ShellSectionBackground {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             visible: !!text
-                            text: root.message.senderName ? root.message.senderAddress || "" : ""
+                            text: root.message.senderName && root.message.senderName !== root.message.senderAddress
+                                ? root.message.senderAddress || "" : ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             color: ShellTheme.onSurfaceMuted
@@ -103,22 +105,36 @@ ShellSectionBackground {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             horizontalAlignment: Text.AlignRight
-                            text: root.message.receivedLabel || ""
+                            text: root.message.receivedAtUtcMs
+                                ? ShellTime.formatDateTime(new Date(root.message.receivedAtUtcMs), false)
+                                : root.message.receivedLabel || ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             color: ShellTheme.onSurface
                             font.pixelSize: 12
                         }
                         Label {
+                            objectName: "emailReaderSafetyLabel"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignRight
-                            text: qsTr("Plain text")
+                            text: root.headersOnly ? qsTr("Headers only") : qsTr("Plain text")
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
                         }
                     }
                 }
 
+                Label {
+                    objectName: "emailReaderAccount"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !!text
+                    text: root.message.accountName || ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.accentText
+                    font.weight: Font.Medium
+                }
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 1
@@ -127,7 +143,7 @@ ShellSectionBackground {
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: remoteCopy.implicitHeight + 20
-                    visible: root.message.remoteContentBlocked === true
+                    visible: !root.headersOnly && root.message.remoteContentBlocked === true
                     radius: ControlMetrics.fieldRadius
                     color: ShellTheme.warningContainer
                     border.color: ShellTheme.warningOutline
@@ -142,12 +158,25 @@ ShellSectionBackground {
                         font.pixelSize: 12
                     }
                 }
+                Label {
+                    objectName: "emailReaderMetadataCopy"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: root.headersOnly
+                    text: qsTr("Emaild saved the headers. The message body and attachments haven’t been downloaded.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 14
+                    lineHeight: 1.2
+                }
                 TextEdit {
                     id: body
                     objectName: "emailBody"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: root.message.bodyText || root.message.preview || ""
+                    visible: !root.headersOnly
+                    text: root.headersOnly ? "" : root.message.bodyText || root.message.preview || ""
                     textFormat: TextEdit.PlainText
                     readOnly: true
                     selectByMouse: true
@@ -162,7 +191,7 @@ ShellSectionBackground {
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: attachmentLayout.implicitHeight + 24
-                    visible: root.message.hasAttachment === true
+                    visible: !root.headersOnly && root.message.hasAttachment === true
                     radius: ControlMetrics.fieldRadius
                     color: ShellTheme.well
                     border.color: ShellTheme.outline
@@ -215,7 +244,7 @@ ShellSectionBackground {
             }
             Label {
                 Layout.fillWidth: true
-                text: qsTr("Select a message to read")
+                text: qsTr("Select a message")
                 horizontalAlignment: Text.AlignHCenter
                 color: ShellTheme.onSurface
                 wrapMode: Text.Wrap
