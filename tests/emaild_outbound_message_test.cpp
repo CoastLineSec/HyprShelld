@@ -1,0 +1,206 @@
+#include "email_attachment.h"
+#include "email_storage.h"
+#include "email_thread.h"
+#include "outbound_message.h"
+
+#include <QProcess>
+#include <QTest>
+#include <QUuid>
+
+using namespace HyprShelld;
+using namespace HyprShelld::Emaild;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr qint64 queuedAt = 1700000000123;
+
+QString uuid()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+LocalDraft savedDraft()
+{
+    LocalDraft draft;
+    draft.draftId = uuid();
+    draft.revision = 1;
+    draft.to = u"Avery <avery@example.test>"_s;
+    draft.bcc = u"\"Private, Reader\" <blind@example.test>"_s;
+    draft.subject = u"Proof"_s;
+    draft.plainBody = u"First line\nSecond line"_s;
+    draft.identityId = uuid();
+    draft.identityAddress = u"studio@example.test"_s;
+    draft.identitySpecified = true;
+    draft.attachments.emplace();
+    return draft;
+}
+
+void reopen(const QString &scenario, const QByteArray &mime)
+{
+    QProcess reader;
+    reader.start(QStringLiteral(HYPRSHELLD_OUTBOUND_PYTHON),
+                 {u"-I"_s, QStringLiteral(HYPRSHELLD_OUTBOUND_REOPEN), scenario});
+    QVERIFY(reader.waitForStarted());
+    QCOMPARE(reader.write(mime), mime.size());
+    reader.closeWriteChannel();
+    QVERIFY(reader.waitForFinished(10000));
+    QCOMPARE(reader.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(reader.exitCode() == 0, reader.readAllStandardError().constData());
+}
+
+} // namespace
+
+class EmaildOutboundMessageTest final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void replyWithAttachments()
+    {
+        auto draft = savedDraft();
+        draft.to = u"\"Brooks, Théo\" <Theo@example.test>, sam@example.test"_s;
+        draft.cc = u"李明 <lee@example.test>"_s;
+        draft.subject = u"Re: "_s + u"夏の写真 📷 "_s.repeated(40);
+        draft.plainBody = u"One\rTwo\r\n\n☕\t<plain>\n.\nBcc: part of the body"_s;
+        draft.inReplyTo = u"<parent@example.test>"_s;
+        draft.references = u"<root@example.test> <long-intermediate-message@example.test> "_s + draft.inReplyTo;
+        const auto name = u"旅の写真 🏔️"_s.repeated(10) + u".jpg"_s;
+        *draft.attachments = {{uuid(), name, QByteArray("a\0b\xff", 4)},
+                              {uuid(), name, QByteArray{}},
+                              {uuid(), u"Proof \"final\" 50%;.txt"_s, QByteArray(1024, 'x')}};
+        draft.attachmentCount = draft.attachments->size();
+        const auto id = uuid();
+        const auto message = prepareMessage(draft, id, queuedAt);
+        QVERIFY(message);
+        QCOMPARE(message->sender, draft.identityAddress);
+        const QStringList recipients{"Theo@example.test", "sam@example.test", "lee@example.test", "blind@example.test"};
+        QCOMPARE(message->recipients, recipients);
+        QVERIFY(!message->requiresSmtpUtf8);
+        QVERIFY(EmailThread::validId(message->messageId));
+        QVERIFY(message->mime.contains(message->messageId.toLatin1()));
+        for (const auto &privateId : {id, draft.draftId, draft.identityId, draft.attachments->first().id})
+            QVERIFY(!message->mime.contains(privateId.toLatin1()));
+        reopen(u"reply"_s, message->mime);
+
+        // Rebuilding the same queue entry must not change its date, message
+        // identity, MIME boundary, envelope order or attachment bytes.
+        const auto retry = prepareMessage(draft, id, queuedAt);
+        QVERIFY(retry);
+        QCOMPARE(retry->messageId, message->messageId);
+        QCOMPARE(retry->recipients, message->recipients);
+        QVERIFY(retry->mime == message->mime);
+        const auto independent = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(independent);
+        QVERIFY(independent->messageId != message->messageId);
+    }
+
+    void blindRecipientsStayInEnvelope()
+    {
+        auto draft = savedDraft();
+        draft.to.clear();
+        draft.bcc += u", second@example.test"_s;
+        const auto blind = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(blind);
+        const QStringList recipients{"blind@example.test", "second@example.test"};
+        QCOMPARE(blind->recipients, recipients);
+        reopen(u"blind"_s, blind->mime);
+
+        // Even when no visible header needs UTF-8, the envelope can require it.
+        draft.bcc = u"josé@example.test"_s;
+        const auto hidden = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(hidden && hidden->requiresSmtpUtf8);
+        QCOMPARE(hidden->recipients, QStringList{draft.bcc});
+        QVERIFY(!hidden->mime.contains(draft.bcc.toUtf8()));
+        draft.to = draft.bcc;
+        draft.bcc.clear();
+        const auto direct = prepareMessage(draft, uuid(), queuedAt);
+        QVERIFY(direct && direct->requiresSmtpUtf8);
+        QCOMPARE(direct->recipients, QStringList{draft.to});
+        QVERIFY(direct->mime.contains(draft.to.toUtf8()));
+
+        // SMTP measures local parts in bytes, including for blind recipients.
+        draft.to.clear();
+        draft.bcc = QString(32, u'é') + u"@example.test"_s;
+        QVERIFY(prepareMessage(draft, uuid(), queuedAt));
+        draft.bcc.prepend(u'é');
+        QVERIFY(!prepareMessage(draft, uuid(), queuedAt));
+    }
+
+    void rejectsUnsafeAndIncompleteHeaders()
+    {
+        const auto draft = savedDraft();
+        const auto id = uuid();
+        QVERIFY(!prepareMessage(draft, u"not-a-uuid", queuedAt));
+        QVERIFY(!prepareMessage(draft, id, 0));
+        for (auto field : {&LocalDraft::identityAddress, &LocalDraft::to, &LocalDraft::cc,
+                           &LocalDraft::bcc, &LocalDraft::subject, &LocalDraft::references, &LocalDraft::inReplyTo}) {
+            auto bad = draft;
+            bad.*field += u"\r\nBcc: injected@example.test"_s;
+            QVERIFY(!prepareMessage(bad, id, queuedAt));
+        }
+        for (auto sender : {u"", u"*@example.test", u"Team <team@example.test>"}) {
+            auto bad = draft;
+            bad.identityAddress = QStringView(sender).toString();
+            QVERIFY(!prepareMessage(bad, id, queuedAt));
+        }
+        auto invalid = draft;
+        invalid.cc = u"AVERY@example.test"_s;
+        QVERIFY(!prepareMessage(invalid, id, queuedAt));
+        invalid.cc = u"blind@example.test"_s;
+        QVERIFY(!prepareMessage(invalid, id, queuedAt));
+        invalid.cc.clear();
+        invalid.bcc = u"unfinished@"_s;
+        QVERIFY(!prepareMessage(invalid, id, queuedAt));
+        invalid.to.clear();
+        invalid.bcc.clear();
+        QVERIFY(!prepareMessage(invalid, id, queuedAt));
+
+        auto threaded = draft;
+        threaded.inReplyTo = u"<parent@example.test>"_s;
+        QVERIFY(!prepareMessage(threaded, id, queuedAt));
+        threaded.references = u"<other@example.test>"_s;
+        QVERIFY(!prepareMessage(threaded, id, queuedAt));
+        threaded.references = u"<parent@example.test> <parent@example.test>"_s;
+        QVERIFY(!prepareMessage(threaded, id, queuedAt));
+    }
+
+    void rejectsMissingFilesAndExcessData()
+    {
+        auto draft = savedDraft();
+        const auto id = uuid();
+        draft.subject = QString(999, u'A');
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        draft.subject.clear();
+        draft.plainBody = QString(1024 * 1024 + 1, u'X');
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        draft.plainBody.clear();
+        draft.attachmentCount = 1;
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        draft.attachments->append({uuid(), u"preview.jpg"_s, std::nullopt});
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        auto &file = draft.attachments->first();
+        file.data = QByteArray{};
+        file.name = u"preview\r\nBcc: hidden@example.test"_s;
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        file.name = u"preview.jpg"_s;
+        file.data = QByteArray(EmailAttachment::maxFileBytes + 1, 'x');
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        file.data->chop(1);
+        for (int i = 0; i < 2; ++i)
+            draft.attachments->append({uuid(), u"another.jpg"_s, QByteArray(EmailAttachment::maxFileBytes, 'y')});
+        draft.attachmentCount = draft.attachments->size();
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+        draft.attachments->last().data->resize(EmailAttachment::maxTotalBytes - 2 * EmailAttachment::maxFileBytes);
+        const auto largest = prepareMessage(draft, id, queuedAt);
+        QVERIFY(largest);
+        QVERIFY(largest->mime.size() > EmailAttachment::maxTotalBytes);
+        draft.attachments->clear();
+        for (int i = 0; i <= EmailAttachment::maxFiles; ++i)
+            draft.attachments->append({uuid(), u"small.txt"_s, QByteArray{}});
+        draft.attachmentCount = draft.attachments->size();
+        QVERIFY(!prepareMessage(draft, id, queuedAt));
+    }
+};
+
+QTEST_GUILESS_MAIN(EmaildOutboundMessageTest)
+#include "emaild_outbound_message_test.moc"

@@ -6,6 +6,18 @@ target_link_libraries(hyprshelld-emaild-storage-test PRIVATE
 add_test(NAME emaild-storage COMMAND hyprshelld-emaild-storage-test)
 set_tests_properties(emaild-storage PROPERTIES TIMEOUT 45)
 
+foreach(kind IN ITEMS outbound-message delivery)
+    string(REPLACE "-" "_" test_source "${kind}")
+    qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
+    target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE
+        hyprshelld-emaild-core Qt6::Test)
+    add_test(NAME emaild-${kind} COMMAND hyprshelld-emaild-${kind}-test)
+    set_tests_properties(emaild-${kind} PROPERTIES TIMEOUT 45 LABELS email)
+endforeach()
+target_compile_definitions(hyprshelld-emaild-outbound-message-test PRIVATE
+    HYPRSHELLD_OUTBOUND_PYTHON="$<TARGET_FILE:Python3::Interpreter>"
+    HYPRSHELLD_OUTBOUND_REOPEN="${CMAKE_CURRENT_SOURCE_DIR}/emaild_outbound_reopen.py")
+
 qt_add_executable(hyprshelld-emaild-mailbox-service-test
     emaild_mailbox_service_test.cpp)
 target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE

@@ -4,6 +4,7 @@
 #include "email_recipients.h"
 #include "email_thread.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QHash>
@@ -1027,6 +1028,16 @@ WHEN EXISTS (SELECT 1 FROM outbox WHERE draft_id=NEW.draft_id)
 BEGIN SELECT RAISE(ABORT,'draft already queued'); END;
 PRAGMA user_version=13;
 )SQL";
+  // Existing local queues have no approved wire representation. They stay
+  // recoverable, but migration cannot authorize them for submission.
+  constexpr auto preparations = R"SQL(
+CREATE TABLE IF NOT EXISTS outbox_preparations (
+  outbox_id TEXT PRIMARY KEY REFERENCES outbox_reviews(outbox_id) ON DELETE CASCADE,
+  digest BLOB NOT NULL CHECK(length(digest)=32),
+  attempt_id TEXT NOT NULL DEFAULT ''
+);
+PRAGMA user_version=14;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1039,7 +1050,8 @@ PRAGMA user_version=13;
                     (version >= 10 || execute(database, attachmentInventory)) &&
                     (version >= 11 || execute(database, replyMetadata)) &&
                     (version >= 12 || execute(database, senderMetadata)) &&
-                    execute(database, outboxReviews) && commit(database);
+                    (version >= 13 || execute(database, outboxReviews)) &&
+                    execute(database, preparations) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1643,6 +1655,9 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                     {QStringLiteral("outbox_id"), QStringLiteral("draft_id"),
                      QStringLiteral("binding_receipt"),
                      QStringLiteral("state")}) &&
+         hasColumns(database, u"outbox_preparations",
+                    {QStringLiteral("outbox_id"), QStringLiteral("digest"),
+                     QStringLiteral("attempt_id")}) &&
          hasColumns(database, u"outbox_reviews",
                     {QStringLiteral("outbox_id"), QStringLiteral("binding_generation"),
                      QStringLiteral("draft_revision"), QStringLiteral("issue")}) &&
@@ -2906,9 +2921,9 @@ StorageResult EmailStorage::discardDrafts(
 namespace {
 
 [[nodiscard]] StorageResult insertOutbox(sqlite3 *database, QStringView outboxId,
-                                         QStringView draftId, QStringView bindingReceipt) {
+                                         QStringView draftId, QStringView bindingReceipt,
+                                         qint64 now) {
   Statement insert;
-  const auto now = nowMilliseconds();
   if (!insert.prepare(
           database,
           "INSERT INTO outbox(outbox_id,draft_id,binding_receipt,state,created_utc_ms,updated_utc_ms) "
@@ -2921,6 +2936,48 @@ namespace {
       sqlite3_step(insert.get()) != SQLITE_DONE)
     return {StorageError::StorageFailure, sqliteDetail(database)};
   return {};
+}
+
+// A retry must reproduce the reviewed message and the entire envelope. A
+// changed Bcc would otherwise be invisible in a hash of the MIME alone.
+// Addresses cannot contain NUL. A second NUL ends the address list.
+[[nodiscard]] QByteArray messageDigest(const OutboundMessage &message) {
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  const auto addAddress = [&hash](const QString &address) {
+    hash.addData(address.toUtf8());
+    hash.addData(QByteArrayView("\0", 1));
+  };
+  addAddress(message.sender);
+  for (const auto &recipient : message.recipients)
+    addAddress(recipient);
+  hash.addData(QByteArrayView("\0", 1));
+  hash.addData(message.mime);
+  return hash.result();
+}
+
+[[nodiscard]] bool savePreparation(sqlite3 *db, QStringView id, const QByteArray &digest) {
+  Statement row;
+  return row.prepare(db, "INSERT INTO outbox_preparations(outbox_id,digest) VALUES(?,?)") &&
+         bindText(row.get(), 1, id) && bindData(row.get(), 2, digest) &&
+         sqlite3_step(row.get()) == SQLITE_DONE;
+}
+
+// Read under the same writer reservation as retry or admission. Keep only
+// the digest on disk, without duplicating the body, files or blind recipients.
+[[nodiscard]] std::optional<OutboundMessage>
+preparedCopy(sqlite3 *db, QStringView id, const LocalDraft &draft) {
+  Statement original;
+  if (!original.prepare(db, "SELECT o.created_utc_ms,p.digest FROM outbox o "
+                            "JOIN outbox_preparations p USING(outbox_id) "
+                            "WHERE o.outbox_id=? AND p.attempt_id=''") ||
+      !bindText(original.get(), 1, id) || sqlite3_step(original.get()) != SQLITE_ROW ||
+      sqlite3_column_bytes(original.get(), 1) != 32)
+    return {};
+  auto message = prepareMessage(draft, id, sqlite3_column_int64(original.get(), 0));
+  const auto *bytes = static_cast<const char *>(sqlite3_column_blob(original.get(), 1));
+  if (!message || !bytes || messageDigest(*message) != QByteArrayView(bytes, 32))
+    return {};
+  return message;
 }
 
 [[nodiscard]] OutboxResult checkDraft(sqlite3 *database, const ProfileScope &scope,
@@ -3017,6 +3074,19 @@ WHERE )SQL";
   return result;
 }
 
+[[nodiscard]] bool updateOutboxStatus(sqlite3 *db, QStringView outboxId,
+                                      QStringView state, QStringView issue) {
+  Statement review;
+  Statement update;
+  return review.prepare(db, "UPDATE outbox_reviews SET issue=? WHERE outbox_id=?") &&
+         bindText(review.get(), 1, issue) && bindText(review.get(), 2, outboxId) &&
+         sqlite3_step(review.get()) == SQLITE_DONE && sqlite3_changes(db) == 1 &&
+         update.prepare(db, "UPDATE outbox SET state=?,updated_utc_ms=? WHERE outbox_id=?") &&
+         bindText(update.get(), 1, state) && bindUnsigned(update.get(), 2, nowMilliseconds()) &&
+         bindText(update.get(), 3, outboxId) && sqlite3_step(update.get()) == SQLITE_DONE &&
+         sqlite3_changes(db) == 1;
+}
+
 [[nodiscard]] OutboxResult localOutboxEntry(sqlite3 *database, const ProfileScope &scope,
                                             QStringView outboxId) {
   if (!validUuid(outboxId))
@@ -3083,13 +3153,25 @@ OutboxResult EmailStorage::queueDraft(const ProfileScope &scope,
   if (!checked.ok() || !checked.entry.issue.isEmpty())
     return checked;
   const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  const auto created = nowMilliseconds();
+  QByteArray digest;
+  // Account-only drafts have no verified envelope sender. Keep them local
+  // without inventing a From address from a display name or incoming mail.
+  if (!checked.entry.draft.identityId.isEmpty()) {
+    const auto message = prepareMessage(checked.entry.draft, id, created);
+    if (!message)
+      return {{}, {.state = QStringLiteral("user-action"),
+                   .issue = QStringLiteral("invalid-message")}};
+    digest = messageDigest(*message);
+  }
   Statement review;
   Statement finish;
-  if (!insertOutbox(db, id, selection.draftId, scope.bindingReceipt).ok() ||
+  if (!insertOutbox(db, id, selection.draftId, scope.bindingReceipt, created).ok() ||
       !review.prepare(db, "INSERT INTO outbox_reviews(outbox_id,binding_generation,draft_revision) "
                           "VALUES(?,?,?)") ||
       !bindText(review.get(), 1, id) || !bindUnsigned(review.get(), 2, scope.generation) ||
       !bindUnsigned(review.get(), 3, selection.revision) || sqlite3_step(review.get()) != SQLITE_DONE ||
+      (!digest.isEmpty() && !savePreparation(db, id, digest)) ||
       !finish.prepare(db, "UPDATE drafts SET interrupted=0 WHERE draft_id=? AND revision=?") ||
       !bindText(finish.get(), 1, selection.draftId) ||
       !bindUnsigned(finish.get(), 2, selection.revision) || sqlite3_step(finish.get()) != SQLITE_DONE ||
@@ -3116,24 +3198,116 @@ OutboxResult EmailStorage::retryOutbox(const ProfileScope &scope, QStringView ou
   if (!result.ok())
     return result;
   auto &entry = result.entry;
-  if (entry.issue == u"changed-binding")
-    return {{StorageError::Conflict, QStringLiteral("outbox-binding-mismatch")}};
+  if (entry.issue == u"changed-binding" || entry.issue == u"submission-rejected" ||
+      entry.issue == u"changed-message")
+    return {{StorageError::Conflict, QStringLiteral("outbox-review-required")}};
   auto checked = checkDraft(db, scope, adapter, {entry.draft.draftId, entry.draft.revision}, true);
   if (!checked.ok())
     return checked;
   entry.issue = checked.entry.issue;
   entry.state = entry.issue.isEmpty() ? QStringLiteral("queued") : checked.entry.state;
-  Statement review;
-  Statement update;
-  if (!review.prepare(db, "UPDATE outbox_reviews SET issue=? WHERE outbox_id=?") ||
-      !bindText(review.get(), 1, entry.issue) || !bindText(review.get(), 2, outboxId) ||
-      sqlite3_step(review.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 ||
-      !update.prepare(db, "UPDATE outbox SET state=?,updated_utc_ms=? WHERE outbox_id=?") ||
-      !bindText(update.get(), 1, entry.state) || !bindUnsigned(update.get(), 2, nowMilliseconds()) ||
-      !bindText(update.get(), 3, outboxId) || sqlite3_step(update.get()) != SQLITE_DONE ||
-      sqlite3_changes(db) != 1 || impl_->injectFailure(u"outbox-retry-before-commit") || !commit(db))
+  if (entry.issue.isEmpty() && !checked.entry.draft.identityId.isEmpty() &&
+      !preparedCopy(db, outboxId, checked.entry.draft)) {
+    entry.issue = QStringLiteral("changed-message");
+    entry.state = QStringLiteral("user-action");
+  }
+  if (!updateOutboxStatus(db, outboxId, entry.state, entry.issue) ||
+      impl_->injectFailure(u"outbox-retry-before-commit") || !commit(db))
     return {failed};
   return result;
+}
+
+SubmissionResult EmailStorage::beginSubmission(const ProfileScope &scope,
+                                                QStringView outboxId) {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return {opened};
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-start-failed")};
+  if (!begin(db))
+    return {failed};
+  const auto current = localOutboxEntry(db, scope, outboxId);
+  if (!current.ok())
+    return {{current.error, current.detail}};
+  const auto &entry = current.entry;
+  if (entry.state != u"queued" || !entry.issue.isEmpty())
+    return {{StorageError::Conflict, QStringLiteral("submission-not-ready")}};
+  const auto checked = checkDraft(db, scope, adapter,
+                                  {entry.draft.draftId, entry.draft.revision}, true);
+  if (!checked.ok())
+    return {{checked.error, checked.detail}};
+  if (!checked.entry.issue.isEmpty() || checked.entry.draft.identityId.isEmpty())
+    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
+  auto message = preparedCopy(db, outboxId, checked.entry.draft);
+  if (!message)
+    return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
+
+  // Record an unknown outcome before releasing the message. After a
+  // crash there may be no way to tell whether the server accepted it.
+  const auto attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  Statement claim;
+  if (!claim.prepare(db, "UPDATE outbox_preparations SET attempt_id=? "
+                         "WHERE outbox_id=? AND attempt_id=''") ||
+      !bindText(claim.get(), 1, attempt) || !bindText(claim.get(), 2, outboxId) ||
+      sqlite3_step(claim.get()) != SQLITE_DONE || sqlite3_changes(db) != 1 ||
+      !updateOutboxStatus(db, outboxId, u"unknown", u"") ||
+      impl_->injectFailure(u"submission-start-before-commit") || !commit(db))
+    return {failed};
+  return {{}, attempt, std::move(*message)};
+}
+
+StorageResult EmailStorage::finishSubmission(
+    const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+    SubmissionOutcome outcome) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(outboxId) || !validUuid(attemptId))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-submission")};
+  QStringView state = u"unknown";
+  QStringView issue = u"";
+  switch (outcome) {
+  case SubmissionOutcome::Accepted:
+    state = u"accepted";
+    break;
+  case SubmissionOutcome::TemporaryFailure:
+    state = u"retryable";
+    issue = u"submission-temporary";
+    break;
+  case SubmissionOutcome::Rejected:
+    state = u"user-action";
+    issue = u"submission-rejected";
+    break;
+  case SubmissionOutcome::Unknown:
+    break;
+  }
+
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-finish-failed")};
+  Statement finish;
+  // A late result from a prior attempt must not unlock a later attempt,
+  // even when both used the same immutable message.
+  if (!begin(db) || !finish.prepare(db, R"SQL(
+UPDATE outbox_preparations SET attempt_id=''
+WHERE outbox_id=? AND attempt_id=? AND outbox_id IN (
+  SELECT o.outbox_id FROM outbox o JOIN outbox_reviews r USING(outbox_id)
+  WHERE o.state='unknown' AND o.binding_receipt=? AND r.binding_generation=?)
+)SQL") ||
+      !bindText(finish.get(), 1, outboxId) || !bindText(finish.get(), 2, attemptId) ||
+      !bindText(finish.get(), 3, scope.bindingReceipt) ||
+      !bindUnsigned(finish.get(), 4, scope.generation) || sqlite3_step(finish.get()) != SQLITE_DONE)
+    return failed;
+  if (sqlite3_changes(db) != 1)
+    return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  if (!updateOutboxStatus(db, outboxId, state, issue) ||
+      impl_->injectFailure(u"submission-finish-before-commit") || !commit(db))
+    return failed;
+  return {};
 }
 
 DraftResult EmailStorage::cancelOutbox(const ProfileScope &scope, QStringView outboxId) {
@@ -3188,7 +3362,7 @@ StorageResult EmailStorage::queueOutbox(QStringView profileId,
   if (impl_->openProfile(profileId, database, false, error) !=
       ProfileStorageHealth::Ready)
     return {StorageError::ProfileUnavailable, error};
-  return insertOutbox(database.get(), outboxId, draftId, bindingReceipt);
+  return insertOutbox(database.get(), outboxId, draftId, bindingReceipt, nowMilliseconds());
 }
 
 StorageResult EmailStorage::setOutboxState(QStringView profileId,
@@ -3210,7 +3384,9 @@ StorageResult EmailStorage::setOutboxState(QStringView profileId,
     return {StorageError::ProfileUnavailable, error};
   Statement update;
   if (!update.prepare(database.get(),
-                      "UPDATE outbox SET state=?,updated_utc_ms=? WHERE outbox_id=?") ||
+                      "UPDATE outbox SET state=?,updated_utc_ms=? WHERE outbox_id=? "
+                      "AND NOT EXISTS (SELECT 1 FROM outbox_preparations p "
+                      "WHERE p.outbox_id=outbox.outbox_id)") ||
       !bindText(update.get(), 1, state) ||
       sqlite3_bind_int64(update.get(), 2, nowMilliseconds()) != SQLITE_OK ||
       !bindText(update.get(), 3, outboxId) ||

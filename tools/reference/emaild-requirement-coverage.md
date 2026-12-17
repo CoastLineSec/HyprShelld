@@ -3,7 +3,7 @@
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
 folder and header synchronization, formatted reading, offline copies and
-received attachment downloads. A row
+received attachment downloads, Outbox recovery and local message preparation. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -22,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 13 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 14 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -70,6 +70,31 @@ display a withdrawn address without making it selectable for new drafts.
 Only the private editor methods expose those addresses. Local MIME exports
 continue to omit From and Bcc.
 
+The [MIME writer](../../src/email_mime.cpp) is shared by local draft export
+and [outbound preparation](../../src/emaild/outbound_message.cpp). Only the
+engine resolves a concrete From address for delivery. It generates the date,
+Message-ID and multipart boundary from the original queue timestamp and
+opaque queue identity. It records whether envelope addresses require SMTPUTF8.
+Blind recipients stay in the private envelope. Reply headers follow
+[RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
+
+Profile schema 14 adds a digest over the sender, recipient list and prepared
+bytes, plus an exclusive attempt ID. Rebuilding the message must reproduce
+the digest. Older queues never acquire a digest on upgrade. The engine
+records an unknown outcome before handing the prepared bytes to a transport.
+A definitive temporary failure permits explicit rechecking. A permanent
+rejection requires a return to drafts. A lost final acknowledgement remains
+unknown and blocks another attempt. A delayed result must match the active
+account grant, queue entry and attempt ID. No window action, sync operation
+or public bus method starts a submission.
+
+Run `emaild-outbound-message` to reopen synthetic MIME messages with an
+independent parser. Run `emaild-delivery` to exercise the storage transitions
+with a [loopback-only SMTP fixture](../../tests/emaild_delivery_test.cpp).
+The fixture stops before sending any content if one recipient fails.
+Only the test executable contains the SMTP exchange. `emaild-storage` covers
+concurrent claims, failed commits, changed envelopes and migration.
+
 The [HTML filter](../../src/emaild/email_html.cpp) rebuilds an allowlist of
 elements and fixed formatting keywords. The [mail profile](../../src/email/mail_profile.cpp)
 serves one in-memory document under a private URL and blocks subresources.
@@ -78,7 +103,7 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
-Profile schema 13 stores a private native message ID and a separate table of
+The profile stores a private native message ID and a separate table of
 plain text, optional filtered fragments and bounded attachment inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
 the downloaded payloads in a separate in-memory store. No received file
@@ -181,6 +206,8 @@ mutation rejection, and exact request binding for denial replies.
 | Reply, Reply All and Forward create local drafts, suppress recognized self addresses and duplicates, exclude incoming Bcc and optionally copy selected files on forward. | **Implemented** | [Draft construction](../../src/email/reply_message.cpp), [account and file selection](../../src/email/EmailReplyDialog.qml), `email-reply-message`, `email-client`, `emaild-imap-sync`, `emaild-storage` and `qml-email-basic` |
 | Gmail and Fastmail JMAP identity discovery, per-account defaults, reply selection, self filtering and sender recovery. | **Implemented** | [Adapter fixtures](../../tests/emaild_api_mail_test.cpp), [client](../../tests/email_client_test.cpp), [storage](../../tests/emaild_storage_test.cpp), [editor](../../tests/email_drafts_test.cpp) and [service admission](../../tests/emaild_authorization_test.cpp) |
 | Local review checks a saved draft, its sender, all recipient fields and stored files. The Outbox protects the reviewed revision, rejects duplicate moves, rechecks in place and returns the same draft on cancellation. | **Implemented** | [Review](../../src/email/EmailSendReview.qml), [Outbox](../../src/email/EmailOutbox.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `email-reply-message`, `qml-email-basic` and the visual matrix |
+| Prepare MIME for verified senders, preserve attachment bytes and thread headers, and keep Bcc in the private envelope. | **Implemented** | [Encoder](../../src/emaild/outbound_message.cpp), [independent parser](../../tests/emaild_outbound_reopen.py) and [storage](../../src/emaild/email_storage.cpp) |
+| Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented prototype** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). The application has no delivery transport. |
 | Remote content, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix

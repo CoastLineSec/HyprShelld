@@ -569,6 +569,14 @@ QString outboxIssue(const QString &code)
         return EmailClient::tr("This From address is no longer available. Return to drafts to choose another.");
     if (code == u"changed-binding")
         return EmailClient::tr("Account access changed. Return to drafts and review the sender again.");
+    if (code == u"invalid-message")
+        return EmailClient::tr("Check the addresses and attachments. Emaild couldn’t prepare this message.");
+    if (code == u"changed-message")
+        return EmailClient::tr("Return to drafts to review this message and its files again.");
+    if (code == u"submission-temporary")
+        return EmailClient::tr("The message was not accepted. Retry to recheck the saved message.");
+    if (code == u"submission-rejected")
+        return EmailClient::tr("Delivery was rejected. Return to drafts and review the addresses and content.");
     if (code == u"invalid-attachments")
         return EmailClient::tr("Check the saved attachments before trying again.");
     return EmailClient::tr("Check this message in Local drafts or the Outbox before trying again.");
@@ -585,7 +593,8 @@ std::optional<QVariantMap> outboxStatus(QVariantMap status)
         return std::nullopt;
     const bool canCancel = state != u"unknown"_s;
     status.insert(u"canCancel"_s, canCancel);
-    status.insert(u"canRetry"_s, canCancel && issue != u"changed-binding"_s);
+    status.insert(u"canRetry"_s, canCancel && issue != u"changed-binding"_s
+                  && issue != u"changed-message"_s && issue != u"submission-rejected"_s);
     if (!issue.toString().isEmpty())
         status[u"issue"_s] = outboxIssue(issue.toString());
     return status;

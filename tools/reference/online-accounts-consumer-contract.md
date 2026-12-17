@@ -206,6 +206,13 @@ An identity refresh can invalidate a queued sender. Rechecking requires explicit
 action. A replacement grant can recover local work under the same profile by
 returning it to drafts. It cannot retry the previous grant's queue entry.
 
+Preparing MIME for a verified sender uses only the reviewed draft and the
+active account’s local identity directory. Preparation never obtains a new
+credential lease. Neither the delivery envelope nor the prepared bytes are
+exposed on Email1. The engine checks the grant and reviewed message again
+before reserving an attempt. Only a matching attempt may record an outcome.
+The loopback delivery fixture is confined to tests.
+
 Remote content, outgoing submission and server mutation remain disabled.
 
 ## Files boundary

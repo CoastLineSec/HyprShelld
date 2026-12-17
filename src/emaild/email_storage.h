@@ -1,6 +1,7 @@
 #pragma once
 
 #include "email_identity.h"
+#include "outbound_message.h"
 #include "received_part.h"
 
 #include <QByteArray>
@@ -16,7 +17,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 13;
+inline constexpr quint32 emailStorageSchemaVersion = 14;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -206,6 +207,11 @@ struct OutboxEntry final {
 
 struct OutboxResult final : StorageResult {
   OutboxEntry entry;
+};
+
+struct SubmissionResult final : StorageResult {
+  QString attemptId;
+  OutboundMessage message;
 };
 
 struct OutboxListResult final : StorageResult {
@@ -434,6 +440,14 @@ public:
                                          QStringView outboxId);
   [[nodiscard]] DraftResult cancelOutbox(const ProfileScope &scope,
                                          QStringView outboxId);
+
+  // Engine only. An attempt is exclusive across processes and restarts.
+  // No UI or sync path starts a submission.
+  [[nodiscard]] SubmissionResult beginSubmission(const ProfileScope &scope,
+                                                  QStringView outboxId);
+  [[nodiscard]] StorageResult finishSubmission(
+      const ProfileScope &scope, QStringView outboxId, QStringView attemptId,
+      SubmissionOutcome outcome);
 
   [[nodiscard]] StorageResult queueOutbox(QStringView profileId,
                                           QStringView outboxId,
