@@ -1,5 +1,7 @@
 #pragma once
 
+#include "email_mime.h"
+
 #include <QByteArray>
 #include <QVariantMap>
 
@@ -8,10 +10,10 @@
 namespace HyprShelld::DraftMessage {
 
 // The maximum draft and attachment set after UTF-8 and MIME transfer encoding.
-inline constexpr qsizetype maxBytes = 40 * 1024 * 1024;
+inline constexpr qsizetype maxBytes = EmailMime::maxBytes;
 
-// Only To, Cc, subject and plainBody may enter the message. Recipient fields
-// contain the composer's checked, comma-separated mailbox lists.
+// Export only visible content and validated thread headers. This format
+// carries X-Unsent and never contains a sender or Bcc field.
 [[nodiscard]] std::optional<QByteArray> encode(const QVariantMap &fields, const QVariantList &files);
 
 } // namespace HyprShelld::DraftMessage

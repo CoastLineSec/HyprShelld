@@ -1644,9 +1644,23 @@ private slots:
         runtime.draft["state"] = "user-action";
         runtime.draft["issue"] = "changed-binding";
         request("retryOutbox", {{"outboxId", client.newDraftId()}}, false);
+        for (const auto *reason : {"changed-binding", "changed-message", "submission-rejected"}) {
+            runtime.draft["issue"] = QString::fromLatin1(reason);
+            request("retryOutbox", action, true);
+            const auto row = done.first()[2].toMap();
+            QVERIFY(!row.value("canRetry").toBool());
+            QVERIFY(row.value("canCancel").toBool());
+            QVERIFY(row.value("issue").toString().contains("drafts"));
+        }
+        runtime.draft["state"] = "retryable";
+        runtime.draft["issue"] = "submission-temporary";
+        request("retryOutbox", action, true);
+        QVERIFY(done.first()[2].toMap().value("canRetry").toBool());
+        runtime.draft["state"] = "unknown";
+        runtime.draft["issue"] = "";
         request("retryOutbox", action, true);
         QVERIFY(!done.first()[2].toMap().value("canRetry").toBool());
-        QVERIFY(done.first()[2].toMap().value("canCancel").toBool());
+        QVERIFY(!done.first()[2].toMap().value("canCancel").toBool());
 
         auto summary = storedDraft(id, {});
         for (const auto field : {"plainBody", "cc", "bcc", "attachments"})

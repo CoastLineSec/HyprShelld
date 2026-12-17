@@ -264,6 +264,27 @@ copy in Sent.
    again. A repeated request for that version keeps one entry. The draft
    leaves **Local drafts** and stays in this account’s **Outbox** after restart.
 
+### What Emaild prepares
+
+For a verified Gmail or Fastmail JMAP sender, **Move to Outbox** builds a
+standard MIME message locally. Emaild includes the From address, visible
+recipients, subject, plain text and attached copies. A reply keeps the
+original conversation identifiers when available. Forwarding starts a new
+conversation.
+
+Emaild keeps the delivery recipient list separate. Bcc addresses belong
+only to that list. A Bcc-only message shows **undisclosed-recipients**
+in To. Check the message text, quoted material and files for addresses
+you may have included yourself.
+
+The Outbox saves a fingerprint of the prepared message and recipient list.
+**Recheck** rebuilds the same version with the same date and message ID.
+If the content or recipients have changed, return the message to drafts
+and review it again. Messages queued before this feature remain local.
+To prepare one, choose **Return to drafts**, review it and move it back
+to the Outbox. Accounts without a verified sender can still use the local
+queue. Emaild never guesses a From address from an account label.
+
 ## Check the Outbox or cancel a queued message
 
 Select the account and open **Outbox** below **Local drafts**. The list
