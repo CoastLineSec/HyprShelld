@@ -12,8 +12,10 @@
 #include <QDBusVariant>
 #include <QProcess>
 #include <QSet>
+#include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -26,6 +28,8 @@ constexpr auto service = "org.hyprshelld.Email1";
 constexpr auto path = "/org/hyprshelld/Email1";
 constexpr auto interface = "org.hyprshelld.Email1";
 constexpr auto timeout = 5000;
+constexpr uint mailboxPageSize = 100;
+const auto unifiedInbox = u"unified-inbox"_s;
 
 QVariant unwrap(const QVariant &value)
 {
@@ -218,6 +222,136 @@ bool draftText(const QVariant &value, qsizetype limit, bool multiline = false)
     return true;
 }
 
+bool validErrorCode(const QVariant &candidate, const bool allowEmpty = true)
+{
+    if (!boundedText(candidate, 64, allowEmpty))
+        return false;
+    const auto value = unwrap(candidate).toString();
+    return std::ranges::all_of(value, [](const QChar character) {
+        const auto code = character.unicode();
+        return (code >= 'a' && code <= 'z') || (code >= '0' && code <= '9')
+            || character == u'-';
+    });
+}
+
+bool validFolder(const QVariantMap &folder, const QString &profileId)
+{
+    static const QSet<QString> keys{
+        u"profileId"_s, u"folderId"_s,
+        u"name"_s, u"role"_s,
+        u"selectable"_s, u"subscribed"_s,
+        u"totalKnown"_s, u"total"_s,
+        u"unreadKnown"_s, u"unread"_s};
+    if (!hasExactKeys(folder, keys)
+        || !validUuid(folder.value(u"profileId"_s))
+        || folder.value(u"profileId"_s).toString() != profileId
+        || !validUuid(folder.value(u"folderId"_s))
+        || !draftText(folder.value(u"name"_s), 1024) || folder.value(u"name"_s).toString().isEmpty()
+        || !boundedText(folder.value(u"role"_s), 16, false)
+        || !boolean(folder.value(u"selectable"_s))
+        || !boolean(folder.value(u"subscribed"_s))
+        || !boolean(folder.value(u"totalKnown"_s))
+        || !unsignedInteger(folder.value(u"total"_s))
+        || !boolean(folder.value(u"unreadKnown"_s))
+        || !unsignedInteger(folder.value(u"unread"_s)))
+        return false;
+    const auto role = folder.value(u"role"_s).toString();
+    if (!QStringList{u"folder"_s, u"inbox"_s,
+            u"all"_s, u"archive"_s,
+            u"drafts"_s, u"flagged"_s,
+            u"important"_s, u"junk"_s,
+            u"sent"_s, u"trash"_s}.contains(role))
+        return false;
+    const auto totalKnown = folder.value(u"totalKnown"_s).toBool();
+    const auto total = folder.value(u"total"_s).toULongLong();
+    const auto unreadKnown = folder.value(u"unreadKnown"_s).toBool();
+    const auto unread = folder.value(u"unread"_s).toULongLong();
+    return (totalKnown || total == 0) && (unreadKnown || unread == 0)
+        && (!totalKnown || !unreadKnown || unread <= total)
+        && total <= static_cast<qulonglong>(std::numeric_limits<qlonglong>::max())
+        && unread <= static_cast<qulonglong>(std::numeric_limits<qlonglong>::max());
+}
+
+bool validMessage(const QVariantMap &message, const bool unified,
+                  const QString &profileId, const QString &folderId)
+{
+    QSet<QString> keys{
+        u"profileId"_s, u"folderId"_s,
+        u"messageId"_s, u"sender"_s,
+        u"subject"_s, u"receivedAtUtcMs"_s,
+        u"sizeBytes"_s, u"unread"_s,
+        u"flagged"_s, u"metadataOnly"_s,
+        u"attachmentState"_s};
+    if (unified) {
+        keys.insert(u"accountName"_s);
+        keys.insert(u"folderName"_s);
+    }
+    if (!hasExactKeys(message, keys)
+        || !validUuid(message.value(u"profileId"_s))
+        || (!profileId.isEmpty()
+            && message.value(u"profileId"_s).toString() != profileId)
+        || !validUuid(message.value(u"folderId"_s))
+        || (!folderId.isEmpty()
+            && message.value(u"folderId"_s).toString() != folderId)
+        || !validUuid(message.value(u"messageId"_s))
+        || !draftText(message.value(u"sender"_s), 8192)
+        || !draftText(message.value(u"subject"_s), 8192)
+        || message.value(u"receivedAtUtcMs"_s).metaType().id() != QMetaType::LongLong
+        || message.value(u"receivedAtUtcMs"_s).toLongLong() < 0
+        || !unsignedInteger(message.value(u"sizeBytes"_s))
+        || message.value(u"sizeBytes"_s).toULongLong() > (quint64{1} << 40U)
+        || !boolean(message.value(u"unread"_s))
+        || !boolean(message.value(u"flagged"_s))
+        || !boolean(message.value(u"metadataOnly"_s))
+        || !message.value(u"metadataOnly"_s).toBool()
+        || !boundedText(message.value(u"attachmentState"_s), 16, false)
+        || message.value(u"attachmentState"_s).toString()
+            != u"unknown"_s)
+        return false;
+    return !unified
+        || (boundedText(message.value(u"accountName"_s), 256, false)
+            && boundedText(message.value(u"folderName"_s), 1024, false));
+}
+
+bool validSyncAcknowledgement(const QDBusMessage &reply,
+                              const QString &requestId,
+                              const QString &profileId)
+{
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1)
+        return false;
+    const auto acknowledgement = normalizedMap(variantMap(reply.arguments().first()));
+    static const QSet<QString> keys{
+        u"version"_s, u"requestId"_s,
+        u"profileId"_s, u"state"_s};
+    const auto version = unwrap(acknowledgement.value(u"version"_s));
+    return hasExactKeys(acknowledgement, keys)
+        && version.metaType().id() == QMetaType::UInt && version.toUInt() == 1
+        && validUuid(acknowledgement.value(u"requestId"_s))
+        && acknowledgement.value(u"requestId"_s).toString() == requestId
+        && validUuid(acknowledgement.value(u"profileId"_s))
+        && acknowledgement.value(u"profileId"_s).toString() == profileId
+        && boundedText(acknowledgement.value(u"state"_s), 24, false)
+        && QStringList{u"queued"_s, u"already-running"_s}
+            .contains(acknowledgement.value(u"state"_s).toString());
+}
+
+
+QVariantMap projectMessage(QVariantMap message, bool unified)
+{
+    const auto sender = message.take(u"sender"_s).toString().trimmed();
+    const auto start = sender.lastIndexOf(u'<');
+    const bool hasAddress = start >= 0 && sender.endsWith(u'>');
+    const auto address = hasAddress ? sender.mid(start + 1, sender.size() - start - 2).trimmed() : sender;
+    const auto name = hasAddress ? sender.left(start).trimmed() : QString{};
+    message.insert(u"senderName"_s, name.isEmpty() ? address : name);
+    message.insert(u"senderAddress"_s, address);
+    if (unified) {
+        message.insert(u"profileId"_s, unifiedInbox);
+        message.insert(u"folderId"_s, unifiedInbox);
+    }
+    return message;
+}
+
 bool draftFields(const QVariantMap &values, bool full)
 {
     return draftText(values.value(u"to"_s), 4096)
@@ -366,6 +500,7 @@ void EmailClient::start()
             profiles_.clear();
             draftBindings_.clear();
             verifiedOwner_.clear();
+            clearMail();
             notice_.clear();
             error_ = owner.isEmpty()
                 ? tr("Emaild is unavailable. Reload status when it reconnects.")
@@ -383,6 +518,9 @@ void EmailClient::start()
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("AuthorityChanged"),
         this, SLOT(authorityChanged(bool)));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), QStringLiteral("MailboxChanged"),
+        this, SLOT(mailboxChanged(QString,QString,QString)));
     refresh();
 }
 
@@ -402,7 +540,9 @@ QString EmailClient::notice() const
 {
     if (ready() && !authorityAvailable_)
         return tr("Emaild is read-only until the configuration service reconnects.");
-    return notice_;
+    if (selectedProfileId_ == unifiedInbox && syncStates_.values().contains(u"degraded"_s))
+        return tr("Some inboxes could not sync. Check the affected accounts in Online Accounts.");
+    return notice_.isEmpty() ? mailboxNotice_ : notice_;
 }
 
 void EmailClient::refresh()
@@ -476,12 +616,13 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         || !QStringList{QStringLiteral("ready"), QStringLiteral("quiesced")}.contains(state.toString())
         || (state.toString() == QStringLiteral("quiesced")) != (quiesceGeneration.toULongLong() != 0)
         || mailState.metaType().id() != QMetaType::QString
-        || mailState.toString() != QStringLiteral("not-synchronized")
+        || !QStringList{u"not-synchronized"_s, u"synchronizing"_s, u"metadata-available"_s}.contains(mailState.toString())
         || !validPreferences(preferences) || !profileValues || profileValues->size() > 64)
         return false;
 
     QVariantList projectedProfiles;
     QHash<QString, QVariantList> draftBindings;
+    QHash<QString, QString> mailboxScopes;
     projectedProfiles.reserve(profileValues->size());
     QSet<QString> ids;
     bool hasActiveProfile = false;
@@ -499,13 +640,16 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         hasActiveProfile = hasActiveProfile || activation == QStringLiteral("active");
         needsAttention = needsAttention || health != QStringLiteral("ready")
             || activation == QStringLiteral("pause-unconfirmed");
+        const auto adapter = profile.value(u"adapterKind"_s).toString();
+        const bool supported = adapter == u"imap-smtp" || adapter == u"proton-mail-bridge";
         const auto status = health != QStringLiteral("ready")
             ? tr("Local mail storage needs attention")
             : activation == QStringLiteral("paused")
             ? tr("Paused in Online Accounts")
             : activation == QStringLiteral("pause-unconfirmed")
             ? tr("Pause needs attention")
-            : tr("Access enabled · no mail downloaded");
+            : !authorityAvailable_ ? tr("Waiting for service")
+            : supported ? tr("Ready to sync") : tr("Local drafts only");
         QString scope;
         if (state.toString() == u"ready" && activation == u"active" && health == u"ready") {
             const auto receipt = profile.value(u"bindingReceipt"_s).toString();
@@ -513,31 +657,73 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
             scope = draftScope(profileId, receipt, generation.toULongLong());
             draftBindings.insert(scope, {profileId, receipt, generation});
         }
+        const bool syncEligible = !scope.isEmpty() && supported && authorityAvailable_;
+        if (syncEligible)
+            mailboxScopes.insert(profileId, scope);
         projectedProfiles.push_back(QVariantMap{
+            {u"unified"_s, false}, {u"syncEligible"_s, syncEligible}, {u"syncing"_s, false},
             {QStringLiteral("profileId"), profileId},
             {QStringLiteral("draftScope"), scope},
             {QStringLiteral("accountName"), profile.value(QStringLiteral("displayName"))},
             {QStringLiteral("statusText"), status},
             {QStringLiteral("unread"), 0}});
     }
+    if (mailboxScopes.size() >= 2) {
+        projectedProfiles.prepend(QVariantMap{
+            {u"profileId"_s, unifiedInbox}, {u"accountName"_s, tr("Unified Inbox")},
+            {u"draftScope"_s, QString{}}, {u"statusText"_s, tr("All enabled inboxes")},
+            {u"unified"_s, true}, {u"syncEligible"_s, true}, {u"syncing"_s, false}, {u"unread"_s, 0}});
+    }
+    // Retain selection across preference and draft updates, never across
+    // account replacement or loss of the exact authorization generation.
+    if (mailboxScopes_ != mailboxScopes) {
+        for (auto it = mailboxScopes_.cbegin(); it != mailboxScopes_.cend(); ++it) {
+            if (mailboxScopes.value(it.key()) != it.value()) {
+                syncQueue_.removeAll(it.key());
+                syncRequests_.remove(it.key());
+                syncStates_.remove(it.key());
+            }
+        }
+        if (selectedProfileId_ == unifiedInbox
+            || mailboxScopes_.value(selectedProfileId_) != mailboxScopes.value(selectedProfileId_))
+            clearSelection();
+    }
+    if (!ids.contains(selectedProfileId_) && !(selectedProfileId_ == unifiedInbox && mailboxScopes.size() >= 2))
+        selectedProfileId_ = projectedProfiles.value(0).toMap().value(u"profileId"_s).toString();
+    mailboxScopes_ = std::move(mailboxScopes);
     available_ = true;
     state_ = state.toString();
     revision_ = revision.toULongLong();
     preferences_ = preferences;
     profiles_ = std::move(projectedProfiles);
     draftBindings_ = std::move(draftBindings);
+    dispatchSync();
     if (!preserveSaveError_)
         error_.clear();
     if (!ready())
         notice_ = tr("Emaild is preparing to turn off. Local mail is unchanged.");
     else if (needsAttention)
         notice_ = tr("One or more accounts need attention. Check each account’s status.");
-    else if (profiles_.isEmpty())
+    else if (profiles_.isEmpty() || hasActiveProfile)
         notice_.clear();
-    else if (hasActiveProfile)
-        notice_ = tr("Drafts stay on this device. Emaild can’t download or send mail yet.");
     else
-        notice_ = tr("Email access is paused in Online Accounts. No mailbox data has been requested.");
+        notice_ = tr("Email access is paused in Online Accounts. Resume access to view saved mail.");
+    if (available() && (mailboxScopes_.contains(selectedProfileId_) || selectedProfileId_ == unifiedInbox))
+        loadMailbox(selectedFolderId_);
+    return true;
+}
+
+bool EmailClient::verifyOwner()
+{
+    if (!verifiedOwner_.isEmpty())
+        return true;
+    auto lookup = QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,
+        u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"GetNameOwner"_s);
+    lookup << QString::fromLatin1(service);
+    const QDBusReply<QString> owner = connection_.call(lookup, QDBus::Block, 1000);
+    if (!owner.isValid() || !owner.value().startsWith(u':') || !verifyEngine_(connection_, owner.value()))
+        return false;
+    verifiedOwner_ = owner.value();
     return true;
 }
 
@@ -652,16 +838,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
 
     // Address the verified unique owner directly, so a name handoff cannot
     // redirect a pending save. The service watcher drops this pin on handoff.
-    if (verifiedOwner_.isEmpty()) {
-        auto lookup = QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s,
-            u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"GetNameOwner"_s);
-        lookup << QString::fromLatin1(service);
-        const QDBusReply<QString> owner = connection_.call(lookup, QDBus::Block, 1000);
-        if (!owner.isValid() || !owner.value().startsWith(u':') || !verifyEngine_(connection_, owner.value())) {
-            emit draftFinished(operation, scope, {}, tr("Could not verify the local Emaild service."));
-            return;
-        }
-        verifiedOwner_ = owner.value();
+    if (!verifyOwner()) {
+        emit draftFinished(operation, scope, {}, tr("Could not verify the local Emaild service."));
+        return;
     }
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
         QString::fromLatin1(interface), method);
@@ -821,6 +1000,21 @@ void EmailClient::authorityChanged(bool available)
     if (authorityAvailable_ == available)
         return;
     authorityAvailable_ = available;
+    if (!available) {
+        const auto selection = selectedProfileId_;
+        clearMail();
+        selectedProfileId_ = selection;
+        for (auto &entry : profiles_) {
+            auto row = entry.toMap();
+            if (!row.value(u"syncEligible"_s).toBool())
+                continue;
+            row[u"statusText"_s] = tr("Waiting for service");
+            row[u"syncEligible"_s] = false;
+            row[u"syncing"_s] = false;
+            row[u"unread"_s] = 0;
+            entry = row;
+        }
+    }
     cancelUnavailableDraft();
     if (available)
         refresh();
@@ -838,6 +1032,7 @@ void EmailClient::invalidate(const QString &message, const bool failedSave)
     preferences_.clear();
     profiles_.clear();
     draftBindings_.clear();
+    clearMail();
     notice_.clear();
     saving_ = false;
     error_ = message;
@@ -845,20 +1040,294 @@ void EmailClient::invalidate(const QString &message, const bool failedSave)
         emit saveFailed();
 }
 
+void EmailClient::clearSelection()
+{
+    ++mailboxSerial_;
+    mailboxLoading_ = false;
+    mailboxError_.clear();
+    mailboxNotice_.clear();
+    selectedFolderId_.clear();
+    folders_.clear();
+    messages_.clear();
+}
+
+void EmailClient::clearMail()
+{
+    clearSelection();
+    selectedProfileId_.clear();
+    mailboxScopes_.clear();
+    syncStates_.clear();
+    syncRequests_.clear();
+    syncQueue_.clear();
+}
+
 void EmailClient::selectProfile(const QString &profileId)
 {
-    Q_UNUSED(profileId)
+    if (!available() || !std::ranges::any_of(profiles_, [&](const QVariant &value) {
+            return value.toMap().value(u"profileId"_s) == profileId;
+        }))
+        return;
+    clearSelection();
+    selectedProfileId_ = profileId;
+    if (mailboxScopes_.contains(profileId) || profileId == unifiedInbox)
+        loadMailbox({});
+    emit changed();
 }
 
 void EmailClient::selectFolder(const QString &profileId, const QString &folderId)
 {
-    Q_UNUSED(profileId)
-    Q_UNUSED(folderId)
+    if (!available() || profileId != selectedProfileId_)
+        return;
+    for (const auto &entry : std::as_const(folders_)) {
+        const auto folder = entry.toMap();
+        if (folder.value(u"folderId"_s).toString() == folderId && folder.value(u"selectable"_s).toBool()) {
+            if (folderId != selectedFolderId_)
+                messages_.clear();
+            selectedFolderId_ = folderId;
+            loadMailbox(folderId);
+            emit changed();
+            return;
+        }
+    }
 }
 
 void EmailClient::selectMessage(const QString &messageId)
 {
+    // Opening a local header is presentation only. It never marks mail as read.
     Q_UNUSED(messageId)
+}
+
+void EmailClient::loadMailbox(QString folderId)
+{
+    if (!verifyOwner()) {
+        mailboxError_ = tr("Could not verify the local Emaild service.");
+        return;
+    }
+    const bool unified = selectedProfileId_ == unifiedInbox;
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), unified ? u"GetUnifiedInbox"_s : u"GetMailbox"_s);
+    if (!unified)
+        call << selectedProfileId_ << folderId;
+    call << mailboxPageSize;
+    call.setAutoStartService(false);
+    mailboxLoading_ = true;
+    const auto serial = ++mailboxSerial_;
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [this, watcher, serial, folderId, unified] {
+            const auto reply = watcher->reply();
+            watcher->deleteLater();
+            if (serial != mailboxSerial_ || !available())
+                return;
+            mailboxLoading_ = false;
+            if (reply.type() == QDBusMessage::ErrorMessage && !unified && !folderId.isEmpty()
+                && reply.errorName() == u"org.hyprshelld.Email1.Error.NotFound") {
+                // A folder can disappear during a refresh. Ask once for the new default.
+                selectedFolderId_.clear();
+                folders_.clear();
+                messages_.clear();
+                loadMailbox({});
+            } else if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
+                       || !applyMailbox(normalizedMap(variantMap(reply.arguments().first())), folderId)) {
+                selectedFolderId_.clear();
+                folders_.clear();
+                messages_.clear();
+                mailboxNotice_.clear();
+                mailboxError_ = tr("Could not load the local mailbox. Select the account again to retry.");
+            }
+            emit changed();
+        });
+}
+
+bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder)
+{
+    const bool unified = selectedProfileId_ == unifiedInbox;
+    static const QSet<QString> common{u"version"_s, u"state"_s, u"errorCode"_s, u"messages"_s, u"hasMore"_s};
+    static const QSet<QString> specific = common | QSet<QString>{u"profileId"_s, u"selectedFolderId"_s, u"folders"_s};
+    const auto version = mailbox.value(u"version"_s);
+    const auto state = mailbox.value(u"state"_s).toString();
+    const auto error = mailbox.value(u"errorCode"_s).toString();
+    const auto messages = variantList(mailbox.value(u"messages"_s));
+    const bool more = mailbox.value(u"hasMore"_s).toBool();
+    if (!hasExactKeys(mailbox, unified ? common : specific)
+        || version.metaType().id() != QMetaType::UInt || version.toUInt() != 1
+        || !boundedText(mailbox.value(u"state"_s), 24, false)
+        || !validErrorCode(mailbox.value(u"errorCode"_s))
+        || (state == u"degraded") != !error.isEmpty()
+        || !messages || messages->size() > mailboxPageSize || (more && messages->size() != mailboxPageSize)
+        || !boolean(mailbox.value(u"hasMore"_s)))
+        return false;
+
+    QVariantList folders;
+    QString selected;
+    qulonglong unread = 0;
+    if (unified) {
+        if (state != u"ready" && !(state == u"degraded" && error == u"local-mailbox-unavailable"))
+            return false;
+        selected = unifiedInbox;
+        folders.append(QVariantMap{{u"profileId"_s, unifiedInbox}, {u"folderId"_s, unifiedInbox},
+            {u"name"_s, tr("Unified Inbox")}, {u"role"_s, u"inbox"_s}, {u"selectable"_s, true},
+            {u"subscribed"_s, true}, {u"totalKnown"_s, false}, {u"total"_s, 0},
+            {u"unreadKnown"_s, false}, {u"unread"_s, 0}});
+    } else {
+        const auto values = variantList(mailbox.value(u"folders"_s));
+        if (!validUuid(mailbox.value(u"profileId"_s)) || mailbox.value(u"profileId"_s) != selectedProfileId_
+            || !boundedText(mailbox.value(u"selectedFolderId"_s), 36)
+            || !QStringList{u"metadata-ready"_s, u"not-synchronized"_s, u"synchronizing"_s, u"degraded"_s}.contains(state)
+            || !values || values->size() > 512
+            || (state == u"not-synchronized" && !values->isEmpty()))
+            return false;
+        selected = mailbox.value(u"selectedFolderId"_s).toString();
+        if (!requestedFolder.isEmpty() && selected != requestedFolder)
+            return false;
+        QSet<QString> ids;
+        bool found = false;
+        for (const auto &value : *values) {
+            const auto folder = normalizedMap(variantMap(value));
+            const auto id = folder.value(u"folderId"_s).toString();
+            if (!validFolder(folder, selectedProfileId_) || ids.contains(id))
+                return false;
+            ids.insert(id);
+            if (id == selected)
+                found = folder.value(u"selectable"_s).toBool();
+            if (folder.value(u"role"_s) == u"inbox"_s && folder.value(u"unreadKnown"_s).toBool())
+                unread = folder.value(u"unread"_s).toULongLong();
+            folders.append(folder);
+        }
+        if (!found && (!selected.isEmpty() || !messages->isEmpty()))
+            return false;
+    }
+    QVariantList headers;
+    QSet<QString> ids;
+    for (const auto &value : *messages) {
+        auto message = normalizedMap(variantMap(value));
+        const auto source = message.value(u"profileId"_s).toString();
+        const auto id = message.value(u"messageId"_s).toString();
+        if (!validMessage(message, unified, unified ? QString{} : selectedProfileId_, unified ? QString{} : selected)
+            || !mailboxScopes_.contains(source) || ids.contains(id))
+            return false;
+        ids.insert(id);
+        headers.append(projectMessage(std::move(message), unified));
+    }
+
+    selectedFolderId_ = selected;
+    folders_ = std::move(folders);
+    messages_ = std::move(headers);
+    mailboxError_.clear();
+    mailboxNotice_ = state == u"degraded" ? tr("Some mail is unavailable. Previously synced headers are kept.")
+        : more ? tr("Showing the newest %1 saved headers.").arg(mailboxPageSize) : QString{};
+    if (!unified)
+        syncStates_.insert(selectedProfileId_, state);
+    for (auto &entry : profiles_) {
+        auto row = entry.toMap();
+        if (row.value(u"profileId"_s) == selectedProfileId_) {
+            row.insert(u"unread"_s, QVariant::fromValue(unread));
+            entry = row;
+            break;
+        }
+    }
+    updateSyncStatus();
+    return true;
+}
+
+void EmailClient::updateSyncStatus()
+{
+    const bool pending = !syncQueue_.isEmpty() || !syncRequests_.isEmpty()
+        || syncStates_.values().contains(u"synchronizing"_s);
+    for (auto &entry : profiles_) {
+        auto row = entry.toMap();
+        if (!row.value(u"syncEligible"_s).toBool())
+            continue;
+        const auto id = row.value(u"profileId"_s).toString();
+        const auto state = syncStates_.value(id);
+        const bool syncing = id == unifiedInbox ? pending
+            : syncQueue_.contains(id) || syncRequests_.contains(id) || state == u"synchronizing";
+        row[u"syncing"_s] = syncing;
+        row[u"statusText"_s] = syncing ? tr("Syncing headers…")
+            : id == unifiedInbox ? tr("All enabled inboxes")
+            : state == u"metadata-ready" ? tr("Headers available")
+            : state == u"degraded" ? tr("Sync needs attention")
+            : state == u"cancelled" ? tr("Sync stopped") : tr("Ready to sync");
+        entry = row;
+    }
+}
+
+void EmailClient::synchronize(const QString &profileId)
+{
+    if (!available() || (profileId == unifiedInbox ? mailboxScopes_.size() < 2 : !mailboxScopes_.contains(profileId)))
+        return;
+    if (!verifyOwner()) {
+        mailboxError_ = tr("Could not verify the local Emaild service.");
+        emit changed();
+        return;
+    }
+    mailboxError_.clear();
+    for (const auto &value : std::as_const(profiles_)) {
+        const auto row = value.toMap();
+        const auto id = row.value(u"profileId"_s).toString();
+        if (mailboxScopes_.contains(id) && (profileId == unifiedInbox || profileId == id)
+            && !row.value(u"syncing"_s).toBool())
+            syncQueue_.append(id);
+    }
+    dispatchSync();
+    emit changed();
+}
+
+void EmailClient::dispatchSync()
+{
+    // Keep Unified Inbox within the same four-profile limit as the engine.
+    while (available() && syncRequests_.size() < 4 && !syncQueue_.isEmpty()) {
+        const auto id = syncQueue_.takeFirst();
+        const auto binding = draftBindings_.value(mailboxScopes_.value(id));
+        if (binding.isEmpty())
+            continue;
+        const auto request = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        syncRequests_.insert(id, request);
+        auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+            QString::fromLatin1(interface), u"RequestSync"_s);
+        call.setAutoStartService(false);
+        call.setArguments(QVariantList{request} + binding);
+        auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, request, id] {
+            const auto reply = watcher->reply();
+            watcher->deleteLater();
+            if (syncRequests_.value(id) != request)
+                return;
+            if (!validSyncAcknowledgement(reply, request, id)) {
+                mailboxChanged(id, u"degraded"_s, u"sync-request-failed"_s);
+                return;
+            }
+            // A generation change may cancel work without a terminal signal.
+            QTimer::singleShot(120000, this, [this, request, id] {
+                if (syncRequests_.value(id) == request)
+                    mailboxChanged(id, u"degraded"_s, u"sync-timed-out"_s);
+            });
+        });
+    }
+    updateSyncStatus();
+}
+
+void EmailClient::mailboxChanged(const QString &profileId, const QString &state, const QString &errorCode)
+{
+    if (!available() || !mailboxScopes_.contains(profileId) || verifiedOwner_.isEmpty())
+        return;
+    const bool valid = validErrorCode(errorCode)
+        && ((state == u"synchronizing" || state == u"metadata-ready") ? errorCode.isEmpty()
+            : state == u"cancelled" || (state == u"degraded" && !errorCode.isEmpty()));
+    const auto next = valid ? state : u"degraded"_s;
+    syncStates_.insert(profileId, next);
+    if (next != u"synchronizing") {
+        syncRequests_.remove(profileId);
+        syncQueue_.removeAll(profileId);
+        dispatchSync();
+    } else {
+        updateSyncStatus();
+    }
+    if (next == u"degraded")
+        mailboxError_ = tr("Could not sync message headers. Check the connection in Online Accounts.");
+    else if (next == u"metadata-ready" && (selectedProfileId_ == profileId || selectedProfileId_ == unifiedInbox))
+        loadMailbox(selectedFolderId_);
+    emit changed();
 }
 
 void EmailClient::openOnlineAccounts()

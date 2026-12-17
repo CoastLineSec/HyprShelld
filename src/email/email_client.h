@@ -37,12 +37,12 @@ public:
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
-    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_; }
-    [[nodiscard]] QString errorMessage() const { return error_; }
+    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_ || mailboxLoading_; }
+    [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const { return profiles_; }
-    [[nodiscard]] QVariantList folders() const { return {}; }
-    [[nodiscard]] QVariantList messages() const { return {}; }
+    [[nodiscard]] QVariantList folders() const { return folders_; }
+    [[nodiscard]] QVariantList messages() const { return messages_; }
     [[nodiscard]] QObject *messagePreview() { return &preview_; }
     [[nodiscard]] QObject *attachmentStore() { return &attachments_; }
     [[nodiscard]] QString density() const;
@@ -58,6 +58,7 @@ public:
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
     Q_INVOKABLE void selectMessage(const QString &messageId);
+    Q_INVOKABLE void synchronize(const QString &profileId);
     Q_INVOKABLE void openOnlineAccounts();
 
 signals:
@@ -70,6 +71,7 @@ signals:
 private slots:
     void snapshotChanged(qulonglong revision);
     void authorityChanged(bool available);
+    void mailboxChanged(const QString &profileId, const QString &state, const QString &errorCode);
 
 private:
     void invalidate(const QString &message, bool saveFailed = false);
@@ -78,6 +80,13 @@ private:
                          quint64 requestSerial);
     void saveFinished(const QDBusMessage &reply, quint64 ownerGeneration,
                       QVariantMap requestedPreferences);
+    bool verifyOwner();
+    void clearMail();
+    void clearSelection();
+    void loadMailbox(QString folderId);
+    bool applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder);
+    void dispatchSync();
+    void updateSyncStatus();
     void finishDraft(const QVariantMap &result, const QString &error);
     void cancelUnavailableDraft();
 
@@ -105,6 +114,18 @@ private:
     QString notice_;
     QVariantMap preferences_;
     QVariantList profiles_;
+    QVariantList folders_;
+    QVariantList messages_;
+    QString selectedProfileId_;
+    QString selectedFolderId_;
+    quint64 mailboxSerial_ = 0;
+    bool mailboxLoading_ = false;
+    QString mailboxError_;
+    QString mailboxNotice_;
+    QHash<QString, QString> mailboxScopes_;
+    QHash<QString, QString> syncStates_;
+    QHash<QString, QString> syncRequests_;
+    QStringList syncQueue_;
 };
 
 } // namespace HyprShelld

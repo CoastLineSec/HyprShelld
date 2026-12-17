@@ -1,0 +1,67 @@
+#pragma once
+
+#include "camel_imap_adapter.h"
+#include "email_credential_lease_client.h"
+#include "email_engine_service.h"
+
+#include <QHash>
+#include <QObject>
+#include <QSharedPointer>
+#include <QThreadPool>
+
+#include <functional>
+#include <optional>
+
+namespace HyprShelld::Emaild {
+
+class ImapSyncCoordinator final : public QObject {
+public:
+  using Completion = std::function<void(EmailSyncOutcome)>;
+  using LeaseAcquire = std::function<EmailCredentialLeaseResult(
+      EmailCredentialLease::Request, int)>;
+  using AdapterSync = std::function<ImapSyncResult(
+      const MailEndpoint &, QByteArray, const ImapPageRequest &,
+      GCancellable *)>;
+
+  struct Runtime final {
+    LeaseAcquire acquireLease;
+    AdapterSync sync;
+  };
+
+  struct Options final {
+    int maximumActiveProfiles = 4;
+    // Camel serializes operations. Acquire each lease and start its timeout
+    // only after the preceding account has finished.
+    int workerThreads = 1;
+    int leaseTimeoutMs = 3000;
+    quint16 pageSize = 50;
+  };
+
+  explicit ImapSyncCoordinator(EmailStorage &storage,
+                               QObject *parent = nullptr);
+  ImapSyncCoordinator(EmailStorage &storage, Runtime runtime, Options options,
+                      QObject *parent = nullptr);
+  ~ImapSyncCoordinator() override;
+
+  ImapSyncCoordinator(const ImapSyncCoordinator &) = delete;
+  ImapSyncCoordinator &operator=(const ImapSyncCoordinator &) = delete;
+
+  // Main-thread admission only. Each profile has at most one queued or active
+  // job. Completion is delivered on this object's thread.
+  [[nodiscard]] bool request(EmailProfileBinding binding,
+                             Completion completion);
+  void cancel(std::optional<QString> profileId = std::nullopt);
+
+private:
+  [[nodiscard]] EmailSyncOutcome runSync(
+      const EmailProfileBinding &binding, GCancellable *cancellable) const;
+
+  EmailStorage &storage_;
+  Runtime runtime_;
+  Options options_;
+  QThreadPool workers_;
+  QHash<QString, QSharedPointer<GCancellable>> active_;
+  bool stopping_ = false;
+};
+
+} // namespace HyprShelld::Emaild

@@ -1,5 +1,6 @@
 #include "email1_adaptor.h"
 #include "email_engine_service.h"
+#include "imap_sync_coordinator.h"
 #include "email_quiescence_recovery.h"
 #include "application/first_party_application_gate.h"
 
@@ -39,7 +40,19 @@ int main(int argc, char **argv) {
   }
   const auto initialSnapshot = storage.snapshot();
 
+  HyprShelld::Emaild::ImapSyncCoordinator syncCoordinator(storage,
+                                                           &application);
   HyprShelld::Emaild::EmailEngineService service(storage);
+  service.setSyncRuntime(
+      [&syncCoordinator](HyprShelld::Emaild::EmailProfileBinding binding,
+                         HyprShelld::Emaild::EmailEngineService::SyncCompletion
+                             completion) {
+        return syncCoordinator.request(std::move(binding),
+                                       std::move(completion));
+      },
+      [&syncCoordinator](std::optional<QString> profileId) {
+        syncCoordinator.cancel(std::move(profileId));
+      });
   const Email1Adaptor adaptor(&service);
   service.setAuthorityAvailable(false);
   const auto path = QString::fromLatin1(HyprShelld::Emaild::emailObjectPath);

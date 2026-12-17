@@ -11,13 +11,17 @@ ShellSectionBackground {
     required property var messages
     property string selectedMessageId: ""
     property string folderName: ""
+    property bool inventoryOnly: false
+    property bool syncing: false
+    property double total: -1
     property string density: "comfortable"
     property bool lifecycleBlocked: false
     property alias query: search.text
     readonly property var visibleMessages: {
         const needle = query.trim().toLocaleLowerCase();
         return needle ? messages.filter(message => [message.senderName, message.senderAddress,
-            message.subject, message.preview].join(" ").toLocaleLowerCase().includes(needle)) : messages;
+            message.subject, message.accountName, message.metadataOnly ? "" : message.preview].join(" ")
+            .toLocaleLowerCase().includes(needle)) : messages;
     }
     signal messageSelected(string messageId)
     clip: true
@@ -54,7 +58,9 @@ ShellSectionBackground {
                 Accessible.role: Accessible.Heading
             }
             Label {
-                text: root.visibleMessages.length === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(root.visibleMessages.length)
+                readonly property double count: root.inventoryOnly ? root.total : root.visibleMessages.length
+                visible: count >= 0
+                text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
@@ -63,7 +69,8 @@ ShellSectionBackground {
             id: search
             objectName: "emailMessageSearch"
             Layout.fillWidth: true
-            placeholderText: qsTr("Search this folder")
+            visible: !root.inventoryOnly
+            placeholderText: qsTr("Search loaded messages")
             enabled: (root.messages.length > 0 || hasQuery) && !root.lifecycleBlocked
             Accessible.name: placeholderText
             Keys.onDownPressed: if (list.count) list.forceActiveFocus(Qt.TabFocusReason)
@@ -99,6 +106,13 @@ ShellSectionBackground {
                 readonly property bool selected: root.selectedMessageId === modelData.messageId
                 readonly property string sender: modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
                 readonly property string subject: modelData.subject || qsTr("No subject")
+                readonly property string received: {
+                    if (!modelData.receivedAtUtcMs)
+                        return modelData.receivedLabel || "";
+                    const date = new Date(modelData.receivedAtUtcMs);
+                    return date.toDateString() === new Date().toDateString()
+                        ? ShellTime.formatTime(date, false) : ShellTime.formatDate(date, "short");
+                }
                 readonly property color detailColor: selected || ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.onSurfaceMuted
                 anchors.left: parent ? parent.left : undefined
                 width: Math.max(0, list.width - (scroll.visible ? scroll.implicitWidth + 2 : 0))
@@ -107,7 +121,7 @@ ShellSectionBackground {
                 activeFocusOnTab: false
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
-                Accessible.name: [modelData.unread ? qsTr("Unread") : "", sender, subject, modelData.receivedLabel,
+                Accessible.name: [modelData.unread ? qsTr("Unread") : "", modelData.accountName, sender, subject, received,
                     modelData.hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Flagged") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
                 onClicked: {
@@ -146,7 +160,7 @@ ShellSectionBackground {
                         }
                         Label {
                             Layout.maximumWidth: row.width * 0.34
-                            text: row.modelData.receivedLabel || ""
+                            text: row.received
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             color: row.detailColor
@@ -181,8 +195,8 @@ ShellSectionBackground {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        visible: root.density !== "compact"
-                        text: row.modelData.preview || ""
+                        visible: !!text && (row.modelData.metadataOnly || root.density !== "compact")
+                        text: row.modelData.metadataOnly ? row.modelData.accountName || "" : row.modelData.preview || ""
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: row.detailColor
@@ -192,10 +206,14 @@ ShellSectionBackground {
             }
 
             Label {
+                objectName: "emailEmptyFolder"
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 32, 300)
                 visible: list.count === 0
-                text: root.query.trim() ? qsTr("No messages match this search.") : qsTr("No messages in this folder.")
+                text: root.query.trim() ? qsTr("No messages match this search.")
+                    : root.inventoryOnly ? qsTr("Only inbox headers are synced. Messages in this folder stay on the server.")
+                    : root.syncing ? qsTr("Syncing inbox headers…")
+                    : root.total === 0 ? qsTr("This folder is empty.") : qsTr("No message headers are available locally.")
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 color: ShellTheme.onSurfaceMuted

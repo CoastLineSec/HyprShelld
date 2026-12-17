@@ -15,6 +15,7 @@ Item {
     property string selectedProfileId: ""
     property string selectedFolderId: ""
     property string selectedMessageId: ""
+    property bool localDraftsSelected: false
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
@@ -30,8 +31,11 @@ Item {
     readonly property var folders: Array.from(mail.folders || [])
     readonly property var messages: Array.from(mail.messages || [])
     readonly property var selectedProfile: profileById(selectedProfileId)
-    readonly property bool showDrafts: drafts.editing || (!!selectedProfile.draftScope
-        && !selectedFolderId && (!compact || compactPage === 1))
+    readonly property bool localDrafts: !!selectedProfile.draftScope && !selectedFolderId
+        && (localDraftsSelected || !selectedProfile.syncEligible)
+    readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
+    readonly property bool syncTarget: !localDrafts && selectedProfile.syncEligible === true
+    readonly property bool syncing: selectedProfile.syncing === true
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
@@ -52,8 +56,8 @@ Item {
     }
 
     function firstFolder(profileId) {
-        return folders.find(folder => folder.profileId === profileId && folder.role === "inbox")
-            || folders.find(folder => folder.profileId === profileId) || {};
+        const eligible = folders.filter(folder => folder.profileId === profileId && folder.selectable !== false);
+        return eligible.find(folder => folder.role === "inbox") || eligible[0] || {};
     }
 
     function clearReader() {
@@ -63,13 +67,14 @@ Item {
             compactPage = 1;
     }
 
-    function changeFolder(profileId, folderId) {
+    function changeFolder(profileId, folderId, draftsSelected = false) {
         // Both folder and message identifiers can recur in another account.
         clearReader();
         if (profileId !== selectedProfileId || folderId !== selectedFolderId)
             messageList.query = "";
         selectedProfileId = profileId;
         selectedFolderId = folderId;
+        localDraftsSelected = draftsSelected;
     }
 
     function reconcileSelection() {
@@ -82,8 +87,11 @@ Item {
         } else if (!selectedProfile.profileId) {
             const id = profiles[0].profileId;
             changeFolder(id, firstFolder(id).folderId || "");
-            compactPage = compact && selectedProfile.draftScope ? 1 : 0;
-        } else if (!selectedFolder.folderId) {
+            compactPage = compact && localDrafts ? 1 : 0;
+        } else if (localDraftsSelected && selectedProfile.draftScope) {
+            // A mailbox refresh can finish while the user is working in local drafts.
+            return;
+        } else if (!selectedFolder.folderId || selectedFolder.selectable === false) {
             changeFolder(selectedProfileId, firstFolder(selectedProfileId).folderId || "");
         } else if (selectedMessageId && !selectedMessage.messageId) {
             clearReader();
@@ -100,13 +108,22 @@ Item {
     }
 
     function selectFolder(profileId, folderId) {
+        const folder = folderById(profileId, folderId);
         if (lifecycleBlocked || drafts.editing || drafts.discarding || !profileById(profileId).profileId
-                || !folderById(profileId, folderId).folderId)
+                || !folder.folderId || folder.selectable === false)
             return;
         changeFolder(profileId, folderId);
         if (compact)
             compactPage = 1;
         mail.selectFolder(profileId, folderId);
+    }
+
+    function selectLocalDrafts() {
+        if (lifecycleBlocked || drafts.editing || drafts.discarding || !selectedProfile.draftScope)
+            return;
+        changeFolder(selectedProfileId, "", true);
+        if (compact)
+            compactPage = 1;
     }
 
     function selectMessage(messageId) {
@@ -121,7 +138,12 @@ Item {
     }
 
     function refresh() {
-        if (!lifecycleBlocked && !mail.busy) {
+        if (lifecycleBlocked || drafts.editing || drafts.discarding || mail.busy || syncing)
+            return;
+        if (syncTarget) {
+            if (mail.available)
+                mail.synchronize(selectedProfileId);
+        } else {
             mail.refresh();
             if (showDrafts)
                 drafts.reload();
@@ -165,7 +187,7 @@ Item {
     onCompactChanged: {
         if (compact) {
             compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
-                : selectedFolderId || selectedProfile.draftScope || drafts.editing ? 1 : 0;
+                : selectedFolderId || localDrafts || drafts.editing ? 1 : 0;
             readingDialog.close();
         } else if (compactPage === 2 && !sideBySide && selectedMessageId) {
             readingDialog.open();
@@ -221,9 +243,15 @@ Item {
             }
             EmailButton {
                 objectName: "emailRefresh"
-                text: root.mail.busy ? qsTr("Working…") : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
+                text: root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
+                    : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all") : qsTr("Sync inbox")
+                    : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
+                Accessible.description: !root.syncTarget ? qsTr("Reload local status")
+                    : root.selectedProfile.unified ? qsTr("Sync inbox headers for all supported accounts")
+                    : qsTr("Refresh the folder list and inbox headers for %1").arg(root.selectedProfile.accountName)
                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
-                enabled: !root.lifecycleBlocked && !root.mail.busy
+                enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing
+                    && (!root.syncTarget || root.mail.available)
                 onClicked: root.refresh()
             }
             EmailButton {
@@ -276,9 +304,11 @@ Item {
                 folders: root.folders
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
+                localDrafts: root.localDrafts
                 lifecycleBlocked: root.lifecycleBlocked || drafts.discarding
                 onProfileSelected: profileId => root.selectProfile(profileId)
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
+                onLocalDraftsRequested: root.selectLocalDrafts()
                 onAccountsRequested: root.openAccounts()
             }
             EmailDrafts {
@@ -313,11 +343,14 @@ Item {
                 objectName: root.compact ? "emailCompactMessages" : "emailWideMessages"
                 visible: !!root.selectedFolder.folderId && (!root.compact || root.compactPage === 1)
                 Layout.preferredWidth: Math.min(390, root.width * 0.33)
-                Layout.fillWidth: root.compact || !root.sideBySide
+                Layout.fillWidth: root.compact || !reader.visible
                 Layout.fillHeight: true
                 messages: root.visibleMessages
                 selectedMessageId: root.selectedMessageId
                 folderName: root.selectedFolder.name || qsTr("Messages")
+                inventoryOnly: root.selectedFolder.role !== "inbox" && root.selectedProfile.syncEligible === true
+                total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
+                syncing: root.syncing
                 density: root.preferences.density || "comfortable"
                 lifecycleBlocked: root.lifecycleBlocked
                 onMessageSelected: messageId => root.selectMessage(messageId)
@@ -328,10 +361,11 @@ Item {
                 }
             }
             EmailReader {
+                id: reader
                 objectName: root.compact ? "emailCompactReader" : "emailWideReader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: !!root.selectedFolder.folderId && (root.compact ? root.compactPage === 2 : root.sideBySide)
+                visible: root.visibleMessages.length > 0 && (root.compact ? root.compactPage === 2 : root.sideBySide)
                 message: root.selectedMessage
                 lifecycleBlocked: root.lifecycleBlocked
             }
@@ -394,10 +428,13 @@ Item {
             profiles: root.profiles
             lifecycleBlocked: root.lifecycleBlocked
             onImported: (profileId, draft) => {
-                root.changeFolder(profileId, "");
+                const profileChanged = root.selectedProfileId !== profileId;
+                root.changeFolder(profileId, "", true);
                 root.compactPage = 1;
                 drafts.clearSelection();
                 drafts.begin(draft);
+                if (profileChanged)
+                    root.mail.selectProfile(profileId);
             }
             onClosed: {
                 previewLoader.active = false;

@@ -1,0 +1,141 @@
+#pragma once
+
+#include "mail_endpoint.h"
+
+#include <QByteArray>
+#include <QDateTime>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+#include <optional>
+
+typedef struct _GCancellable GCancellable;
+
+namespace HyprShelld::Emaild {
+
+enum class ImapSyncStatus {
+  Ready,
+  Invalid,
+  DependencyUnavailable,
+  Offline,
+  TlsFailed,
+  CertificateChanged,
+  StartTlsUnavailable,
+  AuthenticationRejected,
+  AuthenticationUnavailable,
+  ProtocolError,
+  MalformedResponse,
+  TimedOut,
+  Cancelled,
+  BoundsExceeded,
+};
+
+[[nodiscard]] QString imapSyncStatusCode(ImapSyncStatus status);
+
+enum class ImapSpecialUse {
+  None,
+  Inbox,
+  Sent,
+  Drafts,
+  Archive,
+  Junk,
+  Trash,
+  All,
+  Flagged,
+};
+
+[[nodiscard]] QString imapSpecialUseCode(ImapSpecialUse specialUse);
+
+struct ImapFolderMetadata final {
+  QString serverIdentity;
+  QString displayName;
+  QString delimiter;
+  QStringList attributes;
+  ImapSpecialUse specialUse = ImapSpecialUse::None;
+  bool selectable = true;
+  bool subscribed = false;
+  quint64 uidValidity = 0;
+  quint64 uidNext = 0;
+  quint64 highestModSequence = 0;
+  std::optional<quint64> totalMessages;
+  std::optional<quint64> unreadMessages;
+
+  friend bool operator==(const ImapFolderMetadata &,
+                         const ImapFolderMetadata &) = default;
+};
+
+enum ImapMessageFlag : quint32 {
+  ImapMessageAnswered = 1U << 0U,
+  ImapMessageDeleted = 1U << 1U,
+  ImapMessageDraft = 1U << 2U,
+  ImapMessageFlagged = 1U << 3U,
+  ImapMessageSeen = 1U << 4U,
+  ImapMessageJunk = 1U << 5U,
+  ImapMessageNotJunk = 1U << 6U,
+};
+
+struct ImapEnvelopeMetadata final {
+  quint64 uid = 0;
+  quint32 systemFlags = 0;
+  QStringList keywords;
+  qint64 internalDateUtcMs = 0;
+  quint64 rfcSize = 0;
+  QString rfcMessageId;
+  QString sender;
+  QStringList recipients;
+  QString subject;
+
+  friend bool operator==(const ImapEnvelopeMetadata &,
+                         const ImapEnvelopeMetadata &) = default;
+};
+
+enum class ImapPageMode {
+  Newest,
+  StartingAtUid,
+};
+
+struct ImapPageRequest final {
+  QString folderServerIdentity = QStringLiteral("INBOX");
+  ImapPageMode mode = ImapPageMode::Newest;
+  quint64 firstUid = 1;
+  quint16 maximumMessages = 50;
+  quint64 expectedUidValidity = 0;
+};
+
+struct ImapSyncResult final {
+  ImapSyncStatus status = ImapSyncStatus::Invalid;
+  QString diagnosticCode = QStringLiteral("invalid-request");
+  QString authenticationMechanism;
+  QStringList capabilities;
+  QVector<ImapFolderMetadata> folders;
+  std::optional<ImapFolderMetadata> selectedFolder;
+  QVector<ImapEnvelopeMetadata> messages;
+  quint64 nextFirstUid = 0;
+  bool pageComplete = false;
+  QDateTime checkedUtc;
+  quint64 firstFetchedUid = 0;
+};
+
+class CamelImapAdapter final {
+public:
+  struct Options final {
+    int timeoutMs = 15000;
+    quint16 maximumFolders = 512;
+  };
+
+  CamelImapAdapter();
+  explicit CamelImapAdapter(Options options);
+
+  // This is intentionally blocking and must run only on Emaild's worker
+  // thread. The password is copied by value so every transient copy owned by
+  // this operation can be erased before return.
+  [[nodiscard]] ImapSyncResult
+  sync(const MailEndpoint &endpoint, QByteArray password,
+       const ImapPageRequest &request, GCancellable *cancel = nullptr) const;
+
+private:
+  Options options_;
+};
+
+} // namespace HyprShelld::Emaild

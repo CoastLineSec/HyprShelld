@@ -78,6 +78,7 @@ struct EmailCredentialLeaseResult {
     QString credentialGeneration;
     QString audience;
     QString loginName;
+    EmailCredentialLease::EndpointDescriptor endpoint;
     qint64 expiresAtUnixMs = 0;
     SecureLeaseBytes secret;
 

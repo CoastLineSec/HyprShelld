@@ -62,7 +62,8 @@ With the qualified CalDAV backend, shared sources are available to
 [Calendard](calendard.md) and compatible same-user EDS calendar clients. An
 Email connection remains a metadata/authentication probe until you separately
 enable it for [Emaild](emaild.md). Emaild creates a private profile without
-requesting folders or messages. Files has no consumer;
+requesting folders or messages. Choose [Sync inbox](emaild.md#check-your-inbox)
+in Emaild to load IMAP folders and Inbox headers. Files has no consumer and
 contacts are not accessed. You do not need a separate HyprShelld cloud account.
 
 ## What applications can use today
@@ -70,7 +71,7 @@ contacts are not accessed. You do not need a separate HyprShelld cloud account.
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | After connecting Email, you may explicitly enable its non-secret profile for Emaild and choose foreground-only or background permission. | Emaild does not request folders, labels, messages or bodies, and does not send mail. |
+| Email | Enable Emaild separately. IMAP and Proton Mail Bridge support manual folder discovery and Inbox header sync. | Emaild does not download message bodies or attachments or send mail. Gmail API, Graph Mail and JMAP inboxes remain unavailable. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 

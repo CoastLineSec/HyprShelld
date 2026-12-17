@@ -1,0 +1,555 @@
+#include <gio/gio.h>
+
+#include "emaild/camel_imap_adapter.h"
+#include "emaild/imap_sync_coordinator.h"
+#include "email/email_client.h"
+#include "email1_test_adaptor.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <QTest>
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <thread>
+
+using namespace HyprShelld::Emaild;
+
+namespace {
+
+constexpr auto password = "synthetic-emaild-password";
+
+class ImapServerFixture final {
+public:
+  explicit ImapServerFixture(const QString &mode) {
+    process_.setProgram(QStringLiteral(HYPRSHELLD_TEST_PYTHON));
+    process_.setArguments({QStringLiteral(HYPRSHELLD_EMAILD_IMAP_FIXTURE), mode,
+                           QStringLiteral(HYPRSHELLD_TEST_OPENSSL)});
+    process_.start(QIODevice::ReadOnly);
+    if (!process_.waitForStarted(5000)) {
+      diagnostic_ = process_.errorString();
+      return;
+    }
+
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 15000) {
+      if (process_.canReadLine()) {
+        const auto fields = process_.readLine().trimmed().split(' ');
+        bool validPort = false;
+        const auto parsedPort =
+            fields.size() == 4 ? fields[1].toUShort(&validPort) : quint16(0);
+        const auto parsedDigest = fields.size() == 4
+                                      ? QByteArray::fromHex(fields[2])
+                                      : QByteArray{};
+        if (fields.value(0) == QByteArrayLiteral("READY") && validPort &&
+            parsedPort != 0 && parsedDigest.size() == 32 &&
+            !fields[3].isEmpty()) {
+          port_ = parsedPort;
+          certificateSha256_ = parsedDigest;
+          certificatePath_ = QString::fromUtf8(fields[3]);
+          return;
+        }
+        diagnostic_ = QStringLiteral("invalid fixture preface");
+        return;
+      }
+      if (process_.state() == QProcess::NotRunning) {
+        diagnostic_ =
+            QString::fromUtf8(process_.readAllStandardError()).trimmed();
+        if (diagnostic_.isEmpty())
+          diagnostic_ =
+              QStringLiteral("fixture exited before readiness");
+        return;
+      }
+      process_.waitForReadyRead(100);
+    }
+    diagnostic_ = QStringLiteral("fixture readiness timed out");
+  }
+
+  ~ImapServerFixture() {
+    if (process_.state() == QProcess::NotRunning)
+      return;
+    process_.terminate();
+    if (!process_.waitForFinished(1500)) {
+      process_.kill();
+      process_.waitForFinished(1500);
+    }
+  }
+
+  [[nodiscard]] bool ready() const {
+    return port_ != 0 && certificateSha256_.size() == 32 &&
+           !certificatePath_.isEmpty();
+  }
+  [[nodiscard]] quint16 port() const { return port_; }
+  [[nodiscard]] QByteArray certificateSha256() const {
+    return certificateSha256_;
+  }
+  [[nodiscard]] QString certificatePath() const { return certificatePath_; }
+  [[nodiscard]] QString diagnostic() const { return diagnostic_; }
+
+  [[nodiscard]] QString transcript() {
+    process_.waitForReadyRead(100);
+    for (int quietPasses = 0; quietPasses < 2;) {
+      transcript_.append(process_.readAllStandardError());
+      quietPasses = process_.waitForReadyRead(25) ? 0 : quietPasses + 1;
+    }
+    transcript_.append(process_.readAllStandardError());
+    return QString::fromUtf8(transcript_).trimmed();
+  }
+
+private:
+  QProcess process_;
+  quint16 port_ = 0;
+  QByteArray certificateSha256_;
+  QString certificatePath_;
+  QString diagnostic_;
+  QByteArray transcript_;
+};
+
+MailEndpoint pinnedEndpoint(const ImapServerFixture &fixture,
+                            ImapTransportSecurity security =
+                                ImapTransportSecurity::ImplicitTls) {
+  return {QStringLiteral("imap"), QStringLiteral("127.0.0.1"), fixture.port(),
+          security, QStringLiteral("person@example.test"),
+          fixture.certificateSha256()};
+}
+
+MailEndpoint trustedEndpoint(const ImapServerFixture &fixture) {
+  return {QStringLiteral("imap"), QStringLiteral("localhost"), fixture.port(),
+          ImapTransportSecurity::ImplicitTls,
+          QStringLiteral("person@example.test"), {}};
+}
+
+int auditCount(const QString &transcript, const QString &event) {
+  int count = 0;
+  const auto prefix = QStringLiteral("AUDIT imap %1").arg(event);
+  for (const auto &line : transcript.split(QLatin1Char('\n'),
+                                            Qt::SkipEmptyParts)) {
+    if (line == prefix || line.startsWith(prefix + QLatin1Char(' ')))
+      ++count;
+  }
+  return count;
+}
+
+void verifySafeAudit(ImapServerFixture &fixture, bool expectFetch = true) {
+  const auto transcript = fixture.transcript();
+  QVERIFY2(!transcript.contains(QStringLiteral("VIOLATION")),
+           qPrintable(transcript));
+  QVERIFY2(!transcript.contains(QString::fromLatin1(password)),
+           qPrintable(transcript));
+  QVERIFY2(!transcript.contains(QStringLiteral("person@example.test")),
+           qPrintable(transcript));
+  QCOMPARE(auditCount(transcript, QStringLiteral("AUTH")), 1);
+  QVERIFY(auditCount(transcript, QStringLiteral("CAPABILITY")) <= 4);
+  QVERIFY(auditCount(transcript, QStringLiteral("LIST")) <= 3);
+  QVERIFY(auditCount(transcript, QStringLiteral("SELECT")) <= 2);
+  QVERIFY(auditCount(transcript, QStringLiteral("STATUS")) <= 16);
+  if (expectFetch)
+    QCOMPARE(auditCount(transcript, QStringLiteral("UID_FETCH")), 1);
+  else
+    QVERIFY(auditCount(transcript, QStringLiteral("UID_FETCH")) <= 1);
+}
+
+const ImapFolderMetadata *folder(const ImapSyncResult &result,
+                                 const QString &identity) {
+  const auto found = std::ranges::find(result.folders, identity,
+                                       &ImapFolderMetadata::serverIdentity);
+  return found == result.folders.end() ? nullptr : &*found;
+}
+
+} // namespace
+
+class EmaildImapSyncTest final : public QObject {
+  Q_OBJECT
+
+private slots:
+  void initTestCase() {
+    trustedFixture_ =
+        std::make_unique<ImapServerFixture>(QStringLiteral("trusted-implicit"));
+    QVERIFY2(trustedFixture_->ready(),
+             qPrintable(trustedFixture_->diagnostic()));
+    GError *error = nullptr;
+    auto *database = g_tls_file_database_new(
+        QFile::encodeName(trustedFixture_->certificatePath()).constData(), &error);
+    QVERIFY2(database, error ? error->message : "Missing test CA");
+    g_tls_backend_set_default_database(g_tls_backend_get_default(), database);
+    g_object_unref(database);
+  }
+
+  void ordinaryHostnameValidatedPkiUsesImplicitTls() {
+    const auto output = CamelImapAdapter().sync(
+        trustedEndpoint(*trustedFixture_), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    const auto diagnostic = output.diagnosticCode + QLatin1Char('\n') +
+                            trustedFixture_->transcript();
+    QVERIFY2(output.status == ImapSyncStatus::Ready, qPrintable(diagnostic));
+    QCOMPARE(output.authenticationMechanism, QStringLiteral("PLAIN"));
+    QCOMPARE(output.messages.size(), 2);
+    verifySafeAudit(*trustedFixture_);
+  }
+
+  void pinnedLoopbackUsesImplicitTlsAndParsesFoldersAndEnvelopes() {
+    ImapServerFixture fixture(QStringLiteral("implicit"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 3});
+    const auto diagnostic = output.diagnosticCode + QLatin1Char('\n') +
+                            fixture.transcript();
+    QVERIFY2(output.status == ImapSyncStatus::Ready, qPrintable(diagnostic));
+    QVERIFY(output.capabilities.contains(QStringLiteral("LIST-STATUS")));
+    QVERIFY(output.capabilities.contains(QStringLiteral("SPECIAL-USE")));
+    QCOMPARE(output.folders.size(), 8);
+
+    const auto *inbox = folder(output, QStringLiteral("INBOX"));
+    QVERIFY(inbox);
+    QCOMPARE(inbox->delimiter, QStringLiteral("/"));
+    QCOMPARE(inbox->specialUse, ImapSpecialUse::Inbox);
+    QVERIFY(inbox->selectable);
+    QVERIFY(inbox->subscribed);
+    QCOMPARE(inbox->uidValidity, quint64(777));
+    QCOMPARE(inbox->uidNext, quint64(16));
+    QCOMPARE(inbox->highestModSequence, quint64(25));
+    QCOMPARE(inbox->totalMessages, std::optional<quint64>(5));
+    QCOMPARE(inbox->unreadMessages, std::optional<quint64>(2));
+    const auto *projects = folder(output, QStringLiteral("Projects"));
+    QVERIFY(projects);
+    QVERIFY(!projects->selectable);
+    QVERIFY(!projects->totalMessages);
+    QVERIFY(!projects->unreadMessages);
+
+    QCOMPARE(output.messages.size(), 2);
+    QCOMPARE(output.messages[0].uid, quint64(14));
+    QCOMPARE(output.messages[1].uid, quint64(15));
+    // Numeric windows are strict; UID 13 is absent, so fewer than the three
+    // requested records is expected without widening the command.
+    QCOMPARE(output.nextFirstUid, quint64(16));
+    QVERIFY(!output.pageComplete);
+    QCOMPARE(output.messages[1].subject,
+             QStringLiteral("Newest bounded message"));
+    QCOMPARE(output.messages[1].rfcMessageId,
+             QStringLiteral("<newest-15@example.test>"));
+    QCOMPARE(output.messages[1].rfcSize, quint64(1440));
+    QVERIFY(output.messages[1].internalDateUtcMs > 0);
+    verifySafeAudit(fixture);
+  }
+
+  void pinnedLoopbackUsesMandatoryStartTls() {
+    ImapServerFixture fixture(QStringLiteral("starttls"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture, ImapTransportSecurity::StartTlsRequired),
+        QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(fixture.transcript()));
+    const auto transcript = fixture.transcript();
+    // Both the capability probe and the authenticated session require TLS.
+    QCOMPARE(auditCount(transcript, QStringLiteral("CONNECT")), 2);
+    QCOMPARE(auditCount(transcript, QStringLiteral("STARTTLS")), 2);
+    QCOMPARE(auditCount(transcript, QStringLiteral("TLS")), 2);
+    verifySafeAudit(fixture);
+  }
+
+  void exactBridgePinRejectsCertificateRotation() {
+    ImapServerFixture oldFixture(QStringLiteral("implicit"));
+    QVERIFY2(oldFixture.ready(), qPrintable(oldFixture.diagnostic()));
+    const auto oldPin = oldFixture.certificateSha256();
+    ImapServerFixture rotatedFixture(QStringLiteral("implicit"));
+    QVERIFY2(rotatedFixture.ready(), qPrintable(rotatedFixture.diagnostic()));
+    QVERIFY(oldPin != rotatedFixture.certificateSha256());
+    auto endpoint = pinnedEndpoint(rotatedFixture);
+    endpoint.certificateSha256 = oldPin;
+    const auto output = CamelImapAdapter().sync(
+        endpoint, QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    QCOMPARE(output.status, ImapSyncStatus::CertificateChanged);
+    QVERIFY(output.folders.isEmpty());
+    QVERIFY(output.messages.isEmpty());
+    QVERIFY(!output.selectedFolder);
+    QCOMPARE(auditCount(rotatedFixture.transcript(), QStringLiteral("AUTH")), 0);
+  }
+
+  void capabilityFallbackUsesListLsubAndStatusWithoutInventingCounts() {
+    ImapServerFixture fixture(QStringLiteral("fallback"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(fixture.transcript()));
+    QVERIFY(!output.capabilities.contains(QStringLiteral("LIST-STATUS")));
+    const auto *inbox = folder(output, QStringLiteral("INBOX"));
+    QVERIFY(inbox && inbox->totalMessages && inbox->unreadMessages);
+    QCOMPARE(*inbox->totalMessages, quint64(5));
+    QCOMPARE(*inbox->unreadMessages, quint64(2));
+    const auto transcript = fixture.transcript();
+    QVERIFY(auditCount(transcript, QStringLiteral("LSUB")) >= 1);
+    QVERIFY(auditCount(transcript, QStringLiteral("STATUS")) >= 1);
+    verifySafeAudit(fixture);
+  }
+
+  void numericUidWindowNeverWidensAcrossGaps() {
+    ImapServerFixture fixture(QStringLiteral("implicit"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"),
+                        ImapPageMode::StartingAtUid, 3, 5});
+    QVERIFY2(output.status == ImapSyncStatus::Ready,
+             qPrintable(fixture.transcript()));
+    QCOMPARE(output.messages.size(), 2);
+    QCOMPARE(output.messages[0].uid, quint64(3));
+    QCOMPARE(output.messages[1].uid, quint64(7));
+    QCOMPARE(output.nextFirstUid, quint64(8));
+    QVERIFY(!output.pageComplete);
+    QVERIFY(fixture.transcript().contains(QStringLiteral("UID_FETCH 3:7")));
+    verifySafeAudit(fixture);
+  }
+
+  void changedValidityReplacesStaleCursorInTheSameConnection() {
+    ImapServerFixture fixture(QStringLiteral("uidvalidity-change"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid,
+                        4, 3, 777});
+    QCOMPARE(output.status, ImapSyncStatus::Ready);
+    QVERIFY(output.selectedFolder);
+    QCOMPARE(output.selectedFolder->uidValidity, quint64(900));
+    QCOMPARE(output.firstFetchedUid, quint64(13));
+    QCOMPARE(output.nextFirstUid, quint64(16));
+    QCOMPARE(output.messages.size(), 2);
+    verifySafeAudit(fixture);
+  }
+
+  void changedCertificateBetweenProbeAndLoginPreventsAuthentication() {
+    ImapServerFixture fixture(QStringLiteral("rotate-before-login"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password), {});
+    QCOMPARE(output.status, ImapSyncStatus::CertificateChanged);
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, "CONNECT"), 2);
+    QCOMPARE(auditCount(transcript, "AUTH"), 0);
+    QVERIFY(output.messages.isEmpty());
+  }
+
+  void repeatedManualRefreshRechecksRecentFlags_data() {
+    QTest::addColumn<bool>("startTls");
+    QTest::newRow("implicit") << false;
+    QTest::newRow("starttls") << true;
+  }
+
+  void repeatedManualRefreshRechecksRecentFlags() {
+    QFETCH(bool, startTls);
+    ImapServerFixture fixture(startTls ? QStringLiteral("refresh-starttls")
+                                       : QStringLiteral("refresh"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto endpoint = pinnedEndpoint(
+        fixture, startTls ? ImapTransportSecurity::StartTlsRequired
+                          : ImapTransportSecurity::ImplicitTls);
+    CamelImapAdapter adapter;
+    const auto first = adapter.sync(endpoint, QByteArray(password), {});
+    QCOMPARE(first.status, ImapSyncStatus::Ready);
+    QCOMPARE(first.messages.size(), 5);
+    QVERIFY(!(first.messages.last().systemFlags & ImapMessageSeen));
+    const auto next = adapter.sync(endpoint, QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::StartingAtUid,
+                        first.nextFirstUid, 3, 777});
+    QVERIFY2(next.status == ImapSyncStatus::Ready, qPrintable(next.diagnosticCode));
+    QCOMPARE(next.firstFetchedUid, quint64(13));
+    QCOMPARE(next.messages.size(), 2);
+    QVERIFY(next.messages.first().systemFlags & ImapMessageFlagged);
+    QVERIFY(next.messages.last().systemFlags & ImapMessageSeen);
+    const auto transcript = fixture.transcript();
+    QVERIFY(!transcript.contains("VIOLATION"));
+    QCOMPARE(auditCount(transcript, "AUTH"), 2);
+    QCOMPARE(auditCount(transcript, "UID_FETCH"), 2);
+  }
+
+  void malformedFetchRejectsTheWholeResult() {
+    ImapServerFixture fixture(QStringLiteral("malformed"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    QCOMPARE(output.status, ImapSyncStatus::MalformedResponse);
+    QCOMPARE(output.diagnosticCode, QStringLiteral("malformed-response"));
+    QVERIFY(output.folders.isEmpty());
+    QVERIFY(output.messages.isEmpty());
+    QVERIFY(!output.selectedFolder);
+    verifySafeAudit(fixture, false);
+  }
+
+  void stalledFetchTimesOutAndLeavesNoPartialResult() {
+    ImapServerFixture fixture(QStringLiteral("stall"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto output =
+        CamelImapAdapter(CamelImapAdapter::Options{250, 512}).sync(
+            pinnedEndpoint(fixture), QByteArray(password),
+            ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1,
+                            2});
+    QCOMPARE(output.status, ImapSyncStatus::TimedOut);
+    QVERIFY2(elapsed.elapsed() < 3000, "timeout was not cancellation-bounded");
+    QVERIFY(output.folders.isEmpty());
+    QVERIFY(output.messages.isEmpty());
+    verifySafeAudit(fixture, false);
+  }
+
+  void callerCancellationInterruptsAStalledFetch() {
+    ImapServerFixture fixture(QStringLiteral("stall"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    std::unique_ptr<GCancellable, decltype(&g_object_unref)> cancellable(
+        g_cancellable_new(), &g_object_unref);
+    auto *cancelRef = G_CANCELLABLE(g_object_ref(cancellable.get()));
+    std::thread cancelThread([cancelRef] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      g_cancellable_cancel(cancelRef);
+      g_object_unref(cancelRef);
+    });
+    const auto output =
+        CamelImapAdapter(CamelImapAdapter::Options{5000, 512}).sync(
+            pinnedEndpoint(fixture), QByteArray(password),
+            ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1,
+                            2},
+            cancellable.get());
+    cancelThread.join();
+    QCOMPARE(output.status, ImapSyncStatus::Cancelled);
+    QVERIFY(output.folders.isEmpty());
+    QVERIFY(output.messages.isEmpty());
+    verifySafeAudit(fixture, false);
+  }
+
+  void authenticationIsAttemptedOnceAndDiagnosticsAreSecretFree() {
+    ImapServerFixture fixture(QStringLiteral("reject"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    const auto output = CamelImapAdapter().sync(
+        pinnedEndpoint(fixture), QByteArray(password),
+        ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest, 1, 2});
+    QCOMPARE(output.status, ImapSyncStatus::AuthenticationRejected);
+    QCOMPARE(output.diagnosticCode, QStringLiteral("authentication-rejected"));
+    QVERIFY(!output.diagnosticCode.contains(QString::fromLatin1(password)));
+    const auto transcript = fixture.transcript();
+    QCOMPARE(auditCount(transcript, QStringLiteral("AUTH")), 1);
+    QVERIFY(!transcript.contains(QString::fromLatin1(password)));
+    QVERIFY(!transcript.contains(QStringLiteral("person@example.test")));
+  }
+
+  void explicitRefreshReachesTheWindowThroughEmail1() {
+    ImapServerFixture fixture(QStringLiteral("implicit"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    EmailStorage storage(directory.filePath("mail"));
+    QVERIFY(storage.open().ok());
+    auto id = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
+    const EmailProfileBinding binding{
+        .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
+        .providerId = "proton", .displayName = "Test mailbox",
+        .adapterKind = "proton-mail-bridge", .bindingReceipt = id(),
+        .bindingGeneration = 2, .activationState = "active"};
+    QVERIFY(storage.reconcileProfile(binding).ok());
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "imap-service");
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "imap-app");
+    std::atomic_int requests = 0;
+    // Substitute only the installed process identities and the account lease.
+    // The wire adaptor, sync worker, encrypted IMAP connection and store are real.
+    ImapSyncCoordinator coordinator(storage, {
+        .acquireLease = [&, endpoint = pinnedEndpoint(fixture)](
+            HyprShelld::EmailCredentialLease::Request request, int) {
+          EmailCredentialLeaseResult lease;
+          ++requests;
+          lease.granted = true;
+          lease.requestId = request.requestId;
+          lease.profileId = request.profileId;
+          lease.bindingReceipt = request.bindingReceipt;
+          lease.bindingGeneration = request.bindingGeneration;
+          lease.role = request.role;
+          lease.credentialGeneration = id();
+          lease.endpoint = {"imap", endpoint.host, endpoint.port, "tls",
+                            endpoint.certificateSha256};
+          lease.audience = HyprShelld::EmailCredentialLease::canonicalEndpointAuthority(
+              lease.endpoint, request.role);
+          lease.loginName = endpoint.loginName;
+          lease.secret = SecureLeaseBytes(QByteArray(password));
+          lease.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+          return lease;
+        },
+        .sync = [](const MailEndpoint &endpoint, QByteArray secret,
+                   const ImapPageRequest &request, GCancellable *cancel) {
+          return CamelImapAdapter().sync(endpoint, std::move(secret), request, cancel);
+        }}, {});
+    EmailEngineService service(storage, nullptr, [&](const QString &peer) {
+      return peer == app.baseService();
+    });
+    service.setSyncRuntime(
+        [&](auto profile, auto done) {
+          return coordinator.request(std::move(profile), std::move(done));
+        },
+        [&](auto profileId) { coordinator.cancel(profileId); });
+    Email1Adaptor adaptor(&service);
+    QVERIFY(backend.registerObject(emailObjectPath, &service, QDBusConnection::ExportAdaptors));
+    QVERIFY(backend.registerService(emailBusName));
+    QVERIFY(app.registerService("org.hyprshelld.EmailApp1"));
+    QSignalSpy changes(&service, &EmailEngineService::MailboxChanged);
+    for (bool cached : {false, true}) {
+      HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const QString &owner) {
+        return owner == backend.baseService();
+      });
+      client.start();
+      QTRY_VERIFY(client.available());
+      client.selectProfile(binding.profileId);
+      QTRY_VERIFY(!client.busy());
+      QCOMPARE(requests.load(), cached ? 1 : 0);
+      if (!cached) {
+        QVERIFY(client.messages().isEmpty());
+        client.synchronize(binding.profileId);
+        QTRY_VERIFY_WITH_TIMEOUT(changes.size() >= 2 || !client.errorMessage().isEmpty(), 20000);
+        QVERIFY2(changes.size() >= 2, qPrintable(client.errorMessage()));
+        QCOMPARE(changes.last().at(1).toString(), QStringLiteral("metadata-ready"));
+      }
+      QTRY_COMPARE(client.folders().size(), 8);
+      QTRY_COMPARE(client.messages().size(), 5);
+      QCOMPARE(client.messages().first().toMap().value("subject").toString(),
+               QStringLiteral("Newest bounded message"));
+      QVERIFY(!client.messages().first().toMap().contains("body"));
+    }
+    QCOMPARE(requests.load(), 1);
+    verifySafeAudit(fixture);
+  }
+
+  void invalidEndpointAndBoundsNeverReachTheNetwork() {
+    ImapServerFixture fixture(QStringLiteral("implicit"));
+    QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+    auto endpoint = pinnedEndpoint(fixture);
+    endpoint.host = QStringLiteral("localhost");
+    QCOMPARE(CamelImapAdapter().sync(
+                 endpoint, QByteArray(password),
+                 ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest,
+                                 1, 2})
+                 .status,
+             ImapSyncStatus::Invalid);
+    QCOMPARE(CamelImapAdapter().sync(
+                 pinnedEndpoint(fixture), QByteArray(password),
+                 ImapPageRequest{QStringLiteral("INBOX"), ImapPageMode::Newest,
+                                 1, 201})
+                 .status,
+             ImapSyncStatus::Invalid);
+    QCOMPARE(auditCount(fixture.transcript(), QStringLiteral("AUTH")), 0);
+  }
+
+private:
+  std::unique_ptr<ImapServerFixture> trustedFixture_;
+};
+
+QTEST_GUILESS_MAIN(EmaildImapSyncTest)
+
+#include "emaild_imap_sync_test.moc"

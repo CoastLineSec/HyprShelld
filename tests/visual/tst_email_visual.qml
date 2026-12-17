@@ -46,6 +46,7 @@ TestCase {
 
                 property bool ready: true
                 property bool available: true
+                property QtObject messagePreview: QtObject {}
                 signal draftFinished(string operation, string scope, var result, string error)
                 function requestDraft(operation, scope, values) {
                     const draft = {draftId: "local-one", revision: "1", interrupted: true,
@@ -67,6 +68,7 @@ TestCase {
                 function selectFolder(profileId, folderId) {}
                 function selectMessage(messageId) {}
                 function refresh() {}
+                function synchronize(profileId) {}
                 function openOnlineAccounts() {}
             }
 
@@ -143,7 +145,7 @@ TestCase {
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
-            for (const state of ["mail", "empty", "error", "preferences", "reader", "drafts", "composer"])
+            for (const state of ["mail", "empty", "error", "preferences", "reader", "headers", "unified", "drafts", "composer"])
                 for (const layout of ["wide", "compact", "minimum", "rtl"])
                     rows.push({tag: mode + "-" + state + "-" + layout, mode, state, layout});
         return rows;
@@ -170,6 +172,30 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
+        } else if (data.state === "headers" || data.state === "unified") {
+            const unified = data.state === "unified";
+            const profileId = unified ? "unified-inbox" : "coastline";
+            const folderId = unified ? "unified-inbox" : "coastline-inbox";
+            const rows = profiles().map(profile => ({
+                accountName: profile.accountName, profileId: profile.profileId, unread: profile.profileId === "studio" ? 1 : 2,
+                statusText: "Headers available", draftScope: profile.profileId, syncEligible: true
+            }));
+            rows.unshift({profileId: "unified-inbox", accountName: "Unified Inbox", unified: true, syncEligible: true,
+                statusText: "All enabled inboxes"});
+            window.mail.profiles = rows;
+            window.mail.folders = unified ? [{profileId, folderId, name: "Unified Inbox", role: "inbox"}]
+                : folders().filter(folder => folder.profileId === profileId)
+                    .map(folder => Object.assign({}, folder, {unread: folder.role === "inbox" ? 2 : 0}));
+            window.mail.messages = messages().filter(message => unified || message.folderId === folderId)
+                .map(message => ({profileId, folderId, messageId: message.messageId,
+                    subject: message.profileId === "studio" ? "Color proofs for the exhibition" : message.subject,
+                    senderName: message.senderName, senderAddress: message.senderAddress, unread: message.unread,
+                    accountName: unified ? message.profileId === "studio" ? "Studio" : "CoastLine" : "",
+                    metadataOnly: true, flagged: message.flagged, receivedLabel: message.receivedLabel}));
+            window.view.selectProfile(profileId);
+            tryCompare(window.view, "selectedFolderId", folderId);
+            window.view.selectMessage("design");
+            verify(findChild(window, "emailReaderMetadataCopy").visible);
         } else if (data.state !== "empty") {
             window.mail.profiles = profiles();
             window.mail.folders = folders();

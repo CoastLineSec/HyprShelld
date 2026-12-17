@@ -69,6 +69,50 @@ QVariantMap snapshot(const qulonglong revision = 7)
     };
 }
 
+const auto inboxId = QStringLiteral("77777777-7777-4777-8777-777777777777");
+const auto archiveId = QStringLiteral("88888888-8888-4888-8888-888888888888");
+const auto messageId = QStringLiteral("99999999-9999-4999-8999-999999999999");
+
+QVariantMap imapSnapshot(int count = 1)
+{
+    auto value = snapshot();
+    QVariantList profiles;
+    for (int index = 0; index < count; ++index) {
+        auto row = profile();
+        row["adapterKind"] = "imap-smtp";
+        if (index > 0) {
+            row["profileId"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            row["bindingReceipt"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            row["displayName"] = QStringLiteral("Mailbox %1").arg(index);
+        }
+        profiles.append(row);
+    }
+    value["profiles"] = profiles;
+    value["mailState"] = "metadata-available";
+    return value;
+}
+
+QVariantMap cachedHeader()
+{
+    return {{"profileId", profileId}, {"folderId", inboxId}, {"messageId", messageId},
+            {"sender", "Alex <alex@example.invalid>"}, {"subject", "Lunch plans"},
+            {"receivedAtUtcMs", QVariant::fromValue(1725728376000LL)}, {"sizeBytes", QVariant::fromValue(123ULL)},
+            {"unread", true}, {"flagged", false}, {"metadataOnly", true}, {"attachmentState", "unknown"}};
+}
+
+QVariantMap cachedMailbox(const QString &selected = inboxId)
+{
+    const auto folder = [](const QString &id, const QString &role) {
+        return QVariantMap{{"profileId", profileId}, {"folderId", id}, {"name", role}, {"role", role},
+            {"selectable", true}, {"subscribed", true}, {"totalKnown", true}, {"total", QVariant::fromValue(1ULL)},
+            {"unreadKnown", true}, {"unread", QVariant::fromValue(1ULL)}};
+    };
+    return {{"version", 1u}, {"profileId", profileId}, {"selectedFolderId", selected},
+            {"state", "metadata-ready"}, {"errorCode", QString()}, {"hasMore", false},
+            {"folders", QVariantList{folder(inboxId, "inbox"), folder(archiveId, "archive")}},
+            {"messages", selected == inboxId ? QVariantList{cachedHeader()} : QVariantList{}}};
+}
+
 QDBusConnection draftBus()
 {
     return QDBusConnection::connectToBus(QDBusConnection::SessionBus, "draft-test-client");
@@ -155,6 +199,11 @@ public:
     bool delaySave = false;
     bool conflict = false;
     bool badAck = false;
+    bool delayMailbox = false;
+    QVariantMap mailbox;
+    QStringList folderRequests;
+    QStringList syncRequests;
+    int unifiedReads = 0;
 
 public slots:
     QVariantMap ListDrafts(const QString &id, const QString &receipt, qulonglong generation, uint offset)
@@ -223,6 +272,47 @@ public slots:
             && draftId == draft.value("draftId").toString() && revision == draft.value("revision").toULongLong();
     }
 
+    QVariantMap GetMailbox(const QString &id, const QString &folder, uint limit)
+    {
+        folderRequests.append(folder);
+        if (delayMailbox) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (id != profileId || limit != 100)
+            return {};
+        return mailbox.isEmpty() ? cachedMailbox(folder.isEmpty() ? inboxId : folder) : mailbox;
+    }
+
+    QVariantMap GetUnifiedInbox(uint limit)
+    {
+        ++unifiedReads;
+        if (limit != 100)
+            return {};
+        auto header = cachedHeader();
+        header["accountName"] = "Personal mail";
+        header["folderName"] = "Inbox";
+        return {{"version", 1u}, {"state", "ready"}, {"errorCode", QString()},
+                {"hasMore", false}, {"messages", QVariantList{header}}};
+    }
+
+    QVariantMap RequestSync(const QString &request, const QString &id, const QString &receipt, qulonglong generation)
+    {
+        if (QUuid(request).isNull())
+            return {};
+        for (const auto &value : snapshot_.value("profiles").toList()) {
+            const auto row = value.toMap();
+            if (row.value("profileId") == id && row.value("bindingReceipt") == receipt
+                && row.value("generation").toULongLong() == generation) {
+                syncRequests.append(id);
+                return {{"version", 1u}, {"requestId", badAck ? QString("private-error") : request},
+                        {"profileId", id}, {"state", "queued"}};
+            }
+        }
+        return {};
+    }
+
     QVariantMap GetSnapshot()
     {
         ++readCount;
@@ -250,6 +340,7 @@ public slots:
 
 signals:
     void SnapshotChanged(qulonglong revision);
+    void MailboxChanged(const QString &id, const QString &state, const QString &error);
     void AuthorityChanged(bool available);
 
 private:
@@ -285,12 +376,15 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 5);
+        QCOMPARE(projected.size(), 8);
+        QVERIFY(!projected.value("syncEligible").toBool());
+        QVERIFY(!projected.value("unified").toBool());
+        QVERIFY(!projected.value("syncing").toBool());
         QVERIFY(!projected.value("draftScope").toString().isEmpty());
         QCOMPARE(projected.value(QStringLiteral("profileId")).toString(), profileId);
         QCOMPARE(projected.value(QStringLiteral("accountName")).toString(), QStringLiteral("Personal mail"));
         QCOMPARE(projected.value(QStringLiteral("statusText")).toString(),
-            QStringLiteral("Access enabled · no mail downloaded"));
+            QStringLiteral("Local drafts only"));
         QVERIFY(!projected.contains(QStringLiteral("accountId")));
         QVERIFY(!projected.contains(QStringLiteral("serviceConnectionId")));
         QVERIFY(!projected.contains(QStringLiteral("bindingReceipt")));
@@ -300,6 +394,221 @@ private slots:
             QVERIFY(!text.contains(connectionId));
             QVERIFY(!text.contains(bindingReceipt));
         }
+    }
+
+    void mailboxIsLocalUntilExplicitSync()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        QCOMPARE(client.folders().size(), 2);
+        QCOMPARE(client.profiles().first().toMap().value("unread").toUInt(), 1u);
+        const auto first = client.messages().first().toMap();
+        QCOMPARE(first.value("senderName").toString(), QStringLiteral("Alex"));
+        QCOMPARE(first.value("senderAddress").toString(), QStringLiteral("alex@example.invalid"));
+        QCOMPARE(first.value("profileId").toString(), profileId);
+        QVERIFY(first.value("metadataOnly").toBool());
+        QVERIFY(!first.contains("sender"));
+        client.selectMessage(messageId);
+        client.selectFolder(profileId, messageId);
+        QCOMPARE(runtime.folderRequests.size(), 1);
+        client.selectFolder(profileId, archiveId);
+        QVERIFY(client.messages().isEmpty());
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(runtime.folderRequests.last(), archiveId);
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(runtime.folderRequests.last(), archiveId);
+        QVERIFY(runtime.syncRequests.isEmpty());
+        client.synchronize(profileId);
+        client.synchronize(profileId);
+        QTRY_COMPARE(runtime.syncRequests, QStringList{profileId});
+        QVERIFY(client.profiles().first().toMap().value("syncing").toBool());
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.profiles().first().toMap().value("syncing").toBool() && !client.busy());
+        QCOMPARE(runtime.folderRequests.last(), archiveId);
+        QVERIFY(client.messages().isEmpty());
+        client.selectProfile(profileId);
+        QTRY_COMPARE(client.messages().size(), 1);
+        QVERIFY(client.errorMessage().isEmpty());
+    }
+
+    void unifiedInboxBoundsRequestsAndOmitsInactiveAccounts()
+    {
+        auto value = imapSnapshot(6);
+        auto profiles = value.value("profiles").toList();
+        auto paused = profiles.takeLast().toMap();
+        paused["activationState"] = "paused";
+        paused["backgroundEnabled"] = false;
+        profiles.append(paused);
+        value["profiles"] = profiles;
+        FakeEmailRuntime runtime(value);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        QCOMPARE(runtime.unifiedReads, 1);
+        const auto unified = client.profiles().first().toMap();
+        QVERIFY(unified.value("unified").toBool());
+        QVERIFY(unified.value("draftScope").toString().isEmpty());
+        QCOMPARE(client.messages().first().toMap().value("profileId"), unified.value("profileId"));
+        QCOMPARE(client.messages().first().toMap().value("accountName").toString(), QStringLiteral("Personal mail"));
+        client.synchronize(paused.value("profileId").toString());
+        client.synchronize("unified-inbox");
+        QTRY_COMPARE(runtime.syncRequests.size(), 4);
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_COMPARE(runtime.syncRequests.size(), 5);
+        QVERIFY(!runtime.syncRequests.contains(paused.value("profileId").toString()));
+        for (int i = 1; i < 5; ++i)
+            emit runtime.MailboxChanged(runtime.syncRequests.at(i), "metadata-ready", {});
+        QTRY_VERIFY(!client.profiles().first().toMap().value("syncing").toBool() && !client.busy());
+        QVERIFY(client.errorMessage().isEmpty());
+    }
+
+    void unrelatedProfileChangeKeepsFolderAndPendingRequest()
+    {
+        auto value = imapSnapshot(2);
+        FakeEmailRuntime runtime(value);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(runtime.unifiedReads, 1);
+        client.selectProfile(profileId);
+        QTRY_COMPARE(client.folders().size(), 2);
+        client.selectFolder(profileId, archiveId);
+        QTRY_VERIFY(!client.busy());
+        client.synchronize(profileId);
+        QTRY_COMPARE(runtime.syncRequests.size(), 1);
+        value["profiles"] = QVariantList{value.value("profiles").toList().first()};
+        value["revision"] = QVariant::fromValue(8ULL);
+        runtime.replaceSnapshot(value);
+        QTRY_VERIFY(client.profiles().size() == 1 && !client.busy());
+        QCOMPARE(runtime.folderRequests.last(), archiveId);
+        QVERIFY(client.profiles().first().toMap().value("syncing").toBool());
+        client.synchronize(profileId);
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_VERIFY(!client.profiles().first().toMap().value("syncing").toBool() && !client.busy());
+        QCOMPARE(runtime.syncRequests.size(), 1);
+        QCOMPARE(runtime.folderRequests.last(), archiveId);
+    }
+
+    void malformedMailboxRepliesAreAtomic_data()
+    {
+        QTest::addColumn<QVariantMap>("value");
+        auto box = cachedMailbox();
+        auto header = cachedHeader();
+        header["body"] = "private-error";
+        box["messages"] = QVariantList{header};
+        QTest::newRow("unrequested body") << box;
+        header = cachedHeader();
+        header["profileId"] = accountId;
+        box["messages"] = QVariantList{header};
+        QTest::newRow("foreign profile") << box;
+        header = cachedHeader();
+        header["folderId"] = archiveId;
+        box["messages"] = QVariantList{header};
+        QTest::newRow("foreign folder") << box;
+        box["messages"] = QVariantList{cachedHeader(), cachedHeader()};
+        QTest::newRow("duplicate message") << box;
+        box["messages"] = QStringLiteral("private-error");
+        QTest::newRow("invalid collection") << box;
+        box = cachedMailbox();
+        box["hasMore"] = true;
+        QTest::newRow("impossible pagination") << box;
+        box = cachedMailbox();
+        auto folders = box.value("folders").toList();
+        auto inbox = folders.first().toMap();
+        inbox["selectable"] = false;
+        folders[0] = inbox;
+        box["folders"] = folders;
+        QTest::newRow("unselectable folder") << box;
+    }
+
+    void malformedMailboxRepliesAreAtomic()
+    {
+        QFETCH(QVariantMap, value);
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        runtime.mailbox = value;
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.ready());
+        QVERIFY(client.messages().isEmpty());
+        QVERIFY(client.folders().isEmpty());
+        QVERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.errorMessage().contains("private-error"));
+        QVERIFY(!client.profiles().first().toMap().value("draftScope").toString().isEmpty());
+    }
+
+    void unverifiedOwnerCannotReadOrSync()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, [](const auto &, const auto &) { return false; });
+        client.start();
+        QTRY_VERIFY(client.ready());
+        client.synchronize(profileId);
+        QVERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(runtime.folderRequests.isEmpty());
+        QVERIFY(runtime.syncRequests.isEmpty());
+    }
+
+    void delayedMailboxCannotReappearAfterPause()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        runtime.delayMailbox = true;
+        client.refresh();
+        QTRY_COMPARE(runtime.folderRequests.size(), 2);
+        auto paused = profile();
+        paused["adapterKind"] = "imap-smtp";
+        paused["activationState"] = "paused";
+        paused["backgroundEnabled"] = false;
+        auto value = snapshot(8);
+        value["profiles"] = QVariantList{paused};
+        runtime.replaceSnapshot(value);
+        QTRY_VERIFY(!client.busy() && client.folders().isEmpty());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(cachedMailbox()))));
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTest::qWait(100);
+        QVERIFY(client.messages().isEmpty());
+        QVERIFY(client.folders().isEmpty());
+        client.synchronize(profileId);
+        QVERIFY(runtime.syncRequests.isEmpty());
+    }
+
+    void invalidSyncAcknowledgementRetainsCache()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.badAck = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.synchronize(profileId);
+        QTRY_VERIFY(!client.errorMessage().isEmpty());
+        QVERIFY(!client.errorMessage().contains("private-error"));
+        QVERIFY(!client.profiles().first().toMap().value("syncing").toBool());
+        QCOMPARE(client.messages().size(), 1);
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(client.folders().isEmpty());
+        QVERIFY(client.messages().isEmpty());
+        const auto row = client.profiles().first().toMap();
+        QVERIFY(!row.value("syncEligible").toBool());
+        QVERIFY(!row.value("syncing").toBool());
+        QCOMPARE(row.value("unread").toUInt(), 0u);
+        emit runtime.AuthorityChanged(true);
+        QTRY_COMPARE(client.messages().size(), 1);
+        QCOMPARE(runtime.syncRequests.size(), 1);
     }
 
     void waitForExplicitStartup()

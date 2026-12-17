@@ -3,30 +3,52 @@
 #include "email_storage.h"
 
 #include <QDBusContext>
+#include <QDBusServiceWatcher>
+#include <QHash>
 #include <QObject>
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 namespace HyprShelld::Emaild {
 
 inline constexpr auto emailBusName = "org.hyprshelld.Email1";
 inline constexpr auto emailObjectPath = "/org/hyprshelld/Email1";
 inline constexpr quint32 emailInterfaceVersion = 1;
+inline constexpr uint maximumEmailMailboxPageSize = 200;
+
+struct EmailSyncOutcome final {
+  QString state;
+  QString errorCode;
+};
 
 class EmailEngineService final : public QObject, protected QDBusContext {
   Q_OBJECT
   Q_CLASSINFO("D-Bus Interface", "org.hyprshelld.Email1")
 
 public:
-  using DraftPeerCheck = std::function<bool(const QString &)>;
+  using SyncCompletion = std::function<void(EmailSyncOutcome)>;
+  using SyncRequester =
+      std::function<bool(EmailProfileBinding, SyncCompletion)>;
+  using SyncCanceller = std::function<void(std::optional<QString>)>;
+
+  using ApplicationPeerCheck = std::function<bool(const QString &)>;
   explicit EmailEngineService(EmailStorage &storage, QObject *parent = nullptr,
-                              DraftPeerCheck verifyDraftPeer = {});
+                              ApplicationPeerCheck verifyApplicationPeer = {});
   void setAuthorityAvailable(bool available);
   [[nodiscard]] bool authorityAvailable() const;
+  void setSyncRuntime(SyncRequester requester, SyncCanceller canceller);
 
 public slots:
   [[nodiscard]] QVariantMap GetSnapshot();
+  [[nodiscard]] QVariantMap GetMailbox(const QString &profileId,
+                                       const QString &folderId, uint limit);
+  [[nodiscard]] QVariantMap GetUnifiedInbox(uint limit);
+  [[nodiscard]] QVariantMap RequestSync(const QString &requestId,
+                                        const QString &profileId,
+                                        const QString &bindingReceipt,
+                                        qulonglong bindingGeneration);
   [[nodiscard]] qulonglong SetPreferences(
       const QString &requestId, qulonglong expectedRevision,
       const QVariantMap &preferences);
@@ -69,11 +91,13 @@ public slots:
 signals:
   void SnapshotChanged(qulonglong revision);
   void AuthorityChanged(bool available);
+  void MailboxChanged(const QString &profileId, const QString &state,
+                      const QString &errorCode);
 
 private:
   [[nodiscard]] bool validRequestId(QStringView requestId) const;
   [[nodiscard]] bool admitMutation();
-  [[nodiscard]] bool admitDraftAccess();
+  [[nodiscard]] bool admitApplicationAccess();
   [[nodiscard]] bool admitConfigMutation();
   [[nodiscard]] bool authorizedCaller(QStringView wellKnownService) const;
   void fail(const QString &name, const QString &message);
@@ -81,10 +105,24 @@ private:
                                       bool includeCreated);
   [[nodiscard]] QVariantMap projectSnapshot(
       const EmailStorageSnapshot &snapshot) const;
+  [[nodiscard]] std::optional<EmailProfileBinding>
+  profileBinding(QStringView profileId, bool requireActive) const;
+  [[nodiscard]] QVariantMap projectMailbox(
+      const EmailProfileBinding &binding, QStringView requestedFolderId,
+      uint limit);
+  void completeSync(const EmailProfileBinding &binding,
+                    EmailSyncOutcome outcome);
+  [[nodiscard]] bool syncing(const EmailProfileBinding &binding) const;
 
   EmailStorage &storage_;
-  DraftPeerCheck verifyDraftPeer_;
+  ApplicationPeerCheck verifyApplicationPeer_;
   bool authorityAvailable_ = true;
+  SyncRequester syncRequester_;
+  SyncCanceller syncCanceller_;
+  QHash<QString, QPair<QString, quint64>> pendingSyncProfiles_;
+  QDBusServiceWatcher applicationWatcher_;
+  QHash<QString, QString> foregroundOwners_;
+  QHash<QString, QString> syncErrors_;
 };
 
 } // namespace HyprShelld::Emaild

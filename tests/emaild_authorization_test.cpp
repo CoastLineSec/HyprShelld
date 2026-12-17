@@ -171,6 +171,14 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
                  {profileId, receipt, 1ULL, 0U});
   QCOMPARE(reply.errorName(),
            QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized"));
+  for (const auto &query : {
+           std::pair<QString, QVariantList>{"GetMailbox", {profileId, QString{}, 50u}},
+           {"GetUnifiedInbox", {50u}},
+           {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {
+    reply = invoke(strangerConnection, query.first, query.second);
+    QCOMPARE(reply.errorName(),
+             QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized"));
+  }
   QVERIFY(strangerConnection.unregisterService(appName));
 
   QVERIFY(accountsConnection.unregisterService(
