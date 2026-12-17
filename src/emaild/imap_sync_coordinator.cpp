@@ -535,6 +535,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
         .systemFlags = storageFlags(source.systemFlags),
         .keywords = std::move(keywords),
         .nativeId = source.nativeId,
+        .replyHeaders = ReplyHeaders{source.to, source.cc, source.replyTo, source.references},
     });
   }
   const auto applied = storage_.applyImapSync(

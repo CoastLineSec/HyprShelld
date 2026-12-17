@@ -1,6 +1,7 @@
 #include "email_storage.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_thread.h"
 
 #include <QDir>
 #include <QFile>
@@ -316,6 +317,21 @@ void rollback(sqlite3 *database) { static_cast<void>(execute(database, "ROLLBACK
           (folder.uidNext == 0 && folder.highestModSequence == 0));
 }
 
+bool validReplyHeaders(const ReplyHeaders &headers) {
+  qsizetype total = 0;
+  for (const auto *list : {&headers.to, &headers.cc, &headers.replyTo, &headers.references}) {
+    const bool ids = list == &headers.references;
+    if (list->size() > (ids ? 32 : maximumImapRecipientCount))
+      return false;
+    for (const auto &value : *list) {
+      if (value.isEmpty() || !validSingleLine(value, ids ? 998 : maximumImapAddress))
+        return false;
+      total += value.size();
+    }
+  }
+  return total <= 32 * 1024;
+}
+
 [[nodiscard]] bool validImapEnvelope(const ImapMessageEnvelope &message) {
   return validUuid(message.messageId) && message.uid != 0 &&
          validSqliteUnsigned(message.uid) &&
@@ -329,6 +345,7 @@ void rollback(sqlite3 *database) { static_cast<void>(execute(database, "ROLLBACK
                            maximumImapAddress, false, false) &&
          validSingleLine(message.subject, maximumImapHeader) &&
          validSingleLine(message.nativeId, 1024) &&
+         (!message.replyHeaders || validReplyHeaders(*message.replyHeaders)) &&
          (message.systemFlags & ~imapMessageFlagsMask) == 0 &&
          validImapTextList(message.keywords, maximumImapKeywordsPerMessage,
                            maximumImapKeyword, true, true);
@@ -956,6 +973,21 @@ ALTER TABLE message_text ADD COLUMN attachment_info TEXT NOT NULL DEFAULT ''
   CHECK(length(CAST(attachment_info AS BLOB))<=16384);
 PRAGMA user_version=10;
 )SQL";
+  constexpr auto replyMetadata = R"SQL(
+CREATE TABLE IF NOT EXISTS message_reply_headers (
+  message_id TEXT PRIMARY KEY REFERENCES messages(message_id) ON DELETE CASCADE,
+  recipients_to TEXT NOT NULL, recipients_cc TEXT NOT NULL,
+  reply_to TEXT NOT NULL, thread_refs TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS draft_threads (
+  draft_id TEXT PRIMARY KEY REFERENCES drafts(draft_id) ON DELETE CASCADE,
+  in_reply_to TEXT NOT NULL, thread_refs TEXT NOT NULL
+);
+-- Graph's saved page URLs select the old fields. A normal refresh obtains
+-- a fresh cursor with Reply-To without relaxing the adapter's URL checks.
+UPDATE folders SET sync_cursor='api:' WHERE sync_cursor LIKE 'api:https://graph.microsoft.com/%';
+PRAGMA user_version=11;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -965,7 +997,8 @@ PRAGMA user_version=10;
                     (version >= 7 || execute(database, mailboxPages)) &&
                     (version >= 8 || execute(database, messageText)) &&
                     (version >= 9 || execute(database, formattedText)) &&
-                    execute(database, attachmentInventory) && commit(database);
+                    (version >= 10 || execute(database, attachmentInventory)) &&
+                    execute(database, replyMetadata) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -999,7 +1032,8 @@ readOptionalUnsignedColumn(sqlite3_stmt *statement, const int column) {
   return validUuid(draft.draftId) && validSingleLine(draft.to, 4096) &&
          validSingleLine(draft.cc, 4096) && validSingleLine(draft.bcc, 4096) &&
          validSingleLine(draft.subject, 998) &&
-         validBoundedText(draft.plainBody, maximumStoredText, true);
+         validBoundedText(draft.plainBody, maximumStoredText, true) &&
+         EmailThread::valid(draft.inReplyTo, draft.references);
 }
 
 // SQLite's built-in case-insensitive LIKE only folds ASCII and treats % and _
@@ -1033,6 +1067,8 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
     draft.cc = readTextColumn(row, 7);
     draft.bcc = readTextColumn(row, 8);
     draft.plainBody = readTextColumn(row, 9);
+    draft.inReplyTo = readTextColumn(row, 10);
+    draft.references = readTextColumn(row, 11);
   }
   return draft.revision && draft.updatedUtcMs > 0 && draft.createdUtcMs > 0 &&
          (interrupted == 0 || interrupted == 1) && validDraft(draft);
@@ -1466,6 +1502,13 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("recipients"), QStringLiteral("subject"),
                      QStringLiteral("received_utc_ms"), QStringLiteral("junk_origin"),
                      QStringLiteral("notification_state")}) &&
+         hasColumns(database, u"message_reply_headers",
+                    {QStringLiteral("message_id"), QStringLiteral("recipients_to"),
+                     QStringLiteral("recipients_cc"), QStringLiteral("reply_to"),
+                     QStringLiteral("thread_refs")}) &&
+         hasColumns(database, u"draft_threads",
+                    {QStringLiteral("draft_id"), QStringLiteral("in_reply_to"),
+                     QStringLiteral("thread_refs")}) &&
          hasColumns(database, u"message_text",
                     {QStringLiteral("message_id"), QStringLiteral("plain_text"),
                      QStringLiteral("html_text"), QStringLiteral("attachment_info")}) &&
@@ -2372,8 +2415,9 @@ DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
   Statement row;
   if (!row.prepare(database.get(),
                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
-                   "recipients_to,subject,created_utc_ms,recipients_cc,recipients_bcc,plain_body "
-                   "FROM drafts WHERE draft_id=? AND NOT EXISTS "
+                   "recipients_to,subject,created_utc_ms,recipients_cc,recipients_bcc,plain_body,"
+                   "in_reply_to,thread_refs FROM drafts LEFT JOIN draft_threads USING(draft_id) "
+                   "WHERE draft_id=? AND NOT EXISTS "
                    "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
       !bindText(row.get(), 1, draftId))
     return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
@@ -2514,6 +2558,20 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
       sqlite3_bind_int64(trim.get(), 2, static_cast<qint64>(next) - maximumDraftHistory) ==
           SQLITE_OK &&
       sqlite3_step(trim.get()) == SQLITE_DONE;
+  if (okay && !draft.inReplyTo.isEmpty()) {
+    // A thread belongs to the draft, not to an individual autosave.
+    Statement thread;
+    if (!thread.prepare(database.get(), current
+            ? "SELECT 1 FROM draft_threads WHERE draft_id=? AND in_reply_to=? AND thread_refs=?"
+            : "INSERT INTO draft_threads(draft_id,in_reply_to,thread_refs) VALUES(?,?,?)") ||
+        !bindText(thread.get(), 1, draft.draftId) ||
+        !bindText(thread.get(), 2, draft.inReplyTo) ||
+        !bindText(thread.get(), 3, draft.references) ||
+        sqlite3_step(thread.get()) != (current ? SQLITE_ROW : SQLITE_DONE)) {
+      rollback(database.get());
+      return {{StorageError::StorageFailure, QStringLiteral("draft-thread-failed")}, current};
+    }
+  }
   if (okay && draft.attachments) {
     const auto files = updateAttachments(database.get(), draft.draftId,
                                          *draft.attachments);
@@ -3075,6 +3133,25 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
         sqlite3_step(upsert.get()) == SQLITE_DONE;
     if (!wrote)
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    // An absent row marks metadata from a client that merged To and Cc.
+    // Never infer a reply target from that old display string.
+    Statement reply;
+    if (message.replyHeaders) {
+      const auto &h = *message.replyHeaders;
+      if (!reply.prepare(database.get(), "INSERT OR REPLACE INTO message_reply_headers"
+                        "(message_id,recipients_to,recipients_cc,reply_to,thread_refs) VALUES(?,?,?,?,?)") ||
+          !bindText(reply.get(), 1, messageId) ||
+          !bindText(reply.get(), 2, encodeStringList(h.to)) ||
+          !bindText(reply.get(), 3, encodeStringList(h.cc)) ||
+          !bindText(reply.get(), 4, encodeStringList(h.replyTo)) ||
+          !bindText(reply.get(), 5, encodeStringList(h.references)))
+        return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    } else if (!reply.prepare(database.get(), "DELETE FROM message_reply_headers WHERE message_id=?") ||
+               !bindText(reply.get(), 1, messageId)) {
+      return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    }
+    if (sqlite3_step(reply.get()) != SQLITE_DONE)
+      return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     Statement clearKeywords;
     if (!clearKeywords.prepare(
             database.get(),
@@ -3317,9 +3394,12 @@ MessageReadResult EmailStorage::readMessage(
   Statement row;
   if (!row.prepare(database.get(),
           "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id,"
-          "t.plain_text,t.html_text,t.attachment_info FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
+          "t.plain_text,t.html_text,t.attachment_info,h.recipients_to,h.recipients_cc,h.reply_to,"
+          "h.thread_refs,m.sender,m.subject,m.rfc_message_id,m.internal_date_utc_ms,f.special_use "
+          "FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
           "AND m.binding_generation=f.binding_generation "
           "LEFT JOIN message_text t ON m.message_id=t.message_id "
+          "LEFT JOIN message_reply_headers h ON m.message_id=h.message_id "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
           "AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0") ||
       !bindUnsigned(row.get(), 1, scope.generation) ||
@@ -3340,6 +3420,26 @@ MessageReadResult EmailStorage::readMessage(
       !validSingleLine(result.source.nativeId, 1024) ||
       result.source.rfcSize > maximumImapRfcSize)
     return {{StorageError::StorageFailure, QStringLiteral("invalid-message-source")}};
+  if (sqlite3_column_type(row.get(), 8) == SQLITE_TEXT) {
+    ReplyHeaders h;
+    const auto sender = readTextColumn(row.get(), 12);
+    const auto subject = readTextColumn(row.get(), 13);
+    const auto rfcId = readTextColumn(row.get(), 14);
+    if (decodeStringList(readTextColumn(row.get(), 8), h.to, maximumImapRecipientCount) &&
+        decodeStringList(readTextColumn(row.get(), 9), h.cc, maximumImapRecipientCount) &&
+        decodeStringList(readTextColumn(row.get(), 10), h.replyTo, maximumImapRecipientCount) &&
+        decodeStringList(readTextColumn(row.get(), 11), h.references, 32) &&
+        validReplyHeaders(h) && validSingleLine(sender, maximumImapAddress) &&
+        validSingleLine(subject, maximumImapHeader)) {
+      result.replyHeaders = {
+          {QStringLiteral("sender"), sender}, {QStringLiteral("to"), h.to},
+          {QStringLiteral("cc"), h.cc}, {QStringLiteral("replyTo"), h.replyTo},
+          {QStringLiteral("references"), h.references}, {QStringLiteral("subject"), subject},
+          {QStringLiteral("messageId"), validSingleLine(rfcId, maximumImapHeader) ? rfcId : QString{}},
+          {QStringLiteral("receivedAtUtcMs"), sqlite3_column_int64(row.get(), 15)},
+          {QStringLiteral("sent"), readTextColumn(row.get(), 16) == u"sent"}};
+    }
+  }
   if (sqlite3_column_type(row.get(), 5) == SQLITE_TEXT &&
       sqlite3_column_bytes(row.get(), 5) <= maximumPlainBodyBytes) {
     const auto text = readTextColumn(row.get(), 5);

@@ -15,6 +15,9 @@ ShellSectionBackground {
     property string sourceFolder: ""
     property bool lifecycleBlocked: false
     property bool showBackButton: false
+    property bool canRespond: false
+    readonly property bool readComplete: ["loaded", "cached", "no-plain-text", "too-large"].includes(readState)
+    readonly property bool showActions: readComplete && !!reading.replyReady && !!reading.sourceScope
     readonly property bool hasMessage: !!message && !!message.messageId
     readonly property string readState: hasMessage && message.metadataOnly === true
         && reading.messageId === message.messageId ? reading.state || "" : ""
@@ -41,6 +44,7 @@ ShellSectionBackground {
     readonly property string messageKey: hasMessage ? JSON.stringify([message.profileId, message.folderId, message.messageId]) : ""
     signal backRequested()
     signal readRequested()
+    signal respondRequested(string operation)
     signal checkAttachmentsRequested()
 
     clip: true
@@ -51,16 +55,63 @@ ShellSectionBackground {
         body.deselect();
     }
 
+    component Response: EmailButton {
+        id: button
+        required property string operation
+        required property string key
+        objectName: "emailRespond-" + operation
+        visible: root.showActions
+        enabled: root.canRespond
+        flat: true
+        implicitHeight: 38
+        implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
+        horizontalPadding: tools.width < 360 ? 6 : 10
+        Accessible.name: text
+        Accessible.description: key
+        ToolTip.text: text + " (" + key + ")"
+        ToolTip.visible: hovered
+        ToolTip.delay: 500
+        onClicked: root.respondRequested(operation)
+        Shortcut {
+            sequence: button.key
+            enabled: button.visible && button.enabled
+            onActivated: button.click()
+        }
+        contentItem: RowLayout {
+            spacing: 6
+            EmailIcon {
+                visible: tools.width >= 340
+                name: button.operation
+                color: button.enabled ? ShellTheme.accentText : ShellTheme.onSurfaceDisabled
+            }
+            Label {
+                text: button.text
+                font: button.font
+                color: button.enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+            }
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: ControlMetrics.precise ? 14 : root.width < 400 ? 16 : 22
         spacing: ControlMetrics.panelGap
-        EmailButton {
-            objectName: "emailReaderBack"
-            visible: root.showBackButton
-            text: qsTr("Back")
-            enabled: !root.lifecycleBlocked
-            onClicked: root.backRequested()
+        RowLayout {
+            id: tools
+            visible: root.showBackButton || root.showActions
+            Layout.fillWidth: true
+            spacing: 4
+            EmailButton {
+                objectName: "emailReaderBack"
+                visible: root.showBackButton
+                text: qsTr("Back")
+                enabled: !root.lifecycleBlocked
+                onClicked: root.backRequested()
+            }
+            Item { Layout.fillWidth: true }
+            Response { operation: "reply"; text: qsTr("Reply"); key: "Ctrl+R" }
+            Response { operation: "replyAll"; text: qsTr("Reply All"); key: "Ctrl+Shift+R" }
+            Response { operation: "forward"; text: qsTr("Forward"); key: "Ctrl+Shift+F" }
         }
 
         ShellScrollView {
@@ -90,6 +141,15 @@ ShellSectionBackground {
                     font.pixelSize: ControlMetrics.precise || root.width < 400 ? 21 : 25
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
+                }
+
+                Label {
+                    objectName: "emailReplySyncNotice"
+                    Layout.fillWidth: true
+                    visible: root.readComplete && !root.showActions
+                    text: qsTr("Sync this mailbox and reopen the message to reply or forward.")
+                    color: ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
                 }
 
                 RowLayout {

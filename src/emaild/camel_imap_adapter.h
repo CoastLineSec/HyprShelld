@@ -90,6 +90,10 @@ struct ImapEnvelopeMetadata final {
   QStringList recipients;
   QString subject;
   QString nativeId;
+  QStringList to;
+  QStringList cc;
+  QStringList replyTo;
+  QStringList references;
 
   friend bool operator==(const ImapEnvelopeMetadata &,
                          const ImapEnvelopeMetadata &) = default;

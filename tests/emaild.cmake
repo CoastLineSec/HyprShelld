@@ -85,6 +85,12 @@ add_test(NAME email-drafts COMMAND "${HYPRSHELLD_EMAILD_DBUS_RUN_SESSION}"
 set_tests_properties(email-drafts PROPERTIES TIMEOUT 30 LABELS "email;dbus"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
 
+qt_add_executable(hyprshelld-email-reply-message-test email_reply_message_test.cpp)
+target_include_directories(hyprshelld-email-reply-message-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-email-reply-message-test PRIVATE hyprshelld-email-client Qt6::Test)
+add_test(NAME email-reply-message COMMAND hyprshelld-email-reply-message-test)
+set_tests_properties(email-reply-message PROPERTIES TIMEOUT 30 LABELS email)
+
 qt_add_executable(hyprshelld-email-message-import-test email_message_import_test.cpp)
 target_include_directories(hyprshelld-email-message-import-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-email-message-import-test PRIVATE hyprshelld-email-client Qt6::Test)

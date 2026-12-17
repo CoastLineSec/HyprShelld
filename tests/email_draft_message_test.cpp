@@ -49,6 +49,7 @@ class EmailDraftMessageTest final : public QObject {
 private slots:
     void roundTrip();
     void rejectsPrivateAndInvalidInput();
+    void replyThread();
     void maximumSize();
 };
 
@@ -86,6 +87,22 @@ void EmailDraftMessageTest::rejectsPrivateAndInvalidInput()
     QVERIFY(!DraftMessage::encode(draft(), {file(u"cover\nBcc: hidden"_s, {})}));
     QVERIFY(!DraftMessage::encode(draft(), {QVariantMap{{u"id"_s, u"missing"_s}}}));
     QVERIFY(!DraftMessage::encode(draft(), {file(u"big"_s, QByteArray(EmailAttachment::maxFileBytes + 1, 'a'))}));
+}
+
+void EmailDraftMessageTest::replyThread()
+{
+    auto fields = draft();
+    fields[u"inReplyTo"_s] = u"<parent@example.test>"_s;
+    QVERIFY(!DraftMessage::encode(fields, {}));
+    fields[u"references"_s] = u"<root@example.test> <intermediate-message@example.test> <parent@example.test>"_s;
+    const auto bytes = DraftMessage::encode(fields, {});
+    QVERIFY(bytes);
+    QVERIFY(bytes->contains("In-Reply-To: <parent@example.test>\r\n"));
+    QVERIFY(bytes->contains("References: <root@example.test> <intermediate-message@example.test>\r\n <parent@example.test>\r\n"));
+    fields[u"references"_s] = u"<root@example.test>\r\nBcc: secret@example.test <parent@example.test>"_s;
+    QVERIFY(!DraftMessage::encode(fields, {}));
+    fields[u"references"_s] = u"<other@example.test>"_s;
+    QVERIFY(!DraftMessage::encode(fields, {}));
 }
 
 void EmailDraftMessageTest::maximumSize()

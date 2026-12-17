@@ -33,6 +33,9 @@ Item {
                     switch (icon.name) {
                     case "mail": return "M5 4.5H19Q22 4.5 22 7.5V16.5Q22 19.5 19 19.5H5Q2 19.5 2 16.5V7.5Q2 4.5 5 4.5Z M3 6L12 13L21 6";
                     case "inbox": return "M2 13L6 4H18L22 13V20H2Z M2 13H8L10 16H14L16 13H22";
+                    case "reply": return "M9 4L3 10L9 16 M3 10H12Q21 10 21 20";
+                    case "replyAll": return "M8 4L2 10L8 16 M14 4L8 10L14 16 M8 10H14Q22 10 22 20";
+                    case "forward": return "M15 4L21 10L15 16 M21 10H12Q3 10 3 20";
                     case "sent": return "M3 10L21 3L14 21L11 13Z M11 13L21 3";
                     case "drafts": return "M3 21L4 16L17 3L21 7L8 20Z M14 6L18 10";
                     case "archive": return "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14";

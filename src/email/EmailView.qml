@@ -20,16 +20,19 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool attachmentModal: !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool readerModal: replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
+        && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
+        && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
-        || !!mail.receivedStore?.exporting
+        || replyDialog.saving || !!mail.receivedStore?.exporting
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing
-        && !attachmentModal && !downloading
+        && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
         && !preferencesDialog.visible && !readingDialog.visible && !closeDialog.visible
     readonly property EmailMessagePreview preview: previewLoader.item as EmailMessagePreview
-    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !attachmentModal
+    readonly property bool canClose: !messagePicker.visible && !preview?.busy && !readerModal
         && !lifecycleBlocked && !preferences.busy && !mail.busy && !preferencesDialog.awaitingSave
     property alias preferencesEditor: preferencesDialog
     // Qt exposes the client's QVariantList properties as array-like sequences.
@@ -42,7 +45,7 @@ Item {
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
     readonly property bool syncTarget: !localDrafts && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
-    readonly property bool readingPending: mail.reading?.state === "loading" || downloading || attachmentModal
+    readonly property bool readingPending: mail.reading?.state === "loading" || downloading || readerModal
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
@@ -85,6 +88,16 @@ Item {
         selectedProfileId = profileId;
         selectedFolderId = folderId;
         localDraftsSelected = draftsSelected;
+    }
+
+    function editCreatedDraft(profileId, draft) {
+        const profileChanged = selectedProfileId !== profileId;
+        changeFolder(profileId, "", true);
+        compactPage = 1;
+        drafts.clearSelection();
+        drafts.begin(draft);
+        if (profileChanged)
+            mail.selectProfile(profileId);
     }
 
     function reconcileSelection() {
@@ -161,6 +174,11 @@ Item {
         }
     }
 
+    function restoreSeparateReader() {
+        if (!compact && compactPage === 2 && !sideBySide && selectedMessageId && !replyDialog.visible && !readingDialog.visible)
+            readingDialog.open();
+    }
+
     function openAccounts() {
         if (!lifecycleBlocked)
             mail.openOnlineAccounts();
@@ -202,8 +220,8 @@ Item {
             compactPage = selectedMessageId && (sideBySide || readingDialog.visible) ? 2
                 : selectedFolderId || localDrafts || drafts.editing ? 1 : 0;
             readingDialog.close();
-        } else if (compactPage === 2 && !sideBySide && selectedMessageId) {
-            readingDialog.open();
+        } else {
+            restoreSeparateReader();
         }
     }
     onSideBySideChanged: {
@@ -221,7 +239,7 @@ Item {
 
         RowLayout {
             visible: !drafts.editing
-            enabled: !drafts.discarding && !root.attachmentModal
+            enabled: !drafts.discarding && !root.readerModal
             Layout.fillWidth: true
             spacing: ControlMetrics.panelGap
 
@@ -328,7 +346,7 @@ Item {
                 selectedProfileId: root.selectedProfileId
                 selectedFolderId: root.selectedFolderId
                 localDrafts: root.localDrafts
-                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding || root.attachmentModal
+                lifecycleBlocked: root.lifecycleBlocked || drafts.discarding || root.readerModal
                 onProfileSelected: profileId => root.selectProfile(profileId)
                 onFolderSelected: (profileId, folderId) => root.selectFolder(profileId, folderId)
                 onLocalDraftsRequested: root.selectLocalDrafts()
@@ -342,7 +360,7 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked
-                previewOpen: previewLoader.active
+                previewOpen: previewLoader.active || replyDialog.visible
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
                 onCloseRequested: root.closeRequested()
@@ -382,7 +400,7 @@ Item {
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
                 density: root.preferences.density || "comfortable"
-                lifecycleBlocked: root.lifecycleBlocked || root.attachmentModal
+                lifecycleBlocked: root.lifecycleBlocked || root.readerModal
                 onMessageSelected: messageId => root.selectMessage(messageId)
                 onNewerRequested: root.mail.newerMessages()
                 onOlderRequested: root.mail.olderMessages()
@@ -403,6 +421,8 @@ Item {
                 message: visible ? root.selectedMessage : ({})
                 reading: visible ? root.mail.reading || {} : ({})
                 onReadRequested: root.selectMessage(root.selectedMessageId)
+                canRespond: root.canRespond
+                onRespondRequested: operation => replyDialog.show(operation)
                 onCheckAttachmentsRequested: root.mail.checkAttachments()
                 sourceAccount: root.selectedProfile.accountName || ""
                 sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
@@ -467,15 +487,7 @@ Item {
             mail: root.mail
             profiles: root.profiles
             lifecycleBlocked: root.lifecycleBlocked
-            onImported: (profileId, draft) => {
-                const profileChanged = root.selectedProfileId !== profileId;
-                root.changeFolder(profileId, "", true);
-                root.compactPage = 1;
-                drafts.clearSelection();
-                drafts.begin(draft);
-                if (profileChanged)
-                    root.mail.selectProfile(profileId);
-            }
+            onImported: (profileId, draft) => root.editCreatedDraft(profileId, draft)
             onClosed: {
                 previewLoader.active = false;
                 if (!drafts.editing) {
@@ -484,6 +496,15 @@ Item {
                 }
             }
         }
+    }
+
+    EmailReplyDialog {
+        id: replyDialog
+        mail: root.mail
+        profiles: root.profiles
+        lifecycleBlocked: root.lifecycleBlocked
+        onCreated: (profileId, draft) => root.editCreatedDraft(profileId, draft)
+        onClosed: root.restoreSeparateReader()
     }
 
     EmailPreferences {
@@ -511,7 +532,7 @@ Item {
         width: Math.min(parent ? parent.width - 32 : 760, 760)
         height: Math.min(parent ? parent.height - 32 : 700, 700)
         modal: true
-        closePolicy: root.attachmentModal ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: root.readerModal ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
         onClosed: {
             if (!root.compact && !root.sideBySide && root.mail.reading?.messageId)
@@ -524,6 +545,8 @@ Item {
             message: readingDialog.visible ? root.selectedMessage : ({})
             reading: readingDialog.visible ? root.mail.reading || {} : ({})
             onReadRequested: root.mail.selectMessage(root.selectedMessageId)
+            canRespond: root.canRespond
+            onRespondRequested: operation => replyDialog.show(operation)
             onCheckAttachmentsRequested: root.mail.checkAttachments()
             sourceAccount: root.selectedProfile.accountName || ""
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""

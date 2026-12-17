@@ -1,6 +1,7 @@
 #pragma once
 
 #include "message_preview.h"
+#include "reply_message.h"
 #include "../received_part.h"
 
 #include <QDBusConnection>
@@ -111,7 +112,8 @@ private:
     void clearSelection();
     void clearReading();
     void requestMessage(const QString &messageId, bool check);
-    void startTransfer(const QString &id, bool all);
+    void startTransfer(const QStringList &ids, bool all);
+    ReplyMessage::Result responseDraft(const QString &operation, const QString &scope, const QVariantMap &values);
     void downloadNext();
     void finishTransfer(const QString &state);
     void clearPaging();
@@ -156,6 +158,12 @@ private:
     };
     QHash<QString, MessageSource> messageSources_;
     QVariantMap reading_;
+    std::optional<ReplyMessage::Source> replySource_;
+    struct PendingResponse {
+        QString operation, scope;
+        QVariantMap values;
+    };
+    std::optional<PendingResponse> pendingResponse_;
     QDBusPendingCallWatcher *readCall_ = nullptr;
     EmailAttachments received_{this};
     QVariantMap transfer_;

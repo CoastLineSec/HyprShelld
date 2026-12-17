@@ -15,7 +15,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 10;
+inline constexpr quint32 emailStorageSchemaVersion = 11;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -172,6 +172,9 @@ struct LocalDraft final {
   // Summaries expose only the count. Omitting attachments on a text-only
   // update preserves the files. An explicit empty selection removes them.
   std::optional<QVector<DraftAttachment>> attachments;
+  // Fixed at creation, independent of the lifetime of the original header.
+  QString inReplyTo;
+  QString references;
 };
 
 struct DraftListResult final : StorageResult {
@@ -248,6 +251,15 @@ struct ImapFolderSnapshot final {
                          const ImapFolderSnapshot &) = default;
 };
 
+struct ReplyHeaders final {
+  QStringList to;
+  QStringList cc;
+  QStringList replyTo;
+  QStringList references;
+
+  friend bool operator==(const ReplyHeaders &, const ReplyHeaders &) = default;
+};
+
 struct ImapMessageEnvelope final {
   QString messageId;
   quint64 uid = 0;
@@ -263,6 +275,7 @@ struct ImapMessageEnvelope final {
   QStringList keywords;
   QString sourceFolderId;
   QString nativeId;
+  std::optional<ReplyHeaders> replyHeaders;
 
   friend bool operator==(const ImapMessageEnvelope &,
                          const ImapMessageEnvelope &) = default;
@@ -285,6 +298,7 @@ struct MessageReadResult final : StorageResult {
   std::optional<QString> cachedText;
   QString cachedHtml;
   QString cachedState;
+  QVariantMap replyHeaders;
   QList<ReceivedPart> attachments;
   bool moreAttachments = false;
 };

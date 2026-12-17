@@ -3,7 +3,8 @@
 
 Only the read-only grammar exercised by the adapter is implemented. Accepted
 commands are recorded by safe command class, never by credential or mailbox
-argument. Only the reader modes permit bounded PEEK of known MIME parts.
+argument. Metadata access requires a narrow allowlist of header fields.
+Only the reader modes permit bounded PEEK of known MIME parts.
 Mutations, full message requests and command floods are rejected.
 """
 
@@ -28,6 +29,7 @@ from pathlib import Path
 EXPECTED_LOGIN = "person@example.test"
 EXPECTED_PASSWORD = "synthetic-emaild-password"
 MAXIMUM_FETCH_WINDOW = 200
+HEADER_FIELDS = "DATE FROM REPLY-TO TO CC SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO"
 
 COMMAND_LIMITS = {
     "CONNECT": 4,
@@ -98,7 +100,7 @@ MESSAGES = (
             "riley", "example.test", "Person", "person", "example.test",
             "<review-14@example.test>", 1250),
     Message(15, (), "24-Sep-2025 13:05:00 -0400",
-            "Wed, 24 Sep 2025 13:05:00 -0400", "Newest bounded message",
+            "Wed, 24 Sep 2025 13:00:00 -0400", "Newest bounded message",
             "Casey", "casey", "example.test", "Person", "person",
             "example.test", "<newest-15@example.test>", 1440),
 )
@@ -211,10 +213,22 @@ def status_line(mailbox: Mailbox, include_modseq: bool) -> str:
 
 
 def header_bytes(message: Message) -> bytes:
+    # Include an unrequested Bcc to verify the client projects only allowed
+    # fields, even if a server incorrectly includes extra headers.
+    reply = (
+        "Reply-To: =?UTF-8?Q?Smith=2C_Jo?= <jo@example.test>,\r\n"
+        "\tHelp <help@example.test>\r\n"
+        'Cc: "Lee, Ash" <ash@example.test>\r\n'
+        "Bcc: private@example.test\r\n"
+        "References: <welcome-3@example.test>\r\n"
+        "\t<review-14@example.test>\r\n"
+        "In-Reply-To: <review-14@example.test>\r\n"
+    ) if message.uid == 15 else ""
     headers = (
         f"Date: {message.date_header}\r\n"
         f"From: {message.sender_name} <{message.sender_mailbox}@{message.sender_host}>\r\n"
         f"To: {message.recipient_name} <{message.recipient_mailbox}@{message.recipient_host}>\r\n"
+        f"{reply}"
         f"Subject: {message.subject}\r\n"
         f"Message-ID: {message.message_id}\r\n"
         "\r\n"
@@ -222,27 +236,17 @@ def header_bytes(message: Message) -> bytes:
     return headers.encode("ascii")
 
 
-def address(name: str, mailbox: str, host: str) -> str:
-    return f"(({quote(name)} NIL {quote(mailbox)} {quote(host)}))"
-
-
-def send_fetch(stream, sequence: int, message: Message) -> None:
+def send_fetch(stream, sequence: int, message: Message, mode: str) -> None:
     headers = header_bytes(message)
+    if mode == "header-oversized" and message.uid == 15:
+        headers = b"Reply-To: " + b"A" * (96 * 1024) + b"\r\n\r\n"
     flags = " ".join(message.flags)
-    envelope = (
-        f"({quote(message.date_header)} {quote(message.subject)} "
-        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
-        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
-        f"{address(message.sender_name, message.sender_mailbox, message.sender_host)} "
-        f"{address(message.recipient_name, message.recipient_mailbox, message.recipient_host)} "
-        f"NIL NIL NIL {quote(message.message_id)})"
-    )
-    prefix = (f"* {sequence} FETCH (UID {message.uid} FLAGS ({flags}) "
+    prefix = (f"* {sequence} FETCH (FLAGS ({flags}) "
               f"RFC822.SIZE {message.size} INTERNALDATE {quote(message.internal_date)} "
-              f"ENVELOPE {envelope} RFC822.HEADER {{{len(headers)}}}\r\n")
+              f"BODY[HEADER.FIELDS ({HEADER_FIELDS})] {{{len(headers)}}}\r\n")
     stream.write(prefix.encode("ascii"))
     stream.write(headers)
-    stream.write(b")\r\n")
+    stream.write(f" UID {message.uid})\r\n".encode("ascii"))
     stream.flush()
 
 
@@ -399,7 +403,12 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                         send_line(stream, f" UID {uid})")
                     send_line(stream, f"{tag} OK UID FETCH completed")
                     continue
-            if "BODY[" in line.upper() or "BODY.PEEK[" in line.upper():
+            metadata = re.fullmatch(
+                r"FETCH ([0-9]+):([0-9]+) \(UID FLAGS RFC822\.SIZE INTERNALDATE "
+                rf"BODY\.PEEK\[HEADER\.FIELDS \({HEADER_FIELDS}\)\]\)",
+                argument, re.IGNORECASE)
+            if ("BODY[" in line.upper() or "BODY.PEEK[" in line.upper()) and not (
+                    tls_active and authenticated and selected and command == "UID" and metadata):
                 audit.unsupported("BODY")
                 send_line(stream, f"{tag} BAD message bodies are disabled")
                 return
@@ -493,9 +502,7 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, f"* OK [HIGHESTMODSEQ {mailbox.highest_mod_sequence}] modseq")
                 send_line(stream, f"{tag} OK [READ-{'ONLY' if command == 'EXAMINE' else 'WRITE'}] {command} completed")
             elif command == "UID" and authenticated and selected:
-                match = re.fullmatch(
-                    r"FETCH ([0-9]+):([0-9]+) \(UID FLAGS RFC822\.SIZE INTERNALDATE ENVELOPE RFC822\.HEADER\)",
-                    argument, re.IGNORECASE)
+                match = metadata
                 if not match:
                     audit.unsupported("UID")
                     send_line(stream, f"{tag} BAD restricted UID FETCH request")
@@ -515,9 +522,14 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
                     send_line(stream, "* 1 FETCH (UID broken FLAGS ())")
                     send_line(stream, f"{tag} OK malformed response injected")
                     continue
+                send_line(stream, r"* 1 FETCH (UID 3 FLAGS (\Seen) MODSEQ (4))")
                 for sequence, message in enumerate(selected.messages, start=1):
                     if first_uid <= message.uid <= last_uid:
-                        send_fetch(stream, sequence, message)
+                        if message.uid == 15 and mode == "header-duplicate":
+                            message = replace(message, uid=14)
+                        if message.uid == 15 and mode == "header-wrong-uid":
+                            message = replace(message, uid=42)
+                        send_fetch(stream, sequence, message, mode)
                 send_line(stream, f"{tag} OK UID FETCH completed")
             elif command == "NOOP" and not argument and authenticated:
                 if not audit.record("NOOP"):
@@ -569,6 +581,7 @@ def main() -> None:
         "mode",
         choices=("implicit", "starttls", "fallback", "trusted-implicit",
                  "reject", "malformed", "stall", "uidvalidity-change",
+                 "header-oversized", "header-wrong-uid", "header-duplicate",
                  "refresh", "refresh-starttls", "rotate-before-login",
                  "body", "body-starttls", "body-wrong-uid", "body-wrong-part",
                  "body-short", "body-stall", "body-oversized", "body-limit",

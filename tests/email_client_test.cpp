@@ -578,6 +578,190 @@ private slots:
         QCOMPARE(runtime.bodyRequests.size(), 2);
     }
 
+    void combinedReplyUsesTheChosenAccountAndKeepsHeadersPrivate()
+    {
+        auto value = imapSnapshot(2);
+        auto accounts = value.value("profiles").toList();
+        auto second = accounts.last().toMap();
+        second["displayName"] = "Me@example.test";
+        accounts.last() = second;
+        value["profiles"] = accounts;
+        FakeEmailRuntime runtime(value);
+        auto header = cachedHeader();
+        header["profileId"] = second.value("profileId");
+        header["folderId"] = archiveId;
+        header["accountName"] = second.value("displayName");
+        header["folderName"] = "Other";
+        runtime.combinedMessages = {header};
+        QVariantMap headers{{"sender", "alex@example.test"}, {"subject", "Lunch"},
+            {"messageId", "<parent@example.test>"}, {"receivedAtUtcMs", 1725728376000LL}, {"sent", false},
+            {"to", QStringList{"me@example.test", "team@example.test"}},
+            {"cc", QStringList{"TEAM@example.test", "colleague@example.test"}},
+            {"replyTo", QStringList{"organizer@example.test"}}, {"references", QStringList{"<root@example.test>"}}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        const auto profiles = client.profiles();
+        QString scope, source;
+        for (const auto &entry : profiles) {
+            const auto row = entry.toMap();
+            if (row.value("profileId") == profileId)
+                scope = row.value("draftScope").toString();
+            if (row.value("profileId") == second.value("profileId"))
+                source = row.value("draftScope").toString();
+        }
+        QVERIFY(!scope.isEmpty() && !source.isEmpty() && scope != source);
+        const QVariantMap request{{"messageId", messageId}, {"fileIds", QVariantList{}}};
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QVERIFY(!client.reading().value("replyReady").toBool());
+        client.requestDraft("replyAll", scope, request);
+        QCOMPARE(runtime.draftCalls, 0);
+        headers["bcc"] = QStringList{"secret@example.test"};
+        runtime.bodyOverrides = {{"replyHeaders", headers}};
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QVERIFY(!client.reading().value("replyReady").toBool());
+        headers.remove("bcc");
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", "Private plain text"},
+                                 {"htmlText", "<p>never quote HTML</p>"}, {"state", "cached"}};
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("replyReady").toBool());
+        QCOMPARE(client.reading().value("sourceScope").toString(), source);
+        QVERIFY(!client.reading().contains("replyHeaders"));
+        QVERIFY(!client.messages().first().toMap().contains("replyTo"));
+        client.requestDraft("replyAll", scope, {{"messageId", accountId}, {"fileIds", QVariantList{}}});
+        client.requestDraft("reply", scope, {{"messageId", messageId}, {"fileIds", QVariantList{identityId}}});
+        client.requestDraft("reply", scope, {{"messageId", messageId}, {"fileIds", QVariantList{}}, {"bcc", "hidden"}});
+        QCOMPARE(runtime.draftCalls, 0);
+        done.clear();
+        client.requestDraft("replyAll", scope, request);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(done.last().at(1).toString(), scope);
+        auto result = done.last().at(2).toMap();
+        QCOMPARE(result.value("to").toString(), "organizer@example.test, team@example.test");
+        QCOMPARE(result.value("cc").toString(), "colleague@example.test");
+        QCOMPARE(result.value("bcc").toString(), "");
+        QVERIFY(result.value("interrupted").toBool());
+        QVERIFY(result.value("plainBody").toString().contains("> Private plain text"));
+        QVERIFY(!result.value("plainBody").toString().contains("HTML"));
+        QVERIFY(!result.contains("references") && !result.contains("inReplyTo") && !result.contains("attachments"));
+        QCOMPARE(runtime.draft.value("references").toString(), "<root@example.test> <parent@example.test>");
+        QCOMPARE(runtime.draft.value("inReplyTo").toString(), "<parent@example.test>");
+        const auto id = result.value("draftId");
+        auto *store = static_cast<EmailAttachments *>(client.attachmentStore());
+        store->clear();
+        QVERIFY(store->thread().isEmpty());
+        runtime.draft["attachmentCount"] = 0u;
+        runtime.draft["attachments"] = QVariantList{};
+        client.requestDraft("get", scope, {{"draftId", id}});
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(done.last().at(2).toMap(), result);
+        QCOMPARE(store->thread().value("inReplyTo").toString(), "<parent@example.test>");
+        result["includeAttachments"] = true;
+        result["interrupted"] = false;
+        client.requestDraft("duplicate", scope, result);
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(runtime.draft.value("inReplyTo").toString(), "<parent@example.test>");
+        QVERIFY(runtime.draft.value("draftId") != id);
+        client.requestDraft("reply", scope, request);
+        QTRY_COMPARE(done.size(), 4);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(runtime.draft.value("to").toString(), "organizer@example.test");
+        QCOMPARE(runtime.draft.value("cc").toString(), "");
+        QVERIFY(runtime.downloads.isEmpty());
+    }
+
+    void forwardingDownloadsOnlySelectedPartsAndCommitsOnce()
+    {
+        using namespace HyprShelld::Emaild;
+        const auto first = receivedPart(u"one", u"same.txt", u"text/plain", 3);
+        const auto second = receivedPart(u"two", u"same.txt", u"text/plain", 3);
+        const auto other = receivedPart(u"three", u"unselected.txt", u"text/plain", 3);
+        const auto large = receivedPart(u"four", u"large.txt", u"text/plain", 100000000);
+        FakeEmailRuntime runtime(imapSnapshot());
+        const QVariantMap headers{{"sender", "sam@example.test"}, {"to", QStringList{"visible@example.test"}},
+            {"cc", QStringList{}}, {"replyTo", QStringList{}}, {"references", QStringList{}},
+            {"messageId", "<source@example.test>"}, {"subject", "Photo"}, {"sent", false},
+            {"receivedAtUtcMs", 1725728376000LL}};
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"attachments", partList({first, second, other, large})}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("replyReady").toBool());
+        const auto scope = client.reading().value("sourceScope").toString();
+        const auto forward = [&](const QVariantList &ids) {
+            client.requestDraft("forward", scope, {{"messageId", messageId}, {"fileIds", ids}});
+        };
+        forward({first.id, first.id});
+        forward({first.id, large.id});
+        forward({identityId});
+        QCOMPARE(done.size(), 3);
+        QVERIFY(runtime.downloads.isEmpty() && !runtime.draftCalls);
+        done.clear();
+        runtime.delayDownload = true;
+        forward({first.id, second.id});
+        QTRY_COMPARE(runtime.downloads.size(), 1);
+        QCOMPARE(client.transfer().value("total").toInt(), 2);
+        client.cancelAttachment();
+        QTRY_COMPARE(runtime.cancellations.size(), 1);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(!done.last().at(3).toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 0);
+        runtime.delayDownload = false;
+        client.downloadAttachment(first.id);
+        QTRY_COMPARE(client.transfer().value("state").toString(), "ready");
+        runtime.fileOverrides = {{"data", QByteArray("wrong size")}};
+        forward({first.id, second.id});
+        QTRY_COMPARE(done.size(), 2);
+        QVERIFY(!done.last().at(3).toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 0);
+        runtime.fileOverrides.clear();
+        forward({first.id, second.id});
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(runtime.downloads.size(), 4);
+        QCOMPARE(runtime.downloads.last().last().toString(), second.id);
+        QCOMPARE(runtime.draftCalls, 1);
+        QCOMPARE(runtime.submittedFiles.size(), 2);
+        QSet<QString> copies;
+        for (const auto &entry : runtime.submittedFiles) {
+            const auto file = entry.toMap();
+            const auto id = file.value("id").toString();
+            QVERIFY(id != first.id && id != second.id);
+            copies.insert(id);
+            QCOMPARE(file.value("data").toByteArray(), "abc");
+        }
+        QCOMPARE(copies.size(), 2);
+        for (const auto &key : {"to", "cc", "bcc"})
+            QVERIFY(runtime.draft.value(key).toString().isEmpty());
+        QVERIFY(!runtime.draft.contains("inReplyTo") && !runtime.draft.contains("references"));
+        QVERIFY(runtime.draft.value("plainBody").toString().contains("To: visible@example.test"));
+        QVERIFY(!done.last().at(2).toMap().contains("attachments"));
+        forward({});
+        QTRY_COMPARE(done.size(), 4);
+        QCOMPARE(runtime.draftCalls, 2);
+        QVERIFY(runtime.submittedFiles.isEmpty());
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("replyReady").toBool());
+        runtime.delayDownload = true;
+        forward({other.id});
+        QTRY_COMPARE(runtime.downloads.size(), 5);
+        client.selectMessage({});
+        QTRY_COMPARE(runtime.cancellations.size(), 2);
+        QCOMPARE(done.size(), 5);
+        QVERIFY(!done.last().at(3).toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 2);
+    }
+
     void receivedFilesStayBoundToTheOpenMessage()
     {
         using namespace HyprShelld::Emaild;

@@ -22,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 10 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 11 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -49,6 +49,17 @@ and an optional isolated HTML view. A successful reply includes plainText and
 may include a filtered htmlText fragment. The [client tests](../../tests/email_client_test.cpp)
 exercise selection and ownership changes while a read is pending.
 
+The selected message's private read result can include separate To, Cc,
+Reply-To and conversation fields. Profile migration leaves old merged
+headers unclassified until refreshed. Graph pagination URLs from the
+old projection expire at migration. IMAP reads an explicit field list
+with BODY.PEEK. The window keeps reply metadata in C++ and passes only
+a message ID, destination draft scope and selected attachment IDs from QML.
+A successful creation is a revision-one interrupted draft. Thread IDs stay
+with that draft across autosaves and are available on private retrieval
+and local MIME export. The account binding determines identity. There is
+no sender override from an incoming header or a file.
+
 The [HTML filter](../../src/emaild/email_html.cpp) rebuilds an allowlist of
 elements and fixed formatting keywords. The [mail profile](../../src/email/mail_profile.cpp)
 serves one in-memory document under a private URL and blocks subresources.
@@ -57,7 +68,7 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
-Profile schema 10 stores a private native message ID and a separate table of
+Profile schema 11 stores a private native message ID and a separate table of
 plain text, optional filtered fragments and bounded attachment inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
 the downloaded payloads in a separate in-memory store. No received file
@@ -157,6 +168,7 @@ mutation rejection, and exact request binding for denial replies.
 | Explicit message reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
 | Download received files on demand, cancel and retry, preview and save one or all with conflict handling. | **Implemented** | [Received files](../../src/email/EmailReceivedAttachments.qml), [part metadata](../../src/received_part.h), `emaild-mailbox-service`, `email-client`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
+| Reply, Reply All and Forward create local drafts, suppress recognized self addresses and duplicates, exclude incoming Bcc and optionally copy selected files on forward. | **Implemented** | [Draft construction](../../src/email/reply_message.cpp), [account and file selection](../../src/email/EmailReplyDialog.qml), `email-reply-message`, `email-client`, `emaild-imap-sync`, `emaild-storage` and `qml-email-basic` |
 | Remote content, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
