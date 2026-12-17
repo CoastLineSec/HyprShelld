@@ -76,7 +76,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
-  folders, check sent or deleted mail and work with local drafts.
+  folders, read messages online or offline and work with local drafts.
 
 ## Hypr Ecosystem
 

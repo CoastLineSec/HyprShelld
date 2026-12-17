@@ -13,7 +13,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 7;
+inline constexpr quint32 emailStorageSchemaVersion = 8;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -126,11 +126,13 @@ struct DraftResult final : StorageResult {
   quint64 revision = 0;
 };
 
-struct DraftScope final {
+struct ProfileScope final {
   QString profileId;
   QString bindingReceipt;
   quint64 generation = 0;
 };
+
+using DraftScope = ProfileScope;
 
 struct DraftQuery final {
   QString search;
@@ -258,9 +260,27 @@ struct ImapMessageEnvelope final {
   quint32 systemFlags = 0;
   QStringList keywords;
   QString sourceFolderId;
+  QString nativeId;
 
   friend bool operator==(const ImapMessageEnvelope &,
                          const ImapMessageEnvelope &) = default;
+};
+
+struct MessageSource final {
+  QString messageId;
+  QString folderId;
+  QString serverIdentity;
+  quint64 uidValidity = 0;
+  quint64 uid = 0;
+  quint64 rfcSize = 0;
+  QString nativeId;
+
+  friend bool operator==(const MessageSource &, const MessageSource &) = default;
+};
+
+struct MessageReadResult final : StorageResult {
+  MessageSource source;
+  std::optional<QString> cachedText;
 };
 
 struct ImapEnvelopeBatch final {
@@ -387,6 +407,10 @@ public:
   [[nodiscard]] StorageResult setInboxFolder(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
       QStringView folderId, bool included);
+  [[nodiscard]] MessageReadResult readMessage(
+      const ProfileScope &scope, QStringView folderId, QStringView messageId) const;
+  [[nodiscard]] StorageResult cacheMessageText(
+      const ProfileScope &scope, const MessageSource &source, QStringView text);
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

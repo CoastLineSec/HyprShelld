@@ -64,12 +64,13 @@ TestCase {
                 property var profiles: []
                 property var folders: []
                 property var messages: []
+                property var reading: ({})
                 property bool hasNewer: false
                 property bool hasOlder: false
                 property bool canFetchOlder: false
                 function selectProfile(profileId) {}
                 function selectFolder(profileId, folderId) {}
-                function selectMessage(messageId) {}
+                function selectMessage(messageId) { reading = messageId ? {messageId, state: "loading"} : {}; }
                 function refresh() {}
                 function synchronize(profileId) {}
                 function openOnlineAccounts() {}
@@ -148,7 +149,7 @@ TestCase {
     function test_capture_data() {
         const rows = [];
         for (const mode of ["light", "dark"])
-            for (const state of ["mail", "empty", "error", "preferences", "reader", "headers", "unified", "alias", "sent", "drafts", "composer"])
+            for (const state of ["mail", "empty", "error", "preferences", "reader", "headers", "unified", "alias", "sent", "drafts", "composer", "reading", "cached", "retry"])
                 for (const layout of ["wide", "compact", "minimum", "rtl"])
                     rows.push({tag: mode + "-" + state + "-" + layout, mode, state, layout});
         return rows;
@@ -175,10 +176,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (["headers", "unified", "alias", "sent"].includes(data.state)) {
+        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry"].includes(data.state)) {
             const sent = data.state === "sent";
-            const alias = data.state === "alias";
-            const unified = data.state === "unified" || sent;
+            const alias = ["alias", "cached"].includes(data.state);
+            const unified = ["unified", "reading", "retry"].includes(data.state) || sent;
             const role = sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -215,6 +216,14 @@ TestCase {
             tryCompare(window.view, "selectedFolderId", folderId);
             window.view.selectMessage("design");
             verify(findChild(window, "emailReaderMetadataCopy").visible);
+            if (["reading", "cached"].includes(data.state)) {
+                const plainText = "Hi Alex,\n\nThe updated design is ready for review. I’ve added the final color proofs to the shared folder, along with a few notes on spacing.\n\nCan we meet at the studio on Friday at 10? I’ll bring the paper samples so we can compare them by the window.\n\nThanks,\nAvery";
+                window.mail.reading = {messageId: "design", state: alias ? "cached" : "loaded", plainText};
+                compare(findChild(window, "emailBody").text, plainText);
+            } else if (data.state === "retry") {
+                window.mail.reading = {messageId: "design", state: "unavailable", plainText: ""};
+                verify(findChild(window, "emailReadMessage").visible);
+            }
         } else if (data.state !== "empty") {
             window.mail.profiles = profiles();
             window.mail.folders = folders();

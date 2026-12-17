@@ -85,11 +85,37 @@ Missing IMAP identifiers can leave gaps. A fresh Gmail, Graph or JMAP refresh
 starts a new page sequence for that folder. Use **Load older** again to fetch
 earlier pages. Server counts can include messages you have yet to load.
 
-**Headers only** shows sender, visible recipients, subject, date and status.
-Opening a header leaves its read status on the server unchanged. Emaild does
-not download message bodies or attachments, send mail or change server
-folders. If a request fails, the last saved page for that folder stays
-available. Check the Email connection in Online Accounts and retry the sync.
+If a refresh fails, the last saved page for the folder stays available.
+Check the Email connection in Online Accounts and try the sync again.
+
+## Read a message
+
+Select a message in an account folder or combined mailbox. Emaild checks the
+account's local copy first. When there is no copy, it asks the provider for
+the selected message. Browsing the list or syncing a folder only loads
+headers. Opening a message leaves its server read status unchanged.
+
+- **Plain text** means the reader has text from the provider. You can select
+  and copy it. Emaild displays markup as ordinary text. It never follows
+  links, downloads remote images or opens a tracking pixel while reading.
+- **Offline copy** means the text came from this device. You can reopen saved
+  messages after restarting Emaild without reconnecting to the provider.
+- **Headers only** means the message text is unavailable or still loading.
+  Choose **Read message** if offered. After a connection problem, choose
+  **Try again**. If Emaild asks you to sync, refresh that folder and reopen
+  the message. Older Gmail, Graph and Fastmail JMAP headers need this once
+  to associate them with the provider's original message.
+
+Emaild shows up to 512 KiB of UTF-8 text per message. If the text is too
+large or there is no plain-text version, you can still inspect the header.
+Microsoft may supply a plain-text conversion. Gmail can include additional
+inline parts in its response. Only text is displayed and saved. HTML viewing,
+opening server attachments and sending mail are unavailable.
+
+Emaild keeps the 128 most recently downloaded texts per profile in its private
+local database. Older copies can be fetched again. Removing a cached header
+also removes its text. This can happen when you refresh an API folder and an
+older message leaves the current batch. Use **Load older** to find it again.
 
 ## Write a local draft
 
@@ -341,7 +367,7 @@ Use the account's Email card in **Settings → Online Accounts**:
 - **Retry pause** appears when that safety acknowledgement could not be
   confirmed. Access remains fail-closed while you retry.
 - **Remove from Emaild** safely pauses first, then removes the Emaild binding.
-  An empty profile or one containing only cached folder data and headers
+  An empty profile or one containing only cached folders, headers and message text
   is removed. A profile containing protected local work
   is retained without account access so drafts or uncertain queued work are not
   silently destroyed. The underlying Online Account Email authorization

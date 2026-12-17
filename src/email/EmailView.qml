@@ -36,6 +36,7 @@ Item {
     readonly property bool showDrafts: drafts.editing || (localDrafts && (!compact || compactPage === 1))
     readonly property bool syncTarget: !localDrafts && selectedProfile.syncEligible === true
     readonly property bool syncing: selectedProfile.syncing === true
+    readonly property bool readingPending: mail.reading?.state === "loading"
     readonly property var selectedFolder: folderById(selectedProfileId, selectedFolderId)
     readonly property var visibleMessages: selectedFolder.folderId && selectedProfile.profileId
         ? messages.filter(message => message.profileId === selectedProfileId && message.folderId === selectedFolderId) : []
@@ -63,6 +64,8 @@ Item {
 
     function clearReader() {
         readingDialog.close();
+        if (mail.reading?.messageId)
+            mail.selectMessage("");
         selectedMessageId = "";
         if (compactPage === 2)
             compactPage = 1;
@@ -139,7 +142,7 @@ Item {
     }
 
     function refresh() {
-        if (lifecycleBlocked || drafts.editing || drafts.discarding || mail.busy || syncing)
+        if (lifecycleBlocked || drafts.editing || drafts.discarding || mail.busy || syncing || readingPending)
             return;
         if (syncTarget) {
             if (mail.available)
@@ -179,6 +182,7 @@ Item {
             closeDialog.open();
             return false;
         }
+        clearReader();
         return true;
     }
 
@@ -194,7 +198,12 @@ Item {
             readingDialog.open();
         }
     }
-    onSideBySideChanged: if (sideBySide) readingDialog.close()
+    onSideBySideChanged: {
+        if (sideBySide)
+            readingDialog.close();
+        else if (!compact && mail.reading?.messageId)
+            mail.selectMessage("");
+    }
     Component.onCompleted: reconcileSelection()
 
     ColumnLayout {
@@ -214,7 +223,11 @@ Item {
                 implicitWidth: Math.max(64, contentItem.implicitWidth + leftPadding + rightPadding)
                 text: qsTr("Back")
                 enabled: !root.lifecycleBlocked
-                onClicked: root.compactPage--
+                onClicked: {
+                    if (root.compactPage === 2 && root.mail.reading?.messageId)
+                        root.mail.selectMessage("");
+                    root.compactPage--;
+                }
             }
             EmailIcon {
                 visible: !root.compact
@@ -252,7 +265,7 @@ Item {
                     : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
                     : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
-                enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing
+                enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing && !root.readingPending
                     && (!root.syncTarget || root.mail.available)
                 onClicked: root.refresh()
             }
@@ -356,7 +369,7 @@ Item {
                 hasNewer: root.mail.hasNewer === true
                 hasOlder: root.mail.hasOlder === true
                 canFetchOlder: root.mail.canFetchOlder === true
-                busy: root.mail.busy || !root.mail.available
+                busy: root.mail.busy || !root.mail.available || root.readingPending
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
                 density: root.preferences.density || "comfortable"
@@ -377,7 +390,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: root.visibleMessages.length > 0 && (root.compact ? root.compactPage === 2 : root.sideBySide)
-                message: root.selectedMessage
+                message: visible ? root.selectedMessage : ({})
+                reading: visible ? root.mail.reading || {} : ({})
+                onReadRequested: root.selectMessage(root.selectedMessageId)
                 sourceAccount: root.selectedProfile.accountName || ""
                 sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
                 lifecycleBlocked: root.lifecycleBlocked
@@ -474,9 +489,15 @@ Item {
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 0
+        onClosed: {
+            if (!root.compact && !root.sideBySide && root.mail.reading?.messageId)
+                root.mail.selectMessage("");
+        }
         contentItem: EmailReader {
             objectName: "emailDialogReader"
             message: readingDialog.visible ? root.selectedMessage : ({})
+            reading: readingDialog.visible ? root.mail.reading || {} : ({})
+            onReadRequested: root.mail.selectMessage(root.selectedMessageId)
             sourceAccount: root.selectedProfile.accountName || ""
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked

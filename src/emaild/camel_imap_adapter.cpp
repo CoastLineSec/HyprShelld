@@ -24,9 +24,8 @@
 #include <type_traits>
 
 // Emaild uses a small portion of the Camel IMAPX provider ABI.
-// Camel's public folder API cannot express a bounded
-// UID metadata fetch, while the provider command path gives us a numeric UID
-// window without fetching bodies. Keep these declarations together so a Camel
+// Camel's public folder API cannot express a bounded UID metadata fetch
+// or a PEEK of a specific MIME part. Keep these declarations together so a Camel
 // upgrade has one obvious qualification surface.
 typedef struct _CamelIMAPXConnManager CamelIMAPXConnManager;
 typedef struct _CamelIMAPXServer CamelIMAPXServer;
@@ -38,9 +37,20 @@ struct HsdImapxCapabilityInfo {
   GHashTable *authenticationTypes;
 };
 
+struct HsdImapxHandler {
+  const gchar *response;
+  gboolean (*handler)(CamelIMAPXServer *, GInputStream *, GCancellable *,
+                      GError **);
+  const gchar *next;
+  gboolean skipRemainder;
+};
+
 namespace {
 
 using HyprShelld::Emaild::CamelImapAdapter;
+using HyprShelld::Emaild::BodyResult;
+using HyprShelld::Emaild::BodyState;
+using HyprShelld::Emaild::maximumPlainBodyBytes;
 using HyprShelld::Emaild::ImapEnvelopeMetadata;
 using HyprShelld::Emaild::ImapFolderMetadata;
 using HyprShelld::Emaild::ImapPageMode;
@@ -52,7 +62,12 @@ using HyprShelld::Emaild::ImapTransportSecurity;
 using HyprShelld::Emaild::MailEndpoint;
 
 constexpr guint32 imapxJobStatus = 8;
+constexpr guint32 imapxJobGetMessage = 11;
 constexpr guint32 imapxJobRefreshInfo = 17;
+constexpr int imapxAtom = 256;
+constexpr int imapxString = 257;
+constexpr int imapxNumber = 258;
+constexpr int imapxLiteral = 259;
 constexpr guint32 imapxCapabilityImap4 = 1U << 0U;
 constexpr guint32 imapxCapabilityImap4Rev1 = 1U << 1U;
 constexpr guint32 imapxCapabilityStatus = 1U << 2U;
@@ -98,6 +113,11 @@ struct ImapxApi final {
   using CommandNew = CamelIMAPXCommand *(*)(CamelIMAPXServer *, guint32,
                                              const gchar *, ...);
   using CommandUnref = void (*)(CamelIMAPXCommand *);
+  using RegisterHandler = const HsdImapxHandler *(*)(CamelIMAPXServer *,
+                                                    const gchar *,
+                                                    const HsdImapxHandler *);
+  using StreamToken = int (*)(GInputStream *, guchar **, guint *,
+                              GCancellable *, GError **);
   using ServerProcessCommand = gboolean (*)(CamelIMAPXServer *,
                                               CamelIMAPXCommand *,
                                               const gchar *, GCancellable *,
@@ -118,6 +138,8 @@ struct ImapxApi final {
   CommandNew commandNew = nullptr;
   CommandUnref commandUnref = nullptr;
   ServerProcessCommand serverProcessCommand = nullptr;
+  RegisterHandler registerHandler = nullptr;
+  StreamToken streamToken = nullptr;
   bool ready = false;
 
   ImapxApi() {
@@ -165,6 +187,8 @@ struct ImapxApi final {
         resolve(commandUnref, "camel_imapx_command_unref") &&
         resolve(serverProcessCommand,
                 "camel_imapx_server_process_command_sync");
+    resolve(registerHandler, "camel_imapx_server_register_untagged_handler");
+    resolve(streamToken, "camel_imapx_input_stream_token");
   }
 };
 
@@ -731,6 +755,287 @@ bool runBoundedFetch(
   return success;
 }
 
+// A read asks only for BODYSTRUCTURE and then one numbered part. The
+// general-purpose Camel message downloader also caches the attachments.
+constexpr qsizetype maxEncodedBody = 4 * maximumPlainBodyBytes;
+constexpr auto bodyCaptureKey = "hyprshelld-imap-body";
+
+struct FetchField {
+  int kind = 0;
+  QByteArray text;
+  QList<FetchField> children;
+};
+
+struct BodyCapture {
+  QByteArray uid;
+  QByteArray section;
+  qsizetype remainingBytes = 96 * 1024;
+  int remainingTokens = 8192;
+  std::optional<FetchField> response;
+
+  // Camel's tokenizer leaves literal bytes in the stream. Check their
+  // declared size before allocation, including literals in MIME parameters.
+  bool readList(GInputStream *stream, GCancellable *cancel, GError **error,
+                QList<FetchField> &fields, int depth) {
+    if (depth > 24)
+      return false;
+    while (remainingTokens-- > 0) {
+      guchar *data = nullptr;
+      guint length = 0;
+      const int kind =
+          imapxApi().streamToken(stream, &data, &length, cancel, error);
+      if (kind == ')')
+        return true;
+      if (kind < 0 || length > remainingBytes)
+        return false;
+      remainingBytes -= length;
+      auto &field = fields.emplaceBack();
+      field.kind = kind;
+      if (kind == '(') {
+        if (!readList(stream, cancel, error, field.children, depth + 1))
+          return false;
+      } else if (kind == imapxLiteral) {
+        field.text.resize(length);
+        gsize bytes = 0;
+        if (length &&
+            (!g_input_stream_read_all(stream, field.text.data(), length, &bytes,
+                                      cancel, error) ||
+             bytes != length))
+          return false;
+      } else if (kind == imapxAtom || kind == imapxString ||
+                 kind == imapxNumber) {
+        field.text = QByteArray(reinterpret_cast<const char *>(data), length);
+      } else if (kind != '[' && kind != ']') {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  bool receive(GInputStream *stream, GCancellable *cancel, GError **error) {
+    guchar *data = nullptr;
+    guint length = 0;
+    QList<FetchField> fields;
+    if (imapxApi().streamToken(stream, &data, &length, cancel, error) != '(' ||
+        !readList(stream, cancel, error, fields, 1))
+      return false;
+    QByteArray receivedUid;
+    const FetchField *payload = nullptr;
+    for (qsizetype i = 0; i < fields.size();) {
+      if (fields[i].kind != imapxAtom || i + 1 >= fields.size())
+        return false;
+      const auto key = fields[i++].text.toUpper();
+      if (key == "UID" && receivedUid.isEmpty() &&
+          fields[i].kind == imapxNumber) {
+        receivedUid = fields[i++].text;
+      } else if ((key == "FLAGS" || key == "MODSEQ") && fields[i].kind == '(') {
+        ++i;
+      } else if (key == "BODYSTRUCTURE" && !payload && section.isEmpty() &&
+                 fields[i].kind == '(') {
+        payload = &fields[i++];
+      } else if (key == "BODY" && !payload && !section.isEmpty()) {
+        if (i + 3 >= fields.size() || fields[i++].kind != '[' ||
+            fields[i++].text != section || fields[i++].kind != ']')
+          return false;
+        if (fields[i].kind == imapxAtom && fields[i].text == "<0>")
+          ++i;
+        if (i >= fields.size() ||
+            (fields[i].kind != imapxLiteral && fields[i].kind != imapxString))
+          return false;
+        payload = &fields[i++];
+      } else {
+        return false;
+      }
+    }
+    if (!payload)
+      return true; // Unsolicited flag updates may accompany either fetch.
+    if (response || receivedUid != uid)
+      return false;
+    response = *payload;
+    return true;
+  }
+};
+
+gboolean receiveBody(CamelIMAPXServer *server, GInputStream *stream,
+                     GCancellable *cancel, GError **error) {
+  auto *capture = static_cast<BodyCapture *>(
+      g_object_get_data(G_OBJECT(server), bodyCaptureKey));
+  if (capture && capture->receive(stream, cancel, error))
+    return TRUE;
+  if (error && !*error)
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                        "Invalid IMAP body response");
+  return FALSE;
+}
+
+struct PlainPart {
+  QByteArray section;
+  QByteArray charset;
+  QByteArray encoding;
+  quint64 bytes = 0;
+};
+
+std::optional<PlainPart> plainPart(const QList<FetchField> &fields,
+                                   const QByteArray &path = {}) {
+  if (fields.isEmpty())
+    return {};
+  qsizetype children = 0;
+  while (children < fields.size() && fields[children].kind == '(')
+    ++children;
+  // RFC 9051 BODYSTRUCTURE places disposition after the multipart
+  // parameters or after the single-part MD5 field for text.
+  const qsizetype disposition = children ? children + 2 : 9;
+  if (disposition < fields.size()) {
+    const auto &value = fields[disposition];
+    if (value.kind == '(') {
+      if (value.children.size() != 2 ||
+          value.children[0].text.toLower() != "inline" ||
+          value.children[1].text.toUpper() != "NIL")
+        return {};
+    } else if (value.text.toUpper() != "NIL") {
+      return {};
+    }
+  }
+  if (children) {
+    if (children >= fields.size())
+      return {};
+    const auto subtype = fields[children].text.toLower();
+    const auto prefix = path.isEmpty() ? path : path + '.';
+    // In mixed, signed and related mail, later text parts can be files,
+    // signatures or embedded resources. Only alternatives compete for display.
+    if (subtype != "alternative" && subtype != "mixed" &&
+        subtype != "related" && subtype != "signed")
+      return {};
+    const auto candidates = subtype == "alternative" ? children : 1;
+    for (qsizetype i = 0; i < candidates; ++i)
+      if (auto part =
+              plainPart(fields[i].children, prefix + QByteArray::number(i + 1)))
+        return part;
+    return {};
+  }
+  if (fields.size() < 8 || fields[0].text.toLower() != "text" ||
+      fields[1].text.toLower() != "plain" || fields[6].kind != imapxNumber ||
+      fields[7].kind != imapxNumber)
+    return {};
+  PlainPart part;
+  part.section = path.isEmpty() ? QByteArray("1") : path;
+  part.encoding = fields[5].text.toLower();
+  bool ok = false;
+  part.bytes = fields[6].text.toULongLong(&ok);
+  if (!ok)
+    return {};
+  const auto &params = fields[2].children;
+  if (params.size() % 2 ||
+      (fields[2].kind != '(' && fields[2].text.toUpper() != "NIL"))
+    return {};
+  for (qsizetype i = 0; i < params.size(); i += 2) {
+    const auto name = params[i].text.toLower();
+    if (name.startsWith("name") || name.startsWith("filename"))
+      return {};
+    if (name == "charset")
+      part.charset = params[i + 1].text;
+  }
+  return part;
+}
+
+BodyResult decodePlainPart(const PlainPart &part, QByteArray bytes) {
+  if (part.encoding == "base64") {
+    bytes.removeIf(
+        [](char c) { return c == '\r' || c == '\n' || c == ' ' || c == '\t'; });
+    auto decoded = QByteArray::fromBase64Encoding(
+        bytes, QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded)
+      return {};
+    bytes = std::move(decoded.decoded);
+  } else if (part.encoding == "quoted-printable") {
+    int state = 0, saved = 0;
+    auto *data = reinterpret_cast<guchar *>(bytes.data());
+    const auto size =
+        camel_quoted_decode_step(data, bytes.size(), data, &state, &saved);
+    if (state)
+      return {};
+    bytes.resize(size);
+  } else if (part.encoding != "7bit" && part.encoding != "8bit" &&
+             part.encoding != "binary") {
+    return {};
+  }
+
+  const auto charset =
+      part.charset.isEmpty() ? QByteArray("UTF-8") : part.charset;
+  if (charset.size() > 64 || !std::ranges::all_of(charset, [](char c) {
+        return g_ascii_isalnum(c) || c == '-' || c == '_' || c == '.';
+      }))
+    return {};
+  gsize length = 0;
+  std::unique_ptr<char, decltype(&g_free)> utf8(
+      g_convert(bytes.constData(), bytes.size(), "UTF-8", charset.constData(),
+                nullptr, &length, nullptr),
+      g_free);
+  if (!utf8 || std::memchr(utf8.get(), '\0', length))
+    return {};
+  if (length > maximumPlainBodyBytes)
+    return {BodyState::TooLarge, {}};
+  auto text = QString::fromUtf8(utf8.get(), length);
+  text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"))
+      .replace(u'\r', u'\n');
+  return {BodyState::PlainText, std::move(text)};
+}
+
+ImapSyncStatus readPlainBody(ImapxApi &api, CamelIMAPXServer *server,
+                             quint64 uid, GCancellable *cancel,
+                             BodyResult &body) {
+  static const HsdImapxHandler handler{"FETCH", receiveBody, nullptr, TRUE};
+  BodyCapture capture;
+  capture.uid = QByteArray::number(uid);
+  const auto fetch = [&](CamelIMAPXCommand *command) {
+    if (!command)
+      return ImapSyncStatus::ProtocolError;
+    capture.response.reset();
+    g_object_set_data(G_OBJECT(server), bodyCaptureKey, &capture);
+    const auto *previous = api.registerHandler(server, "FETCH", &handler);
+    GError *error = nullptr;
+    const auto ok = api.serverProcessCommand(
+        server, command, "IMAP read failed", cancel, &error);
+    api.registerHandler(server, "FETCH", previous);
+    g_object_set_data(G_OBJECT(server), bodyCaptureKey, nullptr);
+    api.commandUnref(command);
+    g_clear_error(&error);
+    if (!ok)
+      return ImapSyncStatus::ProtocolError;
+    // UID FETCH succeeds with no matching rows when a message was removed.
+    return capture.response ? ImapSyncStatus::Ready
+                            : ImapSyncStatus::FolderUnavailable;
+  };
+
+  auto status =
+      fetch(api.commandNew(server, imapxJobGetMessage,
+                           "UID FETCH %llu (UID BODYSTRUCTURE)", guint64(uid)));
+  if (status != ImapSyncStatus::Ready)
+    return status;
+  const auto part = plainPart(capture.response->children);
+  if (!part) {
+    body.state = BodyState::NoPlainText;
+  } else if (part->bytes > maxEncodedBody) {
+    body.state = BodyState::TooLarge;
+  } else if (!part->bytes) {
+    body.state = BodyState::PlainText;
+  } else {
+    capture.section = part->section;
+    capture.remainingBytes += part->bytes;
+    status = fetch(api.commandNew(
+        server, imapxJobGetMessage, "UID FETCH %llu (UID BODY.PEEK[%t]<0.%u>)",
+        guint64(uid), capture.section.data(), guint(part->bytes)));
+    if (status != ImapSyncStatus::Ready)
+      return status;
+    if (quint64(capture.response->text.size()) != part->bytes)
+      return ImapSyncStatus::MalformedResponse;
+    body = decodePlainPart(*part, capture.response->text);
+    if (body.state == BodyState::Unavailable)
+      return ImapSyncStatus::MalformedResponse;
+  }
+  return ImapSyncStatus::Ready;
+}
+
 quint32 messageFlags(guint32 camelFlags) {
   quint32 output = 0;
   const auto add = [&](guint32 source, quint32 target) {
@@ -1135,6 +1440,32 @@ ImapSyncResult runSync(const MailEndpoint &endpoint, QByteArrayView password,
     return result(ImapSyncStatus::MalformedResponse);
   folders[selectedIndex] = selectedMetadata;
 
+  if (request.body) {
+    if (!api.registerHandler || !api.streamToken)
+      return result(ImapSyncStatus::DependencyUnavailable);
+    const auto missing = [&] {
+      auto output = result(ImapSyncStatus::FolderUnavailable);
+      output.authenticationMechanism = QString::fromLatin1(mechanism);
+      return output;
+    };
+    if (request.expectedUidValidity != selectedMetadata.uidValidity ||
+        request.body->uid >= selectedMetadata.uidNext ||
+        selectedMetadata.serverIdentity != request.folderServerIdentity)
+      return missing();
+    auto output = result(ImapSyncStatus::Ready);
+    output.authenticationMechanism = QString::fromLatin1(mechanism);
+    const auto status = readPlainBody(api, capture.server, request.body->uid,
+                                      cancellable, output.body);
+    if (status == ImapSyncStatus::FolderUnavailable ||
+        api.mailboxGetUidValidity(selectedMailbox.get()) !=
+            request.expectedUidValidity)
+      return missing();
+    if (status != ImapSyncStatus::Ready)
+      return result(status);
+    output.selectedFolder = selectedMetadata;
+    return output;
+  }
+
   const quint64 uidNext = selectedMetadata.uidNext;
   quint64 firstUid = request.firstUid;
   quint64 lastUid = request.firstUid;
@@ -1231,6 +1562,7 @@ void clearPayload(ImapSyncResult &value) {
   value.folders.clear();
   value.selectedFolder.reset();
   value.messages.clear();
+  value.body = {};
   value.nextFirstUid = 0;
   value.pageComplete = false;
 }
@@ -1314,6 +1646,11 @@ ImapSyncResult CamelImapAdapter::sync(const MailEndpoint &endpoint,
       options_.maximumFolders < 1 || options_.maximumFolders > 4096 ||
       !validMailEndpoint(endpoint) || !validPassword(password) || !validMode ||
       !validRequestText(request.folderServerIdentity, maximumFolderIdentity) ||
+      (request.body &&
+       (!request.expectedUidValidity || !request.body->uid ||
+        request.body->uid > std::numeric_limits<quint32>::max() ||
+        !request.role.isEmpty() || request.inventoryOnly || !request.pageToken.isEmpty() ||
+        !request.body->nativeId.isEmpty())) ||
       request.firstUid == 0 || request.maximumMessages == 0 ||
       request.maximumMessages > maximumPageMessages)
     return result(ImapSyncStatus::Invalid);

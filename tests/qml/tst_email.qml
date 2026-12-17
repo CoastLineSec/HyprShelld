@@ -55,6 +55,7 @@ TestCase {
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
                 property string requestedMessageId: ""
+                property var reading: ({})
                 property var writes: []
                 property var drafts: []
                 property bool delayList: false
@@ -194,7 +195,11 @@ TestCase {
                     requestedProfileId = profileId;
                     requestedFolderId = folderId;
                 }
-                function selectMessage(messageId) { requestedMessageId = messageId; }
+                function selectMessage(messageId) {
+                    requestedMessageId = messageId;
+                    reading = messageId && messages.some(row => row.messageId === messageId && row.metadataOnly)
+                        ? {messageId, state: "loading"} : {};
+                }
                 function refresh() { refreshCount += 1; }
                 function synchronize(profileId) { syncRequests = syncRequests.concat([profileId]); }
                 function openOnlineAccounts() { accountsOpenCount += 1; }
@@ -1406,6 +1411,89 @@ TestCase {
         compare(findChild(reader, "emailBody").text, "");
     }
 
+    function test_onDemandReadingRetryAndLiteralBody() {
+        const window = openWindow();
+        const mail = window.mail;
+        mail.profiles = sampleProfiles().map(profile => Object.assign({}, profile, {syncEligible: true}));
+        mail.messages = sampleMessages().map(header => Object.assign({}, header, {metadataOnly: true}));
+        mail.canFetchOlder = true;
+        const reader = findChild(window, "emailWideReader");
+        const body = findChild(reader, "emailBody");
+        const copy = findChild(reader, "emailReaderMetadataCopy");
+        const retry = findChild(reader, "emailReadMessage");
+        const status = findChild(reader, "emailReaderSafetyLabel");
+        compare(mail.requestedMessageId, "");
+        window.view.selectMessage("message-1");
+        verify(copy.text.includes("Loading"));
+        verify(!findChild(window, "emailRefresh").enabled);
+        verify(!findChild(window, "emailOlderMessages").enabled);
+        verify(window.view.canClose);
+        window.view.selectMessage("message-2");
+        compare(mail.requestedMessageId, "message-2");
+        mail.reading = {messageId: "message-1", state: "loaded", plainText: "old reply"};
+        compare(body.text, "");
+        for (const state of ["busy", "unavailable", "cancelled"]) {
+            mail.reading = {messageId: "message-2", state, plainText: "never render"};
+            verify(copy.visible);
+            verify(retry.visible);
+            compare(body.text, "");
+            retry.click();
+            compare(mail.reading.state, "loading");
+        }
+        const text = "<b>Literal text</b>\n<img src='https://example.test/pixel'>\nhttps://example.test";
+        mail.reading = {messageId: "message-2", state: "cached", plainText: text};
+        verify(body.visible);
+        verify(body.readOnly && body.selectByMouse && body.activeFocusOnTab);
+        compare(body.textFormat, TextEdit.PlainText);
+        compare(body.text, text);
+        compare(status.text, "Offline copy");
+        verify(!retry.visible && !copy.visible);
+        verify(findChild(window, "emailRefresh").enabled);
+        verify(findChild(window, "emailOlderMessages").enabled);
+        window.view.selectMessage("message-1");
+        compare(body.text, "");
+        for (const state of ["needs-sync", "no-plain-text", "too-large"]) {
+            mail.reading = {messageId: "message-1", state, plainText: "never render"};
+            verify(copy.visible && !!copy.text);
+            compare(body.text, "");
+            verify(!retry.visible);
+        }
+        mail.reading = {messageId: "message-1", state: "loaded", plainText: ""};
+        verify(copy.text.includes("empty"));
+        compare(status.text, "Plain text");
+        verify(mail.messages[0].unread);
+        window.view.selectFolder("profile-1", "sent-1");
+        compare(mail.requestedMessageId, "");
+        compare(body.text, "");
+    }
+
+    function test_closeClearsReadingAndResizePreservesIt() {
+        const window = openWindow();
+        const mail = window.mail;
+        mail.messages = sampleMessages().map(header => Object.assign({}, header, {metadataOnly: true}));
+        window.preferences.readingPane = "hidden";
+        window.view.selectMessage("message-1");
+        const popup = findChild(window, "emailReadingDialog");
+        tryCompare(popup, "opened", true);
+        mail.reading = {messageId: "message-1", state: "loaded", plainText: "Message text"};
+        compare(findChild(popup.contentItem, "emailBody").text, "Message text");
+        window.width = 480;
+        tryCompare(window.view, "compact", true);
+        tryCompare(popup, "visible", false);
+        const body = findChild(findChild(window, "emailCompactReader"), "emailBody");
+        compare(body.text, "Message text");
+        mouseClick(findChild(window, "emailCompactBack"));
+        compare(body.text, "");
+        compare(mail.requestedMessageId, "");
+        window.width = 1160;
+        tryCompare(window.view, "compact", false);
+        window.view.selectMessage("message-2");
+        tryCompare(popup, "opened", true);
+        popup.close();
+        tryCompare(mail, "requestedMessageId", "");
+        compare(findChild(popup.contentItem, "emailBody").text, "");
+    }
+
     function test_aliasInclusionAndOlderPages() {
         const window = openWindow({}, false);
         const mail = window.mail;
@@ -1435,6 +1523,9 @@ TestCase {
         verify(!older.visible);
         mail.hasOlder = true;
         compare(older.text, "Older");
+        verify(!older.enabled);
+        mail.reading = {messageId: "photo", state: "loaded", plainText: "Photo notes"};
+        verify(older.enabled);
         older.click();
         compare(mail.pageMove, 1);
         mail.hasOlder = false;

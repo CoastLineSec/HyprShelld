@@ -147,6 +147,9 @@ private slots:
   void projectsBoundedMetadataWithoutAuthorityIdentifiers();
   void mergesUnifiedInboxDeterministically();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
+  void readsArePrivateScopedAndCached();
+  void lateReadCannotOutliveSelectionOrAuthority();
+  void newestReadWaitsForInFlightRefresh();
   void synchronizationIsBoundedAndLifecycleCancellable();
   void replacingAccountDuringRefreshDoesNotInheritOldWork();
   void foregroundOnlySyncStopsWithApplication();
@@ -349,6 +352,148 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   QCOMPARE(unified("trash").size(), 3);
   QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
               .contains("error"));
+}
+
+void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto profile = binding(QStringLiteral("Work"));
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const auto folder = id();
+  auto header = envelope(id(), 1, 2000);
+  header.nativeId = QStringLiteral("private-native-identifier");
+  const auto legacy = envelope(id(), 2, 1000);
+  seed(storage, profile, folder, {header, legacy});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const auto read = [&](const QString &message, quint64 generation = 7) {
+    return call("ReadMessage", {profile.profileId, profile.bindingReceipt,
+                                generation, folder, message});
+  };
+  int requests = 0;
+  const auto text = QStringLiteral("Private body <img src='https://example.test/image'>");
+  QSignalSpy changed(&service, &EmailEngineService::MailboxChanged);
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    ++requests;
+    if (!target.read || target.read->nativeId != header.nativeId ||
+        target.read->messageId != header.messageId || target.id != folder)
+      return false;
+    done({QStringLiteral("loaded"), {}, text});
+    return true;
+  }, {});
+  QVERIFY(read(header.messageId, 8).contains("error"));
+  QVERIFY(read(id()).contains("error"));
+  QCOMPARE(read(legacy.messageId).value("state").toString(), QStringLiteral("needs-sync"));
+  QCOMPARE(requests, 0);
+  const auto loaded = read(header.messageId);
+  QCOMPARE(loaded.value("state").toString(), QStringLiteral("loaded"));
+  QCOMPARE(loaded.value("plainText").toString(), text);
+  QCOMPARE(loaded.size(), 6);
+  QCOMPARE(requests, 1);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  service.setSyncRuntime({}, {});
+  const auto offline = read(header.messageId);
+  QCOMPARE(offline.value("state").toString(), QStringLiteral("cached"));
+  QCOMPARE(offline.value("plainText").toString(), text);
+  QCOMPARE(changed.size(), 0);
+  const auto list = call("GetMailboxPage", {profile.profileId, folder, 0LL, QString{}, 10u});
+  QVERIFY(list.value("messages").toList().first().toMap().value("unread").toBool());
+  const auto projection = QJsonDocument::fromVariant(list).toJson();
+  QVERIFY(!projection.contains("Private body"));
+  QVERIFY(!projection.contains(header.nativeId.toUtf8()));
+  QVERIFY(!QJsonDocument::fromVariant(service.GetSnapshot()).toJson().contains("Private body"));
+}
+
+void EmaildMailboxServiceTest::lateReadCannotOutliveSelectionOrAuthority() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Personal"));
+  const auto folder = id(), first = id(), second = id();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 7};
+  seed(storage, profile, folder, {envelope(first, 1, 1000), envelope(second, 2, 2000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  QList<EmailEngineService::SyncCompletion> pending;
+  int cancelled = 0;
+  service.setSyncRuntime([&](auto, auto, auto done) {
+    pending.append(std::move(done));
+    return true;
+  }, [&](auto) { ++cancelled; });
+  const auto start = [&](const QString &messageId) {
+    auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath,
+                                                  emailBusName, "ReadMessage");
+    request.setArguments({profile.profileId, profile.bindingReceipt, 7ULL, folder, messageId});
+    return app.asyncCall(request, 5000);
+  };
+  QDBusPendingCallWatcher a(start(first));
+  QTRY_COMPARE(pending.size(), 1);
+  QDBusPendingCallWatcher b(start(second));
+  QTRY_COMPARE(cancelled, 1);
+  pending.takeFirst()({QStringLiteral("loaded"), {}, QStringLiteral("late first")});
+  QTRY_VERIFY(a.isFinished());
+  QTRY_COMPARE(pending.size(), 1);
+  service.setAuthorityAvailable(false);
+  service.setAuthorityAvailable(true);
+  pending.takeFirst()({QStringLiteral("loaded"), {}, QStringLiteral("late second")});
+  QTRY_VERIFY(b.isFinished());
+  for (auto *reply : {&a, &b}) {
+    const auto body = qdbus_cast<QVariantMap>(reply->reply().arguments().value(0));
+    QCOMPARE(body.value("state").toString(), QStringLiteral("cancelled"));
+    QVERIFY(body.value("plainText").toString().isEmpty());
+  }
+  for (const auto &key : {first, second}) {
+    const auto local = storage.readMessage(scope, folder, key);
+    QVERIFY(local.ok() && !local.cachedText);
+  }
+}
+
+void EmaildMailboxServiceTest::newestReadWaitsForInFlightRefresh() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding(QStringLiteral("Work"));
+  const auto folder = id(), first = id(), second = id();
+  seed(storage, profile, folder, {envelope(first, 1, 1000), envelope(second, 2, 2000)});
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  EmailEngineService::SyncCompletion refresh;
+  QStringList requested;
+  service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
+    if (target.read) {
+      requested.append(target.read->messageId);
+      done({QStringLiteral("loaded"), {}, QStringLiteral("Only the second message")});
+    } else {
+      refresh = std::move(done);
+    }
+    return true;
+  }, {});
+  QCOMPARE(requestSync(profile).value("state").toString(), QStringLiteral("queued"));
+  const auto read = [&](const QString &messageId) {
+    auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath,
+                                                  emailBusName, "ReadMessage");
+    request.setArguments({profile.profileId, profile.bindingReceipt, 7ULL, folder, messageId});
+    return app.asyncCall(request, 5000);
+  };
+  QDBusPendingCallWatcher a(read(first)), b(read(second));
+  QTRY_VERIFY(a.isFinished());
+  QCOMPARE(qdbus_cast<QVariantMap>(a.reply().arguments().value(0)).value("state").toString(),
+           QStringLiteral("cancelled"));
+  QVERIFY(!b.isFinished() && requested.isEmpty());
+  refresh({QStringLiteral("metadata-ready"), {}});
+  QTRY_VERIFY(b.isFinished());
+  QCOMPARE(requested, QStringList{second});
+  const auto body = qdbus_cast<QVariantMap>(b.reply().arguments().value(0));
+  QCOMPARE(body.value("state").toString(), QStringLiteral("loaded"));
+  QCOMPARE(body.value("plainText").toString(), QStringLiteral("Only the second message"));
 }
 
 void EmaildMailboxServiceTest::synchronizationIsBoundedAndLifecycleCancellable() {

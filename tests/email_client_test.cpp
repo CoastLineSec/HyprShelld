@@ -202,6 +202,9 @@ public:
     bool conflict = false;
     bool badAck = false;
     bool delayMailbox = false;
+    bool delayReading = false;
+    QVariantMap bodyOverrides;
+    QList<QVariantList> bodyRequests;
     QVariantMap olderProfiles;
     QVariantList combinedMessages;
     QVariantMap mailbox;
@@ -217,6 +220,21 @@ public:
     int unifiedReads = 0;
 
 public slots:
+    QVariantMap ReadMessage(const QString &id, const QString &receipt, qulonglong generation,
+                            const QString &folder, const QString &messageId)
+    {
+        bodyRequests.append(QVariantList{id, receipt, generation, folder, messageId});
+        if (delayReading) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        QVariantMap result{{"version", 1u}, {"profileId", id}, {"folderId", folder}, {"messageId", messageId},
+                           {"state", "loaded"}, {"plainText", "Hi\n<img src='https://example.invalid/pixel'>"}};
+        result.insert(bodyOverrides);
+        return result;
+    }
+
     QVariantMap ListDrafts(const QString &id, const QString &receipt, qulonglong generation, uint offset)
     {
         ++draftCalls;
@@ -476,6 +494,135 @@ private slots:
         client.selectProfile(profileId);
         QTRY_COMPARE(client.messages().size(), 1);
         QVERIFY(client.errorMessage().isEmpty());
+    }
+
+    void readsOnlyOnExplicitSelectionUsingTheOriginalBinding()
+    {
+        const auto value = imapSnapshot(2);
+        const auto second = value.value("profiles").toList().last().toMap();
+        FakeEmailRuntime runtime(value);
+        auto header = cachedHeader();
+        header["profileId"] = second.value("profileId");
+        header["folderId"] = archiveId;
+        header["accountName"] = "Other";
+        header["folderName"] = "Photos";
+        runtime.combinedMessages = {header};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        const auto before = client.messages();
+        client.selectMessage(connectionId);
+        QVERIFY(runtime.bodyRequests.isEmpty());
+        QVERIFY(client.reading().isEmpty());
+        client.selectMessage(messageId);
+        client.selectMessage(messageId);
+        QCOMPARE(client.reading().value("state").toString(), "loading");
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        QCOMPARE(runtime.bodyRequests.size(), 1);
+        QCOMPARE(runtime.bodyRequests.first(), (QVariantList{second.value("profileId"), second.value("bindingReceipt"),
+                  second.value("generation"), archiveId, messageId}));
+        QCOMPARE(client.reading().value("plainText").toString(), "Hi\n<img src='https://example.invalid/pixel'>");
+        QCOMPARE(client.messages(), before);
+        QVERIFY(runtime.syncRequests.isEmpty());
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(runtime.bodyRequests.size(), 1);
+        QCOMPARE(client.reading().value("state").toString(), "loaded");
+        client.selectMessage({});
+        QVERIFY(client.reading().isEmpty());
+        runtime.bodyOverrides = {{"state", "cached"}};
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "cached");
+        header["folderId"] = inboxId;
+        runtime.combinedMessages = {header};
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.reading().isEmpty());
+        QCOMPARE(runtime.bodyRequests.size(), 2);
+    }
+
+    void rejectsMismatchedOrMalformedMessageBodies_data()
+    {
+        QTest::addColumn<QVariantMap>("overrides");
+        QTest::newRow("account") << QVariantMap{{"profileId", accountId}};
+        QTest::newRow("folder") << QVariantMap{{"folderId", archiveId}};
+        QTest::newRow("message") << QVariantMap{{"messageId", connectionId}};
+        QTest::newRow("version") << QVariantMap{{"version", 2u}};
+        QTest::newRow("unexpected body") << QVariantMap{{"state", "too-large"}};
+        QTest::newRow("extra field") << QVariantMap{{"html", "<img>"}};
+        QTest::newRow("binary") << QVariantMap{{"plainText", QByteArray("bytes")}};
+        QTest::newRow("controls") << QVariantMap{{"plainText", "Text\x1b[3m"}};
+        QTest::newRow("utf8 byte limit") << QVariantMap{{"plainText", QString(262145, QChar(0x00e9))}};
+    }
+
+    void rejectsMismatchedOrMalformedMessageBodies()
+    {
+        QFETCH(QVariantMap, overrides);
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.bodyOverrides = overrides;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "unavailable");
+        QVERIFY(client.reading().value("plainText").toString().isEmpty());
+        runtime.bodyOverrides = {{"state", "no-plain-text"}, {"plainText", QString()}};
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "no-plain-text");
+        client.selectFolder(profileId, archiveId);
+        QVERIFY(client.reading().isEmpty());
+    }
+
+    void lateBodyCannotReplaceAnotherMessageOrReopenAClosedReader()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        auto later = cachedHeader();
+        later["messageId"] = connectionId;
+        later["receivedAtUtcMs"] = 300LL;
+        runtime.mailbox["messages"] = QVariantList{cachedHeader(), later};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 2);
+        const QVariantMap reply{{"version", 1u}, {"profileId", profileId}, {"folderId", inboxId},
+                                {"messageId", messageId}, {"state", "cached"}, {"plainText", "late reply"}};
+        for (int step = 0; step < 4; ++step) {
+            runtime.delayReading = true;
+            const auto count = runtime.bodyRequests.size();
+            client.selectMessage(messageId);
+            QTRY_COMPARE(runtime.bodyRequests.size(), count + 1);
+            QVERIFY(!client.busy());
+            if (step == 0) {
+                runtime.delayReading = false;
+                client.selectMessage(connectionId);
+                QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+            } else if (step == 1) {
+                client.selectMessage({});
+            } else if (step == 2) {
+                auto value = imapSnapshot();
+                value["revision"] = 8ULL;
+                auto row = value.value("profiles").toList().first().toMap();
+                row["generation"] = 5ULL;
+                row["bindingReceipt"] = identityId;
+                value["profiles"] = QVariantList{row};
+                runtime.replaceSnapshot(value);
+                QTRY_VERIFY(!client.busy() && client.reading().isEmpty() && client.messages().size() == 2);
+            } else {
+                emit runtime.AuthorityChanged(false);
+                QTRY_VERIFY(!client.available());
+            }
+            QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(reply))));
+            QTest::qWait(40);
+            if (step == 0) {
+                QCOMPARE(client.reading().value("messageId").toString(), connectionId);
+                QVERIFY(!client.reading().value("plainText").toString().contains("late reply"));
+            } else {
+                QVERIFY(client.reading().isEmpty());
+            }
+        }
     }
 
     void unifiedInboxBoundsRequestsAndOmitsInactiveAccounts()

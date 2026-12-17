@@ -27,6 +27,24 @@ Reply json(const QJsonObject &object) {
   return {200, QJsonDocument(object).toJson(QJsonDocument::Compact)};
 }
 
+QJsonObject dataPart(const QByteArray &bytes) {
+  return {{"size", bytes.size()},
+          {"data", QString::fromLatin1(
+                       bytes.toBase64(QByteArray::Base64UrlEncoding |
+                                      QByteArray::OmitTrailingEquals))}};
+}
+
+ImapPageRequest bodyRequest(const ImapSyncResult &headers) {
+  ImapPageRequest request;
+  if (headers.selectedFolder && !headers.messages.isEmpty()) {
+    request.folderServerIdentity = headers.selectedFolder->serverIdentity;
+    request.expectedUidValidity = headers.selectedFolder->uidValidity;
+    const auto &first = headers.messages.first();
+    request.body = BodyRequest{first.uid, first.rfcSize, first.nativeId};
+  }
+  return request;
+}
+
 struct Fixture {
   QList<QUrl> urls;
   QList<QJsonArray> methods;
@@ -37,6 +55,8 @@ struct Fixture {
   bool missing = false;
   bool nested = false;
   bool bodyProjection = false;
+  std::optional<QJsonObject> readMessage;
+  QJsonObject plainPart;
 
   ApiMailAdapter adapter(const QString &host) {
     return ApiMailAdapter([this, host](const QNetworkRequest &request,
@@ -57,6 +77,28 @@ struct Fixture {
           body.contains(token) || url.toEncoded().contains(token)) {
         validRequests = false;
         return Reply{403, {}};
+      }
+      if (readMessage && host == u"gmail.googleapis.com") {
+        const QUrlQuery query(url);
+        if (url.path() ==
+                u"/gmail/v1/users/me/messages/abc/attachments/inline" &&
+            query.queryItemValue("fields") == "size,data")
+          return json(plainPart);
+        if (url.path() != u"/gmail/v1/users/me/messages/abc" ||
+            query.queryItemValue("format") != "full" ||
+            query.queryItemValue("fields").contains("raw"))
+          validRequests = false;
+        return json(*readMessage);
+      }
+      if (readMessage && host == u"graph.microsoft.com") {
+        if (url.path() != u"/v1.0/me/messages/one" ||
+            QUrlQuery(url).queryItemValue("$select") !=
+                "id,parentFolderId,body" ||
+            !request.rawHeader("Prefer").contains(
+                "outlook.body-content-type=\"text\"") ||
+            !request.rawHeader("Prefer").contains("IdType=\"ImmutableId\""))
+          validRequests = false;
+        return json(*readMessage);
       }
       if (host == u"gmail.googleapis.com")
         return google(url);
@@ -128,13 +170,24 @@ struct Fixture {
     const auto call = request[u"methodCalls"][0].toArray();
     methods.append(call);
     if (call.size() != 3 || call.at(1)[u"accountId"] != account ||
-        body.contains("body") || body.contains("bcc") ||
+        (!readMessage && body.contains("body")) || body.contains("bcc") ||
         body.contains("attachments") ||
         request[u"methodCalls"].toArray().size() != 1)
       validRequests = false;
     const auto method = call.at(0).toString();
     QJsonObject result{{"accountId", account}};
-    if (method == u"Mailbox/get") {
+    if (readMessage) {
+      if (method != u"Email/get" ||
+          call.at(1)[u"ids"].toArray() != QJsonArray{"mail1"} ||
+          !call.at(1)[u"fetchTextBodyValues"].toBool() ||
+          call.at(1)[u"maxBodyValueBytes"].toInteger() !=
+              maximumPlainBodyBytes ||
+          body.contains("fetchHTMLBodyValues") ||
+          body.contains("fetchAllBodyValues") || body.contains("htmlBody"))
+        validRequests = false;
+      result["list"] = QJsonArray{*readMessage};
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"Mailbox/get") {
       const QJsonObject read{{"mayReadItems", true}};
       QJsonArray boxes{
           QJsonObject{{"id", "primary"},
@@ -262,6 +315,7 @@ private slots:
     QVERIFY(result.selectedFolder);
     QCOMPARE(result.selectedFolder->serverIdentity, "INBOX");
     const auto message = result.messages.first();
+    QCOMPARE(message.nativeId, "abc");
     QCOMPARE(message.subject, QString::fromUtf8("Email ✓"));
     QCOMPARE(message.internalDateUtcMs, qint64(1700000000000));
     QVERIFY(message.systemFlags & ImapMessageFlagged);
@@ -303,6 +357,7 @@ private slots:
     QCOMPARE(first.selectedFolder->totalMessages.value_or(0), quint64(2));
     QCOMPARE(first.messages.size(), 1);
     QCOMPARE(first.messages.first().sender, "Person <person@example.test>");
+    QCOMPARE(first.messages.first().nativeId, "mail1");
     QCOMPARE(first.messages.first().recipients,
              QStringList({"work@example.test", "friend@example.test"}));
     QVERIFY(first.messages.first().systemFlags & ImapMessageSeen);
@@ -359,6 +414,7 @@ private slots:
     QCOMPARE(first.folders.at(2).specialUse, Role::Trash);
     QVERIFY(first.selectedFolder);
     QCOMPARE(first.selectedFolder->displayName, "Gesendet");
+    QCOMPARE(first.messages.first().nativeId, "one");
     QCOMPARE(first.messages.size(), 1);
     QCOMPARE(first.messages.first().recipients,
              QStringList({"alias@example.test"}));
@@ -372,6 +428,226 @@ private slots:
     QVERIFY(fixture.urls.last().toEncoded().contains("$skip=1"));
     QVERIFY(fixture.nested);
     QVERIFY(fixture.validRequests);
+  }
+
+  void gmailReadsPlainMimeAndSkipsAttachments() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    const auto request = bodyRequest(adapter.sync(gmail, token, {}));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    const QJsonObject html{
+        {"mimeType", "text/html"},
+        {"body", dataPart("<img src='https://example.test/pixel'>")}};
+    const QJsonObject named{
+        {"mimeType", "text/plain"},
+        {"filename", "file.txt"},
+        {"body", QJsonObject{{"size", 4}, {"attachmentId", "unwanted"}}}};
+    const QJsonObject disposition{
+        {"mimeType", "text/plain"},
+        {"headers", QJsonArray{QJsonObject{{"name", "Content-Disposition"},
+                                           {"value", "attachment"}}}},
+        {"body", dataPart("private attachment")}};
+    const QJsonObject inlineText{
+        {"mimeType", "text/plain"},
+        {"headers",
+         QJsonArray{QJsonObject{{"name", "Content-Type"},
+                                {"value", "text/plain; charset=ISO-8859-1"}}}},
+        {"body", dataPart("caf\xe9\r\nmail")}};
+    const QJsonObject alternative{{"mimeType", "multipart/alternative"},
+                                  {"parts", QJsonArray{html, inlineText}}};
+    const QJsonObject nested{{"mimeType", "message/rfc822"},
+                             {"parts", QJsonArray{inlineText}}};
+    const QJsonObject mixed{
+        {"mimeType", "multipart/mixed"},
+        {"parts", QJsonArray{named, disposition, nested, alternative}}};
+    fixture.readMessage = QJsonObject{
+        {"id", "abc"}, {"labelIds", QJsonArray{"INBOX"}}, {"payload", mixed}};
+    const auto result = adapter.sync(gmail, token, request);
+    QCOMPARE(result.status, Status::Ready);
+    QCOMPARE(result.body.state, BodyState::PlainText);
+    QCOMPARE(result.body.plainText, u"café\nmail"_s);
+    QVERIFY(result.messages.isEmpty() && result.folders.isEmpty());
+    QCOMPARE(fixture.urls.size(), 1);
+
+    (*fixture.readMessage)["payload"] = html;
+    const auto noPlain = adapter.sync(gmail, token, request);
+    QCOMPARE(noPlain.body.state, BodyState::NoPlainText);
+    QVERIFY(noPlain.body.plainText.isEmpty());
+    fixture.plainPart = dataPart("plain");
+    (*fixture.readMessage)["payload"] = QJsonObject{
+        {"mimeType", "text/plain"},
+        {"body", QJsonObject{{"size", 5}, {"attachmentId", "inline"}}}};
+    const auto external = adapter.sync(gmail, token, request);
+    QCOMPARE(external.body.plainText, "plain");
+    QCOMPARE(fixture.urls.size(), 4);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void gmailRejectsStaleAndMalformedReferences() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("gmail.googleapis.com");
+    auto request = bodyRequest(adapter.sync(gmail, token, {}));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    ++request.body->uid;
+    QCOMPARE(adapter.sync(gmail, token, request).status, Status::Invalid);
+    --request.body->uid;
+    request.role = "inbox";
+    QCOMPARE(adapter.sync(gmail, token, request).status, Status::Invalid);
+    request.role.clear();
+    QVERIFY(fixture.urls.isEmpty());
+    fixture.readMessage =
+        QJsonObject{{"id", "abc"}, {"labelIds", QJsonArray{"INBOX"}}};
+    auto read = [&](QJsonObject body) {
+      (*fixture.readMessage)["payload"] =
+          QJsonObject{{"mimeType", "text/plain"}, {"body", body}};
+      return adapter.sync(gmail, token, request);
+    };
+    QCOMPARE(
+        read({{"size", maximumPlainBodyBytes + 1}, {"attachmentId", "inline"}})
+            .body.state,
+        BodyState::TooLarge);
+    QCOMPARE(read({{"size", 4}, {"attachmentId", ".."}}).status,
+             Status::MalformedResponse);
+    QCOMPARE(read({{"size", 1}, {"data", "??"}}).status,
+             Status::MalformedResponse);
+    QCOMPARE(read({{"size", 2}, {"data", "YQ"}}).status,
+             Status::MalformedResponse);
+    QCOMPARE(read(dataPart("\xff")).status, Status::MalformedResponse);
+    QCOMPARE(read(dataPart(QByteArray("a\0b", 3))).status,
+             Status::MalformedResponse);
+    (*fixture.readMessage)["labelIds"] = QJsonArray{"other"};
+    QCOMPARE(read(dataPart("moved")).status, Status::FolderUnavailable);
+    (*fixture.readMessage)["labelIds"] = QJsonArray{"INBOX"};
+    (*fixture.readMessage)["id"] = "wrong";
+    QCOMPARE(read(dataPart("wrong")).status, Status::MalformedResponse);
+    QCOMPARE(fixture.urls.size(), 8);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void fastmailReadsOnlyTextBodyPartsForTheSelectedMailbox() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("api.fastmail.com");
+    ImapPageRequest headers;
+    headers.folderServerIdentity = "alias";
+    const auto request =
+        bodyRequest(adapter.sync(fastmail, token, headers, nullptr, account));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    const auto read = [&] {
+      return adapter.sync(fastmail, token, request, nullptr, account);
+    };
+    const QJsonArray parts{QJsonObject{{"partId", "1"}, {"type", "text/plain"}},
+                           QJsonObject{{"partId", "2"}, {"type", "text/html"}},
+                           QJsonObject{{"partId", "3"},
+                                       {"type", "text/plain"},
+                                       {"disposition", "attachment"}},
+                           QJsonObject{{"partId", "4"},
+                                       {"type", "text/plain"},
+                                       {"name", "att.txt"}},
+                           QJsonObject{{"partId", "5"},
+                                       {"type", "text/plain"},
+                                       {"disposition", "inline"}}};
+    QJsonObject value{{"value", "Hello\r\nworld"},
+                      {"isEncodingProblem", false},
+                      {"isTruncated", false}};
+    const QJsonObject other{{"value", "More"},
+                            {"isEncodingProblem", false},
+                            {"isTruncated", false}};
+    fixture.readMessage =
+        QJsonObject{{"id", "mail1"},
+                    {"mailboxIds", QJsonObject{{"alias", true}}},
+                    {"textBody", parts},
+                    {"bodyValues", QJsonObject{{"1", value}, {"5", other}}}};
+    const auto result = read();
+    QCOMPARE(result.status, Status::Ready);
+    QCOMPARE(result.body.plainText, "Hello\nworld\nMore");
+    QCOMPARE(fixture.urls.size(), 2);
+    value["isTruncated"] = true;
+    (*fixture.readMessage)["bodyValues"] =
+        QJsonObject{{"1", other}, {"5", value}};
+    const auto tooLarge = read();
+    QCOMPARE(tooLarge.body.state, BodyState::TooLarge);
+    QVERIFY(tooLarge.body.plainText.isEmpty());
+    value["isEncodingProblem"] = true;
+    (*fixture.readMessage)["bodyValues"] =
+        QJsonObject{{"1", other}, {"5", value}};
+    const auto bad = read();
+    QCOMPARE(bad.status, Status::MalformedResponse);
+    QVERIFY(bad.body.plainText.isEmpty());
+    (*fixture.readMessage)["textBody"] = QJsonArray{};
+    QCOMPARE(read().body.state, BodyState::NoPlainText);
+    (*fixture.readMessage)["mailboxIds"] = QJsonObject{{"primary", true}};
+    QCOMPARE(read().status, Status::FolderUnavailable);
+    fixture.wrongAccount = true;
+    const auto count = fixture.urls.size();
+    QCOMPARE(read().status, Status::MalformedResponse);
+    QCOMPARE(fixture.urls.size(), count + 1);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void graphRequestsTextWithImmutableMessageAndFolder() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("graph.microsoft.com");
+    ImapPageRequest headers;
+    headers.role = "sent";
+    const auto request = bodyRequest(adapter.sync(graph, token, headers));
+    QVERIFY(request.body);
+    fixture.urls.clear();
+    fixture.readMessage =
+        QJsonObject{{"id", "one"}, {"parentFolderId", "sentitems-id"}};
+    const auto read = [&](const QString &type, const QString &text) {
+      (*fixture.readMessage)["body"] =
+          QJsonObject{{"contentType", type}, {"content", text}};
+      return adapter.sync(graph, token, request);
+    };
+    const auto plain = read("text", "Hello <b>literal</b>\r\nworld");
+    QCOMPARE(plain.status, Status::Ready);
+    QCOMPARE(plain.body.plainText, "Hello <b>literal</b>\nworld");
+    QCOMPARE(fixture.urls.size(), 1);
+    QCOMPARE(read("html", "<script>ignored</script>").body.state,
+             BodyState::NoPlainText);
+    QString large(maximumPlainBodyBytes / 2, u'é');
+    QCOMPARE(read("text", large).body.state, BodyState::PlainText);
+    large += u'!';
+    const auto excess = read("text", large);
+    QCOMPARE(excess.body.state, BodyState::TooLarge);
+    QVERIFY(excess.body.plainText.isEmpty());
+    (*fixture.readMessage)["parentFolderId"] = "moved";
+    QCOMPARE(read("text", "Moved").status, Status::FolderUnavailable);
+    QVERIFY(fixture.validRequests);
+  }
+
+  void missingDeniedAndCancelledReadsPublishNoContent() {
+    Fixture fixture;
+    const auto headers =
+        fixture.adapter("gmail.googleapis.com").sync(gmail, token, {});
+    const auto request = bodyRequest(headers);
+    QVERIFY(request.body);
+    auto *cancel = g_cancellable_new();
+    int calls = 0;
+    ApiMailAdapter adapter([&](const QNetworkRequest &, const QByteArray &) {
+      if (++calls == 1)
+        return Reply{404, "deleted"};
+      if (calls == 2)
+        return Reply{403, "provider detail"};
+      g_cancellable_cancel(cancel);
+      return json({{"id", "abc"},
+                   {"labelIds", QJsonArray{"INBOX"}},
+                   {"payload", QJsonObject{{"mimeType", "text/plain"},
+                                           {"body", dataPart("cancelled")}}}});
+    });
+    for (const auto status :
+         {Status::FolderUnavailable, Status::AuthenticationRejected,
+          Status::Cancelled}) {
+      const auto result = adapter.sync(gmail, token, request, cancel);
+      QCOMPARE(result.status, status);
+      QCOMPARE(result.body.state, BodyState::Unavailable);
+      QVERIFY(result.body.plainText.isEmpty());
+      QVERIFY(!result.diagnosticCode.contains("provider detail"));
+    }
+    g_object_unref(cancel);
   }
 
   void rejectsChangedIdentityScopeAndMalformedResults() {

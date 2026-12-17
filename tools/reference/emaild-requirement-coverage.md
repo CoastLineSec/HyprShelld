@@ -2,7 +2,7 @@
 
 This record defines the accepted boundary for Emaild's product and consumer
 foundation. It covers account handoff, local drafts and on-demand read-only
-folder and header synchronization across enabled accounts. A row
+folder and header synchronization, plain-text reading and offline copies. A row
 marked **Implemented** has a product path and focused automated evidence.
 **Implemented prototype** identifies a bounded source path with synthetic
 coverage whose installed-system boundary still needs live qualification.
@@ -21,7 +21,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 7 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 8 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -30,11 +30,27 @@ separate acceptance work.
 Run `emaild-api-mail`, `emaild-imap-sync`, `emaild-sync-coordinator`, `emaild-mailbox-service`,
 `email-credential-lease`, `emaild-storage`, `email-client` and `qml-email-basic`
 for the mailbox path. The [loopback server](../../tests/fixtures/emaild/imap_server.py)
-uses temporary certificates and synthetic messages. It rejects mutations,
-body requests and unbounded fetches. The end-to-end test exercises the
+uses temporary certificates and synthetic messages. It rejects mutations, unbounded fetches and unexpected body requests.
+An explicit read permits BODYSTRUCTURE and one scoped BODY.PEEK. The end-to-end test exercises the
 Email1 adaptor, client, worker, encrypted IMAP session and persistent cache.
 It substitutes a synthetic lease and test peer identity. Separate tests
 exercise lease admission, cancellation and account replacement.
+
+An explicit ReadMessage request uses the actual profile, receipt, generation,
+folder and message even in combined mailboxes. The engine resolves the provider
+identifier internally. Upgraded API headers without that identifier need a
+fresh folder sync. The authorized window receives text in a directed method
+reply. Snapshots, list pages and public signals carry no message bodies.
+The [reader](../../src/email/EmailReader.qml) uses a read-only plain-text
+control. The [client tests](../../tests/email_client_test.cpp) exercise
+selection and ownership changes while a read is pending.
+
+Profile schema 8 stores a private native message ID and a separate table of
+plain-text copies. Cache reads require an active account binding. The engine
+rechecks the message source before committing a response. A foreign key
+removes text when its header is deleted. Unchanged header refreshes retain
+the copy. Each profile retains at most 128 texts of at most 512 KiB in UTF-8.
+These copies are disposable on profile retirement.
 
 The [API fixtures](../../tests/emaild_api_mail_test.cpp) cover label and
 folder discovery, visible recipients, provider pagination, bounds and invalid
@@ -123,17 +139,25 @@ mutation rejection, and exact request binding for denial replies.
 | Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
 | Local attachments support individual and batch saves, numbered copies and explicit overwrite decisions. The preview renders one PDF page at a time. Keyboard controls cover attachment selection, page navigation, saving, cancellation and removal. | **Implemented** | [Destination checks](../../src/email/attachment_export.cpp), [PDF rendering](../../src/email/attachment_pdf.cpp), [preview](../../src/email/EmailAttachmentViewer.qml), `email-attachment-export`, `email-attachment-pdf`, `email-drafts` and `qml-email-basic` |
 | Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent, All Trash and filtering loaded rows. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
-| Provider message bodies, remote images, attachments, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader shows headers and status only. |
+| Explicit plain-text reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
+| HTML rendering, remote content, server attachment viewing, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | Only plain text reaches the message reader. |
 
 ## Adapter operation matrix
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. No SMTP or server edits. |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and a bounded plain-text part via BODY.PEEK. No SMTP or server edits. |
 | Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
-| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, paged message IDs and metadata headers |
-| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged message properties |
-| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get properties |
+| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, paged metadata and selected text from the bounded MIME response |
+| Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and text-projected message body |
+| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get metadata and textBody values |
+
+Gmail can include inline MIME data in a message response. Only an unnamed
+inline text part can trigger an additional part request. Graph requests
+plain text and rejects an HTML result for display. Fastmail checks mailbox
+membership and rejects truncated text. IMAP validates UIDVALIDITY, UID and
+section, caps the encoded part at 2 MiB and skips named files and attachments.
+In mixed or related mail the IMAP reader follows the first body branch.
 
 Fresh API requests replace the selected folder's cached header pages on success.
 Older pages append to that sequence. IMAP refreshes reconcile a bounded UID

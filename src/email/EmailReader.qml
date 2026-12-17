@@ -8,15 +8,37 @@ import HyprShelld.UI
 ShellSectionBackground {
     id: root
     property var message: ({})
+    property var reading: ({})
     property string sourceAccount: ""
     property string sourceFolder: ""
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     readonly property bool hasMessage: !!message && !!message.messageId
-    readonly property bool headersOnly: message.metadataOnly === true
+    readonly property string readState: hasMessage && message.metadataOnly === true
+        && reading.messageId === message.messageId ? reading.state || "" : ""
+    readonly property bool headersOnly: message.metadataOnly === true && readState !== "loaded" && readState !== "cached"
+    readonly property string plainText: !hasMessage || headersOnly ? ""
+        : message.metadataOnly === true ? reading.plainText || "" : message.bodyText || ""
+    readonly property string statusText: {
+        if (!hasMessage)
+            return "";
+        if (!headersOnly)
+            return plainText ? "" : qsTr("This message is empty.");
+        switch (readState) {
+        case "loading": return qsTr("Loading message…");
+        case "no-plain-text": return qsTr("This message has no plain-text version. HTML and remote content are blocked.");
+        case "too-large": return qsTr("This message is too large to display safely.");
+        case "needs-sync": return qsTr("Sync this mailbox, then open the message again.");
+        case "busy": return qsTr("Emaild is busy. Try again when the current request finishes.");
+        case "cancelled": return qsTr("Loading stopped.");
+        case "unavailable": return qsTr("Couldn’t load this message. Check your connection and try again.");
+        default: return qsTr("Only the message headers are shown.");
+        }
+    }
     readonly property string sender: message.senderName || message.senderAddress || qsTr("Unknown sender")
     readonly property string messageKey: hasMessage ? JSON.stringify([message.profileId, message.folderId, message.messageId]) : ""
     signal backRequested()
+    signal readRequested()
 
     clip: true
     onMessageKeyChanged: {
@@ -119,7 +141,9 @@ ShellSectionBackground {
                             objectName: "emailReaderSafetyLabel"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignRight
-                            text: root.headersOnly ? qsTr("Headers only") : qsTr("Plain text")
+                            text: root.headersOnly ? qsTr("Headers only")
+                                : root.readState === "cached" ? qsTr("Offline copy") : qsTr("Plain text")
+                            wrapMode: Text.Wrap
                             color: ShellTheme.onSurfaceMuted
                             font.pixelSize: 11
                         }
@@ -157,7 +181,7 @@ ShellSectionBackground {
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: remoteCopy.implicitHeight + 20
-                    visible: !root.headersOnly && root.message.remoteContentBlocked === true
+                    visible: !root.message.metadataOnly && root.message.remoteContentBlocked === true
                     radius: ControlMetrics.fieldRadius
                     color: ShellTheme.warningContainer
                     border.color: ShellTheme.warningOutline
@@ -176,27 +200,38 @@ ShellSectionBackground {
                     objectName: "emailReaderMetadataCopy"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: root.headersOnly
-                    text: qsTr("Emaild saved the headers. The message body and attachments haven’t been downloaded.")
+                    visible: !!root.statusText
+                    text: root.statusText
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 14
                     lineHeight: 1.2
                 }
+                EmailButton {
+                    objectName: "emailReadMessage"
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.maximumWidth: scroll.availableWidth
+                    visible: root.headersOnly && ["", "unavailable", "busy", "cancelled"].includes(root.readState)
+                    enabled: !root.lifecycleBlocked
+                    text: root.readState ? qsTr("Try again") : qsTr("Read message")
+                    onClicked: root.readRequested()
+                }
                 TextEdit {
                     id: body
                     objectName: "emailBody"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !root.headersOnly
-                    text: root.headersOnly ? "" : root.message.bodyText || root.message.preview || ""
+                    visible: !!root.plainText
+                    text: root.plainText
                     textFormat: TextEdit.PlainText
                     readOnly: true
                     selectByMouse: true
+                    activeFocusOnTab: true
+                    Accessible.name: qsTr("Message text")
                     wrapMode: TextEdit.Wrap
                     font.family: ShellTheme.fontFamily
-                    font.pixelSize: 14
+                    font.pixelSize: ControlMetrics.precise ? 14 : 15
                     color: ShellTheme.onSurface
                     selectionColor: ShellTheme.primary
                     selectedTextColor: ShellTheme.primaryForeground
@@ -205,7 +240,7 @@ ShellSectionBackground {
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: attachmentLayout.implicitHeight + 24
-                    visible: !root.headersOnly && root.message.hasAttachment === true
+                    visible: !root.message.metadataOnly && root.message.hasAttachment === true
                     radius: ControlMetrics.fieldRadius
                     color: ShellTheme.well
                     border.color: ShellTheme.outline

@@ -29,6 +29,8 @@ constexpr auto service = "org.hyprshelld.Email1";
 constexpr auto path = "/org/hyprshelld/Email1";
 constexpr auto interface = "org.hyprshelld.Email1";
 constexpr auto timeout = 5000;
+constexpr auto readTimeout = 145000;
+constexpr auto maximumBodyBytes = 512 * 1024;
 constexpr uint mailboxPageSize = 100;
 
 QString unifiedRole(const QString &id)
@@ -334,6 +336,31 @@ bool validMessage(const QVariantMap &message, const bool unified,
     return !unified
         || (boundedText(message.value(u"accountName"_s), 256, false)
             && boundedText(message.value(u"folderName"_s), 1024, false));
+}
+
+QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
+                       const QString &folderId, const QString &messageId)
+{
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1)
+        return {};
+    const auto result = normalizedMap(variantMap(reply.arguments().first()));
+    static const QSet<QString> keys{u"version"_s, u"profileId"_s, u"folderId"_s,
+        u"messageId"_s, u"state"_s, u"plainText"_s};
+    const auto version = result.value(u"version"_s);
+    const auto state = result.value(u"state"_s);
+    const auto body = result.value(u"plainText"_s);
+    if (!hasExactKeys(result, keys) || version.metaType().id() != QMetaType::UInt || version.toUInt() != 1
+        || !validUuid(result.value(u"profileId"_s)) || result.value(u"profileId"_s).toString() != profileId
+        || !validUuid(result.value(u"folderId"_s)) || result.value(u"folderId"_s).toString() != folderId
+        || !validUuid(result.value(u"messageId"_s)) || result.value(u"messageId"_s).toString() != messageId
+        || !boundedText(state, 24, false) || !draftText(body, maximumBodyBytes, true)
+        || body.toString().toUtf8().size() > maximumBodyBytes)
+        return {};
+    if (state.toString() != u"loaded" && state.toString() != u"cached"
+        && (!body.toString().isEmpty() || !QStringList{u"no-plain-text"_s, u"too-large"_s,
+            u"unavailable"_s, u"busy"_s, u"needs-sync"_s, u"cancelled"_s}.contains(state.toString())))
+        return {};
+    return {{u"messageId"_s, messageId}, {u"state"_s, state}, {u"plainText"_s, body}};
 }
 
 bool validSyncAcknowledgement(const QDBusMessage &reply,
@@ -1084,6 +1111,8 @@ void EmailClient::clearPaging()
 
 void EmailClient::clearSelection()
 {
+    clearReading();
+    messageSources_.clear();
     clearPaging();
     ++mailboxSerial_;
     mailboxLoading_ = false;
@@ -1127,6 +1156,8 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
         const auto folder = entry.toMap();
         if (folder.value(u"folderId"_s).toString() == folderId && folder.value(u"selectable"_s).toBool()) {
             if (folderId != selectedFolderId_) {
+                clearReading();
+                messageSources_.clear();
                 clearPaging();
                 messages_.clear();
             }
@@ -1138,10 +1169,62 @@ void EmailClient::selectFolder(const QString &profileId, const QString &folderId
     }
 }
 
+void EmailClient::clearReading()
+{
+    if (readCall_) {
+        readCall_->deleteLater();
+        readCall_ = nullptr;
+    }
+    if (!reading_.isEmpty()) {
+        reading_.clear();
+        emit readingChanged();
+    }
+}
+
 void EmailClient::selectMessage(const QString &messageId)
 {
-    // Opening a local header is presentation only. It never marks mail as read.
-    Q_UNUSED(messageId)
+    if (messageId.isEmpty()) {
+        clearReading();
+        return;
+    }
+    // A combined mailbox projects synthetic IDs. Only the verified header
+    // page knows the source account and folder that may supply this body.
+    const auto source = messageSources_.value(messageId);
+    const auto scope = mailboxScopes_.value(source.profile);
+    if (!available() || scope.isEmpty() || !draftBindings_.contains(scope))
+        return;
+    if (readCall_ && reading_.value(u"messageId"_s) == messageId)
+        return;
+    clearReading();
+    reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"loading"_s}};
+    if (!verifyOwner()) {
+        reading_[u"state"_s] = u"unavailable"_s;
+        emit readingChanged();
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"ReadMessage"_s);
+    call.setAutoStartService(false);
+    call.setArguments(draftBindings_.value(scope) + QVariantList{source.folder, messageId});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, readTimeout), this);
+    readCall_ = watcher;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+        [this, watcher, source, messageId, scope, generation = ownerGeneration_] {
+            watcher->deleteLater();
+            if (readCall_ != watcher)
+                return;
+            readCall_ = nullptr;
+            if (!available() || generation != ownerGeneration_ || mailboxScopes_.value(source.profile) != scope
+                || messageSources_.value(messageId) != source) {
+                clearReading();
+                return;
+            }
+            reading_ = readResult(watcher->reply(), source.profile, source.folder, messageId);
+            if (reading_.isEmpty())
+                reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"unavailable"_s}};
+            emit readingChanged();
+        });
+    emit readingChanged();
 }
 
 EmailClient::PageKey EmailClient::lastPageKey() const
@@ -1329,21 +1412,26 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     }
     QVariantList headers;
     auto previous = pageHistory_.isEmpty() ? PageKey{} : pageHistory_.last();
-    QSet<QString> ids;
+    QHash<QString, MessageSource> sources;
     for (const auto &value : *messages) {
         auto message = normalizedMap(variantMap(value));
         const auto source = message.value(u"profileId"_s).toString();
         const auto id = message.value(u"messageId"_s).toString();
         if (!validMessage(message, unified, unified ? QString{} : selectedProfileId_, unified ? QString{} : selected)
-            || !mailboxScopes_.contains(source) || ids.contains(id))
+            || !mailboxScopes_.contains(source) || sources.contains(id))
             return false;
-        ids.insert(id);
+        sources.insert(id, {source, message.value(u"folderId"_s).toString()});
         const auto date = message.value(u"receivedAtUtcMs"_s).toLongLong();
         if (!previous.id.isEmpty() && (date > previous.date || (date == previous.date && id <= previous.id)))
             return false;
         previous = {date, id};
         headers.append(projectMessage(std::move(message), selectedProfileId_));
     }
+
+    const auto openId = reading_.value(u"messageId"_s).toString();
+    if (!openId.isEmpty() && sources.value(openId) != messageSources_.value(openId))
+        clearReading();
+    messageSources_ = std::move(sources);
 
     // A folder may shrink while reading an older page. Reopen its first
     // page rather than leaving a blank reader or requesting the same cursor.

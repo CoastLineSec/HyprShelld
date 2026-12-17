@@ -122,7 +122,9 @@ separately enable its non-secret profile for Emaild. Emaild creates a private
 profile without requesting folders or messages. On request, it reads folders
 and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
 Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
-Custom delivery folders can join All Inboxes. Sending remains unavailable.
+Custom delivery folders can join All Inboxes. Opening a message loads its
+plain text on demand and saves a bounded offline copy. Remote content stays
+blocked. Sending remains unavailable.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,
 isolated rclone adapter for bounded service/session validation only. It stays
