@@ -643,6 +643,7 @@ Item {
         sourceComponent: EmailComposer {
             mail: root.mail
             session: root.session
+            profile: root.scope === session.scope ? root.profile : null
             available: root.available && root.scope === session.scope
             lifecycleBlocked: root.lifecycleBlocked
             onFinished: closeWindow => {

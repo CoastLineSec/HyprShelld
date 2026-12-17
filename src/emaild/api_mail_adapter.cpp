@@ -1,5 +1,6 @@
 #include "api_mail_adapter.h"
 #include "email_attachment.h"
+#include "email_identity.h"
 #include "reply_headers.h"
 
 #include <QCryptographicHash>
@@ -38,6 +39,7 @@ constexpr auto gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me/";
 constexpr auto graphBase = "https://graph.microsoft.com/v1.0/me/mailFolders";
 constexpr auto coreScope = "urn:ietf:params:jmap:core";
 constexpr auto mailScope = "urn:ietf:params:jmap:mail";
+constexpr auto submissionScope = "urn:ietf:params:jmap:submission";
 constexpr auto blobScope = "urn:ietf:params:jmap:blob";
 
 enum class Payload { Metadata, Base64File, BinaryFile };
@@ -223,6 +225,7 @@ private:
   bool fastmail(const QString &account);
   bool fastmailBody(const QUrl &url, const QString &account,
                     const QJsonObject &session);
+  void discoverIdentities(const QString &kind, const QString &account);
   QJsonObject jmap(const QUrl &url, const QString &account,
                    const QString &method, QJsonObject arguments);
 
@@ -232,6 +235,8 @@ private:
   GCancellable *cancel_;
   const int limit_;
   QString host_;
+  QUrl submissionUrl_;
+  QString username_;
   std::unique_ptr<QNetworkAccessManager> network_;
   QDeadlineTimer deadline_{22000};
   int remainingRequests_ = 96;
@@ -1033,6 +1038,8 @@ QJsonObject Operation::jmap(const QUrl &url, const QString &account,
   QJsonArray capabilities{coreScope, mailScope};
   if (blob)
     capabilities.append(blobScope);
+  if (method == u"Identity/get")
+    capabilities.append(submissionScope);
   const QJsonObject request{
       {"using", capabilities},
       {"methodCalls", QJsonArray{QJsonArray{method, arguments, "mail"}}}};
@@ -1067,6 +1074,16 @@ bool Operation::fastmail(const QString &account) {
     return false;
   if (request_.body)
     return fastmailBody(url, account, session);
+  const auto submission = QString::fromLatin1(submissionScope);
+  const auto primary = session[u"primaryAccounts"][submission];
+  if (request_.discoverIdentities &&
+      record[u"isReadOnly"] == QJsonValue(false) &&
+      session[u"capabilities"][submission].isObject() &&
+      record[u"accountCapabilities"][submission].isObject() &&
+      (primary.isUndefined() || primary.toString() == account)) {
+    submissionUrl_ = url;
+    username_ = session[u"username"].toString();
+  }
   const auto inventory =
       jmap(url, account, u"Mailbox/get"_s,
            {{"ids", QJsonValue::Null},
@@ -1353,6 +1370,104 @@ bool Operation::finishBody() {
   return true;
 }
 
+// Gmail applies verificationStatus only to aliases. JMAP Identity/get
+// advertises addresses the user may send from (RFC 8621 §6). Respect any
+// additional restrictions returned by the provider.
+bool usableIdentity(const QJsonObject &item, bool gmail) {
+  const auto status = item[u"verificationStatus"];
+  if (!status.isUndefined() && status != u"accepted"_s)
+    return false;
+  if (gmail && !item[u"isPrimary"].toBool() && status.isUndefined())
+    return false;
+  for (const auto &key : {u"isEnabled"_s, u"enabled"_s, u"isVerified"_s,
+                          u"verified"_s, u"maySend"_s}) {
+    if (item.contains(key) && item[key] != QJsonValue(true))
+      return false;
+  }
+  for (const auto &key : {u"isDisabled"_s, u"disabled"_s}) {
+    if (item.contains(key) && item[key] != QJsonValue(false))
+      return false;
+  }
+  return true;
+}
+
+void Operation::discoverIdentities(const QString &kind,
+                                   const QString &account) {
+  const bool gmail = kind == u"gmail-api";
+  QJsonValue rows;
+  if (gmail) {
+    const QUrl url(QString::fromLatin1(gmailBase) +
+                   u"settings/sendAs?fields=sendAs(sendAsEmail,displayName,"
+                   "isPrimary,isDefault,verificationStatus)");
+    rows = fetch(url)[u"sendAs"];
+  } else if (!submissionUrl_.isEmpty()) {
+    const auto response =
+        jmap(submissionUrl_, account, u"Identity/get"_s,
+             {{"ids", QJsonValue::Null},
+              {"properties", QJsonArray{"id", "email", "name"}}});
+    if (!response[u"notFound"].isArray() ||
+        !response[u"notFound"].toArray().isEmpty())
+      return;
+    rows = response[u"list"];
+  }
+  if (!rows.isArray() || rows.toArray().size() > 100 || deadline_.hasExpired())
+    return;
+  QList<SendingIdentity> entries;
+  QSet<QString> jmapIds;
+  QString preferred, primary;
+  for (const auto &row : rows.toArray()) {
+    const auto item = row.toObject();
+    if (!usableIdentity(item, gmail))
+      continue;
+    const auto providerId = gmail ? u"gmail"_s : item[u"id"].toString();
+    if (!identifier(providerId, 256))
+      continue;
+    if (!gmail) {
+      if (jmapIds.contains(providerId))
+        return; // One immutable JMAP ID cannot identify two senders.
+      jmapIds.insert(providerId);
+    }
+    const auto email = item[gmail ? u"sendAsEmail"_s : u"email"_s].toString();
+    const auto name = item[gmail ? u"displayName"_s : u"name"_s].toString();
+    const auto identity = EmailIdentity::make(providerId, email, name);
+    if (!identity)
+      continue;
+    const auto key = email.toLower();
+    if (gmail && item[u"isPrimary"].toBool()) {
+      if (!primary.isEmpty() && primary != key)
+        return;
+      primary = key;
+    }
+    if (gmail ? item[u"isDefault"].toBool()
+              : email.compare(username_, Qt::CaseInsensitive) == 0) {
+      if (!preferred.isEmpty() && preferred != key)
+        return;
+      preferred = key;
+    }
+    auto found = std::ranges::find_if(entries, [&](const auto &entry) {
+      return entry.address.toLower() == key;
+    });
+    if (found == entries.end())
+      entries.append(*identity);
+    else if (identity->id < found->id)
+      *found = *identity; // Stable choice across JMAP response reordering.
+  }
+  if (gmail && primary.isEmpty())
+    return;
+  if (preferred.isEmpty())
+    preferred = primary;
+  // JMAP supplies no default flag. If the username isn't a mailbox, keep
+  // Automatic stable even when the server returns a different row order.
+  if (preferred.isEmpty())
+    std::ranges::sort(entries, [](const auto &a, const auto &b) {
+      return a.address.compare(b.address, Qt::CaseInsensitive) < 0;
+    });
+  for (auto &entry : entries)
+    entry.preferred = entry.address.toLower() == preferred;
+  if (EmailIdentity::valid(entries))
+    result_.identities = std::move(entries);
+}
+
 ImapSyncResult Operation::run(const QString &kind, const QString &account) {
   host_ = EmailCredentialLease::mailApiEndpoint(kind).host;
   if (selectingFile())
@@ -1394,6 +1509,19 @@ ImapSyncResult Operation::run(const QString &kind, const QString &account) {
        !identifier(result_.nextPageToken, 3072))) {
     success = false;
     failure_ = Status::MalformedResponse;
+  }
+  // An optional lookup runs last. A timeout or denial must not discard a
+  // valid mailbox page, but cancellation still stops the entire operation.
+  if (success && request_.discoverIdentities && !request_.body &&
+      request_.pageToken.isEmpty() && !request_.inventoryOnly &&
+      EmailIdentity::supported(kind)) {
+    remainingBytes_ = std::min<qsizetype>(remainingBytes_, 256 * 1024);
+    deadline_ = std::min(deadline_, QDeadlineTimer(4000));
+    discoverIdentities(kind, account);
+    if (cancelled()) {
+      success = false;
+      failure_ = Status::Cancelled;
+    }
   }
   if (!success) {
     result_ = {};

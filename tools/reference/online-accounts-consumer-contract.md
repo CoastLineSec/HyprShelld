@@ -132,7 +132,7 @@ material:
 The durable version-1 `EmailConsumerBinding` is distinct from Calendar's
 `ConsumerBinding`. It binds an opaque profile and receipt to the exact account,
 Email service connection, adapter, credential generations, allowed resource
-IDs, sending identities, activation state and explicit background policy. The
+IDs, reserved identity IDs, activation state and explicit background policy. The
 public service-model version 6 projection is secret-free. The native client
 validates its closed shape but removes profile IDs, adapter names, receipts and
 generations before exposing the presentation map to QML.
@@ -188,8 +188,13 @@ directed progress and a private reply. CancelAttachment stops the identified
 request. Downloaded bytes stay in the application until saved, explicitly
 copied into a forward or released. The active source account authorizes
 the read. The selected From account independently authorizes draft creation.
-The account label is used to display this choice. Incoming recipients and
-folder aliases never register new sending identities. Reply metadata excludes
+Emaild uses the existing account lease to discover Gmail send-as entries
+and JMAP identities from the authorized Fastmail submission account.
+The account registry's reserved sendingIdentityIds field stays empty.
+GetIdentities and SetDefaultIdentity require the verified Emaild window and
+the exact active profile, receipt and generation. SaveDraft accepts a sender
+ID and resolves the address locally. Incoming recipients and folder aliases
+never register new sending identities. Reply metadata excludes
 Bcc and is available only through a private message read.
 Remote content, outgoing submission and server mutation remain disabled.
 

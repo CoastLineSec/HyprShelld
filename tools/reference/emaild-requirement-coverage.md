@@ -22,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 11 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 12 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -54,11 +54,21 @@ Reply-To and conversation fields. Profile migration leaves old merged
 headers unclassified until refreshed. Graph pagination URLs from the
 old projection expire at migration. IMAP reads an explicit field list
 with BODY.PEEK. The window keeps reply metadata in C++ and passes only
-a message ID, destination draft scope and selected attachment IDs from QML.
+a message ID, destination draft scope, optional sender ID and selected attachment IDs from QML.
 A successful creation is a revision-one interrupted draft. Thread IDs stay
 with that draft across autosaves and are available on private retrieval
 and local MIME export. The account binding determines identity. There is
 no sender override from an incoming header or a file.
+
+The [sender directory](../../src/email_identity.h) contains at most 100
+unique concrete addresses per active binding. Identity lookup runs once on
+a normal folder refresh, after the mail page succeeds. A lookup failure hides
+cached choices while retaining the local preference for a later successful
+refresh. An authoritative removal clears that preference. A draft stores
+the opaque identity ID and the address resolved by the engine. Recovery can
+display a withdrawn address without making it selectable for new drafts.
+Only the private editor methods expose those addresses. Local MIME exports
+continue to omit From and Bcc.
 
 The [HTML filter](../../src/emaild/email_html.cpp) rebuilds an allowlist of
 elements and fixed formatting keywords. The [mail profile](../../src/email/mail_profile.cpp)
@@ -68,7 +78,7 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
-Profile schema 11 stores a private native message ID and a separate table of
+Profile schema 12 stores a private native message ID and a separate table of
 plain text, optional filtered fragments and bounded attachment inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
 the downloaded payloads in a separate in-memory store. No received file
@@ -169,6 +179,7 @@ mutation rejection, and exact request binding for denial replies.
 | Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
 | Download received files on demand, cancel and retry, preview and save one or all with conflict handling. | **Implemented** | [Received files](../../src/email/EmailReceivedAttachments.qml), [part metadata](../../src/received_part.h), `emaild-mailbox-service`, `email-client`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Reply, Reply All and Forward create local drafts, suppress recognized self addresses and duplicates, exclude incoming Bcc and optionally copy selected files on forward. | **Implemented** | [Draft construction](../../src/email/reply_message.cpp), [account and file selection](../../src/email/EmailReplyDialog.qml), `email-reply-message`, `email-client`, `emaild-imap-sync`, `emaild-storage` and `qml-email-basic` |
+| Gmail and Fastmail JMAP identity discovery, per-account defaults, reply selection, self filtering and sender recovery. | **Implemented** | [Adapter fixtures](../../tests/emaild_api_mail_test.cpp), [client](../../tests/email_client_test.cpp), [storage](../../tests/emaild_storage_test.cpp), [editor](../../tests/email_drafts_test.cpp) and [service admission](../../tests/emaild_authorization_test.cpp) |
 | Remote content, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
@@ -177,9 +188,9 @@ mutation rejection, and exact request binding for denial replies.
 | --- | --- | --- | --- |
 | IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. No SMTP or server edits. |
 | Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** same read-only IMAP path. Repeated refresh and certificate rotation are tested with a local fixture. Live Bridge acceptance remains open. |
-| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, paged metadata and selected text from the bounded MIME response |
+| Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, verified send-as addresses, paged metadata and selected text from the bounded MIME response |
 | Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections |
-| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values |
+| Fastmail JMAP Mail | **Implemented** typed binding | **Implemented prototype** for the JMAP access token | **Implemented** personal account check, Identity/get, Mailbox/get, Email/query and bounded Email/get metadata and textBody and htmlBody values |
 
 Gmail can include inline MIME data in a message response. Only an unnamed
 inline body can trigger an additional part request during reading. Graph

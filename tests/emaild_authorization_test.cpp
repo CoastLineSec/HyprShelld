@@ -181,6 +181,8 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"DownloadAttachment", {uuid(), profileId, receipt, 1ULL, uuid(), uuid(), uuid()}},
            {"CancelAttachment", {uuid()}},
            {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
+           {"GetIdentities", {profileId, receipt, 1ULL}},
+           {"SetDefaultIdentity", {profileId, receipt, 1ULL, uuid()}},
            {"SetInboxFolder", {profileId, receipt, 1ULL, uuid(), true}},
            {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {
     reply = invoke(strangerConnection, query.first, query.second);

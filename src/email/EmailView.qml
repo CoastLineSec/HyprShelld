@@ -510,6 +510,7 @@ Item {
     EmailPreferences {
         id: preferencesDialog
         preferences: root.preferences
+        mail: root.mail
         lifecycleBlocked: root.lifecycleBlocked || closeDialog.visible
     }
 

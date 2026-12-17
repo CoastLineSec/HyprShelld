@@ -262,6 +262,9 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QStringList fetched;
   bool unavailable = false;
   bool renamed = false;
+  const auto sender = HyprShelld::EmailIdentity::make(u"shop", u"shop@example.test");
+  QVERIFY(sender);
+  int lookups = 0;
   ImapSyncCoordinator worker(storage, {
       .acquireLease = [&](auto request, int) {
         ++leases;
@@ -276,6 +279,11 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
         if (kind != profile.adapterKind || lease.role != u"api" ||
             lease.secret.bytes() != secretSentinel)
           return output;
+        if (request.discoverIdentities) {
+          ++lookups;
+          if (!unavailable)
+            output.identities = QList{*sender};
+        }
         if (request.body) {
           if (request.folderServerIdentity != u"id-alias" ||
               request.body->nativeId != u"opaque-3" || request.body->uid != 3 ||
@@ -331,6 +339,11 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   refresh("inbox");
   QCOMPARE(leases, 2);
   QCOMPARE(fetched, QStringList({"id-personal", "id-personal", "id-alias"}));
+  QCOMPARE(lookups, 2);
+  const ProfileScope senderScope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  const auto verified = storage.readIdentities(senderScope);
+  QVERIFY(verified.ok() && verified.available);
+  QVERIFY(verified.identities == QList{*sender});
   storage.close();
   QVERIFY(storage.open().ok());
   const auto restored = folders();
@@ -366,8 +379,11 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
   QTRY_VERIFY(body.has_value());
   QCOMPARE(body->state, QStringLiteral("needs-sync"));
   QCOMPARE(leases, before);
+  QCOMPARE(lookups, 2); // No additional lookup for paging or body reads.
   unavailable = true;
   refresh(aliasId);
+  QCOMPARE(lookups, 3);
+  QVERIFY(!storage.readIdentities(senderScope).available);
   QCOMPARE(folders().size(), 1);
   QVERIFY(!storedBytes(storage.rootPath()).contains(secretSentinel));
 }

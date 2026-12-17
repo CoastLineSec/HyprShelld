@@ -1,6 +1,7 @@
 #pragma once
 
 #include "email_html.h"
+#include "email_identity.h"
 #include "mail_endpoint.h"
 #include "received_part.h"
 
@@ -133,6 +134,7 @@ struct ImapPageRequest final {
   QString pageToken;
   bool inventoryOnly = false;
   std::optional<BodyRequest> body;
+  bool discoverIdentities = false;
 };
 
 struct ImapSyncResult final {
@@ -149,6 +151,7 @@ struct ImapSyncResult final {
   quint64 firstFetchedUid = 0;
   QString nextPageToken;
   BodyResult body;
+  std::optional<QList<SendingIdentity>> identities;
 };
 
 class CamelImapAdapter final {

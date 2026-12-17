@@ -47,13 +47,13 @@ public:
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
-    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_; }
+    [[nodiscard]] bool busy() const { return refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
-    [[nodiscard]] QVariantList profiles() const { return profiles_; }
+    [[nodiscard]] QVariantList profiles() const;
     [[nodiscard]] QVariantList folders() const { return folders_; }
     [[nodiscard]] QVariantList messages() const { return messages_; }
-    [[nodiscard]] QVariantMap reading() const { return reading_; }
+    [[nodiscard]] QVariantMap reading() const;
     [[nodiscard]] QObject *receivedStore() { return &received_; }
     [[nodiscard]] QVariantMap transfer() const { return transfer_; }
     [[nodiscard]] QString activeFolder() const { return selectedFolderId_; }
@@ -108,6 +108,8 @@ private:
     void saveFinished(const QDBusMessage &reply, quint64 ownerGeneration,
                       QVariantMap requestedPreferences);
     bool verifyOwner();
+    void loadIdentities(const QString &scope);
+    QString replyIdentityId() const;
     void clearMail();
     void clearSelection();
     void clearReading();
@@ -129,6 +131,8 @@ private:
     EngineVerifier verifyEngine_;
     QString verifiedOwner_;
     QHash<QString, QVariantList> draftBindings_;
+    QHash<QString, QVariantMap> directories_;
+    QHash<QString, QDBusPendingCallWatcher *> identityCalls_;
     EmailMessagePreview preview_{this};
     EmailAttachments attachments_{this};
     QDBusPendingCallWatcher *draftCall_ = nullptr;

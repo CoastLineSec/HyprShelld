@@ -15,6 +15,8 @@ ShellAppDialog {
     property string sourceScope: ""
     property string messageId: ""
     property string scope: ""
+    property string identityId: ""
+    property string identityAddress: ""
     property var fileIds: []
     property bool saving: false
     property string failure: ""
@@ -40,19 +42,32 @@ ShellAppDialog {
     closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
     title: forward ? qsTr("Forward") : operation === "replyAll" ? qsTr("Reply All") : qsTr("Reply")
     onOpened: from.forceActiveFocus(Qt.TabFocusReason)
+    onAccountChanged: {
+        if (visible && !saving && account?.suggestedIdentityId && !identityId && current)
+            selectAccount(account);
+    }
     onClosed: {
         fileIds = [];
         sourceScope = "";
         messageId = "";
         scope = "";
+        identityId = "";
+        identityAddress = "";
+    }
+
+    function selectAccount(profile) {
+        scope = profile?.draftScope || "";
+        const matched = !forward && scope === sourceScope ? mail.reading.replyIdentityId : "";
+        identityId = matched || profile?.suggestedIdentityId || "";
+        identityAddress = Array.from(profile?.identities || []).find(item => item.id === identityId)?.address || "";
+        failure = "";
     }
 
     function show(action: string) {
         operation = action;
         sourceScope = mail.reading.sourceScope;
         messageId = mail.reading.messageId;
-        scope = sourceScope;
-        failure = "";
+        selectAccount(accounts.find(profile => profile.draftScope === sourceScope));
         open();
     }
 
@@ -90,7 +105,8 @@ ShellAppDialog {
             Layout.fillWidth: true
             spacing: 12
             Label {
-                text: qsTr("From")
+                text: sender.visible ? qsTr("Account") : qsTr("From")
+                Layout.preferredWidth: 64
                 color: ShellTheme.onSurface
                 font.weight: Font.Medium
             }
@@ -107,8 +123,32 @@ ShellAppDialog {
                 enabled: !root.saving && root.current
                 Accessible.name: qsTr("From account")
                 onModelChanged: if (popup?.visible) popup.close()
-                onActivated: index => {
-                    root.scope = root.accounts[index].draftScope;
+                onActivated: index => root.selectAccount(root.accounts[index])
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            visible: sender.identities.length > 0 || !!root.identityId
+            Label {
+                text: qsTr("From")
+                Layout.preferredWidth: 64
+                color: ShellTheme.onSurface
+                font.weight: Font.Medium
+            }
+            EmailIdentityBox {
+                id: sender
+                objectName: "emailReplyIdentity"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                profile: root.account
+                identityId: root.identityId
+                savedAddress: root.identityAddress
+                enabled: !root.saving && root.current && identities.length > 0
+                onChosen: (id, address) => {
+                    root.identityId = id;
+                    root.identityAddress = address;
                     root.failure = "";
                 }
             }
@@ -130,11 +170,14 @@ ShellAppDialog {
                 width: scroll.availableWidth
                 spacing: 8
                 Detail {
-                    text: qsTr("Your draft will be saved locally under this account.")
+                    text: !sender.identities.length && ["ready", "unavailable"].includes(root.account?.identityState)
+                        ? qsTr("No verified address is available. The draft will be saved locally under this account.")
+                        : qsTr("Your draft will be saved locally under this account.")
                 }
                 Detail {
                     visible: root.operation === "replyAll"
-                    text: qsTr("Check To and Cc for your own aliases. Bcc stays empty.")
+                    text: sender.identities.length ? qsTr("Review To and Cc before sharing. Bcc stays empty.")
+                        : qsTr("Check To and Cc for your own aliases. Bcc stays empty.")
                 }
                 Detail {
                     visible: root.current && !root.mail.reading?.plainText
@@ -209,7 +252,8 @@ ShellAppDialog {
             visible: !!text
             text: root.downloading ? qsTr("Downloading %1 of %2").arg(root.transfer.index).arg(root.transfer.total)
                 : root.failure || (!root.current ? qsTr("The message is no longer available.")
-                    : !root.account ? qsTr("Choose an active account.") : "")
+                    : !root.account ? qsTr("Choose an active account.")
+                    : sender.missing ? qsTr("This From address is unavailable. Select another address or sync the account.") : "")
             color: root.downloading ? ShellTheme.accentText : ShellTheme.error
         }
         ProgressBar {
@@ -236,12 +280,16 @@ ShellAppDialog {
             EmailButton {
                 objectName: "emailReplyCreate"
                 text: root.saving ? qsTr("Preparing…") : qsTr("Create draft")
-                enabled: root.current && !!root.account && !root.mail.busy && !root.saving
+                enabled: root.current && !!root.account && !root.mail.busy && !root.saving && !sender.missing
+                    && (!sender.identities.length || !!root.identityId)
                 highlighted: true
                 onClicked: {
                     root.failure = "";
                     root.saving = true;
-                    root.mail.requestDraft(root.operation, root.scope, {messageId: root.messageId, fileIds: root.fileIds});
+                    const values = {messageId: root.messageId, fileIds: root.fileIds};
+                    if (root.identityId)
+                        values.identityId = root.identityId;
+                    root.mail.requestDraft(root.operation, root.scope, values);
                 }
             }
         }

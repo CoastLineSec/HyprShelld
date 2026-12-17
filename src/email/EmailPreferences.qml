@@ -9,14 +9,20 @@ ShellAppDialog {
     id: root
 
     required property var preferences
+    required property var mail
     property bool lifecycleBlocked: false
     property string originalDensity: "comfortable"
     property string originalReadingPane: "right"
     property string draftDensity: "comfortable"
     property string draftReadingPane: "right"
     property bool awaitingSave: false
-    readonly property bool dirty: visible
-        && (draftDensity !== originalDensity || draftReadingPane !== originalReadingPane)
+    property var senderChanges: ({})
+    property string savingScope: ""
+    property string senderError: ""
+    readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
+        && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
+    readonly property bool layoutChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
+    readonly property bool dirty: visible && (layoutChanged || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
 
@@ -56,6 +62,8 @@ ShellAppDialog {
         draftDensity = originalDensity;
         originalReadingPane = preferences.readingPane || "right";
         draftReadingPane = originalReadingPane;
+        senderChanges = {};
+        senderError = "";
         awaitingSave = false;
         open();
         const viewport = scroll.contentItem as Flickable;
@@ -71,15 +79,64 @@ ShellAppDialog {
             close();
     }
 
+    function chooseDefault(profile, id) {
+        const edits = Object.assign({}, senderChanges);
+        if (id === (profile.defaultIdentityId || ""))
+            delete edits[profile.draftScope];
+        else
+            edits[profile.draftScope] = id;
+        senderChanges = edits;
+        senderError = "";
+    }
+
+    function saveNext() {
+        const scope = Object.keys(senderChanges)[0];
+        if (scope) {
+            const profile = accounts.find(item => item.draftScope === scope);
+            const identityId = senderChanges[scope];
+            if (!mail.available || profile?.identityState !== "ready"
+                    || (identityId && !Array.from(profile.identities).some(item => item.id === identityId))) {
+                awaitingSave = false;
+                senderError = qsTr("The account or address changed. Review your choices or reopen Preferences.");
+                return;
+            }
+            savingScope = scope;
+            mail.requestDraft("defaultIdentity", scope, {identityId});
+        } else if (layoutChanged) {
+            preferences.save(draftDensity, draftReadingPane);
+        } else {
+            awaitingSave = false;
+            close();
+        }
+    }
+
+    Connections {
+        target: root.mail
+        function onDraftFinished(operation, scope, result, error) {
+            if (operation !== "defaultIdentity" || scope !== root.savingScope || !root.awaitingSave)
+                return;
+            root.savingScope = "";
+            if (error) {
+                root.senderError = error;
+                root.awaitingSave = false;
+                return;
+            }
+            const edits = Object.assign({}, root.senderChanges);
+            delete edits[scope];
+            root.senderChanges = edits;
+            root.saveNext();
+        }
+    }
+
     Connections {
         target: root.preferences
         function onSaved() {
-            if (root.awaitingSave) {
+            if (root.awaitingSave && !root.savingScope) {
                 root.awaitingSave = false;
                 root.close();
             }
         }
-        function onSaveFailed() { root.awaitingSave = false; }
+        function onSaveFailed() { if (!root.savingScope) root.awaitingSave = false; }
     }
 
     contentItem: ShellScrollView {
@@ -145,6 +202,69 @@ ShellAppDialog {
                     font.pixelSize: 12
                 }
             }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.accounts.length > 0
+                spacing: 6
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Default From address")
+                    font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Replies use the matching verified address when possible. New messages and forwards use your default.")
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 13
+                }
+                Repeater {
+                    model: root.accounts
+                    delegate: ColumnLayout {
+                        id: entry
+                        required property var modelData
+                        required property int index
+                        readonly property bool ready: modelData.identityState === "ready" && !!modelData.identities?.length
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            topPadding: 6
+                            text: entry.modelData.accountName
+                            elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
+                            color: ShellTheme.onSurface
+                        }
+                        EmailIdentityBox {
+                            objectName: "emailDefaultIdentity-" + entry.index
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: 42
+                            visible: entry.ready
+                            enabled: root.editable
+                            offerAutomatic: true
+                            profile: entry.modelData
+                            identityId: root.senderChanges[profile.draftScope] ?? profile.defaultIdentityId ?? ""
+                            Accessible.name: qsTr("Default From address for %1").arg(entry.modelData.accountName)
+                            onChosen: id => root.chooseDefault(entry.modelData, id)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !entry.ready
+                            text: entry.modelData.identityState === "ready"
+                                ? qsTr("No verified From addresses are available.")
+                                : qsTr("Sync this account to check its verified addresses.")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 13
+                            color: ShellTheme.onSurfaceMuted
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -154,7 +274,7 @@ ShellAppDialog {
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             visible: text.length > 0
-            text: root.preferences.errorMessage || (!root.preferences.available
+            text: root.senderError || root.preferences.errorMessage || (!root.preferences.available
                 ? qsTr("Preferences are unavailable. Your choices have not been saved.") : "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -180,7 +300,8 @@ ShellAppDialog {
                 enabled: root.editable && root.dirty
                 onClicked: {
                     root.awaitingSave = true;
-                    root.preferences.save(root.draftDensity, root.draftReadingPane);
+                    root.senderError = "";
+                    root.saveNext();
                 }
             }
         }

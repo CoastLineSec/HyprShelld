@@ -126,7 +126,9 @@ Custom delivery folders can join All Inboxes. Opening a message loads its body o
 demand. Emaild shows filtered HTML or plain text and saves a bounded offline
 copy. You can download selected attachments, preview images and PDFs, and
 save one file or a batch. Reply, Reply All and Forward create recoverable
-local drafts under the account you choose. Forwarded attachments are opt-in.
+local drafts under the account you choose. Gmail and Fastmail JMAP let you
+choose a default From address for each account. Replies can match a verified
+alias in To or Cc. Forwarded attachments are opt-in.
 Scripts and remote content stay blocked. Sending remains unavailable.
 
 An explicitly labeled experimental iCloud Drive connection uses a qualified,

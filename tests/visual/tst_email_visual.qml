@@ -33,6 +33,18 @@ TestCase {
         ];
     }
 
+    function senderProfile(profile) {
+        const studio = profile.profileId === "studio";
+        const addresses = studio ? ["hello@studio.test", "bookings@studio.test"]
+            : ["alex@coastline.test", "workshop@coastline.test", "prints@coastline.test"];
+        const choices = addresses.map((address, index) => ({
+            address, id: profile.profileId + "-" + index, preferred: index === 0
+        }));
+        return Object.assign({}, profile, {identities: choices, identityState: "ready", syncEligible: true,
+            draftScope: profile.profileId, suggestedIdentityId: choices[studio ? 1 : 0].id,
+            defaultIdentityId: studio ? choices[1].id : ""});
+    }
+
     function messages() {
         return [
             {profileId: "coastline", folderId: "coastline-inbox", messageId: "design", senderName: "Avery Stone", senderAddress: "avery@example.test",
@@ -67,6 +79,7 @@ TestCase {
             for (const layout of ["wide", "compact"]) {
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
+                rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
             }
         }
         return rows;
@@ -84,6 +97,16 @@ TestCase {
         action.click();
         const dialog = findChild(window, "emailReplyDialog");
         tryCompare(dialog, "opened", true);
+        if (data.state === "sender") {
+            const address = findChild(dialog, "emailReplyIdentity");
+            compare(address.displayText, operation === "forward" ? "alex@coastline.test" : "workshop@coastline.test");
+            if (wide && operation === "reply") {
+                address.popup.open();
+                tryCompare(address.popup, "opened", true);
+                wait(ControlMetrics.popupDuration);
+                return;
+            }
+        }
         if (operation === "forward") {
             findChild(dialog.contentItem, "emailForwardFile-0").click();
             findChild(dialog.contentItem, "emailForwardFile-1").click();
@@ -94,6 +117,15 @@ TestCase {
         } else if (data.style === "fluid") {
             findChild(dialog, "emailReplyCreate").click();
             tryVerify(() => !!findChild(window, "emailDraftBody"));
+            if (data.state === "sender") {
+                const address = findChild(window, "emailDraftIdentity");
+                compare(address.displayText, "workshop@coastline.test");
+                if (!wide) {
+                    mail.profiles = mail.profiles.map(row => row.draftScope === "coastline" ?
+                        Object.assign({}, row, {identities: [row.identities[0], row.identities[2]]}) : row);
+                    verify(address.missing);
+                }
+            }
         } else if (wide) {
             const from = findChild(dialog, "emailReplyFrom");
             from.popup.open();
@@ -109,7 +141,7 @@ TestCase {
             ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: data.mode,
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
-        const withFiles = ["received", "reply"].includes(data.state);
+        const withFiles = ["received", "reply", "sender"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -118,7 +150,24 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (data.state === "drafts" || data.state === "composer") {
+        if (data.state === "sender" && data.style === "structured") {
+            window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
+                identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
+            })));
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            const control = findChild(dialog.contentItem, "emailDefaultIdentity-1");
+            compare(control.displayText, "bookings@studio.test");
+            if (data.layout === "compact") {
+                control.forceActiveFocus();
+                control.popup.open();
+                tryCompare(control.popup, "opened", true);
+                wait(ControlMetrics.popupDuration);
+            }
+        } else if (data.state === "drafts" || data.state === "composer") {
             window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Personal"}];
             const list = findChild(window, "emailDraftList");
             tryCompare(list, "count", 1);
@@ -129,10 +178,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply"].includes(data.state)) {
+        } else if (["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = ["unified", "reading", "retry", "received", "reply"].includes(data.state) || sent;
+            const unified = ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
             const role = sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -146,7 +195,7 @@ TestCase {
                 profileId: "unified-" + kind, accountName: ["All Inboxes", "All Sent", "All Trash"][index],
                 unified: true, role: kind, syncEligible: true
             })));
-            window.mail.profiles = rows;
+            window.mail.profiles = data.state === "sender" ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
             window.mail.folders = unified ? [{profileId, folderId, name: sent ? "All Sent" : "All Inboxes", role}]
                 : folders().filter(folder => folder.profileId === profileId)
                     .map(folder => Object.assign({}, folder, {unread: folder.role === "inbox" ? 2 : 0}))
@@ -162,7 +211,8 @@ TestCase {
                     senderAddress: sent ? message.profileId === "studio" ? "hello@studio.test" : "art@coastline.test" : message.senderAddress,
                     unread: !sent && message.unread,
                     folderName: unified ? sent ? "Sent" : message.messageId === "design" ? "Creative" : "Inbox" : "",
-                    recipients: data.state === "reply" && message.messageId === "design" ? "alex@coastline.test, morgan@example.test"
+                    recipients: data.state === "sender" && message.messageId === "design" ? "workshop@coastline.test, morgan@example.test"
+                        : data.state === "reply" && message.messageId === "design" ? "alex@coastline.test, morgan@example.test"
                         : sent ? message.senderAddress : message.profileId === "studio" ? "hello@studio.test"
                         : alias || (unified && message.messageId === "design") ? "art@coastline.test" : "hello@coastline.test",
                     accountName: data.state === "reply" ? rows.find(row => row.profileId === message.profileId).accountName
@@ -188,7 +238,9 @@ TestCase {
                 window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline", replyReady: true, attachments,
                     plainText: "Hi Alex,\n\nHere are the proofs and the updated studio plan for Saturday. Let me know which print you prefer."};
                 window.mail.receivedStore.items = [attachments[0]];
-                if (data.state === "reply") {
+                if (data.state === "sender")
+                    window.mail.reading = Object.assign({}, window.mail.reading, {replyIdentityId: "coastline-1"});
+                if (data.state === "reply" || data.state === "sender") {
                     exerciseReply(window, data);
                 } else if (data.layout === "wide" && ["fluid", "simple"].includes(data.style))
                     window.mail.transfer = {id: "sky", state: "downloading", progress: 64};

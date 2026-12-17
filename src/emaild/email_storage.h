@@ -1,5 +1,6 @@
 #pragma once
 
+#include "email_identity.h"
 #include "received_part.h"
 
 #include <QByteArray>
@@ -15,7 +16,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 11;
+inline constexpr quint32 emailStorageSchemaVersion = 12;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -136,6 +137,12 @@ struct ProfileScope final {
 
 using DraftScope = ProfileScope;
 
+struct IdentityResult final : StorageResult {
+  QList<SendingIdentity> identities;
+  QString defaultId;
+  bool available = false;
+};
+
 struct DraftQuery final {
   QString search;
   bool recovered = false;
@@ -175,6 +182,10 @@ struct LocalDraft final {
   // Fixed at creation, independent of the lifetime of the original header.
   QString inReplyTo;
   QString references;
+  // The address is a recovery snapshot. Only an explicit ID can change it.
+  QString identityId;
+  QString identityAddress;
+  bool identitySpecified = false;
 };
 
 struct DraftListResult final : StorageResult {
@@ -368,6 +379,13 @@ public:
   // credential, token, password, or provider session.
   [[nodiscard]] RevisionResult
   reconcileProfile(const EmailProfileBinding &binding);
+
+  [[nodiscard]] IdentityResult readIdentities(const ProfileScope &scope) const;
+  [[nodiscard]] StorageResult replaceIdentities(
+      const ProfileScope &scope, const QList<SendingIdentity> &identities,
+      bool available);
+  [[nodiscard]] StorageResult setDefaultIdentity(const ProfileScope &scope,
+                                                 const QString &id);
 
   // Summaries omit the body, Cc and Bcc. Saving a new draft requires revision
   // zero. Changes and discards must match the last committed revision.

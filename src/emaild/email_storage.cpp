@@ -988,6 +988,29 @@ CREATE TABLE IF NOT EXISTS draft_threads (
 UPDATE folders SET sync_cursor='api:' WHERE sync_cursor LIKE 'api:https://graph.microsoft.com/%';
 PRAGMA user_version=11;
 )SQL";
+  // Legacy sending_identities may contain local signatures and has no proof
+  // of provider authorization. Only an authenticated refresh fills this cache.
+  constexpr auto senderMetadata = R"SQL(
+CREATE TABLE IF NOT EXISTS sender_settings (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  binding_receipt TEXT NOT NULL,
+  binding_generation INTEGER NOT NULL,
+  available INTEGER NOT NULL CHECK(available IN (0,1)),
+  default_id TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS verified_senders (
+  identity_id TEXT PRIMARY KEY,
+  address TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  preferred INTEGER NOT NULL CHECK(preferred IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS draft_senders (
+  draft_id TEXT PRIMARY KEY REFERENCES drafts(draft_id) ON DELETE CASCADE,
+  identity_id TEXT NOT NULL,
+  address TEXT NOT NULL
+);
+PRAGMA user_version=12;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -998,7 +1021,8 @@ PRAGMA user_version=11;
                     (version >= 8 || execute(database, messageText)) &&
                     (version >= 9 || execute(database, formattedText)) &&
                     (version >= 10 || execute(database, attachmentInventory)) &&
-                    execute(database, replyMetadata) && commit(database);
+                    (version >= 11 || execute(database, replyMetadata)) &&
+                    execute(database, senderMetadata) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1069,6 +1093,13 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
     draft.plainBody = readTextColumn(row, 9);
     draft.inReplyTo = readTextColumn(row, 10);
     draft.references = readTextColumn(row, 11);
+    if (sqlite3_column_type(row, 12) != SQLITE_NULL) {
+      draft.identityId = readTextColumn(row, 12);
+      draft.identityAddress = readTextColumn(row, 13);
+      draft.identitySpecified = true;
+      if (!EmailIdentity::valid({{draft.identityId, draft.identityAddress, {}, false}}))
+        return false;
+    }
   }
   return draft.revision && draft.updatedUtcMs > 0 && draft.createdUtcMs > 0 &&
          (interrupted == 0 || interrupted == 1) && validDraft(draft);
@@ -1087,6 +1118,57 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
     return false;
   return sqlite3_bind_int64(statement, index,
                             static_cast<sqlite3_int64>(value)) == SQLITE_OK;
+}
+
+[[nodiscard]] IdentityResult senderDirectory(sqlite3 *database,
+                                              const ProfileScope &scope) {
+  Statement rows;
+  if (!rows.prepare(database,
+                    "SELECT s.default_id,i.identity_id,i.address,i.display_name,i.preferred "
+                    "FROM sender_settings s LEFT JOIN verified_senders i ON 1 "
+                    "WHERE s.singleton=1 AND s.binding_receipt=? AND "
+                    "s.binding_generation=? AND s.available=1 ORDER BY i.rowid LIMIT 101") ||
+      !bindText(rows.get(), 1, scope.bindingReceipt) ||
+      !bindUnsigned(rows.get(), 2, scope.generation))
+    return {{StorageError::StorageFailure, QStringLiteral("identity-read-failed")}};
+  IdentityResult result;
+  int step;
+  while ((step = sqlite3_step(rows.get())) == SQLITE_ROW) {
+    result.available = true;
+    result.defaultId = readTextColumn(rows.get(), 0);
+    if (sqlite3_column_type(rows.get(), 1) != SQLITE_NULL)
+      result.identities.append({readTextColumn(rows.get(), 1), readTextColumn(rows.get(), 2),
+                                readTextColumn(rows.get(), 3), sqlite3_column_int(rows.get(), 4) != 0});
+  }
+  if (step != SQLITE_DONE || !EmailIdentity::valid(result.identities) ||
+      (!result.defaultId.isEmpty() &&
+       std::ranges::find(result.identities, result.defaultId, &SendingIdentity::id) ==
+           result.identities.end()))
+    return {{StorageError::StorageFailure, QStringLiteral("identity-read-failed")}};
+  return result;
+}
+
+[[nodiscard]] StorageResult updateDraftSender(sqlite3 *database,
+                                               const ProfileScope &scope,
+                                               const LocalDraft &draft) {
+  const auto directory = senderDirectory(database, scope);
+  if (!directory.ok())
+    return directory;
+  const auto &identities = directory.identities;
+  const auto it = std::ranges::find(identities, draft.identityId, &SendingIdentity::id);
+  const bool clear = draft.identityId.isEmpty();
+  if (clear ? !identities.isEmpty() : it == identities.end())
+    return {StorageError::InvalidValue, QStringLiteral("invalid-draft-identity")};
+
+  Statement save;
+  if (!save.prepare(database, clear
+          ? "DELETE FROM draft_senders WHERE draft_id=?"
+          : "INSERT OR REPLACE INTO draft_senders(draft_id,identity_id,address) VALUES(?,?,?)") ||
+      !bindText(save.get(), 1, draft.draftId) ||
+      (!clear && (!bindText(save.get(), 2, it->id) || !bindText(save.get(), 3, it->address))) ||
+      sqlite3_step(save.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, QStringLiteral("draft-identity-write-failed")};
+  return {};
 }
 
 [[nodiscard]] bool readAttachments(sqlite3 *database, LocalDraft &draft) {
@@ -1470,6 +1552,16 @@ void draftContains(sqlite3_context *context, int, sqlite3_value **values) {
                      QStringLiteral("state")}) &&
          hasColumns(database, u"sending_identities",
                     {QStringLiteral("identity_id")}) &&
+         hasColumns(database, u"sender_settings",
+                    {QStringLiteral("singleton"), QStringLiteral("binding_receipt"),
+                     QStringLiteral("binding_generation"), QStringLiteral("available"),
+                     QStringLiteral("default_id")}) &&
+         hasColumns(database, u"verified_senders",
+                    {QStringLiteral("identity_id"), QStringLiteral("address"),
+                     QStringLiteral("display_name"), QStringLiteral("preferred")}) &&
+         hasColumns(database, u"draft_senders",
+                    {QStringLiteral("draft_id"), QStringLiteral("identity_id"),
+                     QStringLiteral("address")}) &&
          hasColumns(database, u"folders",
                     {QStringLiteral("folder_id"),
                      QStringLiteral("binding_generation"),
@@ -2346,6 +2438,84 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   return {{}, next};
 }
 
+IdentityResult EmailStorage::readIdentities(const ProfileScope &scope) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+  return senderDirectory(database.get(), scope);
+}
+
+StorageResult EmailStorage::replaceIdentities(
+    const ProfileScope &scope, const QList<SendingIdentity> &identities,
+    bool available) {
+  QMutexLocker lock(&impl_->mutex);
+  if ((!available && !identities.isEmpty()) || !EmailIdentity::valid(identities))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-identities")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  if (!begin(database.get()))
+    return {StorageError::StorageFailure, QStringLiteral("identity-begin-failed")};
+  Statement insert;
+  bool okay = execute(database.get(), "DELETE FROM verified_senders") &&
+              insert.prepare(database.get(),
+                             "INSERT INTO verified_senders(identity_id,address,display_name,preferred) "
+                             "VALUES(?,?,?,?)");
+  for (const auto &identity : identities) {
+    if (!okay)
+      break;
+    okay = sqlite3_reset(insert.get()) == SQLITE_OK &&
+           bindText(insert.get(), 1, identity.id) && bindText(insert.get(), 2, identity.address) &&
+           bindText(insert.get(), 3, identity.name) &&
+           sqlite3_bind_int(insert.get(), 4, identity.preferred) == SQLITE_OK &&
+           sqlite3_step(insert.get()) == SQLITE_DONE;
+  }
+  // Keep the user's preference through a failed lookup, hidden until a
+  // successful response for this exact binding confirms it is still valid.
+  Statement settings;
+  if (!okay || !settings.prepare(database.get(),
+          "INSERT INTO sender_settings(singleton,binding_receipt,binding_generation,available) "
+          "VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET "
+          "binding_receipt=excluded.binding_receipt,binding_generation=excluded.binding_generation,"
+          "available=excluded.available,default_id=CASE WHEN binding_receipt=excluded.binding_receipt "
+          "AND binding_generation=excluded.binding_generation AND (excluded.available=0 OR "
+          "default_id IN (SELECT identity_id FROM verified_senders)) THEN default_id ELSE '' END") ||
+      !bindText(settings.get(), 1, scope.bindingReceipt) ||
+      !bindUnsigned(settings.get(), 2, scope.generation) ||
+      sqlite3_bind_int(settings.get(), 3, available) != SQLITE_OK ||
+      sqlite3_step(settings.get()) != SQLITE_DONE || !commit(database.get())) {
+    rollback(database.get());
+    return {StorageError::StorageFailure, QStringLiteral("identity-write-failed")};
+  }
+  return {};
+}
+
+StorageResult EmailStorage::setDefaultIdentity(const ProfileScope &scope,
+                                                const QString &id) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!id.isEmpty() && !validUuid(id))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-default-identity")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  Statement save;
+  if (!save.prepare(database.get(),
+                    "UPDATE sender_settings SET default_id=?1 WHERE singleton=1 AND "
+                    "binding_receipt=?2 AND binding_generation=?3 AND "
+                    "(?1='' OR (available=1 AND ?1 IN (SELECT identity_id FROM verified_senders)))") ||
+      !bindText(save.get(), 1, id) || !bindText(save.get(), 2, scope.bindingReceipt) ||
+      !bindUnsigned(save.get(), 3, scope.generation) ||
+      sqlite3_step(save.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, QStringLiteral("default-identity-write-failed")};
+  if (sqlite3_changes(database.get()) != 1)
+    return {StorageError::InvalidValue, QStringLiteral("invalid-default-identity")};
+  return {};
+}
+
 DraftListResult EmailStorage::listDrafts(const DraftScope &scope,
                                          const quint32 offset,
                                          const quint32 limit,
@@ -2416,7 +2586,9 @@ DraftReadResult EmailStorage::readDraft(const DraftScope &scope,
   if (!row.prepare(database.get(),
                    "SELECT draft_id,revision,updated_utc_ms,interrupted,"
                    "recipients_to,subject,created_utc_ms,recipients_cc,recipients_bcc,plain_body,"
-                   "in_reply_to,thread_refs FROM drafts LEFT JOIN draft_threads USING(draft_id) "
+                   "in_reply_to,thread_refs,identity_id,address FROM drafts "
+                   "LEFT JOIN draft_threads USING(draft_id) "
+                   "LEFT JOIN draft_senders USING(draft_id) "
                    "WHERE draft_id=? AND NOT EXISTS "
                    "(SELECT 1 FROM outbox WHERE outbox.draft_id=drafts.draft_id)") ||
       !bindText(row.get(), 1, draftId))
@@ -2492,7 +2664,8 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
   Statement existing;
   if (!existing.prepare(database.get(),
                         "SELECT revision,EXISTS(SELECT 1 FROM outbox WHERE "
-                        "outbox.draft_id=drafts.draft_id) FROM drafts WHERE draft_id=?") ||
+                        "outbox.draft_id=drafts.draft_id),identity_id "
+                        "FROM drafts LEFT JOIN draft_senders USING(draft_id) WHERE draft_id=?") ||
       !bindText(existing.get(), 1, draft.draftId)) {
     rollback(database.get());
     return {{StorageError::StorageFailure, QStringLiteral("draft-read-failed")}};
@@ -2501,6 +2674,7 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
   const quint64 current =
       step == SQLITE_ROW ? readUnsignedColumn(existing.get(), 0) : 0;
   const bool queued = step == SQLITE_ROW && sqlite3_column_int(existing.get(), 1);
+  const auto previousSender = current ? readTextColumn(existing.get(), 2) : QString{};
   if (step != SQLITE_DONE &&
       (step != SQLITE_ROW || !current || sqlite3_step(existing.get()) != SQLITE_DONE)) {
     rollback(database.get());
@@ -2570,6 +2744,15 @@ DraftResult EmailStorage::saveDraft(const DraftScope &scope,
         sqlite3_step(thread.get()) != (current ? SQLITE_ROW : SQLITE_DONE)) {
       rollback(database.get());
       return {{StorageError::StorageFailure, QStringLiteral("draft-thread-failed")}, current};
+    }
+  }
+  // An autosave may retain an address the provider has since withdrawn.
+  // Only a new selection must resolve to a currently verified address.
+  if (okay && draft.identitySpecified && (!current || previousSender != draft.identityId)) {
+    const auto saved = updateDraftSender(database.get(), scope, draft);
+    if (!saved.ok()) {
+      rollback(database.get());
+      return {saved, current};
     }
   }
   if (okay && draft.attachments) {

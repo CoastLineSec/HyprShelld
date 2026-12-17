@@ -160,6 +160,33 @@ Outlook items are unsupported. Fastmail files require a download method
 available on the authorized API host. If a file is unavailable or too large,
 use the provider's own mail application.
 
+## Choose a From address
+
+1. Sync a **Gmail** or **Fastmail JMAP** account to check its available
+   senders. Gmail lists the primary address and accepted send-as aliases.
+   Fastmail lists individual addresses authorized by its mail service.
+   Fastmail connections that use an IMAP app password and other providers
+   keep the existing account-level choice.
+2. Open **Preferences → Default From address**. Choose an address for
+   each account, then select **Save**. This changes Emaild on this device.
+   Your provider's settings stay the same.
+3. Choose **Automatic** to follow Gmail's default, falling back to its
+   primary address. Fastmail uses the address matching your login when
+   available, otherwise the first address alphabetically. You can override
+   the choice in the editor without changing your default.
+
+New drafts and forwards use the account default. A reply first looks for
+one matching address in **To**, then checks **Cc** if To has no match.
+When several addresses match at the same level, Emaild uses your default.
+For example, if mail goes to your shop alias and copies your personal
+address, the reply starts from your shop alias. In Sent, Emaild checks the
+original sender. The address must belong to the selected account.
+
+Sync again after adding or removing an alias. Opening mail and loading
+older pages use the saved sender list. Emaild checks up to 100 entries
+per account and ignores wildcard addresses. A failed address lookup can
+leave the sender list unavailable even while messages sync successfully.
+
 ## Reply or forward a message
 
 Open a message in an account or combined mailbox. Choose an action above
@@ -171,17 +198,18 @@ the subject or use its shortcut.
 | **Reply All** | **Ctrl+Shift+R** | The reply recipients and the original visible To and Cc recipients. |
 | **Forward** | **Ctrl+Shift+F** | You enter the new recipients. |
 
-1. Check **From**. Emaild selects the account that received the message,
-   even in All Inboxes. You can choose another enabled account. That
-   account owns the draft and its saved files. Online Accounts supplies
-   account names. Individual sending aliases are unavailable.
+1. Check the account and **From** address. Emaild selects the account
+   that received the message, even in All Inboxes. You can choose another
+   enabled account and one of its [available addresses](#choose-a-from-address).
+   That account owns the draft and its saved files.
 2. For a forward, check any files to include. All start unchecked. Emaild
    reuses downloaded files and fetches only missing selections. **Stop
    download** cancels preparation. If a download fails, try again or clear
    that file. Emaild waits for all selected files before creating the draft.
 3. Choose **Create draft**. Write above the plain-text quote and review the
    recipients. Emaild removes duplicates and skips recognized addresses of
-   active accounts. Check for aliases or accounts labeled with a name only.
+   all active accounts, including their verified aliases. Review the list
+   for addresses your provider did not identify.
    If no usable reply address is available, fill in **To** yourself.
    **Bcc** starts empty. A forward can still quote the original visible
    To and Cc addresses, so review the quoted text before sharing it.
@@ -405,9 +433,16 @@ reported count and the destination folder. Completed files remain there.
 ## Recover your work
 
 After an unexpected exit, reopen the same account and look for **Recovered**.
-Open the draft to review the message and attachments from the last completed
-autosave. Changes after that save, including files still being copied, may
+Open the draft to review the sender, message and attachments from the last
+completed autosave. Changes after that save, including files still being copied, may
 be missing. **Save and close** clears the recovery marker.
+
+Changing your default does not change an existing draft. When its saved
+address becomes unavailable, the editor keeps that address visible with
+a warning. You can keep editing, sync again or explicitly choose another
+address. Choose an available address before duplicating such a draft.
+Drafts saved before address selection became available keep their original
+account without an assigned alias.
 
 If saving fails, keep the editor open. Correct any reported field or storage
 problem and try again. If a newer revision exists, **Save a copy** preserves

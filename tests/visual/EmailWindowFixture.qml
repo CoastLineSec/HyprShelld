@@ -50,6 +50,9 @@ ApplicationWindow {
                 draftFinished(operation, scope, draft, "");
             else if (operation === "replyAll")
                 draftFinished(operation, scope, {draftId: "reply", revision: "1", interrupted: true,
+                    identityId: values.identityId || "",
+                    identityAddress: profiles.find(item => item.draftScope === scope)?.identities
+                        ?.find(item => item.id === values.identityId)?.address || "",
                     subject: "Re: Saturday print workshop", to: "avery@example.test",
                     cc: "morgan@example.test", bcc: "",
                     plainBody: "\n\navery@example.test wrote:\n> " + reading.plainText.replace(/\n/g, "\n> ")}, "");

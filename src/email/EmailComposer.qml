@@ -10,6 +10,9 @@ Item {
 
     required property var mail
     required property var session
+    required property var profile
+    property string identityId: ""
+    property string identityAddress: ""
     required property bool available
     required property bool lifecycleBlocked
     property string draftId: session.draft.draftId
@@ -92,6 +95,10 @@ Item {
     }
 
     Component.onCompleted: {
+        // The account default is a starting choice for a new draft only.
+        // A later refresh must not silently reassign a recovered message.
+        identityId = session.draft.identityId || (revision === "0" ? profile?.suggestedIdentityId || "" : "");
+        identityAddress = session.draft.identityAddress || sender.selected?.address || "";
         initialized = true;
         if (revision === "0" || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
@@ -99,6 +106,13 @@ Item {
             if (session.draft.fresh)
                 message.cursorPosition = 0;
             message.forceActiveFocus();
+        }
+    }
+
+    onProfileChanged: {
+        if (initialized && revision === "0" && !pending && !identityId && profile?.suggestedIdentityId) {
+            identityId = profile.suggestedIdentityId;
+            identityAddress = sender.selected?.address || "";
         }
     }
 
@@ -121,13 +135,20 @@ Item {
     }
 
     function draftValues(interrupted) {
-        return {draftId, revision, to: toField.text, cc: ccField.text, bcc: bccField.text,
+        const values = {draftId, revision, to: toField.text, cc: ccField.text, bcc: bccField.text,
             subject: subjectField.text, plainBody: message.text, interrupted, includeAttachments: true};
+        if (identityId)
+            values.identityId = identityId;
+        return values;
     }
 
     function duplicate() {
         if (locked || conflict || empty || attachments.busy || confirm.visible)
             return;
+        if (sender.missing) {
+            actionError = qsTr("Choose an available From address before duplicating this draft.");
+            return;
+        }
         inputMethod.commit();
         actionError = "";
         copying = true;
@@ -180,6 +201,10 @@ Item {
     function saveCopy() {
         if (locked || pending || !conflict || attachments.busy)
             return;
+        if (sender.missing) {
+            error = qsTr("Choose an available From address before saving a copy.");
+            return;
+        }
         draftId = mail.newDraftId();
         if (attachments.store)
             attachments.store.copyTo(draftId);
@@ -284,7 +309,7 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible
+        enabled: !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
             && !attachments.busy && !actions.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
         onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
@@ -347,7 +372,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         objectName: "emailDraftFrom"
-                        text: qsTr("From  %1").arg(root.session.account)
+                        text: sender.visible ? root.session.account : qsTr("From  %1").arg(root.session.account)
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         font.pixelSize: 13
@@ -394,6 +419,29 @@ Item {
             }
 
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: ShellTheme.outline }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: sender.identities.length > 0 || !!root.identityId
+                Caption { text: qsTr("From") }
+                EmailIdentityBox {
+                    id: sender
+                    objectName: "emailDraftIdentity"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    implicitHeight: root.small ? 34 : 42
+                    profile: root.profile
+                    identityId: root.identityId
+                    savedAddress: root.identityAddress
+                    enabled: !root.locked && identities.length > 0
+                    onChosen: (id, address) => {
+                        if (id === root.identityId)
+                            return;
+                        root.identityId = id;
+                        root.identityAddress = address;
+                        root.edited();
+                    }
+                }
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Caption { text: qsTr("To") }
@@ -529,13 +577,16 @@ Item {
                 Layout.fillWidth: true
                 objectName: "emailDraftNotice"
                 text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
-                    : root.error || root.actionError || attachments.status || (root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
+                    : root.error || root.actionError || attachments.status || (sender.missing
+                    ? qsTr("This From address is unavailable. Sync the account or choose another address.")
+                    : root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
                     : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
                     : (root.session.draft.fresh === "reply" || root.session.draft.fresh === "replyAll")
                         && !root.session.draft.to && !toField.length ? qsTr("No reply address was available. Enter a recipient in To.")
                     : qsTr("Drafts stay on this device. Sending is unavailable."))
                 textFormat: Text.PlainText
-                color: !root.available || root.error || root.actionError || attachments.failed ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                color: !root.available || root.error || root.actionError || attachments.failed || sender.missing
+                    ? ShellTheme.error : ShellTheme.onSurfaceMuted
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
             }

@@ -3,6 +3,7 @@
 
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
+#include "email_identity.h"
 
 #include <QCryptographicHash>
 #include <QDBusArgument>
@@ -339,6 +340,54 @@ bool validMessage(const QVariantMap &message, const bool unified,
             && boundedText(message.value(u"folderName"_s), 1024, false));
 }
 
+QString identityAddress(const QVariantMap &directory, const QString &id)
+{
+    for (const auto &entry : directory.value(u"identities"_s).toList()) {
+        const auto item = entry.toMap();
+        if (item.value(u"id"_s) == id)
+            return item.value(u"address"_s).toString();
+    }
+    return {};
+}
+
+QVariantMap identityDirectory(const QVariant &value, const QString &profile)
+{
+    const auto result = normalizedMap(variantMap(value));
+    const auto available = result.value(u"available"_s);
+    const auto entries = variantList(result.value(u"identities"_s));
+    const auto chosen = result.value(u"defaultId"_s);
+    if (result.size() != 5 || result.value(u"version"_s).typeId() != QMetaType::UInt
+        || result.value(u"version"_s).toUInt() != 1 || !validUuid(result.value(u"profileId"_s))
+        || result.value(u"profileId"_s) != profile || !boolean(available)
+        || !entries || entries->size() > 100 || !boundedText(chosen, 36))
+        return {};
+    QList<SendingIdentity> identities;
+    QVariantList rows;
+    QString suggested;
+    for (const auto &entry : *entries) {
+        const auto item = normalizedMap(variantMap(entry));
+        if (item.size() != 4 || !validUuid(item.value(u"id"_s))
+            || !boundedText(item.value(u"address"_s), 254, false)
+            || !boundedText(item.value(u"name"_s), 256) || !boolean(item.value(u"preferred"_s)))
+            return {};
+        const auto &sender = identities.emplaceBack(SendingIdentity{item.value(u"id"_s).toString(),
+            item.value(u"address"_s).toString(), item.value(u"name"_s).toString(),
+            item.value(u"preferred"_s).toBool()});
+        if (suggested.isEmpty() || sender.preferred)
+            suggested = sender.id;
+        rows.append(item);
+    }
+    if (!EmailIdentity::valid(identities) || (!available.toBool() && !rows.isEmpty()))
+        return {};
+    if (!chosen.toString().isEmpty()) {
+        if (std::ranges::none_of(identities, [&](const auto &entry) { return entry.id == chosen.toString(); }))
+            return {};
+        suggested = chosen.toString();
+    }
+    return {{u"identityState"_s, available.toBool() ? u"ready"_s : u"unavailable"_s},
+            {u"identities"_s, rows}, {u"defaultIdentityId"_s, chosen}, {u"suggestedIdentityId"_s, suggested}};
+}
+
 bool isResponse(QStringView operation)
 {
     return operation == u"reply" || operation == u"replyAll" || operation == u"forward";
@@ -562,6 +611,11 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
         thread.insert(u"inReplyTo"_s, draft.take(u"inReplyTo"_s));
         thread.insert(u"references"_s, draft.take(u"references"_s));
     }
+    const auto identity = draft.take(u"identityId"_s);
+    const auto address = draft.take(u"identityAddress"_s);
+    if ((identity.isValid() || address.isValid()) &&
+        (!validUuid(identity) || !boundedText(address, 254, false) || !EmailIdentity::validAddress(address.toString())))
+        return std::nullopt;
     const auto payload = draft.take(u"attachments"_s);
     if (!validDraft(draft, true) || draft.value(u"draftId"_s).toString() != draftId)
         return std::nullopt;
@@ -575,6 +629,10 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
     }
     if (!attachments.restore(scope, draftId, files, thread))
         return std::nullopt;
+    if (identity.isValid()) {
+        draft.insert(u"identityId"_s, identity);
+        draft.insert(u"identityAddress"_s, address);
+    }
     draft.remove(u"updatedUtcMs"_s);
     draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
     return draft;
@@ -746,6 +804,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         || !validPreferences(preferences) || !profileValues || profileValues->size() > 64)
         return false;
 
+    QHash<QString, QVariantMap> directories;
     QVariantList projectedProfiles;
     QHash<QString, QVariantList> draftBindings;
     QHash<QString, QString> mailboxScopes;
@@ -784,6 +843,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         const bool syncEligible = !scope.isEmpty() && authorityAvailable_;
         if (syncEligible)
             mailboxScopes.insert(profileId, scope);
+        if (syncEligible && EmailIdentity::supported(profile.value(u"adapterKind"_s).toString()))
+            directories.insert(scope, directories_.value(scope));
         projectedProfiles.push_back(QVariantMap{
             {u"unified"_s, false}, {u"syncEligible"_s, syncEligible}, {u"syncing"_s, false},
             {QStringLiteral("profileId"), profileId},
@@ -832,6 +893,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     preferences_ = preferences;
     profiles_ = std::move(projectedProfiles);
     draftBindings_ = std::move(draftBindings);
+    directories_ = std::move(directories);
+    identityCalls_.removeIf([&](auto it) { return !directories_.contains(it.key()); });
     dispatchSync();
     if (!preserveSaveError_)
         error_.clear();
@@ -843,10 +906,82 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
         notice_.clear();
     else
         notice_ = tr("Email access is paused in Online Accounts. Resume access to view saved mail.");
-    if (available() && !awaitingOlder_
-        && (mailboxScopes_.contains(selectedProfileId_) || isUnified(selectedProfileId_)))
+    const bool readable = mailboxScopes_.contains(selectedProfileId_) || isUnified(selectedProfileId_);
+    if (available() && !awaitingOlder_ && readable)
         loadMailbox(selectedFolderId_);
+    // A paused selection need not prevent loading another active account's
+    // preferences. A failed verification on a readable mailbox still wins.
+    if (available() && !directories_.isEmpty() && (!verifiedOwner_.isEmpty() || (!readable && verifyOwner())))
+        for (const auto &scope : directories_.keys())
+            loadIdentities(scope);
     return true;
+}
+
+QVariantList EmailClient::profiles() const
+{
+    auto result = profiles_;
+    for (auto &entry : result) {
+        auto profile = entry.toMap();
+        if (profile.value(u"unified"_s).toBool())
+            continue;
+        const auto scope = profile.value(u"draftScope"_s).toString();
+        profile.insert(u"identityState"_s, directories_.contains(scope) ? u"unknown"_s : u"unsupported"_s);
+        profile.insert(directories_.value(scope));
+        entry = profile;
+    }
+    return result;
+}
+
+void EmailClient::loadIdentities(const QString &scope)
+{
+    if (!available() || !directories_.contains(scope) || verifiedOwner_.isEmpty())
+        return;
+    const auto binding = draftBindings_.value(scope);
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"GetIdentities"_s);
+    call.setAutoStartService(false);
+    call.setArguments(binding);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    identityCalls_.insert(scope, watcher);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, scope, binding, watcher] {
+        watcher->deleteLater();
+        if (identityCalls_.value(scope) != watcher)
+            return;
+        identityCalls_.remove(scope);
+        if (!available() || draftBindings_.value(scope) != binding || !directories_.contains(scope))
+            return;
+        const auto reply = watcher->reply();
+        auto directory = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? identityDirectory(reply.arguments().first(), binding.first().toString()) : QVariantMap{};
+        if (directory.isEmpty())
+            directory.insert(u"identityState"_s, u"unavailable"_s);
+        directories_.insert(scope, directory);
+        if (reading_.value(u"sourceScope"_s) == scope)
+            emit readingChanged();
+        emit changed();
+    });
+}
+
+QString EmailClient::replyIdentityId() const
+{
+    if (!replySource_)
+        return {};
+    const auto directory = directories_.value(reading_.value(u"sourceScope"_s).toString());
+    QHash<QString, QString> ids;
+    for (const auto &entry : directory.value(u"identities"_s).toList()) {
+        const auto sender = entry.toMap();
+        ids.insert(sender.value(u"address"_s).toString().toLower(), sender.value(u"id"_s).toString());
+    }
+    return ids.value(ReplyMessage::matchingAddress(*replySource_, ids.keys()),
+                     directory.value(u"suggestedIdentityId"_s).toString());
+}
+
+QVariantMap EmailClient::reading() const
+{
+    auto result = reading_;
+    if (replySource_)
+        result.insert(u"replyIdentityId"_s, replyIdentityId());
+    return result;
 }
 
 bool EmailClient::verifyOwner()
@@ -883,7 +1018,8 @@ ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const 
     // can be supplied by a message's HTML or a stale combined mailbox row.
     const auto files = values.value(u"fileIds"_s);
     const auto selection = files.toList();
-    if (values.size() != 2 || (files.typeId() != QMetaType::QVariantList && files.typeId() != QMetaType::QStringList)
+    if (values.size() != (values.contains(u"identityId"_s) ? 3 : 2)
+        || (files.typeId() != QMetaType::QVariantList && files.typeId() != QMetaType::QStringList)
         || selection.size() > EmailAttachment::maxFiles || (!selection.isEmpty() && operation != u"forward"))
         return {{}, tr("Review the selected attachments.")};
     QStringList ids;
@@ -896,8 +1032,15 @@ ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const 
     QStringList own;
     for (const auto &entry : std::as_const(profiles_)) {
         const auto profile = entry.toMap();
-        if (profile.value(u"syncEligible"_s).toBool() && !profile.value(u"unified"_s).toBool())
+        if (!profile.value(u"syncEligible"_s).toBool() || profile.value(u"unified"_s).toBool())
+            continue;
+        const auto senders = directories_.value(profile.value(u"draftScope"_s).toString())
+                                 .value(u"identities"_s).toList();
+        // Keep account-address fallback for providers without an identity API.
+        if (senders.isEmpty())
             own.append(profile.value(u"accountName"_s).toString());
+        for (const auto &sender : senders)
+            own.append(sender.toMap().value(u"address"_s).toString());
     }
     auto draft = ReplyMessage::build(operation, *replySource_, own);
     if (!draft.error.isEmpty())
@@ -948,13 +1091,36 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const bool duplicating = operation == u"duplicate";
     const bool importing = operation == u"import" && values.isEmpty();
     const bool responding = isResponse(operation);
+    const bool choosingDefault = operation == u"defaultIdentity";
+    const bool explicitSender = values.contains(u"identityId"_s);
+    const auto selected = values.value(u"identityId"_s);
+    const auto directory = directories_.value(scope);
+    auto sender = selected.toString();
+    if (!explicitSender && (responding || importing)) {
+        sender = (operation == u"reply" || operation == u"replyAll") && reading_.value(u"sourceScope"_s) == scope
+            ? replyIdentityId() : directory.value(u"suggestedIdentityId"_s).toString();
+    }
+    const auto address = identityAddress(directory, sender);
+    // Updating a draft may preserve a withdrawn sender. Only storage can
+    // compare it with the previous revision. A new choice must be current.
+    const bool updating = operation == u"save" && expected > 0;
+    if ((explicitSender && (!validUuid(selected) && !(choosingDefault && boundedText(selected, 0))))
+        || (!sender.isEmpty() && address.isEmpty() && !updating)
+        || (choosingDefault && (!explicitSender || values.size() != 1 || !directories_.contains(scope)))
+        || (explicitSender && !choosingDefault && !responding && !duplicating && operation != u"save")) {
+        emit draftFinished(operation, scope, {}, tr("Choose an available From address for this account."));
+        return;
+    }
     const auto copyId = importing ? preview_.draftId() : (duplicating || responding) ? newDraftId() : QString{};
     QVariantMap imported, thread;
     const auto include = values.value(u"includeAttachments"_s);
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
     QString method;
-    if (operation == u"list") {
+    if (choosingDefault) {
+        method = u"SetDefaultIdentity"_s;
+        arguments.append(sender);
+    } else if (operation == u"list") {
         const auto offset = values.value(u"offset"_s);
         const auto type = offset.metaType().id();
         if ((type == QMetaType::Int || type == QMetaType::UInt || type == QMetaType::Double)
@@ -981,7 +1147,10 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
         // Bind the reviewed snapshot to this exact account generation.
         std::optional<QVariantMap> draft;
         if (responding) {
-            auto response = responseDraft(operation, scope, values);
+            auto selection = values;
+            if (!sender.isEmpty())
+                selection.insert(u"identityId"_s, sender);
+            auto response = responseDraft(operation, scope, selection);
             if (!response.error.isEmpty()) {
                 emit draftFinished(operation, scope, {}, response.error);
                 return;
@@ -1000,8 +1169,12 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
         }
         if (draft && draftFields(*draft, true)) {
             method = u"SaveDraft"_s;
+            if (!sender.isEmpty())
+                draft->insert(u"identityId"_s, sender);
             arguments << copyId << QVariant::fromValue(0ULL) << *draft;
             imported = *draft;
+            if (!sender.isEmpty())
+                imported.insert(u"identityAddress"_s, address);
             imported.remove(u"inReplyTo"_s);
             imported.remove(u"references"_s);
             submittedFiles = imported.take(u"attachments"_s).toList();
@@ -1017,10 +1190,12 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             arguments.append(QVariant::fromValue(duplicating ? 0ULL : expected));
             if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
-            } else if (values.size() == (withFiles ? 9 : 8) && draftFields(values, true)
+            } else if (values.size() == (withFiles ? 9 : 8) + (explicitSender ? 1 : 0) && draftFields(values, true)
                        && ((operation == u"save" && expected < std::numeric_limits<qint64>::max())
                            || (duplicating && expected && withFiles && !values.value(u"interrupted"_s).toBool()))) {
                 method = u"SaveDraft"_s;
+                if (duplicating && explicitSender)
+                    imported = {{u"identityId"_s, sender}, {u"identityAddress"_s, address}};
                 auto fields = values;
                 fields.remove(u"draftId"_s);
                 fields.remove(u"revision"_s);
@@ -1071,7 +1246,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     draftScope_ = scope;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, expected, copyId, submittedFiles, imported, thread, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+        [this, draftId, expected, copyId, submittedFiles, imported, thread, sender, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
@@ -1085,6 +1260,28 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 finishDraft({{u"conflict"_s, true}}, draftOperation_ == u"discardMany"
                     ? tr("A selected draft changed or was removed. Nothing was discarded. Review the list and try again.")
                     : tr("This draft changed or was removed elsewhere."));
+                return;
+            }
+            if (draftOperation_ == u"defaultIdentity") {
+                const auto profile = draftBindings_.value(draftScope_).value(0).toString();
+                const auto result = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+                    ? identityDirectory(reply.arguments().first(), profile) : QVariantMap{};
+                if (!result.isEmpty() && result.value(u"defaultIdentityId"_s) == sender
+                    && directories_.contains(draftScope_)) {
+                    directories_.insert(draftScope_, result);
+                    emit changed();
+                    if (reading_.value(u"sourceScope"_s) == draftScope_)
+                        emit readingChanged();
+                    finishDraft({}, {});
+                } else {
+                    loadIdentities(draftScope_);
+                    finishDraft({}, tr("Could not save the default From address. Review the available addresses."));
+                }
+                return;
+            }
+            if (!sender.isEmpty() && name == u"org.hyprshelld.Email1.Error.InvalidRequest") {
+                loadIdentities(draftScope_);
+                finishDraft({}, tr("Check the From address and draft details before saving again."));
                 return;
             }
             if (name == u"org.hyprshelld.Email1.Error.ProfileUnavailable") {
@@ -1291,6 +1488,8 @@ void EmailClient::clearMail()
 {
     clearSelection();
     selectedProfileId_.clear();
+    identityCalls_.clear();
+    directories_.clear();
     mailboxScopes_.clear();
     lastFolders_.clear();
     syncStates_.clear();
@@ -1942,6 +2141,8 @@ void EmailClient::mailboxChanged(const QString &profileId, const QString &state,
             : state == u"cancelled" || (state == u"degraded" && !errorCode.isEmpty()));
     const auto next = valid ? state : u"degraded"_s;
     syncStates_.insert(profileId, next);
+    if (next == u"metadata-ready" || next == u"degraded")
+        loadIdentities(mailboxScopes_.value(profileId));
     if (next != u"synchronizing") {
         syncRequests_.remove(profileId);
         dispatchSync();

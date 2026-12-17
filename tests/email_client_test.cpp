@@ -203,6 +203,10 @@ public:
     bool badAck = false;
     bool delayMailbox = false;
     bool delayReading = false;
+    QHash<QString, QVariantMap> directories;
+    QStringList identityRequests;
+    bool delayIdentities = false;
+    QDBusMessage identityRead;
     QVariantMap bodyOverrides;
     QList<QVariantList> bodyRequests;
     QList<QVariantList> downloads;
@@ -225,6 +229,24 @@ public:
     int unifiedReads = 0;
 
 public slots:
+    QVariantMap GetIdentities(const QString &id, const QString &receipt, qulonglong generation)
+    {
+        identityRequests.append(id);
+        if (delayIdentities) {
+            identityRead = message();
+            setDelayedReply(true);
+            return {};
+        }
+        for (const auto &value : snapshot_.value("profiles").toList()) {
+            const auto row = value.toMap();
+            if (row.value("profileId") == id && row.value("bindingReceipt") == receipt
+                && row.value("generation").toULongLong() == generation)
+                return directories.value(id, {{"version", 1u}, {"profileId", id}, {"available", false},
+                                               {"defaultId", QString{}}, {"identities", QVariantList{}}});
+        }
+        return {};
+    }
+
     QVariantMap ReadMessage(const QString &id, const QString &receipt, qulonglong generation,
                             const QString &folder, const QString &messageId)
     {
@@ -469,7 +491,8 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 8);
+        QCOMPARE(projected.size(), 9);
+        QCOMPARE(projected.value("identityState").toString(), "unknown");
         QVERIFY(projected.value("syncEligible").toBool());
         QVERIFY(!projected.value("unified").toBool());
         QVERIFY(!projected.value("syncing").toBool());
@@ -576,6 +599,92 @@ private slots:
         QTRY_VERIFY(!client.busy());
         QVERIFY(client.reading().isEmpty());
         QCOMPARE(runtime.bodyRequests.size(), 2);
+    }
+
+    void replyIdentitiesAreAccountBoundAndExcludeAllActiveAliases()
+    {
+        auto initial = imapSnapshot(2);
+        auto profiles = initial.value("profiles").toList();
+        auto personal = profiles.first().toMap();
+        personal["adapterKind"] = "gmail-api";
+        auto studio = profiles.last().toMap();
+        studio["adapterKind"] = "fastmail-jmap-mail";
+        initial["profiles"] = QVariantList{personal, studio};
+        const auto studioId = studio.value("profileId").toString();
+        FakeEmailRuntime runtime(initial);
+        const auto sender = [](const QString &id, const QString &address) {
+            return QVariantMap{{"id", id}, {"address", address}, {"name", "From name"}, {"preferred", false}};
+        };
+        const auto directory = [](const QString &id, const QVariantList &entries, const QString &choice) {
+            return QVariantMap{{"profileId", id}, {"version", 1u}, {"defaultId", choice},
+                               {"available", true}, {"identities", entries}};
+        };
+        const auto primary = sender(accountId, "me@example.test");
+        const auto alias = sender(identityId, "alias@example.test");
+        const auto other = sender(resourceId, "work@example.test");
+        runtime.directories[profileId] = directory(profileId, {primary, alias}, accountId);
+        runtime.directories[studioId] = directory(studioId, {other}, {});
+        const QVariantMap headers{{"sender", "outside@example.test"}, {"subject", "Lunch"},
+            {"messageId", "<parent@example.test>"}, {"receivedAtUtcMs", 1725728376000LL}, {"sent", false},
+            {"to", QStringList{"Shop <ALIAS@example.test>", "team@example.test"}},
+            {"cc", QStringList{"me@example.test", "work@example.test", "colleague@example.test"}},
+            {"replyTo", QStringList{}}, {"references", QStringList{}}};
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", "Friday"}};
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(runtime.identityRequests.size(), 2);
+        const auto account = [&] {
+            for (const auto &row : client.profiles())
+                if (row.toMap().value("profileId") == profileId)
+                    return row.toMap();
+            return QVariantMap{};
+        };
+        const auto scope = account().value("draftScope").toString();
+        QCOMPARE(account().value("suggestedIdentityId").toString(), accountId);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("replyIdentityId").toString(), identityId);
+        QVariantMap request{{"messageId", messageId}, {"fileIds", QVariantList{}}};
+        client.requestDraft("replyAll", scope, request);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last().at(3).toString(), "");
+        QCOMPARE(done.last().at(2).toMap().value("identityAddress").toString(), "alias@example.test");
+        QCOMPARE(runtime.draft.value("to").toString(), "outside@example.test, team@example.test");
+        QCOMPARE(runtime.draft.value("cc").toString(), "colleague@example.test");
+        QCOMPARE(runtime.draft.value("identityId").toString(), identityId);
+        QVERIFY(!runtime.draft.contains("identityAddress"));
+        client.requestDraft("forward", scope, request);
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(runtime.draft.value("identityId").toString(), accountId);
+        request["identityId"] = accountId;
+        client.requestDraft("reply", scope, request);
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(runtime.draft.value("identityId").toString(), accountId);
+        request["identityId"] = resourceId;
+        client.requestDraft("reply", scope, request);
+        QCOMPARE(done.size(), 4);
+        QVERIFY(!done.last().at(3).toString().isEmpty());
+        QCOMPARE(runtime.draftCalls, 3);
+
+        // A malformed directory for a different account must never be projected.
+        runtime.directories[profileId] = runtime.directories.value(studioId);
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_COMPARE(account().value("identityState").toString(), "unavailable");
+        QVERIFY(account().value("identities").toList().isEmpty());
+        QVERIFY(client.reading().value("replyIdentityId").toString().isEmpty());
+        runtime.delayIdentities = true;
+        emit runtime.MailboxChanged(profileId, "metadata-ready", {});
+        QTRY_COMPARE(runtime.identityRequests.size(), 4);
+        emit runtime.AuthorityChanged(false);
+        QTRY_VERIFY(!client.available());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.identityRead.createReply(
+            QVariant(directory(profileId, {primary, alias}, accountId)))));
+        QTest::qWait(20);
+        QVERIFY(account().value("identities").toList().isEmpty());
+        QVERIFY(client.reading().isEmpty());
     }
 
     void combinedReplyUsesTheChosenAccountAndKeepsHeadersPrivate()

@@ -24,6 +24,7 @@
 
 using namespace HyprShelld::Emaild;
 namespace Attachment = HyprShelld::EmailAttachment;
+namespace Identity = HyprShelld::EmailIdentity;
 
 namespace {
 
@@ -243,6 +244,8 @@ private slots:
   void attachmentStorageFailureRollsBackText();
   void migratesTextDraftsWithoutChangingRevision();
   void upgradesExistingLocalDrafts();
+  void verifiedSendersFollowActiveBindings();
+  void migratesDraftsWithoutGuessingSenders();
   void interruptedDraftRecovery();
   void draftOutboxQuiescenceRetention();
   void profilePauseRequiresExactReceipt();
@@ -300,7 +303,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
-           11);
+           12);
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -493,7 +496,7 @@ PRAGMA user_version=4;
   QVERIFY(storage.open().ok());
   const auto latest = storage.listDrafts(scope, 0, 1);
   QVERIFY(latest.ok() && latest.hasMore);
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   QCOMPARE(latest.drafts.front().draftId, draft.draftId);
   QCOMPARE(latest.drafts.front().createdUtcMs, 100);
   QCOMPARE(latest.drafts.front().updatedUtcMs, 300);
@@ -857,7 +860,7 @@ PRAGMA user_version=3;
   QCOMPARE(loaded.draft.revision, quint64(1));
   QCOMPARE(loaded.draft.bcc, draft.bcc);
   QCOMPARE(loaded.draft.plainBody, draft.plainBody);
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
 }
 
 void EmaildStorageTest::upgradesExistingLocalDrafts() {
@@ -893,7 +896,7 @@ PRAGMA user_version=2;
   QVERIFY(storage.open().ok());
   auto loaded = storage.readDraft(scope, draftId);
   QVERIFY(loaded.ok());
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   QCOMPARE(loaded.draft.subject, u"Before");
   QCOMPARE(loaded.draft.plainBody, u"Legacy body");
   QVERIFY(loaded.draft.to.isEmpty() && loaded.draft.cc.isEmpty() &&
@@ -906,15 +909,167 @@ PRAGMA user_version=2;
   QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), qint64(3));
 }
 
+void EmaildStorageTest::verifiedSendersFollowActiveBindings() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const auto other = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope second{other.profileId, other.bindingReceipt, 1};
+  const auto primary = Identity::make(u"gmail", u"me@example.test", u"Avery", true).value();
+  const auto alias = Identity::make(u"gmail", u"work@example.test").value();
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        scope.profileId + QStringLiteral("/mail.sqlite");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  QVERIFY(!storage.readIdentities(scope).available);
+  QVERIFY(storage.replaceIdentities(scope, {primary, alias}, true).ok());
+  QVERIFY(storage.setDefaultIdentity(scope, alias.id).ok());
+  QVERIFY(storage.snapshot().profiles.first().binding.sendingIdentityIds.isEmpty());
+  QVERIFY(!storage.readIdentities(second).available);
+  QVERIFY(!storage.setDefaultIdentity(second, alias.id).ok());
+  QVERIFY(!storage.setDefaultIdentity(scope, id()).ok());
+  QVERIFY(!storage.replaceIdentities(scope, {primary, primary}, true).ok());
+  QVERIFY(!storage.replaceIdentities(scope, {alias}, false).ok());
+  auto malformed = alias;
+  malformed.address = QStringLiteral("private@example.test\nBcc: hidden@example.test");
+  QVERIFY(!storage.replaceIdentities(scope, {malformed}, true).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto restored = storage.readIdentities(scope);
+  QVERIFY(restored.ok() && restored.available && restored.identities.size() == 2);
+  QVERIFY(restored.identities.first() == primary && restored.identities.last() == alias);
+  QCOMPARE(restored.defaultId, alias.id);
+
+  // A failed local write cannot partially replace a complete directory.
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+CREATE TRIGGER reject_sender BEFORE INSERT ON verified_senders WHEN NEW.preferred=1
+BEGIN SELECT RAISE(ABORT,'fixture'); END;
+)SQL"));
+  QVERIFY(!storage.replaceIdentities(scope, {alias, primary}, true).ok());
+  QVERIFY(storage.readIdentities(scope).identities == restored.identities);
+  QCOMPARE(storage.readIdentities(scope).defaultId, alias.id);
+  QVERIFY(createLegacyDatabase(database, "DROP TRIGGER reject_sender"));
+
+  QVERIFY(storage.replaceIdentities(scope, {}, false).ok());
+  const auto unavailable = storage.readIdentities(scope);
+  QVERIFY(unavailable.ok() && !unavailable.available && unavailable.identities.isEmpty());
+  QVERIFY(unavailable.defaultId.isEmpty());
+  QVERIFY(!storage.setDefaultIdentity(scope, primary.id).ok());
+  QVERIFY(storage.replaceIdentities(scope, {alias, primary}, true).ok());
+  QCOMPARE(storage.readIdentities(scope).defaultId, alias.id);
+  QVERIFY(storage.setDefaultIdentity(scope, {}).ok());
+  QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
+  QVERIFY(storage.setDefaultIdentity(scope, alias.id).ok());
+  QVERIFY(storage.replaceIdentities(scope, {primary}, true).ok());
+  QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
+  QVERIFY(storage.replaceIdentities(scope, {}, true).ok());
+  QVERIFY(storage.readIdentities(scope).available);
+  QVERIFY(storage.replaceIdentities(scope, {primary}, true).ok());
+  QVERIFY(storage.setDefaultIdentity(scope, primary.id).ok());
+
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  QVERIFY(!storage.readIdentities(scope).ok());
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 3;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope fresh{profile.profileId, profile.bindingReceipt, 3};
+  QVERIFY(!storage.readIdentities(fresh).available);
+  QVERIFY(!storage.setDefaultIdentity(fresh, primary.id).ok());
+  QVERIFY(!storage.replaceIdentities(scope, {alias}, true).ok());
+  QVERIFY(storage.replaceIdentities(fresh, {primary}, true).ok());
+  QVERIFY(storage.readIdentities(fresh).defaultId.isEmpty());
+  QVERIFY(!storage.setDefaultIdentity(scope, primary.id).ok());
+  // A downloaded address book alone must not retain a retired account.
+  QVERIFY(storage.prepareProfilePause(fresh.profileId, fresh.bindingReceipt, 4).ok());
+  const auto retired = storage.retireProfile(fresh.profileId, fresh.bindingReceipt, 4,
+                                             QStringLiteral("remove-empty"));
+  QVERIFY(retired.ok() && retired.removed);
+}
+
+void EmaildStorageTest::migratesDraftsWithoutGuessingSenders() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  LocalDraft draft{.draftId = id(), .plainBody = QStringLiteral("In progress"),
+                   .interrupted = true, .inReplyTo = QStringLiteral("<parent@example.test>"),
+                   .references = QStringLiteral("<parent@example.test>")};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        scope.profileId + QStringLiteral("/mail.sqlite");
+  storage.close();
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+DROP TABLE sender_settings;
+DROP TABLE verified_senders;
+DROP TABLE draft_senders;
+INSERT INTO sending_identities VALUES('legacy','Account','legacy@example.test','Keep this');
+PRAGMA user_version=11;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  const auto old = storage.readDraft(scope, draft.draftId);
+  QVERIFY(old.ok() && old.draft.interrupted && old.draft.identityId.isEmpty());
+  QCOMPARE(old.draft.inReplyTo, draft.inReplyTo);
+  QVERIFY(!storage.readIdentities(scope).available);
+  QCOMPARE(userVersion(database), 12);
+  const auto first = Identity::make(u"jmap-id", u"studio@example.test").value();
+  const auto replacement = Identity::make(u"jmap-id", u"other@example.test").value();
+  QVERIFY(storage.replaceIdentities(scope, {first}, true).ok());
+  QVERIFY(storage.setDefaultIdentity(scope, first.id).ok());
+  QVERIFY(storage.readDraft(scope, draft.draftId).draft.identityId.isEmpty());
+  draft.identitySpecified = true;
+  draft.revision = 1;
+  draft.identityId = replacement.id;
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.revision, quint64(1));
+  draft.identityId = first.id;
+  draft.identityAddress = QStringLiteral("forged@example.test");
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto stored = storage.readDraft(scope, draft.draftId);
+  QVERIFY(stored.ok() && stored.draft.identitySpecified);
+  QCOMPARE(stored.draft.identityId, first.id);
+  QCOMPARE(stored.draft.identityAddress, first.address);
+  const auto list = storage.listDrafts(scope, 0, 10);
+  QVERIFY(list.ok() && list.drafts.size() == 1);
+  QVERIFY(list.drafts.first().identityAddress.isEmpty() && list.drafts.first().identityId.isEmpty());
+  QVERIFY(storage.replaceIdentities(scope, {replacement}, true).ok());
+  draft.revision = 2;
+  draft.plainBody = QStringLiteral("More edits");
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  draft.revision = 3;
+  draft.identitySpecified = false;
+  draft.identityId.clear();
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.identityAddress, first.address);
+  draft.revision = 4;
+  draft.identitySpecified = true;
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  draft.identityId = replacement.id;
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.identityAddress, replacement.address);
+  QVERIFY(storage.discardDraft(scope, draft.draftId, 5).ok());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_senders"), qint64(0));
+  QCOMPARE(scalar(database, "SELECT count(*) FROM sending_identities WHERE signature='Keep this'"), qint64(1));
+}
+
 void EmaildStorageTest::interruptedDraftRecovery() {
   QTemporaryDir temporary;
   const auto root = temporary.filePath(QStringLiteral("emaild"));
-  const auto profile = binding();
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const auto first = Identity::make(u"gmail", u"me@example.test").value();
+  const auto second = Identity::make(u"gmail", u"alias@example.test").value();
   const DraftScope scope{profile.profileId, profile.bindingReceipt, 1};
   LocalDraft draft{.draftId = id(), .plainBody = QStringLiteral("Keep this"),
                    .interrupted = true,
                    .inReplyTo = QStringLiteral("<parent@example.test>"),
-                   .references = QStringLiteral("<root@example.test> <parent@example.test>")};
+                   .references = QStringLiteral("<root@example.test> <parent@example.test>"),
+                   .identityId = first.id, .identitySpecified = true};
   const auto attachmentId = id();
   draft.attachments = QVector<DraftAttachment>{
       {attachmentId, QStringLiteral("original.txt"), QByteArray("Keep this file")}};
@@ -922,6 +1077,7 @@ void EmaildStorageTest::interruptedDraftRecovery() {
     EmailStorage storage(root);
     QVERIFY(storage.open().ok());
     QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.replaceIdentities(scope, {first, second}, true).ok());
   }
   // Exit abruptly after one complete autosave, during an edit, then during
   // discard. Neither incomplete transaction may replace the complete save.
@@ -942,6 +1098,7 @@ void EmaildStorageTest::interruptedDraftRecovery() {
       if (stage == 1) {
         draft.revision = 1;
         draft.plainBody = QStringLiteral("Interrupted update");
+        draft.identityId = second.id;
         draft.interrupted = false;
         draft.attachments = QVector<DraftAttachment>{
             {id(), QStringLiteral("new.txt"), QByteArray("Lost change")}};
@@ -963,6 +1120,8 @@ void EmaildStorageTest::interruptedDraftRecovery() {
     QCOMPARE(result.draft.plainBody, draft.plainBody);
     QCOMPARE(result.draft.inReplyTo, draft.inReplyTo);
     QCOMPARE(result.draft.references, draft.references);
+    QCOMPARE(result.draft.identityId, first.id);
+    QCOMPARE(result.draft.identityAddress, first.address);
     QVERIFY(result.draft.interrupted);
     QVERIFY(result.draft.attachments && result.draft.attachments->size() == 1);
     QCOMPARE(result.draft.attachments->first().id, attachmentId);
@@ -1162,7 +1321,7 @@ PRAGMA user_version=1;
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
-  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 11);
+  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 12);
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
                   "name IN ('binding_generation','uid_validity','message_count',"
@@ -2010,7 +2169,7 @@ void EmaildStorageTest::imapInventoryEnvelopeQueryAndRestart() {
   QCOMPARE(messages.messages.size(), 2);
   const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
                         QStringLiteral("/mail.sqlite");
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   QCOMPARE(scalar(database, "SELECT count(*) FROM message_keywords"), qint64(3));
 }
 
@@ -2061,7 +2220,7 @@ PRAGMA user_version=6;
   QVERIFY(inventory.ok());
   QCOMPARE(inventory.folders.size(), 1);
   QCOMPARE(inventory.folders.front().oldestUid, quint64(1));
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   QSet<quint64> seen;
   QString lastId;
   qint64 lastDate = 0;
@@ -2200,7 +2359,7 @@ PRAGMA user_version=10;
   QVERIFY(storage.open().ok());
   const auto migrated = read();
   QVERIFY(migrated.ok());
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
   QVERIFY(folders.ok() && folders.folders.size() == 1);
   QCOMPARE(folders.folders.first().syncCursor, QStringLiteral("api:"));
@@ -2266,7 +2425,7 @@ PRAGMA user_version=7;
   const auto migrated = read();
   QVERIFY(migrated.ok() && !migrated.cachedText);
   QVERIFY(migrated.source.nativeId.isEmpty());
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   batch.messages.first().messageId = id();
   batch.messages.first().nativeId = QStringLiteral("opaque-provider-id");
   QVERIFY(sync().ok());
@@ -2374,7 +2533,7 @@ PRAGMA user_version=2;
       profile.profileId, profile.bindingReceipt, profile.bindingGeneration);
   QVERIFY2(hidden.ok(), qPrintable(hidden.detail));
   QVERIFY(hidden.folders.isEmpty());
-  QCOMPARE(userVersion(databasePath), 11);
+  QCOMPARE(userVersion(databasePath), 12);
   QCOMPARE(scalar(databasePath, "SELECT count(*) FROM folders"), qint64(1));
   QCOMPARE(scalar(databasePath,
                   "SELECT count(*) FROM messages WHERE subject='Legacy envelope'"),
@@ -2751,7 +2910,7 @@ void EmaildStorageTest::migratesProfileV5WithDraftAndAttachments() {
   const auto saved = storage.applyImapSync(profile.profileId, profile.bindingReceipt,
                                            1, {inbox}, batch);
   QVERIFY2(saved.ok(), qPrintable(saved.detail));
-  QCOMPARE(userVersion(database), 11);
+  QCOMPARE(userVersion(database), 12);
   const auto loaded = storage.readDraft(scope, draft.draftId);
   QVERIFY(loaded.ok() && loaded.draft.interrupted);
   QCOMPARE(loaded.draft.revision, quint64(1));

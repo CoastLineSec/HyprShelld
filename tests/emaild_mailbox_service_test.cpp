@@ -160,6 +160,7 @@ private slots:
   void mergesUnifiedInboxDeterministically();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
   void readsArePrivateScopedAndCached();
+  void sendingIdentitiesStayPrivateAndAccountBound();
   void replyDraftThreadSurvivesEditing();
   void checkingOlderCopiesPreservesTheBody();
   void downloadsRequireAnActiveListedAttachment();
@@ -449,6 +450,61 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
     QVERIFY(!projection.contains(token));
     QVERIFY(!snapshot.contains(token));
   }
+}
+
+void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto account = binding(QStringLiteral("Personal"));
+  account.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  QVERIFY(storage.reconcileProfile(account).ok());
+  const ProfileScope scope{account.profileId, account.bindingReceipt, account.bindingGeneration};
+  const auto sender = HyprShelld::EmailIdentity::make(u"work", u"private-alias@example.test", u"Private alias");
+  QVERIFY(sender && storage.replaceIdentities(scope, {*sender}, true).ok());
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+  const QVariantList args{scope.profileId, scope.bindingReceipt, scope.generation};
+  auto stale = args;
+  stale[1] = id();
+  QVERIFY(call("GetIdentities", stale).contains("error"));
+  QVERIFY(call("SetDefaultIdentity", stale + QVariantList{sender->id}).contains("error"));
+  QVERIFY(call("SetDefaultIdentity", args + QVariantList{id()}).contains("error"));
+  const auto directory = call("GetIdentities", args);
+  const auto entries = qdbus_cast<QVariantList>(directory.value("identities"));
+  QCOMPARE(entries.size(), 1);
+  QCOMPARE(qdbus_cast<QVariantMap>(entries.first()).value("address").toString(), sender->address);
+  const auto chosen = call("SetDefaultIdentity", args + QVariantList{sender->id});
+  QCOMPARE(chosen.value("defaultId").toString(), sender->id);
+  const auto draft = args + QVariantList{id()};
+  QVariantMap fields{{"to", QString{}}, {"cc", QString{}}, {"bcc", QString{}},
+                     {"subject", QStringLiteral("Meeting")}, {"plainBody", QStringLiteral("Original")},
+                     {"interrupted", true}, {"identityId", id()}};
+  QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
+  fields["identityId"] = sender->id;
+  fields["identityAddress"] = QStringLiteral("forged@example.test");
+  QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
+  fields.remove("identityAddress");
+  QCOMPARE(call("SaveDraft", draft + QVariantList{0ULL, fields}).value("revision").toULongLong(), 1ULL);
+  const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
+  const auto summaries = qdbus_cast<QVariantList>(
+      call("ListDrafts", args + QVariantList{0u}).value("items"));
+  QCOMPARE(summaries.size(), 1);
+  const auto summary = qdbus_cast<QVariantMap>(summaries.first());
+  for (const auto &token : {sender->address, sender->name, sender->id}) {
+    QVERIFY(!snapshot.contains(token.toUtf8()));
+    QVERIFY(!QJsonDocument::fromVariant(summary).toJson().contains(token.toUtf8()));
+  }
+  QVERIFY(storage.replaceIdentities(scope, {}, true).ok());
+  QVERIFY(call("GetIdentities", args).value("defaultId").toString().isEmpty());
+  fields["plainBody"] = QStringLiteral("After withdrawal");
+  QCOMPARE(call("SaveDraft", draft + QVariantList{1ULL, fields}).value("revision").toULongLong(), 2ULL);
+  const auto reopened = call("GetDraft", draft);
+  QCOMPARE(reopened.value("identityAddress").toString(), sender->address);
+  QCOMPARE(reopened.value("identityId").toString(), sender->id);
+  QCOMPARE(reopened.value("plainBody"), fields.value("plainBody"));
 }
 
 void EmaildMailboxServiceTest::replyDraftThreadSurvivesEditing() {
