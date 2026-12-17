@@ -1936,7 +1936,7 @@ TestCase {
         window.page.accounts = [emaildAccount("active", true)];
         tryVerify(() => policy.text.indexOf("background operation allowed") >= 0);
         verify(window.page.emailServiceSummary(window.page.selectedAccount,
-            window.page.selectedEmailService).indexOf("local drafts") >= 0);
+            window.page.selectedEmailService).indexOf("Sync all") >= 0);
         const imap = standardsAccount("mailbox", true);
         const imapService = Object.assign({}, imap.services.email, {
             activationState: "active", consumerAdapter: "imap-smtp", backgroundEnabled: true

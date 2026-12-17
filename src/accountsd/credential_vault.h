@@ -36,9 +36,8 @@ struct Credential {
     bool operator==(const Credential &) const = default;
 };
 
-// Private in-process provider result. Access tokens never leave the provider;
-// only the reusable vault credential and bounded non-secret projection cross
-// into accountsd for durable service-grant staging.
+// Private provider result. Only credential is serialized to Secret Service.
+// A refreshed mail access token is transient and never enters the registry.
 struct RegisteredServiceAuthorization {
     QString providerId;
     QString identity;
@@ -49,6 +48,8 @@ struct RegisteredServiceAuthorization {
     QString serviceKind;
     QString adapter;
     RegisteredServiceDetails details;
+    QByteArray mailAccessToken;
+    qint64 mailAccessExpiresAtUnixMs = 0;
     bool operator==(const RegisteredServiceAuthorization &) const = default;
 };
 

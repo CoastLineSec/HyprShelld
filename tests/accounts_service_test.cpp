@@ -181,7 +181,7 @@ public:
     QHash<QString, Credential> items;
     QHash<QString, int> removalCounts;
     QList<QPair<CredentialReference, bool>> reads;
-    std::atomic<bool> lastReadAllowedPrompt{true};
+    std::atomic<bool> lastReadAllowedPrompt{true}, lastWriteAllowedPrompt{true};
     static QString key(const CredentialReference &ref) { return ref.accountId + '/' + ref.generation; }
     VaultStatus ensureReady(bool, GCancellable *) override { ++calls; return state.load(); }
     VaultResult read(const CredentialReference &ref, bool allowPrompt, GCancellable *) override {
@@ -192,7 +192,8 @@ public:
         if (!items.contains(key(ref))) return {VaultStatus::NotFound, {}};
         return {VaultStatus::Ready, items.value(key(ref))};
     }
-    VaultStatus write(const CredentialReference &ref, const Credential &value, bool, GCancellable *) override {
+    VaultStatus write(const CredentialReference &ref, const Credential &value, bool allowPrompt, GCancellable *) override {
+        lastWriteAllowedPrompt = allowPrompt;
         ++calls; writing = true;
         const int writeNumber = ++writes;
         while (holdWrite) QThread::msleep(1);
@@ -1101,6 +1102,128 @@ private slots:
         QCOMPARE(reopened.first().toObject()["calendarStatus"].toString(), QString("saved"));
         QCOMPARE(reopened.last().toObject()["id"], before.last().toObject()["id"]);
         QCOMPARE(AccountStore(path_).load().snapshot, saved);
+    }
+    void apiLeaseRotatesMailCredentialOnly_data() {
+        QTest::addColumn<QString>("providerId");
+        QTest::addColumn<QString>("fault");
+        QTest::newRow("google") << QString("google") << QString();
+        QTest::newRow("microsoft") << QString("microsoft") << QString();
+        QTest::newRow("fastmail") << QString("fastmail") << QString();
+        QTest::newRow("locked") << QString("google") << QString("locked");
+        QTest::newRow("failed-rotation") << QString("fastmail") << QString("write");
+        QTest::newRow("expired") << QString("fastmail") << QString("expired");
+        QTest::newRow("wrong-resource") << QString("google") << QString("resource");
+        QTest::newRow("wrong-scope") << QString("microsoft") << QString("scope");
+        QTest::newRow("wrong-token") << QString("fastmail") << QString("token");
+    }
+    void apiLeaseRotatesMailCredentialOnly() {
+        QFETCH(QString, providerId);
+        QFETCH(QString, fault);
+        if (providerId == "google") addGoogle();
+        else if (providerId == "microsoft") addMicrosoft();
+        else addFastmail();
+        const auto account = resolved(AccountStore(path_).load().snapshot, 0);
+        auto authorization = registered(providerId, "email", account.identity);
+        if (providerId == "fastmail")
+            authorization.details.resourceId = account.identity;
+        auto authorize = [&] {
+            if (providerId == "google") {
+                QTRY_VERIFY(google_->busy());
+                google_->cancel(); emit google_->serviceAuthorized(authorization);
+            } else if (providerId == "microsoft") {
+                QTRY_VERIFY(microsoft_->busy());
+                microsoft_->cancel(); emit microsoft_->serviceAuthorized(authorization);
+            } else {
+                QTRY_VERIFY(fastmail_->busy());
+                fastmail_->cancel(); emit fastmail_->serviceAuthorized(authorization);
+            }
+        };
+        QSignalSpy completed(service_.get(), &AccountsService::operationCompleted);
+        QVERIFY(service_->BeginServiceAuthorization(requestId(), account.id, "email"));
+        authorize();
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(completed.first()[2].toString(), QString());
+        QVERIFY(service_->SetEmailConsumerState(requestId(), account.id, "active", false));
+        QTRY_COMPARE(completed.size(), 2);
+        QCOMPARE(completed.last()[2].toString(), QString());
+        const auto before = service_->emailCredentialLeaseSnapshot();
+        QCOMPARE(before.emailConsumerBindings.size(), 1);
+        const auto binding = before.emailConsumerBindings.constFirst();
+        const auto grantId = findEmailConnection(before, account.id)->grantIds.constFirst();
+        const auto request = HyprShelld::EmailCredentialLease::Request{
+            requestId(), binding.profileId, "api", binding.bindingReceipt, binding.generation, {}, {}};
+        std::optional<EmailCredentialLeaseResolution> result;
+        auto complete = [&](EmailCredentialLeaseResolution value) { result = std::move(value); };
+        auto stale = request;
+        stale.bindingReceipt = requestId();
+        QVERIFY(!service_->requestEmailApiLease(stale, complete));
+        stale = request;
+        ++stale.bindingGeneration;
+        QVERIFY(!service_->requestEmailApiLease(stale, complete));
+        QVERIFY(!result);
+        if (fault == "locked") vault_->state = VaultStatus::Locked;
+        if (fault == "write") vault_->failWriteAt = vault_->writes.load() + 1;
+        QVERIFY(service_->requestEmailApiLease(request, complete));
+        QVERIFY(!service_->requestEmailApiLease(request, complete));
+        if (fault != "locked") {
+            if (providerId == "fastmail") {
+                QTRY_VERIFY(fastmail_->busy());
+                const auto pending = AccountStore(path_).load().snapshot;
+                QVERIFY(findGrant(pending, grantId)->renewalPending);
+                QVERIFY(!prepareEmailApiLease(pending, request));
+            }
+            authorization.credential.refreshToken = "synthetic-rotated-refresh";
+            authorization.mailAccessToken = fault == "token"
+                ? authorization.credential.refreshToken : QByteArray("synthetic-access");
+            authorization.mailAccessExpiresAtUnixMs = QDateTime::currentMSecsSinceEpoch()
+                + (fault == "expired" ? -1 : 3600000);
+            if (fault == "scope") authorization.grantedScopes.removeLast();
+            if (fault == "resource") authorization.details.resourceId = "other";
+            authorize();
+        }
+        QTRY_VERIFY(result.has_value());
+        QCOMPARE(completed.size(), 2);
+        QVERIFY(!vault_->lastReadAllowedPrompt);
+        const auto after = AccountStore(path_).load().snapshot;
+        QVERIFY(validAccountSnapshot(after));
+        QCOMPARE(result->granted, fault.isEmpty());
+        if (!result->granted) {
+            QVERIFY(!result->errorCode.isEmpty());
+            QVERIFY(result->lease.secret.isEmpty());
+        }
+        if (fault == "write") {
+            QVERIFY(!vault_->lastWriteAllowedPrompt);
+            QVERIFY(findGrant(after, grantId)->renewalPending);
+            QVERIFY(!service_->requestEmailApiLease(request, complete));
+        }
+        if (fault == "write" || fault == "locked" || fault == "scope" || fault == "resource")
+            return;
+        QVERIFY(!vault_->lastWriteAllowedPrompt);
+        QCOMPARE(after.emailConsumerBindings.size(), 1);
+        const auto updated = after.emailConsumerBindings.constFirst();
+        QCOMPARE(updated.bindingReceipt, binding.bindingReceipt);
+        QCOMPARE(updated.generation, binding.generation);
+        QVERIFY(updated.credentialGenerations != binding.credentialGenerations);
+        QCOMPARE(vault_->size(), 2);
+        const auto *grant = findGrant(after, grantId);
+        QVERIFY(grant && !grant->renewalPending);
+        const auto stored = vault_->read(grant->credential, false, nullptr).credential;
+        QCOMPARE(stored.refreshToken, authorization.credential.refreshToken);
+        QVERIFY(!serializeCredential(stored).contains("synthetic-access"));
+        if (!result->granted) return;
+        const auto &lease = result->lease;
+        QCOMPARE(lease.loginName, account.identity);
+        QCOMPARE(lease.secret, authorization.mailAccessToken);
+        QCOMPARE(lease.endpoint.protocol, binding.adapterKind);
+        QCOMPARE(lease.credentialGeneration, grant->credential.generation);
+        QVERIFY(emailCredentialLeaseStillAuthorized(after, lease));
+        QVERIFY(!emailCredentialLeaseStillAuthorized(before, lease));
+        auto bad = lease;
+        bad.endpoint.host = "other.example.test";
+        QVERIFY(!emailCredentialLeaseStillAuthorized(after, bad));
+        bad = lease;
+        bad.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() - 1;
+        QVERIFY(!emailCredentialLeaseStillAuthorized(after, bad));
     }
     void registeredServiceAuthorizationData_data() {
         QTest::addColumn<QString>("providerId");

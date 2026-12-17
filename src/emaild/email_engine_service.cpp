@@ -1,6 +1,7 @@
 #include "email_engine_service.h"
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
+#include "email_credential_lease_protocol.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
@@ -11,6 +12,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace HyprShelld::Emaild {
@@ -185,7 +187,44 @@ namespace {
   return profile.storageHealth == ProfileStorageHealth::Ready &&
          profile.binding.activationState == QStringLiteral("active") &&
          (profile.binding.adapterKind == QStringLiteral("imap-smtp") ||
-          profile.binding.adapterKind == QStringLiteral("proton-mail-bridge"));
+          profile.binding.adapterKind == QStringLiteral("proton-mail-bridge") ||
+          !EmailCredentialLease::mailApiEndpoint(profile.binding.adapterKind).protocol.isEmpty());
+}
+
+bool unifiedRole(QStringView role) {
+  return role == u"inbox" || role == u"sent" || role == u"trash";
+}
+
+bool validPage(qint64 beforeUtcMs, QStringView beforeId, uint limit) {
+  return limit > 0 && limit <= maximumEmailMailboxPageSize && beforeUtcMs >= 0 &&
+         (beforeId.isEmpty() ? beforeUtcMs == 0 : EmailStorage::validOpaqueId(beforeId));
+}
+
+QString displayName(const ImapFolderSnapshot &entry) {
+  if (!entry.localAlias.isEmpty())
+    return entry.localAlias;
+  return entry.folder.displayPath.isEmpty() ? entry.folder.serverIdentity
+                                            : entry.folder.displayPath;
+}
+
+// Keep the original methods consumable by a window still open during an upgrade.
+QVariantMap legacyPage(QVariantMap page) {
+  page.remove(QStringLiteral("canFetchOlder"));
+  page.remove(QStringLiteral("olderProfiles"));
+  for (const auto &key : {QStringLiteral("folders"), QStringLiteral("messages")}) {
+    if (!page.contains(key))
+      continue;
+    auto rows = page.value(key).toList();
+    for (auto &row : rows) {
+      auto fields = row.toMap();
+      fields.remove(QStringLiteral("canIncludeInInbox"));
+      fields.remove(QStringLiteral("includedInInbox"));
+      fields.remove(QStringLiteral("recipients"));
+      row = fields;
+    }
+    page.insert(key, rows);
+  }
+  return page;
 }
 
 [[nodiscard]] QVariantMap folderMap(const QString &profileId,
@@ -194,9 +233,9 @@ namespace {
   return {
       {QStringLiteral("profileId"), profileId},
       {QStringLiteral("folderId"), folder.folderId},
-      {QStringLiteral("name"), snapshot.localAlias.isEmpty()
-                                   ? folder.serverIdentity
-                                   : snapshot.localAlias},
+      {QStringLiteral("name"), displayName(snapshot)},
+      {QStringLiteral("canIncludeInInbox"), folder.selectable && folder.specialUse == u"none"},
+      {QStringLiteral("includedInInbox"), snapshot.includedInInbox},
       {QStringLiteral("role"), folder.specialUse == QStringLiteral("none")
                                    ? QStringLiteral("folder")
                                    : folder.specialUse},
@@ -214,11 +253,15 @@ namespace {
 [[nodiscard]] QVariantMap messageMap(const QString &profileId,
                                      const QString &folderId,
                                      const ImapMessageEnvelope &message) {
+  auto recipients = message.recipients.join(QStringLiteral(", ")).left(8192);
+  if (!recipients.isEmpty() && recipients.back().isHighSurrogate())
+    recipients.chop(1);
   return {
       {QStringLiteral("profileId"), profileId},
       {QStringLiteral("folderId"), folderId},
       {QStringLiteral("messageId"), message.messageId},
       {QStringLiteral("sender"), message.sender},
+      {QStringLiteral("recipients"), recipients},
       {QStringLiteral("subject"), message.subject},
       {QStringLiteral("receivedAtUtcMs"),
        QVariant::fromValue<qlonglong>(message.internalDateUtcMs)},
@@ -357,11 +400,17 @@ QVariantMap EmailEngineService::GetSnapshot() {
 QVariantMap EmailEngineService::GetMailbox(const QString &profileId,
                                            const QString &folderId,
                                            const uint limit) {
+  return legacyPage(GetMailboxPage(profileId, folderId, 0, {}, limit));
+}
+
+QVariantMap EmailEngineService::GetMailboxPage(
+    const QString &profileId, const QString &folderId, qlonglong beforeUtcMs,
+    const QString &beforeMessageId, uint limit) {
   if (!admitApplicationAccess())
     return {};
   if (!EmailStorage::validOpaqueId(profileId) ||
       (!folderId.isEmpty() && !EmailStorage::validOpaqueId(folderId)) ||
-      limit == 0 || limit > maximumEmailMailboxPageSize) {
+      !validPage(beforeUtcMs, beforeMessageId, limit)) {
     fail(emailError(u"InvalidRequest"),
          QStringLiteral("The mailbox request is outside its bounds."));
     return {};
@@ -372,20 +421,27 @@ QVariantMap EmailEngineService::GetMailbox(const QString &profileId,
          QStringLiteral("The requested mail profile is unavailable."));
     return {};
   }
-  return projectMailbox(*binding, folderId, limit);
+  return projectMailbox(*binding, folderId, limit, beforeUtcMs, beforeMessageId);
 }
 
 QVariantMap EmailEngineService::GetUnifiedInbox(const uint limit) {
+  return legacyPage(GetUnifiedPage(QStringLiteral("inbox"), 0, {}, limit));
+}
+
+QVariantMap EmailEngineService::GetUnifiedPage(
+    const QString &role, qlonglong beforeUtcMs, const QString &beforeMessageId,
+    uint limit) {
   if (!admitApplicationAccess())
     return {};
-  if (limit == 0 || limit > maximumEmailMailboxPageSize) {
+  if (!unifiedRole(role) || !validPage(beforeUtcMs, beforeMessageId, limit)) {
     fail(emailError(u"InvalidRequest"),
-         QStringLiteral("The unified inbox request is outside its bounds."));
+         QStringLiteral("The combined mailbox request is outside its bounds."));
     return {};
   }
 
   QVector<QVariantMap> merged;
   bool degraded = false;
+  QVariantMap olderProfiles;
   QString firstError;
   const auto snapshot = storage_.snapshot();
   if (snapshot.quiesced || !snapshot.revision) {
@@ -404,45 +460,55 @@ QVariantMap EmailEngineService::GetUnifiedInbox(const uint limit) {
         firstError = QStringLiteral("local-mailbox-unavailable");
       continue;
     }
-    const auto inbox = std::find_if(
-        folders.folders.cbegin(), folders.folders.cend(),
-        [](const ImapFolderSnapshot &folder) {
-          return folder.folder.selectable &&
-                 folder.folder.specialUse == QStringLiteral("inbox");
-        });
-    if (inbox == folders.folders.cend())
+    QHash<QString, QString> names;
+    // The next batch from a busy folder can sort ahead of mail already
+    // displayed from a quieter folder. Report the earliest affected page.
+    qint64 resumeDate = -1;
+    for (const auto &folder : folders.folders) {
+      if (folder.matchesRole(role)) {
+        names.insert(folder.folder.folderId, displayName(folder));
+        if (folder.canFetchOlder())
+          resumeDate = std::max(resumeDate, folder.oldestHeaderUtcMs.value_or(
+              std::numeric_limits<qint64>::max()));
+      }
+    }
+    if (names.isEmpty())
       continue;
+    const bool nativeIds = !EmailCredentialLease::mailApiEndpoint(
+        profile.binding.adapterKind).protocol.isEmpty();
     const auto messages = storage_.queryImapMessages(
         profile.binding.profileId, profile.binding.bindingReceipt,
-        profile.binding.bindingGeneration, inbox->folder.folderId,
-        static_cast<qsizetype>(limit) + 1);
+        profile.binding.bindingGeneration, {}, static_cast<qsizetype>(limit) + 1,
+        beforeUtcMs, beforeMessageId, role, nativeIds);
     if (!messages.ok()) {
       degraded = true;
       if (firstError.isEmpty())
         firstError = QStringLiteral("local-mailbox-unavailable");
       continue;
     }
+    if (resumeDate >= 0)
+      olderProfiles.insert(profile.binding.profileId, QVariant::fromValue(resumeDate));
     for (const auto &message : messages.messages) {
-      auto projected = messageMap(profile.binding.profileId,
-                                  inbox->folder.folderId, message);
-      projected.insert(QStringLiteral("accountName"),
-                       profile.binding.displayName);
-      projected.insert(QStringLiteral("folderName"),
-                       inbox->localAlias.isEmpty()
-                           ? inbox->folder.serverIdentity
-                           : inbox->localAlias);
+      if (!names.contains(message.sourceFolderId))
+        continue;
+      auto projected = messageMap(profile.binding.profileId, message.sourceFolderId, message);
+      projected.insert(QStringLiteral("accountName"), profile.binding.displayName);
+      projected.insert(QStringLiteral("folderName"), names.value(message.sourceFolderId));
       merged.push_back(std::move(projected));
     }
+    // Keep at most a page per merge, even with dozens of large mailboxes.
+    std::sort(merged.begin(), merged.end(), [](const QVariantMap &left,
+                                               const QVariantMap &right) {
+      const auto leftDate = left.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
+      const auto rightDate = right.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
+      if (leftDate != rightDate)
+        return leftDate > rightDate;
+      return left.value(QStringLiteral("messageId")).toString() <
+             right.value(QStringLiteral("messageId")).toString();
+    });
+    if (merged.size() > qsizetype(limit) + 1)
+      merged.resize(qsizetype(limit) + 1);
   }
-  std::sort(merged.begin(), merged.end(), [](const QVariantMap &left,
-                                             const QVariantMap &right) {
-    const auto leftDate = left.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
-    const auto rightDate = right.value(QStringLiteral("receivedAtUtcMs")).toLongLong();
-    if (leftDate != rightDate)
-      return leftDate > rightDate;
-    return left.value(QStringLiteral("messageId")).toString() <
-           right.value(QStringLiteral("messageId")).toString();
-  });
   const auto hasMore = merged.size() > static_cast<qsizetype>(limit);
   if (hasMore)
     merged.resize(static_cast<qsizetype>(limit));
@@ -457,6 +523,8 @@ QVariantMap EmailEngineService::GetUnifiedInbox(const uint limit) {
       {QStringLiteral("errorCode"), firstError},
       {QStringLiteral("messages"), messages},
       {QStringLiteral("hasMore"), hasMore},
+      {QStringLiteral("canFetchOlder"), !olderProfiles.isEmpty()},
+      {QStringLiteral("olderProfiles"), olderProfiles},
   };
 }
 
@@ -464,6 +532,35 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
                                             const QString &profileId,
                                             const QString &bindingReceipt,
                                             const qulonglong bindingGeneration) {
+  return RequestFolderSync(requestId, profileId, bindingReceipt, bindingGeneration,
+                           QStringLiteral("inbox"), false);
+}
+
+bool EmailEngineService::SetInboxFolder(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &folderId, bool included) {
+  if (!admitApplicationAccess())
+    return false;
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || binding->bindingReceipt != bindingReceipt ||
+      binding->bindingGeneration != bindingGeneration ||
+      !EmailStorage::validOpaqueId(folderId)) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("The mailbox is unavailable."));
+    return false;
+  }
+  const auto result = storage_.setInboxFolder(profileId, bindingReceipt,
+                                              bindingGeneration, folderId, included);
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("This folder cannot be included."));
+    return false;
+  }
+  emit SnapshotChanged(storage_.snapshot().revision);
+  return true;
+}
+
+QVariantMap EmailEngineService::RequestFolderSync(
+    const QString &requestId, const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &target, bool older) {
   // Subscribe before checking ownership so an exit during admission cannot
   // leave a foreground-only job running without the application.
   if (calledFromDBus() && applicationWatcher_.watchedServices().isEmpty()) {
@@ -473,6 +570,7 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
   if (!admitApplicationAccess())
     return {};
   if (!validRequestId(requestId) ||
+      (!unifiedRole(target) && !EmailStorage::validOpaqueId(target)) ||
       !EmailStorage::validOpaqueId(profileId)) {
     fail(emailError(u"InvalidRequest"),
          QStringLiteral("The synchronization request is invalid."));
@@ -495,7 +593,8 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
          QStringLiteral("The mail synchronization worker is unavailable."));
     return {};
   }
-  if (syncing(*binding))
+  const MailboxTarget selection{target, older};
+  if (syncing(*binding) && pendingTargets_.value(profileId) == selection)
     return {
         {QStringLiteral("version"), emailInterfaceVersion},
         {QStringLiteral("requestId"), requestId},
@@ -514,13 +613,14 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
   }
 
   pendingSyncProfiles_.insert(profileId, {bindingReceipt, bindingGeneration});
+  pendingTargets_.insert(profileId, selection);
   if (!binding->backgroundEnabled)
     foregroundOwners_.insert(profileId, message().service());
   syncErrors_.remove(profileId);
   emit MailboxChanged(profileId, QStringLiteral("synchronizing"), {});
   QPointer<EmailEngineService> guarded(this);
   const auto accepted = syncRequester_(
-      *binding, [guarded, binding = *binding](EmailSyncOutcome outcome) mutable {
+      *binding, selection, [guarded, binding = *binding](EmailSyncOutcome outcome) mutable {
         if (!guarded)
           return;
         QMetaObject::invokeMethod(
@@ -534,6 +634,7 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
       });
   if (!accepted) {
     pendingSyncProfiles_.remove(profileId);
+    pendingTargets_.remove(profileId);
     foregroundOwners_.remove(profileId);
     syncErrors_.insert(profileId, QStringLiteral("sync-worker-unavailable"));
     emit MailboxChanged(profileId, QStringLiteral("degraded"),
@@ -1035,7 +1136,7 @@ EmailEngineService::profileBinding(const QStringView profileId,
 
 QVariantMap EmailEngineService::projectMailbox(
     const EmailProfileBinding &binding, const QStringView requestedFolderId,
-    const uint limit) {
+    const uint limit, qint64 beforeUtcMs, QStringView beforeMessageId) {
   const auto folders = storage_.queryImapFolders(
       binding.profileId, binding.bindingReceipt, binding.bindingGeneration);
   if (!folders.ok()) {
@@ -1047,6 +1148,7 @@ QVariantMap EmailEngineService::projectMailbox(
   QVariantList projectedFolders;
   projectedFolders.reserve(folders.folders.size());
   QString selectedFolderId = requestedFolderId.toString();
+  bool canFetchOlder = false;
   bool requestedFolderFound = selectedFolderId.isEmpty();
   for (const auto &folder : folders.folders) {
     projectedFolders.push_back(folderMap(binding.profileId, folder));
@@ -1077,9 +1179,12 @@ QVariantMap EmailEngineService::projectMailbox(
   QVariantList projectedMessages;
   bool hasMore = false;
   if (!selectedFolderId.isEmpty()) {
+    for (const auto &folder : folders.folders)
+      if (folder.folder.folderId == selectedFolderId)
+        canFetchOlder = folder.canFetchOlder();
     const auto messages = storage_.queryImapMessages(
         binding.profileId, binding.bindingReceipt, binding.bindingGeneration,
-        selectedFolderId, static_cast<qsizetype>(limit) + 1);
+        selectedFolderId, static_cast<qsizetype>(limit) + 1, beforeUtcMs, beforeMessageId);
     if (!messages.ok()) {
       fail(errorName(messages.error),
            QStringLiteral("The local message headers are unavailable."));
@@ -1111,6 +1216,7 @@ QVariantMap EmailEngineService::projectMailbox(
       {QStringLiteral("folders"), projectedFolders},
       {QStringLiteral("messages"), projectedMessages},
       {QStringLiteral("hasMore"), hasMore},
+      {QStringLiteral("canFetchOlder"), canFetchOlder},
   };
 }
 
@@ -1126,6 +1232,7 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
   if (!syncing(binding))
     return;
   pendingSyncProfiles_.remove(binding.profileId);
+  pendingTargets_.remove(binding.profileId);
   foregroundOwners_.remove(binding.profileId);
   const auto current = profileBinding(binding.profileId, true);
   if (!authorityAvailable_)

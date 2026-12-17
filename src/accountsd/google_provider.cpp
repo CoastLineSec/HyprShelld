@@ -3,6 +3,7 @@
 #include "oauth_provider_utils.h"
 #include "component/strict_json.h"
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QNetworkAccessManager>
@@ -253,6 +254,7 @@ void GoogleProvider::cancel() {
   expectedSubject_.clear();
   expectedIssuer_.clear();
   refresh_ = false;
+  accessExpiresAtUnixMs_ = 0;
   fetchedKeys_ = false;
   nonceRetries_ = 0;
 }
@@ -459,6 +461,11 @@ void GoogleProvider::acceptTokens(const QJsonObject &object, const QByteArray &n
     return;
   }
   accessToken_ = access.toString().toLatin1();
+  if (accessToken_ == credential_.refreshToken || accessToken_ == refresh.toString().toLatin1()) {
+    fail(QStringLiteral("invalid-response"));
+    return;
+  }
+  accessExpiresAtUnixMs_ = QDateTime::currentMSecsSinceEpoch() + expires.toInteger() * 1000;
   idToken_ = id.toString().toLatin1();
   if (!refresh.isUndefined())
     credential_.refreshToken = refresh.toString().toLatin1();
@@ -552,8 +559,13 @@ void GoogleProvider::completeService(const QJsonObject &object) {
   authorization.adapter = serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
   authorization.details = details;
+  if (refresh_ && serviceKind_ == QStringLiteral("email")) {
+    authorization.mailAccessToken = std::move(accessToken_);
+    authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
+  }
   cancel();
   emit serviceAuthorized(authorization);
+  clear(authorization.mailAccessToken);
   clear(authorization.credential.refreshToken); clear(authorization.credential.dpopKey);
   clear(authorization.credential.nonce); clear(authorization.credential.oidcNonce);
 }

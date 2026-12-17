@@ -1,6 +1,7 @@
 #include "email_credential_lease_client.h"
 
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -44,6 +45,7 @@ bool trustedSocket(const QString &path)
 bool readFrame(QLocalSocket &socket, QByteArray &buffer, QByteArray &payload,
                const int timeoutMilliseconds)
 {
+    const QDeadlineTimer deadline(timeoutMilliseconds);
     while (true) {
         const auto state = EmailCredentialLease::takeFrame(buffer, payload);
         if (state == EmailCredentialLease::FrameState::Ready)
@@ -51,7 +53,7 @@ bool readFrame(QLocalSocket &socket, QByteArray &buffer, QByteArray &payload,
         if (state == EmailCredentialLease::FrameState::Invalid
             || buffer.size() > EmailCredentialLease::maximumFrameBytes + 4)
             return false;
-        if (!socket.waitForReadyRead(timeoutMilliseconds))
+        if (deadline.hasExpired() || !socket.waitForReadyRead(int(deadline.remainingTime())))
             return false;
         buffer.append(socket.readAll());
     }
@@ -169,7 +171,8 @@ QString EmailCredentialLeaseClient::defaultSocketPath()
 EmailCredentialLeaseResult EmailCredentialLeaseClient::acquire(
     EmailCredentialLease::Request request, const int timeoutMilliseconds) const
 {
-    if (socketPath_.isEmpty() || timeoutMilliseconds < 1 || timeoutMilliseconds > 10000
+    const bool api = request.role == QStringLiteral("api");
+    if (socketPath_.isEmpty() || timeoutMilliseconds < 1 || timeoutMilliseconds > (api ? 45000 : 10000)
         || !trustedSocket(socketPath_))
         return failed(QStringLiteral("channel-unavailable"));
 
@@ -225,6 +228,7 @@ EmailCredentialLeaseResult EmailCredentialLeaseClient::acquire(
         return failed(QStringLiteral("invalid-response"));
     }
     payload.fill('\0');
+    const auto now = QDateTime::currentMSecsSinceEpoch();
     if (granted.requestId != request.requestId
         || granted.profileId != request.profileId
         || granted.role != request.role
@@ -235,7 +239,8 @@ EmailCredentialLeaseResult EmailCredentialLeaseClient::acquire(
         || EmailCredentialLease::canonicalEndpointAuthority(granted.endpoint,
                                                              granted.role)
             != granted.audience
-        || granted.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch()) {
+        || granted.expiresAtUnixMs <= now
+        || (api && granted.expiresAtUnixMs > now + EmailCredentialLease::maximumApiLifetimeMs)) {
         granted.secret.fill('\0');
         granted.endpoint.certificateSha256.fill('\0');
         return failed(QStringLiteral("response-binding-mismatch"));

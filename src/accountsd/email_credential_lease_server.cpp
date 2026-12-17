@@ -265,6 +265,49 @@ EmailCredentialPeerEvidence SystemEmailCredentialPeerEvidenceProvider::evidence(
     return result;
 }
 
+std::optional<EmailCredentialLease::Granted> prepareEmailApiLease(
+    const AccountSnapshot &snapshot, const EmailCredentialLease::Request &request,
+    QString *accountId)
+{
+    if (request.role != QStringLiteral("api") || !validAccountId(request.requestId)
+        || !validAccountSnapshot(snapshot))
+        return std::nullopt;
+    for (const auto &binding : snapshot.emailConsumerBindings) {
+        if (binding.profileId != request.profileId)
+            continue;
+        if (binding.activationState != QStringLiteral("active")
+            || binding.bindingReceipt != request.bindingReceipt
+            || binding.generation != request.bindingGeneration)
+            return std::nullopt;
+
+        // Snapshot validation binds each registered adapter to its exact
+        // provider, OAuth client, service scopes and resource audience.
+        const auto *account = findAccount(snapshot, binding.accountId);
+        const auto *connection = findServiceConnection(snapshot, binding.serviceConnectionId);
+        const auto endpoint = EmailCredentialLease::mailApiEndpoint(binding.adapterKind);
+        if (!account || account->removalPending || !connection || !connection->registered
+            || connection->kind != QStringLiteral("email") || connection->grantIds.size() != 1
+            || !connection->registered->authorizedOperations.contains(QStringLiteral("read"))
+            || endpoint.protocol.isEmpty())
+            return std::nullopt;
+        const auto *grant = findGrant(snapshot, connection->grantIds.first());
+        if (!grant || grant->renewalPending || grant->roles != QStringList{QStringLiteral("email")}
+            || binding.credentialGenerations != QStringList{grant->credential.generation})
+            return std::nullopt;
+        if (binding.adapterKind == QStringLiteral("fastmail-jmap-mail")
+            && connection->registered->resourceId != account->identity)
+            return std::nullopt;
+        if (accountId)
+            *accountId = account->id;
+        return EmailCredentialLease::Granted{
+            request.requestId, request.profileId, request.role, request.bindingReceipt,
+            request.bindingGeneration, grant->credential.generation,
+            EmailCredentialLease::canonicalEndpointAuthority(endpoint, request.role),
+            account->identity, endpoint, 0, {}};
+    }
+    return std::nullopt;
+}
+
 EmailCredentialLeaseResolution resolveEmailCredentialLease(
     const AccountSnapshot &snapshot, CredentialVault &vault,
     const EmailCredentialLease::Request &request)
@@ -299,8 +342,7 @@ EmailCredentialLeaseResolution resolveEmailCredentialLease(
         return result;
     }
     if (request.role == QStringLiteral("api")) {
-        // Native API adapters need an accountsd-owned access-token refresh
-        // implementation. A refresh credential is never substituted here.
+        // The synchronous password resolver must never return a refresh token.
         result.errorCode = QStringLiteral("api-lease-unavailable");
         return result;
     }
@@ -380,6 +422,18 @@ bool emailCredentialLeaseStillAuthorized(
     const AccountSnapshot &snapshot,
     const EmailCredentialLease::Granted &lease)
 {
+    if (lease.role == QStringLiteral("api")) {
+        const auto expected = prepareEmailApiLease(snapshot, {
+            lease.requestId, lease.profileId, lease.role, lease.bindingReceipt,
+            lease.bindingGeneration, {}, {}});
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        return expected && lease.endpoint == expected->endpoint
+            && lease.loginName == expected->loginName && lease.audience == expected->audience
+            && lease.credentialGeneration == expected->credentialGeneration
+            && lease.expiresAtUnixMs > now
+            && lease.expiresAtUnixMs <= now + EmailCredentialLease::maximumApiLifetimeMs
+            && EmailCredentialLease::validApiAccessToken(lease.secret);
+    }
     if (!validAccountSnapshot(snapshot))
         return false;
     const EmailConsumerBinding *binding = nullptr;
@@ -580,6 +634,32 @@ void EmailCredentialLeaseServer::readRequest(QLocalSocket *socket)
     iterator->claimedInvocationId = request.serviceInvocationId;
     iterator->challenge.fill('\0');
     rememberRequest(request.requestId);
+    if (request.role == QStringLiteral("api")) {
+        request.challenge.fill('\0');
+        request.serviceInvocationId.fill('\0');
+        QPointer<EmailCredentialLeaseServer> guard(this);
+        QPointer<QLocalSocket> peer(socket);
+        auto complete = [guard, peer, request](EmailCredentialLeaseResolution result) {
+            if (!guard || !peer) {
+                EmailCredentialLease::clearGranted(result.lease);
+                return;
+            }
+            const auto &lease = result.lease;
+            if (result.granted && (lease.requestId != request.requestId
+                || lease.role != request.role || lease.profileId != request.profileId
+                || lease.bindingReceipt != request.bindingReceipt
+                || lease.bindingGeneration != request.bindingGeneration)) {
+                EmailCredentialLease::clearGranted(result.lease);
+                result.granted = false;
+                result.errorCode = QStringLiteral("binding-changed");
+            }
+            result.lease.requestId = request.requestId;
+            guard->finish(peer, std::move(result));
+        };
+        if (!apiLeaseHandler_ || !apiLeaseHandler_(request, std::move(complete)))
+            deny(socket, request.requestId, QStringLiteral("api-lease-unavailable"));
+        return;
+    }
     const auto snapshot = snapshotProvider_();
     const auto vault = vault_;
     QPointer<QLocalSocket> guarded(socket);

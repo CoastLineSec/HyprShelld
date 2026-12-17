@@ -43,6 +43,14 @@ TestCase {
                 property var messages: []
                 property int refreshCount: 0
                 property var syncRequests: []
+                property bool hasNewer: false
+                property bool hasOlder: false
+                property bool canFetchOlder: false
+                property int pageMove: 0
+                property var inboxChange: []
+                function newerMessages() { --pageMove; }
+                function olderMessages() { ++pageMove; }
+                function setInboxFolder(profileId, folderId, included) { inboxChange = [profileId, folderId, included]; }
                 property int accountsOpenCount: 0
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
@@ -1327,7 +1335,7 @@ TestCase {
         verify(!window.view.showDrafts);
         const panel = findChild(window, "emailWideMessages");
         compare(panel.total, 9);
-        verify(panel.inventoryOnly);
+        compare(findChild(window, "emailRefresh").text, "Sync folder");
         verify(!findChild(window, "emailWideReader").visible);
         verify(findChild(panel, "emailEmptyFolder").text.includes("server"));
         findChild(sidebar, "emailLocalDrafts").click();
@@ -1396,6 +1404,70 @@ TestCase {
         compare(findChild(reader, "emailReaderAccount").textFormat, Text.PlainText);
         verify(!findChild(reader, "emailBody").visible);
         compare(findChild(reader, "emailBody").text, "");
+    }
+
+    function test_aliasInclusionAndOlderPages() {
+        const window = openWindow({}, false);
+        const mail = window.mail;
+        mail.profiles = [{profileId: "one", accountName: "Personal", syncEligible: true}];
+        mail.folders = [{profileId: "one", folderId: "alias", role: "folder", name: "Photos",
+                         canIncludeInInbox: true, includedInInbox: false}];
+        mail.messages = [{profileId: "one", folderId: "alias", messageId: "photo",
+                          recipients: "<b>photos</b>@example.test", metadataOnly: true}];
+        tryCompare(window.view, "selectedFolderId", "alias");
+        const inbox = findChild(window, "emailIncludeInInbox");
+        verify(inbox.visible);
+        inbox.click();
+        compare(mail.inboxChange, ["one", "alias", true]);
+        verify(!inbox.checked);
+        mail.folders = [Object.assign({}, mail.folders[0], {includedInInbox: true})];
+        tryCompare(inbox, "checked", true);
+        inbox.click();
+        compare(mail.inboxChange, ["one", "alias", false]);
+        const panel = findChild(window, "emailWideMessages");
+        panel.query = "photos";
+        compare(panel.visibleMessages.length, 1);
+        window.view.selectMessage("photo");
+        const recipients = findChild(findChild(window, "emailWideReader"), "emailReaderRecipients");
+        verify(recipients.text.includes("<b>photos</b>"));
+        compare(recipients.textFormat, Text.PlainText);
+        const older = findChild(panel, "emailOlderMessages");
+        verify(!older.visible);
+        mail.hasOlder = true;
+        compare(older.text, "Older");
+        older.click();
+        compare(mail.pageMove, 1);
+        mail.hasOlder = false;
+        mail.hasNewer = true;
+        mail.canFetchOlder = true;
+        compare(older.text, "Load older");
+        findChild(panel, "emailNewerMessages").click();
+        compare(mail.pageMove, 0);
+        mail.busy = true;
+        verify(!older.enabled && !inbox.enabled);
+        compare(mail.syncRequests.length, 0);
+    }
+
+    function test_allSentAndTrashInCompactView() {
+        const window = openWindow({width: 480, height: 480}, false);
+        const rows = ["inbox", "sent", "trash"].map(role => ({
+            profileId: "unified-" + role, accountName: "All " + role, unified: true, syncEligible: true, role
+        }));
+        window.mail.profiles = rows.concat(sampleProfiles());
+        window.mail.folders = rows.map(row => Object.assign({}, row, {folderId: row.profileId, name: row.accountName}));
+        tryCompare(window.view, "selectedFolderId", "unified-inbox");
+        for (const role of ["sent", "trash"]) {
+            const id = "unified-" + role;
+            const sidebar = findChild(window, "emailCompactSidebar");
+            tryVerify(() => !!findChild(sidebar, "emailProfile-" + id));
+            findChild(sidebar, "emailProfile-" + id).click();
+            compare(window.view.selectedFolderId, id);
+            compare(window.view.compactPage, 1);
+            compare(findChild(window, "emailRefresh").text, "Sync all");
+            findChild(window, "emailRefresh").click();
+            findChild(window, "emailCompactBack").click();
+        }
+        compare(window.mail.syncRequests, ["unified-sent", "unified-trash"]);
     }
 
     function test_compactConnectedProfileKeepsOnlineAccountsRoute() {

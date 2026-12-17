@@ -4,6 +4,7 @@
 #include "oauth_provider_utils.h"
 #include "component/strict_json.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -262,6 +263,7 @@ void MicrosoftProvider::cancel() {
   expectedSubject_.clear();
   expectedIssuer_.clear();
   refresh_ = false;
+  accessExpiresAtUnixMs_ = 0;
   fetchedKeys_ = false;
 }
 
@@ -418,6 +420,11 @@ void MicrosoftProvider::acceptTokens(const QJsonObject &object) {
     fail(QStringLiteral("insufficient-scope")); return;
   }
   accessToken_ = access.toString().toLatin1();
+  if (accessToken_ == credential_.refreshToken || accessToken_ == refresh.toString().toLatin1()) {
+    fail(QStringLiteral("invalid-response"));
+    return;
+  }
+  accessExpiresAtUnixMs_ = QDateTime::currentMSecsSinceEpoch() + expires.toInteger() * 1000;
   idToken_ = id.toString().toLatin1();
   if (!refresh.isUndefined())
     credential_.refreshToken = refresh.toString().toLatin1();
@@ -486,8 +493,13 @@ void MicrosoftProvider::completeService(const QJsonObject &object) {
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("microsoft-graph-mail")
       : QStringLiteral("microsoft-graph-files");
   authorization.details = details;
+  if (refresh_ && serviceKind_ == QStringLiteral("email")) {
+    authorization.mailAccessToken = std::move(accessToken_);
+    authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
+  }
   cancel();
   emit serviceAuthorized(authorization);
+  clear(authorization.mailAccessToken);
   clear(authorization.credential.refreshToken); clear(authorization.credential.oidcNonce);
 }
 

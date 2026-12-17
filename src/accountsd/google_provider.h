@@ -43,7 +43,7 @@ public:
 
 signals:
   void authorizationRequired(const QUrl &url);
-  // Private native service only. Access and ID tokens never leave this object.
+  // Private native service only. ID tokens stay in the provider.
   void authenticated(const QString &subject, const QString &displayName,
                      bool emailVerified, const QStringList &grantedScopes,
                      const HyprShelld::Accounts::Credential &credential);
@@ -80,6 +80,7 @@ private:
   QByteArray verifier_;
   QByteArray code_;
   QByteArray accessToken_;
+  qint64 accessExpiresAtUnixMs_ = 0;
   QByteArray idToken_;
   QByteArray body_;
   QByteArray trustedKeys_;

@@ -174,6 +174,10 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
   for (const auto &query : {
            std::pair<QString, QVariantList>{"GetMailbox", {profileId, QString{}, 50u}},
            {"GetUnifiedInbox", {50u}},
+           {"GetMailboxPage", {profileId, QString{}, 0LL, QString{}, 50u}},
+           {"GetUnifiedPage", {QStringLiteral("sent"), 0LL, QString{}, 50u}},
+           {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
+           {"SetInboxFolder", {profileId, receipt, 1ULL, uuid(), true}},
            {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {
     reply = invoke(strangerConnection, query.first, query.second);
     QCOMPARE(reply.errorName(),

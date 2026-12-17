@@ -14,6 +14,8 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 
 #include <sys/types.h>
 
@@ -65,6 +67,15 @@ struct EmailCredentialLeaseResolution {
     EmailCredentialLease::Granted lease;
 };
 
+using EmailApiLeaseCompletion = std::function<void(EmailCredentialLeaseResolution)>;
+using EmailApiLeaseHandler = std::function<bool(const EmailCredentialLease::Request &,
+                                                 EmailApiLeaseCompletion)>;
+
+// Resolves authority only. The returned descriptor carries no secret.
+std::optional<EmailCredentialLease::Granted> prepareEmailApiLease(
+    const AccountSnapshot &snapshot, const EmailCredentialLease::Request &request,
+    QString *accountId = nullptr);
+
 EmailCredentialLeaseResolution resolveEmailCredentialLease(
     const AccountSnapshot &snapshot, CredentialVault &vault,
     const EmailCredentialLease::Request &request);
@@ -84,6 +95,7 @@ public:
     ~EmailCredentialLeaseServer() override;
 
     bool start();
+    void setApiLeaseHandler(EmailApiLeaseHandler handler) { apiLeaseHandler_ = std::move(handler); }
     QString socketPath() const { return socketPath_; }
     static QString defaultSocketPath();
 
@@ -107,6 +119,7 @@ private:
     QString socketPath_;
     std::unique_ptr<EmailCredentialPeerEvidenceProvider> evidenceProvider_;
     SnapshotProvider snapshotProvider_;
+    EmailApiLeaseHandler apiLeaseHandler_;
     std::shared_ptr<CredentialVault> vault_;
     QLocalServer server_;
     QHash<QLocalSocket *, ConnectionState> connections_;

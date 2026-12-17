@@ -180,6 +180,38 @@ struct Fixture {
         QFAIL("fixture has no grant for requested role");
     }
 
+    void makeFastmail()
+    {
+        auto &account = snapshot.accounts[0];
+        account.providerId = QStringLiteral("fastmail");
+        account.identity = QStringLiteral("u-alice");
+        account.server = QStringLiteral("https://api.fastmail.com");
+        auto &primary = snapshot.grants[0];
+        primary.authType = QStringLiteral("fastmail-oauth");
+        primary.clientId = QStringLiteral("synthetic-fastmail-client");
+        primary.grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core")};
+        primary.roles.clear();
+        primary.audiences.clear();
+        auto &mail = snapshot.grants[1];
+        mail.authType = QStringLiteral("fastmail-service-oauth");
+        mail.clientId = primary.clientId;
+        mail.grantedScopes = {QStringLiteral("urn:ietf:params:jmap:core"),
+                              QStringLiteral("urn:ietf:params:jmap:mail"),
+                              QStringLiteral("urn:ietf:params:jmap:submission")};
+        mail.roles = {QStringLiteral("email")};
+        mail.audiences = {account.server};
+        auto &connection = snapshot.serviceConnections[0];
+        connection.adapter = QStringLiteral("fastmail-jmap-mail");
+        connection.grantIds = {mail.id};
+        connection.email.reset();
+        connection.registered = RegisteredServiceDetails{
+            account.identity, account.displayName, {"read", "send", "write"}, {}, {}};
+        auto &binding = snapshot.emailConsumerBindings[0];
+        binding.adapterKind = connection.adapter;
+        binding.credentialGenerations = {mail.credential.generation};
+        request.role = QStringLiteral("api");
+    }
+
     void makeProtonBridge()
     {
         const auto login = QStringLiteral("bridge-user");
@@ -574,6 +606,92 @@ private slots:
             mismatched, fixture.request.requestId);
         QVERIFY(mismatchedError.has_value());
         QCOMPARE(*mismatchedError, QStringLiteral("response-binding-mismatch"));
+    }
+
+    void apiLeaseConstrainedToProviderOrigins()
+    {
+        const QMap<QString, QString> origins{
+            {"gmail-api", "gmail.googleapis.com"},
+            {"microsoft-graph-mail", "graph.microsoft.com"},
+            {"fastmail-jmap-mail", "api.fastmail.com"},
+        };
+        QVERIFY(!Lease::validEndpointDescriptor(Lease::mailApiEndpoint("imap"), "api"));
+        for (auto it = origins.cbegin(); it != origins.cend(); ++it) {
+            const auto endpoint = Lease::mailApiEndpoint(it.key());
+            QCOMPARE(endpoint.host, it.value());
+            QCOMPARE(endpoint.port, 443);
+            QVERIFY(!Lease::validEndpointDescriptor(endpoint, "incoming"));
+            Lease::Granted grant{id(), id(), "api", id(), 1, id(), "https://" + it.value(),
+                                 "personal", endpoint, QDateTime::currentMSecsSinceEpoch() + 60000,
+                                 QByteArray("synthetic-bearer")};
+            Lease::Granted decoded;
+            QVERIFY(Lease::decodeGranted(Lease::encodeGranted(grant), decoded));
+            QCOMPARE(decoded.secret, grant.secret);
+            QCOMPARE(decoded.endpoint, endpoint);
+            grant.endpoint.host = "mail.example.test";
+            grant.audience = "https://mail.example.test";
+            QVERIFY(Lease::encodeGranted(grant).isEmpty());
+            grant = decoded;
+            grant.endpoint.port = 8443;
+            QVERIFY(Lease::encodeGranted(grant).isEmpty());
+            grant = decoded;
+            grant.endpoint.transportSecurity = "starttls";
+            QVERIFY(Lease::encodeGranted(grant).isEmpty());
+            grant = decoded;
+            grant.secret.append('\n');
+            QVERIFY(Lease::encodeGranted(grant).isEmpty());
+        }
+    }
+
+    void apiChannelValidatesDelayedCompletion()
+    {
+        Fixture fixture;
+        fixture.makeFastmail();
+        QVERIFY(validAccountSnapshot(fixture.snapshot));
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(QFile::setPermissions(directory.path(), QFileDevice::ReadOwner
+            | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const auto socketPath = directory.filePath(QStringLiteral("lease.sock"));
+        EmailCredentialLeaseServer server(
+            socketPath, std::make_unique<FakeEvidenceProvider>(),
+            [&fixture] { return fixture.snapshot; }, fixture.vault);
+        QVERIFY(server.start());
+        int attempts = 0;
+        server.setApiLeaseHandler([&](const Lease::Request &request, EmailApiLeaseCompletion complete) {
+            auto lease = prepareEmailApiLease(fixture.snapshot, request);
+            if (!lease) return false;
+            lease->expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+            lease->secret = QByteArrayLiteral("synthetic-token");
+            QTimer::singleShot(0, &server, [&, complete, lease = *lease]() mutable {
+                if (++attempts == 2)
+                    lease.requestId = id();
+                if (attempts == 3) {
+                    auto &binding = fixture.snapshot.emailConsumerBindings[0];
+                    binding.activationState = QStringLiteral("paused");
+                    binding.backgroundEnabled = false;
+                }
+                complete({true, {}, std::move(lease)});
+            });
+            return true;
+        });
+        QByteArray payload;
+        QVERIFY(exchange(socketPath, fixture.request, payload));
+        Lease::Granted granted;
+        QVERIFY(Lease::decodeGranted(payload, granted));
+        QCOMPARE(granted.loginName, QStringLiteral("u-alice"));
+        QCOMPARE(granted.secret, QByteArrayLiteral("synthetic-token"));
+        QCOMPARE(granted.requestId, fixture.request.requestId);
+        for (int i = 0; i < 2; ++i) {
+            fixture.request.requestId = id();
+            QVERIFY(exchange(socketPath, fixture.request, payload));
+            Lease::Denied denied;
+            QVERIFY(Lease::decodeDenied(payload, denied));
+            QCOMPARE(denied.requestId, fixture.request.requestId);
+            QCOMPARE(denied.errorCode, QStringLiteral("binding-changed"));
+            QVERIFY(!payload.contains("synthetic-token"));
+        }
+        QCOMPARE(attempts, 3);
     }
 
     void unixChannelIsPrivateChallengeBoundAndReplaySafe()

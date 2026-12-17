@@ -72,6 +72,7 @@ private:
   QByteArray verifier_;
   QByteArray code_;
   QByteArray accessToken_;
+  qint64 accessExpiresAtUnixMs_ = 0;
   QByteArray body_;
   Accounts::Credential credential_;
   QString expectedIdentity_;

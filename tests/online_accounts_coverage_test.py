@@ -93,7 +93,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
             "Emaild access is a distinct versioned, receipt-qualified binding",
             "off-retained",
             "credential lease is private, bounded, mutually peer-authenticated",
-            "Manual IMAP and Bridge refreshes load folder inventory and bounded Inbox headers.",
+            "Manual IMAP, Bridge, Gmail API, Graph Mail and Fastmail JMAP refreshes load folder inventory and bounded headers.",
             "consumerEnabled=false",
             "consumerState=off",
             "syncHealth=not-running",
@@ -113,6 +113,10 @@ class OnlineAccountsCoverage(unittest.TestCase):
         protocol = (ROOT / "src/email_credential_lease_protocol.h").read_text()
         self.assertIn("maximumFrameBytes", protocol)
         self.assertIn("challenge", protocol)
+        email_xml = (ROOT / "src/emaild/org.hyprshelld.Email1.xml").read_text()
+        for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "SetInboxFolder"):
+            with self.subTest(method=method):
+                self.assertIn(f'<method name="{method}">', email_xml)
 
     def test_package_check_selects_every_connector_suite(self):
         cmake = (ROOT / "tests/CMakeLists.txt").read_text()
@@ -122,7 +126,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIsNotNone(match)
         suites = [name.replace("_", "-") for name in match.group(1).split()]
         recipe = (ROOT / "packaging/arch/PKGBUILD.in").read_text()
-        for suite in suites:
+        for suite in [*suites, "emaild-api-mail"]:
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 

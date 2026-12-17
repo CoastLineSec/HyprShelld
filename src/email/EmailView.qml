@@ -57,7 +57,8 @@ Item {
 
     function firstFolder(profileId) {
         const eligible = folders.filter(folder => folder.profileId === profileId && folder.selectable !== false);
-        return eligible.find(folder => folder.role === "inbox") || eligible[0] || {};
+        return eligible.find(folder => folder.folderId === mail.activeFolder)
+            || eligible.find(folder => folder.role === "inbox") || eligible[0] || {};
     }
 
     function clearReader() {
@@ -244,11 +245,12 @@ Item {
             EmailButton {
                 objectName: "emailRefresh"
                 text: root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
-                    : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all") : qsTr("Sync inbox")
+                    : root.syncTarget ? root.selectedProfile.unified ? qsTr("Sync all")
+                    : root.selectedFolderId && root.selectedFolder.role !== "inbox" ? qsTr("Sync folder") : qsTr("Sync inbox")
                     : root.width < 620 ? qsTr("Reload") : qsTr("Reload status")
                 Accessible.description: !root.syncTarget ? qsTr("Reload local status")
-                    : root.selectedProfile.unified ? qsTr("Sync inbox headers for all supported accounts")
-                    : qsTr("Refresh the folder list and inbox headers for %1").arg(root.selectedProfile.accountName)
+                    : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
+                    : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
                 enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing
                     && (!root.syncTarget || root.mail.available)
@@ -348,12 +350,21 @@ Item {
                 messages: root.visibleMessages
                 selectedMessageId: root.selectedMessageId
                 folderName: root.selectedFolder.name || qsTr("Messages")
-                inventoryOnly: root.selectedFolder.role !== "inbox" && root.selectedProfile.syncEligible === true
+                role: root.selectedFolder.role || "folder"
+                canInclude: root.selectedFolder.canIncludeInInbox === true
+                included: root.selectedFolder.includedInInbox === true
+                hasNewer: root.mail.hasNewer === true
+                hasOlder: root.mail.hasOlder === true
+                canFetchOlder: root.mail.canFetchOlder === true
+                busy: root.mail.busy || !root.mail.available
                 total: root.selectedFolder.totalKnown ? root.selectedFolder.total : -1
                 syncing: root.syncing
                 density: root.preferences.density || "comfortable"
                 lifecycleBlocked: root.lifecycleBlocked
                 onMessageSelected: messageId => root.selectMessage(messageId)
+                onNewerRequested: root.mail.newerMessages()
+                onOlderRequested: root.mail.olderMessages()
+                onInclusionRequested: value => root.mail.setInboxFolder(root.selectedProfileId, root.selectedFolderId, value)
                 onQueryChanged: {
                     if (query.trim() && root.selectedMessageId && !visibleMessages.some(
                             message => message.messageId === root.selectedMessageId))
@@ -367,6 +378,8 @@ Item {
                 Layout.fillHeight: true
                 visible: root.visibleMessages.length > 0 && (root.compact ? root.compactPage === 2 : root.sideBySide)
                 message: root.selectedMessage
+                sourceAccount: root.selectedProfile.accountName || ""
+                sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
                 lifecycleBlocked: root.lifecycleBlocked
             }
         }
@@ -464,6 +477,8 @@ Item {
         contentItem: EmailReader {
             objectName: "emailDialogReader"
             message: readingDialog.visible ? root.selectedMessage : ({})
+            sourceAccount: root.selectedProfile.accountName || ""
+            sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked
             showBackButton: true
             onBackRequested: readingDialog.close()

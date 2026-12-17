@@ -63,7 +63,7 @@ With the qualified CalDAV backend, shared sources are available to
 Email connection remains a metadata/authentication probe until you separately
 enable it for [Emaild](emaild.md). Emaild creates a private profile without
 requesting folders or messages. Choose [Sync inbox](emaild.md#check-your-inbox)
-in Emaild to load IMAP folders and Inbox headers. Files has no consumer and
+in Emaild to load the account's folders and Inbox headers. Files has no consumer and
 contacts are not accessed. You do not need a separate HyprShelld cloud account.
 
 ## What applications can use today
@@ -71,7 +71,7 @@ contacts are not accessed. You do not need a separate HyprShelld cloud account.
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | Enable Emaild separately. IMAP and Proton Mail Bridge support manual folder discovery and Inbox header sync. | Emaild does not download message bodies or attachments or send mail. Gmail API, Graph Mail and JMAP inboxes remain unavailable. |
+| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. | Emaild does not download message bodies or attachments or send mail. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -545,7 +545,7 @@ permissions. It reads the authorized core session, requires exactly one
 personal account and retains that account's ID. Zero or several personal accounts
 cannot be accepted as an unambiguous connection. This is session/credential
 validation, not an OIDC identity token or proof that an email address is verified.
-Display labels are not used to merge accounts. No mailboxes or messages are read.
+Display labels are not used to merge accounts. This connection check reads no mailboxes or messages.
 
 Client registration belongs to the build; do not enter an app password, API token
 or your main Fastmail password for this browser flow. Browser approval alone is not a saved

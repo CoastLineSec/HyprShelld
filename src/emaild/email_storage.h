@@ -13,7 +13,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 6;
+inline constexpr quint32 emailStorageSchemaVersion = 7;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -215,6 +215,7 @@ struct ImapFolderInventoryEntry final {
   quint64 highestModSequence = 0;
   std::optional<quint64> totalMessages;
   std::optional<quint64> unreadMessages;
+  QString displayPath;
 
   friend bool operator==(const ImapFolderInventoryEntry &,
                          const ImapFolderInventoryEntry &) = default;
@@ -225,6 +226,19 @@ struct ImapFolderSnapshot final {
   QString localAlias;
   QString syncCursor;
   quint64 bindingGeneration = 0;
+  quint64 oldestUid = 0;
+  bool includedInInbox = false;
+  std::optional<qint64> oldestHeaderUtcMs;
+
+  bool matchesRole(QStringView role) const {
+    return folder.selectable && (folder.specialUse == role ||
+        (role == u"inbox" && folder.specialUse == u"none" && includedInInbox));
+  }
+  bool canFetchOlder() const {
+    if (syncCursor.startsWith(u"api:"))
+      return syncCursor.size() > 4;
+    return oldestUid > 1 && folder.totalMessages != 0;
+  }
 
   friend bool operator==(const ImapFolderSnapshot &,
                          const ImapFolderSnapshot &) = default;
@@ -243,6 +257,7 @@ struct ImapMessageEnvelope final {
   QString subject;
   quint32 systemFlags = 0;
   QStringList keywords;
+  QString sourceFolderId;
 
   friend bool operator==(const ImapMessageEnvelope &,
                          const ImapMessageEnvelope &) = default;
@@ -259,6 +274,8 @@ struct ImapEnvelopeBatch final {
   // have no authority over missing messages leave both bounds at zero.
   quint64 firstUid = 0;
   quint64 endUid = 0;
+  enum class ApiPage { None, First, Older };
+  ApiPage apiPage = ApiPage::None;
 };
 
 struct ImapFolderInventoryResult final : StorageResult {
@@ -364,7 +381,12 @@ public:
   [[nodiscard]] ImapMessageQueryResult queryImapMessages(
       QStringView profileId, QStringView bindingReceipt,
       quint64 bindingGeneration, QStringView folderId,
-      qsizetype limit) const;
+      qsizetype limit, qint64 beforeUtcMs = 0,
+      QStringView beforeMessageId = {}, QStringView unifiedRole = {},
+      bool nativeIds = false) const;
+  [[nodiscard]] StorageResult setInboxFolder(
+      QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
+      QStringView folderId, bool included);
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

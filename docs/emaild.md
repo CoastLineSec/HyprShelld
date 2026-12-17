@@ -39,35 +39,57 @@ Email connection and Emaild access are two separate decisions:
    does not start scheduled polling.
 
 The saved activation is bound to that exact account connection and credential
-generation. Emaild receives a non-secret profile description. Passwords and
-provider tokens stay under Online Accounts' control; they are not exposed to
-the Emaild window or saved in Emaild's database.
+generation. The window receives a non-secret profile description. During
+a refresh, Online Accounts lends the engine the incoming password or a
+provider access token over a private channel. The engine never saves these
+credentials in the mailbox database.
 
 ## Check your inbox
 
-Choose a connected **IMAP/SMTP** or **Proton Mail Bridge** account and select
-**Sync inbox**. Emaild loads the folder list and a limited set of Inbox headers.
-Keep Bridge running for a Proton account. Accounts connected through the Gmail,
-Microsoft Graph or Fastmail JMAP APIs can use local drafts. Inbox sync for
-those APIs is unavailable.
+Choose **All Inboxes** and **Sync all** to discover each enabled account's
+folders and load its Inbox headers. **All Sent** and **All Trash** have their
+own **Sync all** action. Each combined list shows the account and folder
+alongside the message. Switching lists reads the saved headers on this device.
 
-With two or more eligible accounts, choose **Unified Inbox** to see their
-saved headers together, newest first. **Sync all** refreshes those inboxes.
-Check the account name on each row to see where a message came from.
-Search checks only the messages currently loaded in the list.
+To check one account, choose **Sync inbox**. Choose a folder under that
+account and use **Sync folder** to load just that folder. The server's
+Drafts folder stays separate from **Local drafts**.
 
-The first refresh covers the latest 50 Inbox message identifiers. Gaps can
-mean fewer than 50 messages. Later refreshes pick up the next batch of new
-identifiers or recheck the latest window when caught up. The list shows up
-to 100 saved headers. Counts reported by the server may cover a larger folder.
-Other folders show inventory information only. The server's Drafts folder
-is separate from **Local drafts**.
+- **Fastmail** works with a browser-authorized JMAP account or an IMAP app
+  password. **iCloud** uses IMAP with an app-specific password.
+- **Gmail** shows labels and **Microsoft** shows Graph Mail folders. Browser
+  sign-in requires the corresponding provider registration in Online Accounts.
+- Other connected **IMAP/SMTP** accounts use IMAP for reading. For **Proton
+  Mail Bridge**, keep Bridge running while you sync.
 
-**Headers only** shows the sender, subject, date and message status. Opening
-a header leaves its read status on the server unchanged. Emaild does not
-download message bodies or attachments, send mail or change server folders.
-Previously saved headers stay available if a refresh fails. Check the Email
-connection in Online Accounts, then retry **Sync inbox**.
+### Include an alias folder
+
+If you route an alias to its own folder, select that folder and turn on
+**Include in All Inboxes**. Then use **Sync all** in **All Inboxes**. Repeat for
+each folder you want to include. Your choices are saved on this device.
+Turning the option off keeps the original folder and its mail intact.
+
+If several addresses share one Inbox, check the visible recipients on the
+message. Emaild cannot reliably tell which alias received a message when
+the provider omits that address, for example after blind copying or forwarding.
+Emaild leaves your delivery rules alone.
+
+### Find older mail
+
+**Newer** and **Older** move through saved pages of up to 100 headers. Search
+checks the current page. **Load older** requests another batch from the server
+when there is more to fetch. Each request covers up to 50 headers per folder.
+If a busy account returns messages newer than ones already listed from a
+quieter account, Emaild reopens the affected page in date order.
+Missing IMAP identifiers can leave gaps. A fresh Gmail, Graph or JMAP refresh
+starts a new page sequence for that folder. Use **Load older** again to fetch
+earlier pages. Server counts can include messages you have yet to load.
+
+**Headers only** shows sender, visible recipients, subject, date and status.
+Opening a header leaves its read status on the server unchanged. Emaild does
+not download message bodies or attachments, send mail or change server
+folders. If a request fails, the last saved page for that folder stays
+available. Check the Email connection in Online Accounts and retry the sync.
 
 ## Write a local draft
 
@@ -319,7 +341,7 @@ Use the account's Email card in **Settings → Online Accounts**:
 - **Retry pause** appears when that safety acknowledgement could not be
   confirmed. Access remains fail-closed while you retry.
 - **Remove from Emaild** safely pauses first, then removes the Emaild binding.
-  An empty profile or one containing only cached IMAP folder data and headers
+  An empty profile or one containing only cached folder data and headers
   is removed. A profile containing protected local work
   is retained without account access so drafts or uncertain queued work are not
   silently destroyed. The underlying Online Account Email authorization

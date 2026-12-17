@@ -355,11 +355,9 @@ Page {
                 if (!emaildComponentEnabled)
                     return qsTr("Emaild is turned off under Components. This account's saved Email permission and retained local work are unchanged.");
                 if (service.activationState === "active") {
-                    if (providerApi(account.email))
-                        return qsTr("Emaild is enabled for local drafts. Inbox sync is unavailable for this provider connection.");
                     return service.backgroundEnabled
-                        ? qsTr("Choose Sync inbox in Emaild to load folders and Inbox headers. A refresh can finish after the window closes.")
-                        : qsTr("Choose Sync inbox in Emaild to load folders and Inbox headers. Closing Emaild cancels the refresh.");
+                        ? qsTr("Choose Sync inbox in Emaild to discover folders. Use Sync all in a combined mailbox to refresh every enabled account. A refresh can finish after the window closes.")
+                        : qsTr("Choose Sync inbox in Emaild to discover folders. Use Sync all in a combined mailbox to refresh every enabled account. Closing Emaild cancels this account’s refresh.");
                 }
                 if (service.activationState === "paused")
                     return qsTr("Emaild access is paused. The Online Account authorization remains saved; any retained local mail state stays on this computer, and this Settings view did not read mailbox metadata.");

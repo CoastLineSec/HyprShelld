@@ -27,6 +27,10 @@ int main(int argc, char **argv) {
         std::move(evidence), [&service] {
             return service.emailCredentialLeaseSnapshot();
         }, vault, &app);
+    credentialLeases.setApiLeaseHandler(
+        [&service](const auto &request, auto completed) {
+            return service.requestEmailApiLease(request, std::move(completed));
+        });
     if (!credentialLeases.start()) {
         qCritical() << "Cannot create the private Emaild credential lease channel.";
         return 1;

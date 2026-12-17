@@ -13,7 +13,7 @@ target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
     hyprshelld-emaild-core Qt6::Test)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
-foreach(kind IN ITEMS imap-sync sync-coordinator)
+foreach(kind IN ITEMS imap-sync sync-coordinator api-mail)
     string(REPLACE "-" "_" test_source "${kind}")
     qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
     target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE

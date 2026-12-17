@@ -8,6 +8,8 @@ import HyprShelld.UI
 ShellSectionBackground {
     id: root
     property var message: ({})
+    property string sourceAccount: ""
+    property string sourceFolder: ""
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     readonly property bool hasMessage: !!message && !!message.messageId
@@ -129,11 +131,23 @@ ShellSectionBackground {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     visible: !!text
-                    text: root.message.accountName || ""
+                    text: [root.message.accountName || root.sourceAccount,
+                        root.message.folderName || root.sourceFolder].filter(Boolean).join(" · ")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     color: ShellTheme.accentText
                     font.weight: Font.Medium
+                }
+                Label {
+                    objectName: "emailReaderRecipients"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !!text
+                    text: root.message.recipients ? qsTr("To / Cc  %1").arg(root.message.recipients) : ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurface
+                    font.pixelSize: 13
                 }
                 Rectangle {
                     Layout.fillWidth: true

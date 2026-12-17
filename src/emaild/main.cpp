@@ -45,10 +45,11 @@ int main(int argc, char **argv) {
   HyprShelld::Emaild::EmailEngineService service(storage);
   service.setSyncRuntime(
       [&syncCoordinator](HyprShelld::Emaild::EmailProfileBinding binding,
+                         HyprShelld::Emaild::MailboxTarget target,
                          HyprShelld::Emaild::EmailEngineService::SyncCompletion
                              completion) {
         return syncCoordinator.request(std::move(binding),
-                                       std::move(completion));
+                                       std::move(completion), std::move(target));
       },
       [&syncCoordinator](std::optional<QString> profileId) {
         syncCoordinator.cancel(std::move(profileId));

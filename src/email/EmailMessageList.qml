@@ -11,7 +11,13 @@ ShellSectionBackground {
     required property var messages
     property string selectedMessageId: ""
     property string folderName: ""
-    property bool inventoryOnly: false
+    property string role: "folder"
+    property bool canInclude: false
+    property bool included: false
+    property bool busy: false
+    property bool hasNewer: false
+    property bool hasOlder: false
+    property bool canFetchOlder: false
     property bool syncing: false
     property double total: -1
     property string density: "comfortable"
@@ -20,10 +26,14 @@ ShellSectionBackground {
     readonly property var visibleMessages: {
         const needle = query.trim().toLocaleLowerCase();
         return needle ? messages.filter(message => [message.senderName, message.senderAddress,
-            message.subject, message.accountName, message.metadataOnly ? "" : message.preview].join(" ")
+            message.subject, message.accountName, message.folderName, message.recipients,
+            message.metadataOnly ? "" : message.preview].join(" ")
             .toLocaleLowerCase().includes(needle)) : messages;
     }
     signal messageSelected(string messageId)
+    signal inclusionRequested(bool included)
+    signal newerRequested()
+    signal olderRequested()
     clip: true
 
     function restorePosition() {
@@ -58,18 +68,28 @@ ShellSectionBackground {
                 Accessible.role: Accessible.Heading
             }
             Label {
-                readonly property double count: root.inventoryOnly ? root.total : root.visibleMessages.length
-                visible: count >= 0
+                readonly property double count: root.visibleMessages.length
                 text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
             }
         }
+        ShellCheckBox {
+            objectName: "emailIncludeInInbox"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: root.canInclude
+            text: qsTr("Include in All Inboxes")
+            enabled: !root.lifecycleBlocked && !root.syncing && !root.busy
+            checked: root.included
+            nextCheckState: () => root.included ? Qt.Checked : Qt.Unchecked
+            Accessible.description: qsTr("Show this folder with incoming mail from all enabled accounts.")
+            onClicked: root.inclusionRequested(!root.included)
+        }
         ShellSearchField {
             id: search
             objectName: "emailMessageSearch"
             Layout.fillWidth: true
-            visible: !root.inventoryOnly
             placeholderText: qsTr("Search loaded messages")
             enabled: (root.messages.length > 0 || hasQuery) && !root.lifecycleBlocked
             Accessible.name: placeholderText
@@ -104,7 +124,11 @@ ShellSectionBackground {
                 required property var modelData
                 required property int index
                 readonly property bool selected: root.selectedMessageId === modelData.messageId
-                readonly property string sender: modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
+                readonly property string sender: root.role === "sent" && modelData.recipients
+                    ? qsTr("To %1").arg(modelData.recipients)
+                    : modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
+                readonly property string context: [modelData.accountName, modelData.folderName,
+                    root.role === "sent" ? modelData.senderAddress : modelData.recipients].filter(Boolean).join(" · ")
                 readonly property string subject: modelData.subject || qsTr("No subject")
                 readonly property string received: {
                     if (!modelData.receivedAtUtcMs)
@@ -121,7 +145,7 @@ ShellSectionBackground {
                 activeFocusOnTab: false
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
-                Accessible.name: [modelData.unread ? qsTr("Unread") : "", modelData.accountName, sender, subject, received,
+                Accessible.name: [modelData.unread ? qsTr("Unread") : "", context, sender, subject, received,
                     modelData.hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Flagged") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
                 onClicked: {
@@ -196,7 +220,7 @@ ShellSectionBackground {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         visible: !!text && (row.modelData.metadataOnly || root.density !== "compact")
-                        text: row.modelData.metadataOnly ? row.modelData.accountName || "" : row.modelData.preview || ""
+                        text: row.modelData.metadataOnly ? row.context : row.modelData.preview || ""
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: row.detailColor
@@ -211,12 +235,37 @@ ShellSectionBackground {
                 width: Math.min(parent.width - 32, 300)
                 visible: list.count === 0
                 text: root.query.trim() ? qsTr("No messages match this search.")
-                    : root.inventoryOnly ? qsTr("Only inbox headers are synced. Messages in this folder stay on the server.")
-                    : root.syncing ? qsTr("Syncing inbox headers…")
-                    : root.total === 0 ? qsTr("This folder is empty.") : qsTr("No message headers are available locally.")
+                    : root.syncing ? qsTr("Syncing message headers…")
+                    : root.total === 0 ? qsTr("This folder is empty.")
+                    : root.canFetchOlder ? qsTr("Load older messages to look further back.")
+                    : qsTr("Sync to load message headers from the server.")
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 color: ShellTheme.onSurfaceMuted
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.hasNewer || root.hasOlder || root.canFetchOlder
+            enabled: !root.lifecycleBlocked && !root.syncing && !root.busy
+            EmailButton {
+                objectName: "emailNewerMessages"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: root.hasNewer
+                text: qsTr("Newer")
+                Accessible.description: qsTr("Return to the previous page")
+                onClicked: root.newerRequested()
+            }
+            EmailButton {
+                objectName: "emailOlderMessages"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: root.hasOlder || root.canFetchOlder
+                text: root.hasOlder ? qsTr("Older") : qsTr("Load older")
+                Accessible.description: root.hasOlder ? qsTr("Show older saved messages")
+                    : qsTr("Fetch older message headers from the server")
+                onClicked: root.olderRequested()
             }
         }
     }

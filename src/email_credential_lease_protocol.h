@@ -117,9 +117,40 @@ inline QString canonicalEndpointHost(const QString &host)
     return ascii;
 }
 
+// Only the adapter name crosses the provider implementation boundary. An
+// endpoint learned from a response or configured by an account cannot
+// redirect an API lease to another origin.
+inline EndpointDescriptor mailApiEndpoint(const QString &adapter)
+{
+    QString host;
+    if (adapter == QStringLiteral("gmail-api"))
+        host = QStringLiteral("gmail.googleapis.com");
+    else if (adapter == QStringLiteral("microsoft-graph-mail"))
+        host = QStringLiteral("graph.microsoft.com");
+    else if (adapter == QStringLiteral("fastmail-jmap-mail"))
+        host = QStringLiteral("api.fastmail.com");
+    else
+        return {};
+    return {adapter, host, 443, QStringLiteral("tls"), {}};
+}
+
+inline constexpr qint64 maximumApiLifetimeMs = 5 * 60 * 1000;
+
+inline bool validApiAccessToken(const QByteArray &value)
+{
+    if (value.isEmpty() || value.size() > 16384)
+        return false;
+    for (const auto c : value)
+        if (c < '!' || c > '~')
+            return false;
+    return true;
+}
+
 inline bool validEndpointDescriptor(const EndpointDescriptor &endpoint,
                                     const QString &role)
 {
+    if (role == QStringLiteral("api"))
+        return !endpoint.protocol.isEmpty() && endpoint == mailApiEndpoint(endpoint.protocol);
     if ((role == QStringLiteral("incoming")
          && endpoint.protocol != QStringLiteral("imap"))
         || (role == QStringLiteral("outgoing")
@@ -140,6 +171,8 @@ inline QString canonicalEndpointAuthority(const EndpointDescriptor &endpoint,
 {
     if (!validEndpointDescriptor(endpoint, role))
         return {};
+    if (role == QStringLiteral("api"))
+        return QStringLiteral("https://") + endpoint.host;
     QString scheme;
     if (endpoint.protocol == QStringLiteral("imap")) {
         scheme = endpoint.transportSecurity == QStringLiteral("tls")
@@ -272,6 +305,9 @@ inline bool decodeRequest(const QByteArray &payload, Request &request)
 
 inline QByteArray encodeGranted(const Granted &granted)
 {
+    if (granted.role == QStringLiteral("api")
+        && (!validApiAccessToken(granted.secret) || granted.loginName.isEmpty()))
+        return {};
     if (!validRole(granted.role) || granted.bindingGeneration == 0
         || granted.bindingGeneration > static_cast<quint64>(std::numeric_limits<qint64>::max())
         || !validEndpointDescriptor(granted.endpoint, granted.role)
@@ -366,6 +402,8 @@ inline bool decodeGranted(const QByteArray &payload, Granted &granted)
         map.value(QStringLiteral("secret")).toByteArray(),
     };
     const bool valid = granted.bindingGeneration != 0 && validRole(granted.role)
+        && (granted.role != QStringLiteral("api")
+            || (validApiAccessToken(granted.secret) && !granted.loginName.isEmpty()))
         && validEndpointDescriptor(granted.endpoint, granted.role)
         && canonicalEndpointAuthority(granted.endpoint, granted.role) == granted.audience
         && granted.expiresAtUnixMs > 0 && !granted.secret.isEmpty()

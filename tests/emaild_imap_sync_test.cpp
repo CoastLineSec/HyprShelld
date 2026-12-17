@@ -294,6 +294,50 @@ private slots:
     verifySafeAudit(fixture);
   }
 
+  void selectedServerFoldersUseTheirOwnRoleAndHeaders() {
+    for (const auto &role : {QStringLiteral("sent"), QStringLiteral("trash")}) {
+      ImapServerFixture fixture(QStringLiteral("implicit"));
+      QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+      ImapPageRequest request;
+      request.role = role;
+      const auto output = CamelImapAdapter().sync(
+          pinnedEndpoint(fixture), QByteArray(password), request);
+      QVERIFY2(output.status == ImapSyncStatus::Ready, qPrintable(output.diagnosticCode));
+      QVERIFY(output.selectedFolder);
+      QCOMPARE(imapSpecialUseCode(output.selectedFolder->specialUse), role);
+      if (role == u"sent") {
+        QCOMPARE(output.messages.size(), 1);
+        QCOMPARE(output.messages.first().subject, QStringLiteral("Sent sample"));
+        QVERIFY(output.messages.first().recipients.join(",").contains("avery@example.test"));
+      } else {
+        QVERIFY(output.messages.isEmpty());
+      }
+      verifySafeAudit(fixture, role == u"sent");
+    }
+  }
+
+  void nestedFoldersAndRemovedTargetsReturnTheCompleteInventory() {
+    for (const auto &name : {QStringLiteral("Projects/Alpha"), QStringLiteral("Removed")}) {
+      ImapServerFixture fixture(QStringLiteral("implicit"));
+      QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
+      ImapPageRequest request;
+      request.folderServerIdentity = name;
+      const auto output = CamelImapAdapter().sync(
+          pinnedEndpoint(fixture), QByteArray(password), request);
+      QCOMPARE(output.folders.size(), 8);
+      if (name == u"Removed") {
+        QCOMPARE(output.status, ImapSyncStatus::FolderUnavailable);
+        QVERIFY(!output.selectedFolder);
+        QCOMPARE(auditCount(fixture.transcript(), "UID_FETCH"), 0);
+      } else {
+        QCOMPARE(output.status, ImapSyncStatus::Ready);
+        QVERIFY(output.selectedFolder);
+        QCOMPARE(output.selectedFolder->serverIdentity, name);
+      }
+      verifySafeAudit(fixture, false);
+    }
+  }
+
   void numericUidWindowNeverWidensAcrossGaps() {
     ImapServerFixture fixture(QStringLiteral("implicit"));
     QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
@@ -491,8 +535,8 @@ private slots:
       return peer == app.baseService();
     });
     service.setSyncRuntime(
-        [&](auto profile, auto done) {
-          return coordinator.request(std::move(profile), std::move(done));
+        [&](auto profile, auto target, auto done) {
+          return coordinator.request(std::move(profile), std::move(done), std::move(target));
         },
         [&](auto profileId) { coordinator.cancel(profileId); });
     Email1Adaptor adaptor(&service);
