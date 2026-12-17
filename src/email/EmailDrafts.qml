@@ -593,7 +593,9 @@ Item {
             Label {
                 Layout.fillWidth: true
                 visible: !root.small
-                text: qsTr("Drafts stay on this device. Sending is unavailable.")
+                text: root.profile.fastmailSending
+                    ? qsTr("Drafts stay on this device. Review and send from the Outbox.")
+                    : qsTr("Drafts stay on this device. Sending is unavailable for this account.")
                 wrapMode: Text.Wrap
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12

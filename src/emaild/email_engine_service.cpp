@@ -11,6 +11,7 @@
 #include <QMetaType>
 #include <QPointer>
 #include <QSet>
+#include <QUuid>
 
 #include <algorithm>
 #include <limits>
@@ -427,6 +428,8 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
     if (oldOwner.isEmpty())
       return;
+    if (sendReview_ && sendReview_->owner == oldOwner)
+      sendReview_.reset();
     cancelReads({}, oldOwner);
     if (syncCanceller_) {
       for (const auto &profile : foregroundOwners_.keys(oldOwner))
@@ -438,8 +441,10 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
 void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (authorityAvailable_ == available)
     return;
-  if (!available)
+  if (!available) {
+    sendReview_.reset();
     cancelReads();
+  }
   if (!available && syncCanceller_)
     syncCanceller_(std::nullopt);
   authorityAvailable_ = available;
@@ -1233,10 +1238,118 @@ QVariantMap EmailEngineService::ListOutbox(
   for (const auto &entry : result.entries) {
     auto row = draftSummary(entry.draft);
     row.insert(outboxStatus(entry));
+    row.insert(QStringLiteral("canSend"), entry.canSend);
+    row.insert(QStringLiteral("canCheck"), entry.canCheck);
     items.append(std::move(row));
   }
   return {{QStringLiteral("items"), items},
           {QStringLiteral("hasMore"), result.hasMore}};
+}
+
+QVariantMap EmailEngineService::ReviewOutbox(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong generation, const QString &outboxId) {
+  watchApplication();
+  if (!admitApplicationAccess())
+    return {};
+  sendReview_.reset();
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  const auto result = storage_.reviewOutbox(scope, outboxId);
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Review the queued message again."));
+    return {};
+  }
+  // A review authorizes one decision from the current application instance.
+  // The worker verifies the immutable message and private envelope again.
+  const auto token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  sendReview_ = SendReview{scope, message().service(), outboxId, token,
+                           QDeadlineTimer(120000)};
+  const auto &draft = result.entry.draft;
+  return {{QStringLiteral("outboxId"), outboxId},
+          {QStringLiteral("confirmation"), token},
+          {QStringLiteral("identityAddress"), draft.identityAddress},
+          {QStringLiteral("to"), draft.to},
+          {QStringLiteral("cc"), draft.cc},
+          {QStringLiteral("bcc"), draft.bcc},
+          {QStringLiteral("subject"), draft.subject},
+          {QStringLiteral("attachmentCount"), draft.attachmentCount}};
+}
+
+QVariantMap EmailEngineService::SendOutbox(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong generation, const QString &outboxId, const QString &confirmation) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto review = std::exchange(sendReview_, std::nullopt);
+  if (!review || review->owner != message().service() ||
+      review->scope.profileId != profileId || review->scope.bindingReceipt != bindingReceipt ||
+      review->scope.generation != generation || review->outboxId != outboxId ||
+      review->confirmation != confirmation || review->expiry.hasExpired()) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Review this message before sending."));
+    return {};
+  }
+  return requestSubmission(review->scope, {outboxId, OutboxOperation::Action::Send});
+}
+
+QVariantMap EmailEngineService::CheckSubmission(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong generation, const QString &outboxId) {
+  watchApplication();
+  if (!admitApplicationAccess())
+    return {};
+  return requestSubmission({profileId, bindingReceipt, generation},
+                           {outboxId, OutboxOperation::Action::Check});
+}
+
+QVariantMap EmailEngineService::requestSubmission(
+    const ProfileScope &scope, OutboxOperation operation) {
+  const auto &profileId = scope.profileId;
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || binding->adapterKind != u"fastmail-jmap-mail" ||
+      binding->bindingReceipt != scope.bindingReceipt ||
+      binding->bindingGeneration != scope.generation ||
+      !EmailStorage::validOpaqueId(operation.outboxId) || !syncRequester_ ||
+      pendingSyncProfiles_.size() >= 4 || pendingSyncProfiles_.contains(profileId) ||
+      activeReads_.contains(profileId)) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("Fastmail is unavailable or busy."));
+    return {};
+  }
+
+  MailboxTarget target{QStringLiteral("sent")};
+  target.submission = operation;
+  pendingSyncProfiles_.insert(profileId, {scope.bindingReceipt, scope.generation});
+  pendingTargets_.insert(profileId, target);
+  foregroundOwners_.insert(profileId, message().service());
+  const auto bus = connection();
+  const auto call = message();
+  setDelayedReply(true);
+  QPointer<EmailEngineService> guard(this);
+  auto finish = [guard, bus, call, binding = *binding, operation](EmailSyncOutcome result) {
+    if (!guard || !guard->syncing(binding) ||
+        guard->pendingTargets_.value(binding.profileId).submission != operation)
+      return;
+    const auto current = guard->profileBinding(binding.profileId, true);
+    if (current && current->bindingReceipt == binding.bindingReceipt &&
+        current->bindingGeneration == binding.bindingGeneration &&
+        guard->authorityAvailable_ && guard->verifiedApplication(bus, call.service()) &&
+        !result.submissionState.isEmpty()) {
+      const QVariantMap reply{{QStringLiteral("outboxId"), operation.outboxId},
+                              {QStringLiteral("state"), result.submissionState}};
+      bus.send(call.createReply(QVariant::fromValue(reply)));
+    } else {
+      bus.send(call.createErrorReply(emailError(u"ProfileUnavailable"),
+                                     QStringLiteral("Check the Outbox for the current status.")));
+    }
+    guard->completeSync(binding, std::move(result));
+  };
+  if (!syncRequester_(*binding, target, [guard, finish](EmailSyncOutcome result) {
+        if (guard)
+          QMetaObject::invokeMethod(guard, [finish, result = std::move(result)]() mutable {
+            finish(std::move(result));
+          }, Qt::QueuedConnection);
+      }))
+    finish({QStringLiteral("degraded"), QStringLiteral("sync-worker-unavailable")});
+  return {};
 }
 
 QVariantMap EmailEngineService::RetryOutbox(
@@ -1335,6 +1448,8 @@ QVariantMap EmailEngineService::ReconcileProfile(
       previous->bindingReceipt != binding.bindingReceipt ||
       previous->bindingGeneration != binding.bindingGeneration ||
       binding.activationState != QStringLiteral("active");
+  if (changed && sendReview_ && sendReview_->scope.profileId == binding.profileId)
+    sendReview_.reset();
   if (previous && changed)
     cancelReads(binding.profileId);
   if (previous && changed && syncCanceller_)
@@ -1373,6 +1488,7 @@ QVariantMap EmailEngineService::PrepareDisable(
          QStringLiteral("The disable request is invalid."));
     return {};
   }
+  sendReview_.reset();
   cancelReads();
   if (syncCanceller_)
     syncCanceller_(std::nullopt);
@@ -1442,6 +1558,8 @@ QVariantMap EmailEngineService::PrepareProfilePause(
          QStringLiteral("The profile pause request is invalid."));
     return {};
   }
+  if (sendReview_ && sendReview_->scope.profileId == profileId)
+    sendReview_.reset();
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);
@@ -1498,6 +1616,8 @@ QVariantMap EmailEngineService::RetireProfile(
          QStringLiteral("The profile retirement request is invalid."));
     return {};
   }
+  if (sendReview_ && sendReview_->scope.profileId == profileId)
+    sendReview_.reset();
   cancelReads(profileId);
   if (syncCanceller_)
     syncCanceller_(profileId);

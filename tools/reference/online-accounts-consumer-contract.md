@@ -213,7 +213,16 @@ exposed on Email1. The engine checks the grant and reviewed message again
 before reserving an attempt. Only a matching attempt may record an outcome.
 The loopback delivery fixture is confined to tests.
 
-Remote content, outgoing submission and server mutation remain disabled.
+Only a Fastmail JMAP account can submit a message. ReviewOutbox reveals
+the reviewed sender, subject, recipient fields and file count to the verified
+application. SendOutbox consumes a two-minute, single-use confirmation bound
+to that peer, profile, grant generation and queue entry. CheckSubmission
+cannot send. It may finish filing a confirmed submission in Sent. Both
+operations share the per-profile worker and existing API credential lease.
+Neither operation accepts caller-provided provider URLs, MIME, sender IDs,
+envelopes or remote message identifiers. The worker verifies the exact alias
+with Fastmail before upload. The provider's raw responses and recipient
+delivery details stay private. Remote content remains blocked.
 
 ## Files boundary
 

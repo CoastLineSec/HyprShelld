@@ -652,7 +652,8 @@ Item {
                     : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
                     : (root.session.draft.fresh === "reply" || root.session.draft.fresh === "replyAll")
                         && !root.session.draft.to && !toField.length ? qsTr("No reply address was available. Enter a recipient in To.")
-                    : qsTr("Drafts stay on this device. Sending is unavailable."))
+                    : root.profile.fastmailSending ? qsTr("Drafts stay on this device. Review and send from the Outbox.")
+                    : qsTr("Drafts stay on this device. Sending is unavailable for this account."))
                 textFormat: Text.PlainText
                 color: !root.available || root.error || root.actionError || attachments.failed || sender.missing
                     ? ShellTheme.error : ShellTheme.onSurfaceMuted

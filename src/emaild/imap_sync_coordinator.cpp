@@ -1,5 +1,4 @@
 #include "imap_sync_coordinator.h"
-#include "api_mail_adapter.h"
 
 #include <QDeadlineTimer>
 
@@ -136,6 +135,7 @@ namespace {
         return ApiMailAdapter().sync(adapter, lease.secret.bytes(), page, cancel,
                                      lease.loginName);
       },
+      .fastmail = ApiMailAdapter{},
   };
 }
 
@@ -181,6 +181,10 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
                        !EmailStorage::validOpaqueId(target.read->messageId))) ||
       (!target.attachmentId.isEmpty() &&
        (!target.read || !EmailStorage::validOpaqueId(target.attachmentId))) ||
+      (target.submission &&
+       (binding.adapterKind != u"fastmail-jmap-mail" || !runtime_.fastmail ||
+        target.id != u"sent" || target.read || target.older ||
+        !EmailStorage::validOpaqueId(target.submission->outboxId))) ||
       active_.contains(binding.profileId) ||
       active_.size() >= options_.maximumActiveProfiles)
     return false;
@@ -271,6 +275,21 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
         }))
       return {QStringLiteral("unavailable"), {}};
   }
+  SubmissionResult recovery;
+  if (target.submission && target.submission->action == OutboxOperation::Action::Check) {
+    recovery = storage_.recoverFastmail(
+        {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
+        target.submission->outboxId);
+    if (!recovery.ok())
+      return storageFailure(recovery, cancellable);
+    if (recovery.emailId.isEmpty()) {
+      // An interrupted preparation never reached the submission checkpoint.
+      // Recover locally even while the provider is unavailable.
+      EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
+      result.submissionState = QStringLiteral("retryable");
+      return result;
+    }
+  }
   const auto role = native ? QStringLiteral("api") : QStringLiteral("incoming");
   EmailCredentialLease::Request leaseRequest{
       .requestId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower(),
@@ -308,6 +327,10 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       (!native && (!validMailEndpoint(endpoint) ||
         (binding.adapterKind == u"proton-mail-bridge") != !descriptor.certificateSha256.isEmpty())))
     return {QStringLiteral("degraded"), QStringLiteral("credential-authority-invalid")};
+
+  if (target.submission)
+    return runSubmission(binding, *target.submission, lease, std::move(recovery),
+                         cancellable);
 
   if (target.read) {
     if (lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
@@ -449,6 +472,96 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
       return storageFailure(inventory, cancellable);
   }
   return {QStringLiteral("metadata-ready"), {}};
+}
+
+EmailSyncOutcome ImapSyncCoordinator::runSubmission(
+    const EmailProfileBinding &binding, const OutboxOperation &operation,
+    const EmailCredentialLeaseResult &lease, SubmissionResult attempt,
+    GCancellable *cancel) const {
+  const ProfileScope scope{binding.profileId, binding.bindingReceipt,
+                           binding.bindingGeneration};
+  const auto &id = operation.outboxId;
+  const auto usable = [&] {
+    return !cancelled(cancel) && lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch();
+  };
+  if (!usable())
+    return cancellationOutcome();
+
+  // A Check never enters the send path, even if the provider cannot find
+  // the submission. The last response may have been lost after acceptance.
+  const bool sending = operation.action == OutboxOperation::Action::Send;
+  if (sending) {
+    attempt = storage_.beginSubmission(scope, id, true);
+    if (!attempt.ok())
+      return storageFailure(attempt, cancel);
+  }
+  EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
+  const auto &adapter = *runtime_.fastmail;
+  FastmailResult remote;
+  if (sending) {
+    const auto checkpoint = [&](const QString &emailId) {
+      if (!usable() ||
+          !storage_.checkpointFastmail(scope, id, attempt.attemptId, emailId).ok())
+        return false;
+      attempt.emailId = emailId;
+      return true;
+    };
+    remote = adapter.submitFastmail(lease.secret.bytes(), lease.loginName,
+                                    attempt.message, attempt.identityId, checkpoint, cancel);
+  } else {
+    remote = adapter.checkFastmail(lease.secret.bytes(), lease.loginName,
+                                   attempt.emailId, attempt.message.messageId, cancel);
+    // Manually moving a draft into Sent is not proof it was submitted.
+    if (remote.filingOnly && !attempt.accepted)
+      remote = {};
+  }
+
+  // Persist the provider decision even if the window closed mid-request.
+  // An unavailable account, failed write or interrupted check never unlocks
+  // an already submitted message.
+  const bool failed = attempt.deliveryFailed || remote.deliveryFailed;
+  if (sending || (remote.outcome == SubmissionOutcome::Accepted &&
+                  (!attempt.accepted || (remote.deliveryFailed && !attempt.deliveryFailed)))) {
+    const auto saved = storage_.finishSubmission(scope, id, attempt.attemptId,
+                                                remote.outcome, failed);
+    if (!saved.ok())
+      return storageFailure(saved, cancel);
+  }
+  if (failed)
+    result.submissionState = QStringLiteral("delivery-failed");
+  else if (attempt.accepted || remote.outcome == SubmissionOutcome::Accepted)
+    result.submissionState = QStringLiteral("accepted");
+  else if (sending && remote.outcome == SubmissionOutcome::TemporaryFailure)
+    result.submissionState = QStringLiteral("retryable");
+  else if (sending && remote.outcome == SubmissionOutcome::Rejected)
+    result.submissionState = QStringLiteral("user-action");
+  else
+    result.submissionState = QStringLiteral("unknown");
+
+  if (remote.outcome != SubmissionOutcome::Accepted || !remote.filed || !usable())
+    return result;
+
+  // Confirm the precise imported copy in the account's real Sent mailbox
+  // before removing local recovery data. A refresh failure is not a send failure.
+  ImapPageRequest page;
+  page.role = QStringLiteral("sent");
+  page.folderServerIdentity.clear();
+  page.maximumMessages = std::max<quint16>(2, options_.pageSize);
+  page.sentEmailId = attempt.emailId;
+  const auto sent = runtime_.apiSync(binding.adapterKind, lease, page, cancel);
+  const auto &messageId = attempt.message.messageId;
+  if (sent.status != ImapSyncStatus::Ready || !usable() ||
+      !std::ranges::any_of(sent.messages, [&](const ImapEnvelopeMetadata &item) {
+        return item.nativeId == attempt.emailId && !(item.systemFlags & ImapMessageDraft) &&
+               (item.rfcMessageId == messageId ||
+                item.rfcMessageId == QStringView(messageId).sliced(1, messageId.size() - 2));
+      }))
+    return result;
+  const auto synced = savePage(binding, page, sent, {}, true, cancel);
+  if (!failed && synced.state == u"metadata-ready" && !cancelled(cancel) &&
+      storage_.completeFastmail(scope, id, attempt.attemptId).ok())
+    result.submissionState = QStringLiteral("complete");
+  return result;
 }
 
 EmailSyncOutcome ImapSyncCoordinator::savePage(

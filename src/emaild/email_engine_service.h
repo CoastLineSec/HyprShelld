@@ -5,6 +5,7 @@
 #include <QDBusContext>
 #include <QDBusServiceWatcher>
 #include <QHash>
+#include <QDeadlineTimer>
 #include <QObject>
 #include <QVariantMap>
 
@@ -26,6 +27,14 @@ struct EmailSyncOutcome final {
   QList<ReceivedPart> attachments;
   bool moreAttachments = false;
   std::optional<QByteArray> file;
+  QString submissionState;
+};
+
+struct OutboxOperation final {
+  enum class Action { Send, Check };
+  QString outboxId;
+  Action action;
+  friend bool operator==(const OutboxOperation &, const OutboxOperation &) = default;
 };
 
 struct MailboxTarget final {
@@ -34,9 +43,10 @@ struct MailboxTarget final {
   std::optional<MessageSource> read;
   QString attachmentId;
   std::function<void(int)> progress;
+  std::optional<OutboxOperation> submission;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
-           a.attachmentId == b.attachmentId;
+           a.attachmentId == b.attachmentId && a.submission == b.submission;
   }
 };
 
@@ -125,6 +135,16 @@ public slots:
   [[nodiscard]] QVariantMap ListOutbox(const QString &profileId,
                                        const QString &bindingReceipt,
                                        qulonglong generation, uint offset);
+  [[nodiscard]] QVariantMap ReviewOutbox(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &outboxId);
+  [[nodiscard]] QVariantMap SendOutbox(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &outboxId,
+      const QString &confirmation);
+  [[nodiscard]] QVariantMap CheckSubmission(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &outboxId);
   [[nodiscard]] QVariantMap RetryOutbox(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong generation, const QString &outboxId);
@@ -166,6 +186,15 @@ private:
   [[nodiscard]] bool verifiedApplication(const QDBusConnection &bus,
                                          const QString &sender) const;
   void watchApplication();
+  struct SendReview {
+    ProfileScope scope;
+    QString owner;
+    QString outboxId;
+    QString confirmation;
+    QDeadlineTimer expiry;
+  };
+  std::optional<SendReview> sendReview_;
+  QVariantMap requestSubmission(const ProfileScope &scope, OutboxOperation operation);
   struct ReadRequest;
   void dispatchRead(const QString &profileId);
   void completeRead(const std::shared_ptr<ReadRequest> &read,

@@ -1,6 +1,14 @@
 #include <gio/gio.h>
 
 #include "emaild/api_mail_adapter.h"
+#include "emaild/imap_sync_coordinator.h"
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusPendingCallWatcher>
+#include <QTemporaryDir>
+#include <QScopeGuard>
+#include <QUuid>
+#include "email_identity.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -348,6 +356,14 @@ struct Fixture {
           {"to", QJsonArray{QJsonObject{{"email", "work@example.test"}}}},
           {"cc", QJsonArray{QJsonObject{{"email", "friend@example.test"}}}},
           {"bcc", QJsonArray{QJsonObject{{"email", "private@example.test"}}}}}};
+      if (call.at(1)[u"ids"].toArray().contains("older")) {
+        auto list = result.value("list").toArray();
+        auto older = list.first().toObject();
+        older["id"] = "older";
+        older["mailboxIds"] = QJsonObject{{"sent-folder", true}};
+        list.append(older);
+        result["list"] = list;
+      }
       result["notFound"] = QJsonArray{};
     } else {
       validRequests = false;
@@ -422,11 +438,539 @@ struct Fixture {
   }
 };
 
+struct FastmailFixture {
+  OutboundMessage message{
+      u"work@example.test"_s,
+      {u"to@example.test"_s, u"hidden@example.test"_s},
+      "Message-ID: <queued@example.test>\r\n"
+      "From: work@example.test\r\nTo: to@example.test\r\n\r\nHello\r\n"_ba,
+      u"<queued@example.test>"_s};
+  const QString identityId =
+      HyprShelld::EmailIdentity::make(u"alias", message.sender)->id;
+  const QString emailId = u"remote"_s;
+  const QString drafts = u"folder1"_s;
+  const QString sent = u"folder2"_s;
+  const QJsonObject patch{{"mailboxIds/folder1", QJsonValue::Null},
+                          {"mailboxIds/folder2", true},
+                          {"keywords/$draft", QJsonValue::Null}};
+  QString fault;
+  bool valid = true;
+  bool filed = false;
+  bool duplicate = false;
+  bool engine = false;
+  QStringList calls;
+  Reply respond(const QNetworkRequest &request, const QByteArray &body) {
+    const auto url = request.url();
+    valid &= url.scheme() == u"https" &&
+             url.authority() == u"api.fastmail.com" && !url.hasFragment() &&
+             !url.hasQuery() &&
+             request.attribute(QNetworkRequest::RedirectPolicyAttribute) ==
+                 QNetworkRequest::ManualRedirectPolicy &&
+             request.rawHeader("Authorization") == "Bearer " + token &&
+             !body.contains(token);
+    if (url.path() == u"/jmap/session") {
+      calls.append("session");
+      valid &= body.isEmpty();
+      Fixture fixture;
+      fixture.readOnly = fault == u"readonly";
+      fixture.unsafeRoute = fault == u"api";
+      if (fault == u"account")
+        fixture.primarySubmission = "other";
+      auto session =
+          QJsonDocument::fromJson(fixture.jmap(url, body).body).object();
+      session["uploadUrl"] =
+          fault == u"origin"
+              ? "https://example.test/jmap/upload/{accountId}/"
+              : "https://api.fastmail.com/jmap/upload/{accountId}/";
+      return json(session);
+    }
+    if (url.path() == u"/jmap/upload/personal/") {
+      calls.append("upload");
+      if (engine) {
+        message.mime = body;
+        message.messageId = QString::fromLatin1(body.split('\n').value(1).mid(12).trimmed());
+        valid &= message.messageId.startsWith(u'<') &&
+                 message.messageId.endsWith(u"@example.test>") &&
+                 body.contains("proof.txt") && !body.contains("Bcc:");
+      }
+      valid &= request.rawHeader("Content-Type") == "message/rfc822" &&
+               body == message.mime && !body.contains("hidden@example.test");
+      if (fault == u"redirect")
+        return {307, {}};
+      return json({{"accountId", account},
+                   {"type", "message/rfc822"},
+                   {"blobId", "blob"},
+                   {"size", fault == u"size" ? 0 : body.size()}});
+    }
+    const auto doc = QJsonDocument::fromJson(body).object();
+    const auto method = doc[u"methodCalls"][0][0].toString();
+    const auto args = doc[u"methodCalls"][0][1];
+    const auto tag = doc[u"methodCalls"][0][2].toString();
+    calls.append(method);
+    valid &= url.path() == u"/jmap/api/" &&
+             doc[u"methodCalls"].toArray().size() == 1 &&
+             request.rawHeader("Content-Type") == "application/json" &&
+             args[u"accountId"] == account && !tag.isEmpty() &&
+             (!body.contains("hidden@example.test") ||
+              method == u"EmailSubmission/set");
+    if (method == u"EmailSubmission/set" || method == u"Email/set" || method == u"Email/import")
+      valid &= request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool() &&
+               request.header(QNetworkRequest::ContentLengthHeader).toLongLong() == body.size();
+    if (method.startsWith(u"EmailSubmission/") || method == u"Identity/get")
+      valid &= doc[u"using"].toArray().contains(submission);
+
+    QJsonObject result{{"accountId", account}};
+    QJsonArray extra;
+    if (method == u"Mailbox/get") {
+      const QJsonObject rights{{"mayReadItems", true},
+                               {"mayAddItems", true},
+                               {"mayRemoveItems", fault != u"denied"}};
+      result["list"] = QJsonArray{
+          QJsonObject{{"id", drafts}, {"name", "Drafts"}, {"role", "drafts"}, {"myRights", rights}},
+          QJsonObject{{"id", sent}, {"name", "Sent"}, {"role", "sent"}, {"myRights", rights}}};
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"Identity/get") {
+      result["list"] = QJsonArray{
+          QJsonObject{{"id", "other"}, {"email", "default@example.test"}},
+          QJsonObject{{"id", fault == u"replaced" ? "replacement" : "alias"},
+                      {"email", fault == u"reassigned" ? "new@example.test"
+                                                       : "work@example.test"},
+                      {"isEnabled", fault != u"disabled"}}};
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"Email/import") {
+      const auto draft = args[u"emails"][u"draft"];
+      valid &= draft[u"blobId"] == u"blob"_s &&
+               draft[u"keywords"][u"$draft"].toBool() &&
+               draft[u"mailboxIds"].toObject() == QJsonObject{{drafts, true}};
+      if (duplicate)
+        result["notCreated"] =
+            QJsonObject{{"draft", QJsonObject{{"type", "alreadyExists"},
+                                              {"existingId", emailId}}}};
+      else
+        result["created"] = QJsonObject{
+            {"draft",
+             QJsonObject{{"id", emailId},
+                         {"size", message.mime.size()},
+                         {"blobId", fault == u"changed" ? "other" : "blob"}}}};
+    } else if (method == u"EmailSubmission/set") {
+      const auto submission = args[u"create"][u"send"];
+      const auto envelope = submission[u"envelope"];
+      valid &= calls.size() >= 2 &&
+               (engine || calls.at(calls.size() - 2) == u"checkpoint") &&
+               submission[u"identityId"] == u"alias"_s &&
+               submission[u"emailId"] == emailId &&
+               envelope[u"mailFrom"][u"email"] == message.sender &&
+               envelope[u"rcptTo"] ==
+                   QJsonArray{QJsonObject{{"email", "to@example.test"}},
+                              QJsonObject{{"email", "hidden@example.test"}}} &&
+               args[u"onSuccessUpdateEmail"][u"#send"].toObject() == patch;
+      if (fault == u"interrupted")
+        return {};
+      if (fault.startsWith(u"method-")) {
+        const auto type = fault.mid(7);
+        const bool wrong = type == u"uncorrelated";
+        const QJsonObject error{{"type", wrong ? u"serverFail"_s : type}};
+        QJsonArray responses{
+            QJsonArray{"error", error, wrong ? u"other"_s : tag}};
+        if (type == u"serverFail")
+          responses.append(QJsonArray{method, result, tag});
+        return json({{"methodResponses", responses}});
+      }
+      if (fault == u"rateLimit" || fault == u"invalidRecipients")
+        result["notCreated"] =
+            QJsonObject{{"send", QJsonObject{{"type", fault}}}};
+      else {
+        result["created"] =
+            QJsonObject{{"send", QJsonObject{{"id", "submission"}}}};
+        if (fault == u"failure")
+          result["created"] = QJsonObject{{"send", QJsonObject{
+              {"id", "submission"}, {"undoStatus", "canceled"}}}};
+        filed = fault != u"filing";
+        if (fault == u"wrongResponse")
+          result["accountId"] = "other";
+        if (fault != u"filing")
+          extra = QJsonArray{
+              "Email/set",
+              QJsonObject{
+                  {"accountId", account},
+                  {"updated", QJsonObject{{emailId, QJsonValue::Null}}}},
+              tag};
+      }
+    } else if (method == u"Email/query") {
+      valid &= args[u"filter"][u"inMailbox"] == sent;
+      if (fault == u"sync")
+        return {};
+      result["ids"] = QJsonArray{};
+      result["position"] = 0;
+    } else if (method == u"Email/get") {
+      valid &= args[u"ids"] == QJsonArray{emailId};
+      result["state"] = "mail-state";
+      result["list"] = QJsonArray{QJsonObject{
+          {"id", emailId},
+          {"messageId", QJsonArray{fault == u"mismatch" ? u"other@example.test"_s
+              : message.messageId.mid(1, message.messageId.size() - 2)}},
+          {"subject", "Confirmed"},
+          {"size", message.mime.size()},
+          {"receivedAt", "2026-12-05T08:00:01Z"},
+          {"from", QJsonArray{QJsonObject{{"email", message.sender}}}},
+          {"to", QJsonArray{QJsonObject{{"email", "to@example.test"}}}},
+          {"blobId", fault == u"changed" ? "other" : "blob"},
+          {"mailboxIds", QJsonObject{{filed ? sent : drafts, true}}},
+          {"keywords", filed ? QJsonObject{} : QJsonObject{{"$draft", true}}}}};
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"EmailSubmission/query") {
+      valid &= args[u"filter"][u"emailIds"] == QJsonArray{emailId};
+      result["ids"] =
+          fault == u"absent" ? QJsonArray{} : QJsonArray{"submission"};
+      result["position"] = 0;
+    } else if (method == u"EmailSubmission/get") {
+      valid &= args[u"ids"] == QJsonArray{"submission"};
+      const QJsonObject status{
+          {"delivered", fault == u"failure" ? "no" : "unknown"},
+          {"smtpReply", "private provider detail"}};
+      result["list"] = QJsonArray{QJsonObject{
+          {"id", "submission"},
+          {"emailId", fault == u"wrongSubmission" ? "other" : "remote"},
+          {"deliveryStatus", QJsonObject{{"hidden@example.test", status}}},
+          {"undoStatus", fault == u"canceled" ? "canceled" : "final"}}};
+      result["notFound"] = QJsonArray{};
+    } else if (method == u"Email/set") {
+      valid &= args[u"update"][emailId].toObject() == patch &&
+               args[u"ifInState"] == u"mail-state"_s;
+      filed = true;
+      result["updated"] = QJsonObject{{emailId, QJsonValue::Null}};
+    } else {
+      valid = false;
+      return {};
+    }
+    QJsonArray responses{QJsonArray{method, result, tag}};
+    if (!extra.isEmpty())
+      responses.append(extra);
+    return json({{"methodResponses", responses}});
+  }
+
+  ApiMailAdapter adapter() {
+    return ApiMailAdapter(
+        [this](const QNetworkRequest &request, const QByteArray &body) {
+          return respond(request, body);
+        });
+  }
+  FastmailResult submit() {
+    return adapter().submitFastmail(token, account, message, identityId,
+                                    [&](const QString &id) {
+                                      calls.append("checkpoint");
+                                      valid &= id == emailId;
+                                      return fault != u"checkpoint";
+                                    });
+  }
+  FastmailResult check() {
+    return adapter().checkFastmail(token, account, emailId, message.messageId);
+  }
+};
+
 } // namespace
 
 class ApiMailTest final : public QObject {
   Q_OBJECT
 private slots:
+  void confirmedFastmailSend_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::addColumn<QString>("state");
+    QTest::newRow("confirmed") << QString{} << u"complete"_s;
+    QTest::newRow("pre-checkpoint") << u"offline"_s << u"retryable"_s;
+    QTest::newRow("lost-reply") << u"interrupted"_s << u"unknown"_s;
+    QTest::newRow("unfiled") << u"filing"_s << u"accepted"_s;
+    QTest::newRow("sent-offline") << u"sync"_s << u"accepted"_s;
+    QTest::newRow("wrong-sent-copy") << u"mismatch"_s << u"accepted"_s;
+    QTest::newRow("alias-removed") << u"replaced"_s << u"user-action"_s;
+    QTest::newRow("rate-limited") << u"rateLimit"_s << u"retryable"_s;
+    QTest::newRow("delivery-failure") << u"failure"_s << u"delivery-failed"_s;
+  }
+
+  void confirmedFastmailSend() {
+    QFETCH(QString, fault);
+    QFETCH(QString, state);
+    namespace Lease = HyprShelld::EmailCredentialLease;
+    const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"mail"_s));
+    const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
+        .serviceConnectionId = uuid(), .providerId = u"fastmail"_s,
+        .displayName = u"Test"_s, .adapterKind = fastmail, .bindingReceipt = uuid(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+    FastmailFixture fixture;
+    fixture.fault = fault;
+    fixture.engine = true;
+    const auto sender = HyprShelld::EmailIdentity::make(u"alias", fixture.message.sender);
+    const LocalDraft draft{.draftId = uuid(), .to = fixture.message.recipients.at(0),
+        .bcc = fixture.message.recipients.at(1), .subject = u"Confirmed"_s,
+        .plainBody = u"Test body"_s,
+        .attachments = QVector<DraftAttachment>{{uuid(), u"proof.txt"_s, "test"_ba}},
+        .identityId = fixture.identityId, .identitySpecified = true};
+    QVERIFY(storage.open().ok());
+    QVERIFY(storage.reconcileProfile(profile).ok());
+    QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(!key.isEmpty());
+
+    auto engine = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    auto app = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+    const auto disconnectBuses = qScopeGuard([&] {
+      app.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+      engine.unregisterService(QString::fromLatin1(emailBusName));
+      QDBusConnection::disconnectFromBus(engine.name());
+      QDBusConnection::disconnectFromBus(app.name());
+    });
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
+    QVERIFY(engine.registerService(QString::fromLatin1(emailBusName)));
+    const auto path = QString::fromLatin1(emailObjectPath);
+    const QVariantList args{scope.profileId, scope.bindingReceipt, 1ULL, key};
+    auto call = [&](const QString &name, QVariantList values) {
+      auto request = QDBusMessage::createMethodCall(QString::fromLatin1(emailBusName), path,
+                                                   QString::fromLatin1(emailBusName), name);
+      request.setArguments(values);
+      QDBusPendingCallWatcher pending(app.asyncCall(request, 5000));
+      QEventLoop loop;
+      connect(&pending, &QDBusPendingCallWatcher::finished, &loop, &QEventLoop::quit);
+      if (!pending.isFinished())
+        loop.exec();
+      return pending.reply();
+    };
+    int leases = 0;
+    auto lease = [&](Lease::Request request, int) {
+      ++leases;
+      EmailCredentialLeaseResult grant;
+      grant.granted = request.role == u"api";
+      grant.requestId = request.requestId;
+      grant.profileId = request.profileId;
+      grant.role = request.role;
+      grant.bindingGeneration = request.bindingGeneration;
+      grant.bindingReceipt = request.bindingReceipt;
+      grant.endpoint = Lease::mailApiEndpoint(fastmail);
+      grant.audience = Lease::canonicalEndpointAuthority(grant.endpoint, grant.role);
+      grant.loginName = account;
+      grant.secret = SecureLeaseBytes(token);
+      grant.expiresAtUnixMs = QDateTime::currentMSecsSinceEpoch() + 120000;
+      return grant;
+    };
+    auto run = [&](bool recovery) {
+      ImapSyncCoordinator worker(storage, {
+          .acquireLease = lease,
+          .apiSync = [&](const QString &kind, const EmailCredentialLeaseResult &grant,
+                         const ImapPageRequest &page, GCancellable *cancel) {
+            return fixture.adapter().sync(kind, grant.secret.bytes(), page, cancel, grant.loginName);
+          },
+          .fastmail = fixture.adapter()}, {});
+      EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+        return owner == app.baseService();
+      });
+      service.setSyncRuntime([&](auto binding, auto target, auto done) {
+        return worker.request(binding, std::move(done), target);
+      }, [&](auto id) { worker.cancel(id); });
+      QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAllSlots));
+      auto review = [&] {
+        const auto reply = call(u"ReviewOutbox"_s, args);
+        return qdbus_cast<QVariantMap>(reply.arguments().value(0));
+      };
+      const auto send = u"SendOutbox"_s;
+      const auto check = u"CheckSubmission"_s;
+      const auto confirm = u"confirmation"_s;
+      QDBusMessage reply;
+      if (fault == u"offline") {
+        QVERIFY(storage.beginSubmission(scope, key, true).ok());
+        reply = call(check, args);
+        QVERIFY(fixture.calls.isEmpty());
+      } else if (recovery) {
+        QVERIFY(review().isEmpty());
+        QVERIFY(!storage.retryOutbox(scope, key).ok());
+        if (fault == u"interrupted") {
+          // A manually filed draft with no submission record proves nothing.
+          fixture.filed = true;
+          fixture.fault = "absent";
+          const auto ambiguous = call(check, args);
+          QCOMPARE(qdbus_cast<QVariantMap>(ambiguous.arguments().value(0))
+                       .value(u"state"_s).toString(), u"unknown"_s);
+          QVERIFY(!storage.retryOutbox(scope, key).ok());
+        }
+        fixture.fault.clear();
+        reply = call(check, args);
+      } else {
+        const auto reviewed = review();
+        QCOMPARE(reviewed.size(), 8);
+        QCOMPARE(reviewed.value(u"identityAddress"_s), QVariant(sender->address));
+        QCOMPARE(reviewed.value(u"bcc"_s), QVariant(draft.bcc));
+        QCOMPARE(reviewed.value(u"attachmentCount"_s), QVariant(1U));
+        auto wrong = args;
+        wrong.last() = uuid();
+        QCOMPARE(call(send, wrong + QVariantList{reviewed[confirm]}).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(call(send, args + QVariantList{reviewed[confirm]}).type(), QDBusMessage::ErrorMessage);
+        const auto authorized = args + QVariantList{review()[confirm]};
+        QVERIFY(fixture.calls.isEmpty());
+        reply = call(send, authorized);
+        QCOMPARE(call(send, authorized).type(), QDBusMessage::ErrorMessage);
+      }
+      QVERIFY2(reply.type() == QDBusMessage::ReplyMessage, qPrintable(reply.errorMessage()));
+      const auto result = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+      QCOMPARE(result.size(), 2);
+      QCOMPARE(result.value(u"outboxId"_s), QVariant(key));
+      QCOMPARE(result.value(u"state"_s).toString(), recovery ? u"complete"_s : state);
+      engine.unregisterObject(path);
+    };
+    run(false);
+    QVERIFY(fixture.valid);
+    if (state == u"accepted" || state == u"unknown") {
+      storage.close();
+      QVERIFY(storage.open().ok());
+      const auto list = storage.listOutbox(scope, 0);
+      QCOMPARE(list.entries.size(), 1);
+      QVERIFY(list.entries.first().canCheck && !list.entries.first().canSend);
+      run(true);
+    }
+    QVERIFY(fixture.valid);
+    if (state == u"complete" || state == u"unknown" || state == u"accepted") {
+      const auto list = storage.listOutbox(scope, 0);
+      QVERIFY(list.ok() && list.entries.isEmpty());
+      const auto sent = storage.queryImapMessages(scope.profileId, scope.bindingReceipt,
+                                                  1, {}, 50, 0, {}, u"sent", true);
+      QCOMPARE(sent.messages.size(), 1);
+      const auto &item = sent.messages.first();
+      const auto stored = storage.readMessage(scope, item.sourceFolderId, item.messageId);
+      QVERIFY(stored.ok());
+      QCOMPARE(stored.source.nativeId, fixture.emailId);
+      QVERIFY(!sent.messages.first().recipients.contains(draft.bcc));
+    }
+    if (fault == u"offline")
+      QCOMPARE(leases, 0);
+    QCOMPARE(fixture.calls.count("EmailSubmission/set"),
+             fault == u"replaced" || fault == u"offline" ? 0 : 1);
+  }
+
+  void fastmailSubmission_data() {
+    QTest::addColumn<QString>("fault");
+    QTest::addColumn<int>("outcome");
+    QTest::addColumn<bool>("uploaded");
+    QTest::addColumn<bool>("submitted");
+    const auto row = [](const char *fault, SubmissionOutcome outcome,
+                        bool uploaded, bool submitted) {
+      QTest::newRow(fault) << QString::fromLatin1(fault) << int(outcome)
+                           << uploaded << submitted;
+    };
+    using enum SubmissionOutcome;
+    row("success", Accepted, true, true);
+    row("account", TemporaryFailure, false, false);
+    row("readonly", TemporaryFailure, false, false);
+    row("denied", TemporaryFailure, false, false);
+    row("api", TemporaryFailure, false, false);
+    row("origin", Rejected, false, false);
+    row("replaced", Rejected, false, false);
+    row("reassigned", Rejected, false, false);
+    row("disabled", Rejected, false, false);
+    row("redirect", TemporaryFailure, true, false);
+    row("size", TemporaryFailure, true, false);
+    row("changed", Rejected, true, false);
+    row("checkpoint", TemporaryFailure, true, false);
+    row("interrupted", Unknown, true, true);
+    row("wrongResponse", Unknown, true, true);
+    row("rateLimit", TemporaryFailure, true, true);
+    row("invalidRecipients", Rejected, true, true);
+    row("filing", Accepted, true, true);
+    row("method-serverUnavailable", TemporaryFailure, true, true);
+    row("method-rateLimit", TemporaryFailure, true, true);
+    row("method-forbidden", Rejected, true, true);
+    row("method-serverPartialFail", Unknown, true, true);
+    row("method-uncorrelated", Unknown, true, true);
+    row("method-serverFail", Unknown, true, true); // Contradictory responses
+  }
+
+  void fastmailSubmission() {
+    QFETCH(QString, fault);
+    QFETCH(int, outcome);
+    QFETCH(bool, uploaded);
+    QFETCH(bool, submitted);
+    FastmailFixture fixture;
+    fixture.fault = fault;
+    const auto result = fixture.submit();
+    QVERIFY(fixture.valid);
+    QCOMPARE(int(result.outcome), outcome);
+    QCOMPARE(result.filed, fault == u"success");
+    QCOMPARE(fixture.calls.count("upload"), int(uploaded));
+    QCOMPARE(fixture.calls.count("EmailSubmission/set"), int(submitted));
+    QCOMPARE(fixture.calls.count("checkpoint"),
+             int(submitted || fault == u"checkpoint"));
+  }
+
+  void fastmailDuplicateImportMustBeTheExactUnsentDraft() {
+    for (const auto &fault :
+         {"absent"_L1, "changed"_L1, "mismatch"_L1, "submitted"_L1}) {
+      FastmailFixture fixture;
+      fixture.duplicate = true;
+      fixture.fault = fault;
+      const auto result = fixture.submit();
+      QVERIFY(fixture.valid);
+      const auto allowed = fault == u"absent";
+      QCOMPARE(result.outcome, allowed ? SubmissionOutcome::Accepted
+                                       : SubmissionOutcome::Rejected);
+      QCOMPARE(fixture.calls.count("EmailSubmission/set"), int(allowed));
+    }
+  }
+
+  void fastmailRecoveryNeverResubmits() {
+    FastmailFixture fixture;
+    fixture.fault = "interrupted";
+    QCOMPARE(fixture.submit().outcome, SubmissionOutcome::Unknown);
+    fixture.fault = "absent";
+    QCOMPARE(fixture.check().outcome, SubmissionOutcome::Unknown);
+    fixture.fault = "mismatch";
+    QCOMPARE(fixture.check().outcome, SubmissionOutcome::Unknown);
+    fixture.fault = "wrongSubmission";
+    QCOMPARE(fixture.check().outcome, SubmissionOutcome::Unknown);
+    fixture.fault = "canceled";
+    QVERIFY(fixture.check().deliveryFailed);
+    QVERIFY(!fixture.calls.contains("Email/set"));
+    fixture.fault.clear();
+    const auto repaired = fixture.check();
+    QCOMPARE(repaired.outcome, SubmissionOutcome::Accepted);
+    QVERIFY(repaired.filed);
+    QVERIFY(!repaired.deliveryFailed);
+    fixture.filed = true;
+    fixture.fault = "absent";
+    QCOMPARE(fixture.check().outcome, SubmissionOutcome::Accepted);
+    fixture.fault = "failure";
+    QVERIFY(fixture.check().deliveryFailed);
+    QVERIFY(fixture.valid);
+    QCOMPARE(fixture.calls.count("Email/set"), 1);
+    QCOMPARE(fixture.calls.count("upload"), 1);
+    QCOMPARE(fixture.calls.count("Email/import"), 1);
+    QCOMPARE(fixture.calls.count("EmailSubmission/set"), 1);
+  }
+
+  void fastmailTargetsAnOlderSentMessageWithoutChangingThePageAnchor() {
+    Fixture fixture;
+    const auto adapter = fixture.adapter("api.fastmail.com");
+    ImapPageRequest request;
+    request.role = "sent";
+    request.maximumMessages = 2;
+    request.sentEmailId = "older";
+    const auto page = adapter.sync(fastmail, token, request, nullptr, account);
+    QCOMPARE(page.status, Status::Ready);
+    QCOMPARE(page.nextPageToken, "mail1");
+    QCOMPARE(page.messages.size(), 1);
+    QCOMPARE(page.messages.first().nativeId, "older");
+    QCOMPARE(fixture.methods.at(1).at(1)[u"limit"].toInt(), 1);
+    QCOMPARE(fixture.methods.last().at(1)[u"ids"].toArray(),
+             (QJsonArray{"mail1", "older"}));
+    QVERIFY(fixture.validRequests);
+    request.pageToken = "mail1";
+    QCOMPARE(adapter.sync(fastmail, token, request, nullptr, account).status,
+             Status::Invalid);
+    request.pageToken.clear();
+    request.role = "inbox";
+    QCOMPARE(adapter.sync(fastmail, token, request, nullptr, account).status,
+             Status::Invalid);
+  }
+
   void gmailListsOnlyPrimaryAndVerifiedSenders() {
     Fixture fixture;
     const auto adapter = fixture.adapter("gmail.googleapis.com");

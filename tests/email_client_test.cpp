@@ -198,6 +198,8 @@ public:
     QVariantMap discarded;
     QDBusMessage delayed;
     int draftCalls = 0;
+    QList<QStringList> submissions;
+    QStringList checks;
     bool delaySave = false;
     bool conflict = false;
     bool badAck = false;
@@ -302,6 +304,35 @@ public slots:
     QVariantMap ListOutbox(const QString &id, const QString &receipt, qulonglong generation, uint offset)
     {
         return ListDrafts(id, receipt, generation, offset);
+    }
+
+    QVariantMap ReviewOutbox(const QString &id, const QString &receipt, qulonglong generation,
+                             const QString &outboxId)
+    {
+        return GetDraft(id, receipt, generation, outboxId);
+    }
+
+    QVariantMap SendOutbox(const QString &id, const QString &receipt, qulonglong generation,
+                            const QString &outboxId, const QString &confirmation)
+    {
+        submissions.append({outboxId, confirmation});
+        if (conflict) {
+            sendErrorReply("org.hyprshelld.Email1.Error.InvalidRequest", "private blind copy");
+            return {};
+        }
+        if (delaySave) {
+            setDelayedReply(true);
+            delayed = message();
+            return {};
+        }
+        return GetDraft(id, receipt, generation, outboxId);
+    }
+
+    QVariantMap CheckSubmission(const QString &id, const QString &receipt, qulonglong generation,
+                                 const QString &outboxId)
+    {
+        checks.append(outboxId);
+        return GetDraft(id, receipt, generation, outboxId);
     }
 
     QVariantMap ReviewDraft(const QString &id, const QString &receipt, qulonglong generation,
@@ -514,7 +545,8 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 9);
+        QCOMPARE(projected.size(), 10);
+        QVERIFY(projected.value("fastmailSending").toBool());
         QCOMPARE(projected.value("identityState").toString(), "unknown");
         QVERIFY(projected.value("syncEligible").toBool());
         QVERIFY(!projected.value("unified").toBool());
@@ -1675,6 +1707,129 @@ private slots:
         request("outbox", page, false);
         QVERIFY(done.first()[2].toMap().isEmpty());
         QVERIFY(!done.first()[3].toString().contains("private"));
+    }
+
+    void fastmailSubmissionNeedsExplicitConfirmationAndBoundResults()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const auto token = client.newDraftId();
+        const QVariantMap action{{"outboxId", key}};
+        const QVariantMap send{{"outboxId", key}, {"confirmation", token}};
+        const auto request = [&](const QString &op, const QVariantMap &values, bool success) {
+            done.clear();
+            client.requestDraft(op, scope, values);
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first().at(3).toString().isEmpty(), success);
+            if (!success) {
+                QVERIFY(done.first().at(2).toMap().isEmpty());
+                QVERIFY(!done.first().at(3).toString().contains("blind"));
+            }
+        };
+        request("sendOutbox", action, false);
+        request("sendOutbox", {{"outboxId", key}, {"confirmation", "invalid"}}, false);
+        request("reviewOutbox", send, false);
+        request("checkSubmission", send, false);
+        QCOMPARE(runtime.draftCalls, 0);
+
+        const QVariantMap review{{"outboxId", key}, {"confirmation", token}, {"identityAddress", "alias@example.test"},
+            {"to", ""}, {"cc", ""}, {"bcc", "blind@example.test"}, {"subject", "Subject"}, {"attachmentCount", 2u}};
+        for (const auto &[field, value] : QVariantMap{{"outboxId", client.newDraftId()}, {"identityAddress", "*@example.test"},
+                 {"confirmation", ""}, {"to", "blind@example.test"}, {"attachmentCount", 400u}, {"secret", "blind"}}.asKeyValueRange()) {
+            runtime.draft = review;
+            runtime.draft[field] = value;
+            request("reviewOutbox", action, false);
+        }
+        runtime.draft = review;
+        request("reviewOutbox", action, true);
+        QCOMPARE(done.first()[2].toMap(), review);
+        QVERIFY(runtime.submissions.isEmpty());
+        runtime.draft = {{"outboxId", key}, {"state", "accepted"}};
+        request("sendOutbox", send, true);
+        QCOMPARE(runtime.submissions.size(), 1);
+        QCOMPARE(runtime.submissions.first(), QStringList({key, token}));
+        for (const auto *state : {"unknown", "accepted", "retryable", "user-action", "delivery-failed", "complete"}) {
+            runtime.draft["state"] = QString::fromLatin1(state);
+            request("checkSubmission", action, true);
+            QCOMPARE(done.first()[2].toMap(), runtime.draft);
+            QCOMPARE(runtime.checks.last(), key);
+        }
+        runtime.draft["state"] = "delivered";
+        request("checkSubmission", action, false);
+        runtime.draft = {{"outboxId", client.newDraftId()}, {"state", "complete"}};
+        request("checkSubmission", action, false);
+        runtime.draft = {{"outboxId", key}, {"state", "complete"}, {"bcc", "blind@example.test"}};
+        request("checkSubmission", action, false);
+        QCOMPARE(runtime.submissions.size(), 1);
+
+        auto row = storedDraft(client.newDraftId(), {});
+        for (const auto field : {"plainBody", "cc", "bcc", "attachments"})
+            row.remove(field);
+        row.insert(QVariantMap{{"outboxId", key}, {"state", "queued"}, {"issue", ""}, {"canSend", true}, {"canCheck", false}});
+        const auto read = [&](bool success) {
+            runtime.page = {{"items", QVariantList{row}}, {"hasMore", false}};
+            request("outbox", {{"offset", 50}}, success);
+        };
+        read(true);
+        row["canSend"] = "true";
+        read(false);
+        row["canSend"] = true;
+        row["state"] = "unknown";
+        read(false);
+        row["canSend"] = false;
+        row["canCheck"] = true;
+        read(true);
+        row["state"] = "accepted";
+        row["issue"] = "delivery-failed";
+        read(true);
+        const auto accepted = done.first()[2].toMap().value("items").toList().first().toMap();
+        QVERIFY(accepted.value("canCheck").toBool());
+        QVERIFY(accepted.value("deliveryFailed").toBool());
+        QVERIFY(!accepted.value("canRetry").toBool());
+        QVERIFY(!accepted.value("canCancel").toBool());
+        QCOMPARE(runtime.submissions.size(), 1);
+        runtime.conflict = true;
+        request("sendOutbox", send, false);
+        QVERIFY(done.first()[3].toString().contains("expired"));
+    }
+
+    void sendingRejectsOtherProvidersAndLateResults()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const QVariantMap send{{"outboxId", key}, {"confirmation", client.newDraftId()}};
+        client.requestDraft("sendOutbox", scope, send);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(!done.first()[3].toString().isEmpty());
+        QVERIFY(runtime.submissions.isEmpty());
+
+        runtime.replaceSnapshot(snapshot(8));
+        QTRY_VERIFY(client.profiles().first().toMap().value("fastmailSending").toBool());
+        runtime.delaySave = true;
+        client.requestDraft("sendOutbox", scope, send);
+        QTRY_COMPARE(runtime.submissions.size(), 1);
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(done.size(), 2);
+        QVERIFY(done.last()[3].toString().contains("Outbox"));
+        QVERIFY(!client.available());
+        const QVariantMap reply{{"outboxId", key}, {"state", "complete"}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(reply))));
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.busy());
+        QCOMPARE(done.size(), 2);
+        QCOMPARE(runtime.submissions.size(), 1);
     }
 
     void draftQueriesKeepExactRevisionsForBulkDiscard()

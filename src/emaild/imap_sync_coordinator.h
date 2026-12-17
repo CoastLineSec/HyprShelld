@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camel_imap_adapter.h"
+#include "api_mail_adapter.h"
 #include "email_credential_lease_client.h"
 #include "email_engine_service.h"
 
@@ -28,6 +28,7 @@ public:
     AdapterSync sync;
     std::function<ImapSyncResult(const QString &, const EmailCredentialLeaseResult &,
                                  const ImapPageRequest &, GCancellable *)> apiSync;
+    std::optional<ApiMailAdapter> fastmail;
   };
 
   struct Options final {
@@ -58,6 +59,10 @@ private:
   [[nodiscard]] EmailSyncOutcome runSync(
       const EmailProfileBinding &binding, const MailboxTarget &target,
       GCancellable *cancellable) const;
+  [[nodiscard]] EmailSyncOutcome runSubmission(
+      const EmailProfileBinding &binding, const OutboxOperation &operation,
+      const EmailCredentialLeaseResult &lease, SubmissionResult attempt,
+      GCancellable *cancel) const;
   [[nodiscard]] EmailSyncOutcome savePage(
       const EmailProfileBinding &binding, const ImapPageRequest &request,
       const ImapSyncResult &result, const QString &forwardCursor,

@@ -27,7 +27,7 @@ Item {
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
         || replyDialog.saving || !!mail.receivedStore?.exporting
-    readonly property bool localBusy: drafts.discarding || !!outbox.pending
+    readonly property bool localBusy: drafts.discarding || !!outbox.pending || outbox.confirming
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active

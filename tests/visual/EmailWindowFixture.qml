@@ -62,17 +62,21 @@ ApplicationWindow {
                 draftFinished(operation, scope, Object.assign({}, workshopDraft, {
                     attachments: workshopFiles.map(file => ({name: file.name, size: file.size}))
                 }), "");
+            else if (operation === "reviewOutbox")
+                draftFinished(operation, scope, {outboxId: values.outboxId, confirmation: "confirm-workshop",
+                    identityAddress: workshopDraft.identityAddress, to: workshopDraft.to, cc: workshopDraft.cc,
+                    bcc: workshopDraft.bcc, subject: workshopDraft.subject, attachmentCount: workshopFiles.length}, "");
             else if (operation === "outbox")
                 draftFinished(operation, scope, {items: [
                     {outboxId: "first", draftId: workshopDraft.draftId, revision: workshopDraft.revision,
                      to: workshopDraft.to, subject: workshopDraft.subject, attachmentCount: workshopFiles.length,
-                     updatedUtcMs: 1780416120000, state: "queued", issue: ""},
+                     updatedUtcMs: 1780416120000, state: "queued", issue: "", canSend: true},
                     {outboxId: "second", draftId: "paper", revision: "1", to: "supply@example.test",
                      subject: "Paper samples for the studio", attachmentCount: 0, updatedUtcMs: 1780414320000,
                      state: "retryable", issue: "Sync this account to check the From address, then retry."},
                     {outboxId: "third", draftId: "exhibition", revision: "2", to: "gallery@example.test",
                      subject: "Winter exhibition proofs", attachmentCount: 1, updatedUtcMs: 1780408920000,
-                     state: "user-action", issue: "This From address is no longer available. Return to drafts to choose another."}
+                     state: "accepted", issue: "", canCheck: true}
                 ], hasMore: false}, "");
             else if (operation === "replyAll")
                 draftFinished(operation, scope, {draftId: "reply", revision: "1", interrupted: true,

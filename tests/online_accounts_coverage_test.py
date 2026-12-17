@@ -114,7 +114,8 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("maximumFrameBytes", protocol)
         self.assertIn("challenge", protocol)
         email_xml = (ROOT / "src/emaild/org.hyprshelld.Email1.xml").read_text()
-        for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "ReadMessage", "SetInboxFolder"):
+        for method in ("RequestFolderSync", "GetMailboxPage", "GetUnifiedPage", "ReadMessage", "SetInboxFolder",
+                       "ReviewOutbox", "SendOutbox", "CheckSubmission"):
             with self.subTest(method=method):
                 self.assertIn(f'<method name="{method}">', email_xml)
 
@@ -138,7 +139,9 @@ class OnlineAccountsCoverage(unittest.TestCase):
             guide,
         )
         self.assertIn("[download and save received attachments](emaild.md#download-received-attachments)", guide)
-        self.assertIn("Sending remains unavailable.", guide)
+        self.assertIn("Only browser-connected Fastmail JMAP accounts can", guide)
+        self.assertIn("[send a confirmed message](emaild.md#send-with-fastmail)", guide)
+        self.assertIn("Other accounts keep a local Outbox.", guide)
         self.assertIn("No file consumer, mount or offline copy is enabled", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"

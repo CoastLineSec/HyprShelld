@@ -244,6 +244,8 @@ private slots:
   void outboxPagesAndLegacyRecovery();
   void submissionRequiresUnchangedPrivateEnvelope();
   void submissionReservationSurvivesLostOutcome();
+  void fastmailSubmissionRecovery();
+  void fastmailDeliveryStatus();
   void migratedQueueCannotAcquireSubmission();
   void draftValidationAndHistory();
   void localAttachmentsFollowTheDraft();
@@ -310,7 +312,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
-           14);
+           15);
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -503,7 +505,7 @@ PRAGMA user_version=4;
   QVERIFY(storage.open().ok());
   const auto latest = storage.listDrafts(scope, 0, 1);
   QVERIFY(latest.ok() && latest.hasMore);
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QCOMPARE(latest.drafts.front().draftId, draft.draftId);
   QCOMPARE(latest.drafts.front().createdUtcMs, 100);
   QCOMPARE(latest.drafts.front().updatedUtcMs, 300);
@@ -886,6 +888,8 @@ void EmaildStorageTest::submissionReservationSurvivesLostOutcome() {
   fail.clear();
   QVERIFY(storage.open().ok());
   QCOMPARE(storage.listOutbox(scope, 0).entries.first().state, u"unknown");
+  QVERIFY(!storage.listOutbox(scope, 0).entries.first().canCheck);
+  QVERIFY(!storage.recoverFastmail(scope, key).ok());
   QVERIFY(!storage.setOutboxState(scope.profileId, key, u"queued").ok());
   QVERIFY(!storage.cancelOutbox(scope, key).ok());
   QVERIFY(!storage.retryOutbox(scope, key).ok());
@@ -895,6 +899,169 @@ void EmaildStorageTest::submissionReservationSurvivesLostOutcome() {
   QVERIFY(storage.finishSubmission(scope, key, winner.attemptId, SubmissionOutcome::Unknown).ok());
   QVERIFY(!storage.finishSubmission(scope, key, winner.attemptId, SubmissionOutcome::TemporaryFailure).ok());
   QVERIFY(!storage.beginSubmission(scope, key).ok());
+}
+
+void EmaildStorageTest::fastmailSubmissionRecovery() {
+  QTemporaryDir temporary;
+  QString fail;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")),
+                       [&](QStringView point) { return point == fail; });
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope stale{scope.profileId, id(), 1};
+  const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
+                        scope.profileId + QStringLiteral("/mail.sqlite");
+  const auto sender = Identity::make(u"shop", u"shop@example.test").value();
+  LocalDraft draft{.draftId = id(), .to = QStringLiteral("to@example.test"),
+                   .cc = QStringLiteral("copy@example.test"),
+                   .bcc = QStringLiteral("private@example.test"),
+                   .subject = QStringLiteral("Approved copy"),
+                   .attachments = QVector<DraftAttachment>{
+                       {id(), QStringLiteral("proof.pdf"), QByteArray("file")}},
+                   .identityId = sender.id, .identitySpecified = true};
+  const DraftSelection selection{draft.draftId, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, selection).entry.outboxId;
+  QVERIFY(!key.isEmpty());
+  storage.close();
+  QVERIFY(createLegacyDatabase(database, "DROP TABLE fastmail_submissions;"
+                                        "DROP TABLE sent_drafts; PRAGMA user_version=14;"));
+  QVERIFY(storage.open().ok());
+  const auto list = storage.listOutbox(scope, 0);
+  QCOMPARE(list.entries.size(), 1);
+  QCOMPARE(userVersion(database), 15);
+  QVERIFY(list.entries.first().canSend && !list.entries.first().canCheck);
+  QVERIFY(list.entries.first().draft.bcc.isEmpty());
+  QVERIFY(!storage.reviewOutbox(stale, key).ok());
+  const auto review = storage.reviewOutbox(scope, key);
+  QVERIFY(review.ok() && review.entry.canSend);
+  QCOMPARE(review.entry.draft.to, draft.to);
+  QCOMPARE(review.entry.draft.cc, draft.cc);
+  QCOMPARE(review.entry.draft.bcc, draft.bcc);
+  QCOMPARE(review.entry.draft.subject, draft.subject);
+  QCOMPARE(review.entry.draft.identityAddress, sender.address);
+  QCOMPARE(review.entry.draft.attachmentCount, 1u);
+  QVERIFY(!storage.recoverFastmail(scope, key).ok());
+
+  // No provider request may pass a failed checkpoint, even if the
+  // interrupted worker resumes after recovery starts a new attempt.
+  const auto first = storage.beginSubmission(scope, key, true);
+  QVERIFY(first.ok());
+  QCOMPARE(first.identityId, sender.id);
+  QVERIFY(!storage.reviewOutbox(scope, key).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  QVERIFY(!storage.finishSubmission(scope, key, first.attemptId, SubmissionOutcome::Accepted).ok());
+  fail = QStringLiteral("submission-checkpoint-before-commit");
+  QVERIFY(!storage.checkpointFastmail(scope, key, first.attemptId, u"M1").ok());
+  storage.close();
+  fail.clear();
+  QVERIFY(storage.open().ok());
+  const auto local = storage.recoverFastmail(scope, key);
+  QVERIFY(local.ok() && local.emailId.isEmpty());
+  QCOMPARE(storage.listOutbox(scope, 0).entries.first().state, u"retryable");
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  QVERIFY(storage.retryOutbox(scope, key).ok());
+  const auto second = storage.beginSubmission(scope, key, true);
+  QVERIFY(second.ok() && second.attemptId != first.attemptId);
+  QCOMPARE(second.message.mime, first.message.mime);
+  QVERIFY(!storage.checkpointFastmail(scope, key, first.attemptId, u"M1").ok());
+  QVERIFY(!storage.checkpointFastmail(stale, key, second.attemptId, u"M2").ok());
+  QVERIFY(!storage.checkpointFastmail(scope, key, second.attemptId, u"").ok());
+  QVERIFY(storage.checkpointFastmail(scope, key, second.attemptId, u"M2").ok());
+  QVERIFY(!storage.checkpointFastmail(scope, key, second.attemptId, u"M3").ok());
+
+  // Restart after the provider could have accepted the message.
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QVERIFY(!storage.recoverFastmail(stale, key).ok());
+  auto pending = storage.listOutbox(scope, 0).entries.first();
+  QVERIFY(pending.canCheck && !pending.canSend);
+  QCOMPARE(pending.state, u"unknown");
+  const auto recovered = storage.recoverFastmail(scope, key);
+  QVERIFY(recovered.ok() && !recovered.accepted && !recovered.deliveryFailed);
+  QCOMPARE(recovered.attemptId, second.attemptId);
+  QCOMPARE(recovered.emailId, u"M2");
+  QCOMPARE(recovered.message.messageId, second.message.messageId);
+  QVERIFY(recovered.message.mime.isEmpty() && recovered.message.recipients.isEmpty());
+  QVERIFY(!storage.finishSubmission(scope, key, second.attemptId, SubmissionOutcome::TemporaryFailure).ok());
+  QVERIFY(!storage.completeFastmail(scope, key, second.attemptId).ok());
+  QVERIFY(!storage.cancelOutbox(scope, key).ok());
+  QVERIFY(!storage.retryOutbox(scope, key).ok());
+  QVERIFY(storage.finishSubmission(scope, key, second.attemptId, SubmissionOutcome::Accepted).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  pending = storage.listOutbox(scope, 0).entries.first();
+  QVERIFY(pending.canCheck && !pending.canSend);
+  QCOMPARE(pending.state, u"accepted");
+  QVERIFY(storage.recoverFastmail(scope, key).accepted);
+  QVERIFY(!storage.cancelOutbox(scope, key).ok());
+  QVERIFY(!storage.retryOutbox(scope, key).ok());
+  QVERIFY(!storage.queueDraft(scope, selection).ok());
+  QVERIFY(!storage.completeFastmail(stale, key, second.attemptId).ok());
+  QVERIFY(!storage.completeFastmail(scope, key, first.attemptId).ok());
+  fail = QStringLiteral("submission-complete-before-commit");
+  QVERIFY(!storage.completeFastmail(scope, key, second.attemptId).ok());
+  fail.clear();
+  QVERIFY(storage.recoverFastmail(scope, key).accepted);
+  QVERIFY(storage.completeFastmail(scope, key, second.attemptId).ok());
+  QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
+  QVERIFY(!storage.recoverFastmail(scope, key).ok());
+  QVERIFY(!storage.queueDraft(scope, selection).ok());
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
+  draft.revision = 1;
+  QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
+  QCOMPARE(scalar(database, "SELECT count(*) FROM drafts"), 0);
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_attachments"), 0);
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), 0);
+  QCOMPARE(scalar(database, "SELECT count(*) FROM fastmail_submissions"), 0);
+}
+
+void EmaildStorageTest::fastmailDeliveryStatus() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto sender = Identity::make(u"shop", u"shop@example.test").value();
+  const LocalDraft draft{.draftId = id(), .to = QStringLiteral("team@example.test"),
+                         .identityId = sender.id, .identitySpecified = true};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(!key.isEmpty());
+
+  const auto rejected = storage.beginSubmission(scope, key, true);
+  QVERIFY(rejected.ok());
+  QVERIFY(storage.checkpointFastmail(scope, key, rejected.attemptId, u"M1").ok());
+  QVERIFY(storage.finishSubmission(scope, key, rejected.attemptId, SubmissionOutcome::TemporaryFailure).ok());
+  QVERIFY(storage.retryOutbox(scope, key).ok());
+  const auto pending = storage.beginSubmission(scope, key, true);
+  QVERIFY(pending.ok());
+  QVERIFY(storage.checkpointFastmail(scope, key, pending.attemptId, u"M2").ok());
+  QVERIFY(storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Unknown).ok());
+  QVERIFY(!storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Rejected).ok());
+  QVERIFY(!storage.finishSubmission(scope, key, rejected.attemptId, SubmissionOutcome::Accepted).ok());
+  QVERIFY(storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Accepted).ok());
+  QVERIFY(storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Accepted, true).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto status = storage.recoverFastmail(scope, key);
+  QVERIFY(status.ok() && status.accepted && status.deliveryFailed);
+  const auto entry = storage.listOutbox(scope, 0).entries.first();
+  QCOMPARE(entry.state, u"accepted");
+  QCOMPARE(entry.issue, u"delivery-failed");
+  QVERIFY(entry.canCheck && !entry.canSend);
+  QVERIFY(!storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Accepted).ok());
+  QVERIFY(!storage.completeFastmail(scope, key, pending.attemptId).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  QVERIFY(!storage.cancelOutbox(scope, key).ok());
+  QVERIFY(!storage.retryOutbox(scope, key).ok());
 }
 
 void EmaildStorageTest::migratedQueueCannotAcquireSubmission() {
@@ -919,11 +1086,14 @@ void EmaildStorageTest::migratedQueueCannotAcquireSubmission() {
           "DROP TABLE outbox_preparations; PRAGMA user_version=13;"));
   QVERIFY(storage.open().ok());
   QVERIFY(!storage.beginSubmission(scope, key).ok());
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QCOMPARE(storage.retryOutbox(scope, key).entry.issue, u"changed-message");
   QCOMPARE(storage.cancelOutbox(scope, key).revision, quint64(2));
   const auto reviewed = storage.queueDraft(scope, {draft.draftId, 2}).entry.outboxId;
   QVERIFY(!reviewed.isEmpty() && reviewed != key);
+  QVERIFY(!storage.listOutbox(scope, 0).entries.first().canSend);
+  QVERIFY(!storage.reviewOutbox(scope, reviewed).ok());
+  QVERIFY(!storage.beginSubmission(scope, reviewed, true).ok());
   const auto attempt = storage.beginSubmission(scope, reviewed);
   QVERIFY(attempt.ok());
   QVERIFY(storage.finishSubmission(scope, reviewed, attempt.attemptId,
@@ -969,7 +1139,7 @@ PRAGMA user_version=12;
   QCOMPARE(rows.entries.first().issue, u"changed-binding");
   QVERIFY(!storage.retryOutbox(scope, legacy).ok());
   QCOMPARE(storage.cancelOutbox(scope, legacy).revision, quint64(2));
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QSet<QString> keys;
   for (int i = 0; i < 51; ++i) {
     LocalDraft draft{.draftId = id(), .to = QStringLiteral("test@example.test")};
@@ -1237,7 +1407,7 @@ PRAGMA user_version=3;
   QCOMPARE(loaded.draft.revision, quint64(1));
   QCOMPARE(loaded.draft.bcc, draft.bcc);
   QCOMPARE(loaded.draft.plainBody, draft.plainBody);
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
 }
 
 void EmaildStorageTest::upgradesExistingLocalDrafts() {
@@ -1273,7 +1443,7 @@ PRAGMA user_version=2;
   QVERIFY(storage.open().ok());
   auto loaded = storage.readDraft(scope, draftId);
   QVERIFY(loaded.ok());
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QCOMPARE(loaded.draft.subject, u"Before");
   QCOMPARE(loaded.draft.plainBody, u"Legacy body");
   QVERIFY(loaded.draft.to.isEmpty() && loaded.draft.cc.isEmpty() &&
@@ -1393,7 +1563,7 @@ PRAGMA user_version=11;
   QVERIFY(old.ok() && old.draft.interrupted && old.draft.identityId.isEmpty());
   QCOMPARE(old.draft.inReplyTo, draft.inReplyTo);
   QVERIFY(!storage.readIdentities(scope).available);
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   const auto first = Identity::make(u"jmap-id", u"studio@example.test").value();
   const auto replacement = Identity::make(u"jmap-id", u"other@example.test").value();
   QVERIFY(storage.replaceIdentities(scope, {first}, true).ok());
@@ -1698,7 +1868,7 @@ PRAGMA user_version=1;
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 4);
-  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 14);
+  QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), 15);
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
                   "name IN ('binding_generation','uid_validity','message_count',"
@@ -2550,7 +2720,7 @@ void EmaildStorageTest::imapInventoryEnvelopeQueryAndRestart() {
   QCOMPARE(messages.messages.size(), 2);
   const auto database = root + QStringLiteral("/profiles/") + profile.profileId +
                         QStringLiteral("/mail.sqlite");
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QCOMPARE(scalar(database, "SELECT count(*) FROM message_keywords"), qint64(3));
 }
 
@@ -2601,7 +2771,7 @@ PRAGMA user_version=6;
   QVERIFY(inventory.ok());
   QCOMPARE(inventory.folders.size(), 1);
   QCOMPARE(inventory.folders.front().oldestUid, quint64(1));
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   QSet<quint64> seen;
   QString lastId;
   qint64 lastDate = 0;
@@ -2740,7 +2910,7 @@ PRAGMA user_version=10;
   QVERIFY(storage.open().ok());
   const auto migrated = read();
   QVERIFY(migrated.ok());
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
   QVERIFY(folders.ok() && folders.folders.size() == 1);
   QCOMPARE(folders.folders.first().syncCursor, QStringLiteral("api:"));
@@ -2806,7 +2976,7 @@ PRAGMA user_version=7;
   const auto migrated = read();
   QVERIFY(migrated.ok() && !migrated.cachedText);
   QVERIFY(migrated.source.nativeId.isEmpty());
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   batch.messages.first().messageId = id();
   batch.messages.first().nativeId = QStringLiteral("opaque-provider-id");
   QVERIFY(sync().ok());
@@ -2914,7 +3084,7 @@ PRAGMA user_version=2;
       profile.profileId, profile.bindingReceipt, profile.bindingGeneration);
   QVERIFY2(hidden.ok(), qPrintable(hidden.detail));
   QVERIFY(hidden.folders.isEmpty());
-  QCOMPARE(userVersion(databasePath), 14);
+  QCOMPARE(userVersion(databasePath), 15);
   QCOMPARE(scalar(databasePath, "SELECT count(*) FROM folders"), qint64(1));
   QCOMPARE(scalar(databasePath,
                   "SELECT count(*) FROM messages WHERE subject='Legacy envelope'"),
@@ -3291,7 +3461,7 @@ void EmaildStorageTest::migratesProfileV5WithDraftAndAttachments() {
   const auto saved = storage.applyImapSync(profile.profileId, profile.bindingReceipt,
                                            1, {inbox}, batch);
   QVERIFY2(saved.ok(), qPrintable(saved.detail));
-  QCOMPARE(userVersion(database), 14);
+  QCOMPARE(userVersion(database), 15);
   const auto loaded = storage.readDraft(scope, draft.draftId);
   QVERIFY(loaded.ok() && loaded.draft.interrupted);
   QCOMPARE(loaded.draft.revision, quint64(1));
