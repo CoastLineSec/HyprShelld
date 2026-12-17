@@ -36,6 +36,7 @@ Item {
                     case "reply": return "M9 4L3 10L9 16 M3 10H12Q21 10 21 20";
                     case "replyAll": return "M8 4L2 10L8 16 M14 4L8 10L14 16 M8 10H14Q22 10 22 20";
                     case "forward": return "M15 4L21 10L15 16 M21 10H12Q3 10 3 20";
+                    case "outbox": return "M3 11V20H21V11 M3 13H8L10 16H14L16 13H21 M12 11V3 M7 8L12 3L17 8";
                     case "sent": return "M3 10L21 3L14 21L11 13Z M11 13L21 3";
                     case "drafts": return "M3 21L4 16L17 3L21 7L8 20Z M14 6L18 10";
                     case "archive": return "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14";

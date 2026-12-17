@@ -243,6 +243,47 @@ Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Emaild does not contact
 recipients, send messages or synchronize drafts.
 
+## Review and queue a message
+
+**Delivery is disabled.** The Outbox holds reviewed messages on this device.
+Moving a message there never contacts a recipient, uploads a draft or puts a
+copy in Sent.
+
+1. Open a draft and choose **Review message** (**Review** in small windows)
+   or press **Ctrl+Enter**. Emaild waits for edits and attachments to finish
+   saving, then checks that saved version.
+2. Check **From**, **To**, **Cc** and **Bcc**. At least one recipient is
+   required. A message with only Bcc recipients is valid. Complete unfinished
+   addresses and remove duplicates across all three fields. For Gmail and
+   Fastmail JMAP, select a currently available From address. Other accounts
+   show the selected account name.
+3. Check the subject, text and the names and sizes of the attached copies.
+   The review flags an empty subject or body and shortens long previews.
+   Choose **Back to draft** or press **Escape** to read or change the draft.
+4. Choose **Move to Outbox** to confirm. Emaild checks the same saved version
+   again. A repeated request for that version keeps one entry. The draft
+   leaves **Local drafts** and stays in this account’s **Outbox** after restart.
+
+## Check the Outbox or cancel a queued message
+
+Select the account and open **Outbox** below **Local drafts**. The list
+shows up to 50 messages per page and keeps blind recipients and message text
+private. Choose **Return to drafts** to cancel a local entry and edit it again.
+This restores the saved message, including its From address, Bcc recipients,
+reply information and attached files.
+
+| Status | What to do |
+| --- | --- |
+| **Pending** | The message is saved locally. **Recheck** validates it again without sending it. |
+| **Retry available** | If the sender list was unavailable, sync the account from its Inbox. Return to the Outbox and choose **Retry** to check the same entry. |
+| **Needs attention** | Follow the message beside the entry. If the sender has been removed, return to drafts and choose a new From address. If account access changed, review the draft again before queueing. |
+| **Status unknown** | The previous outcome is uncertain. Emaild disables retry and cancellation. Check the account before making another copy. |
+
+If the window loses confirmation of a move, choose **View Outbox**. The
+editor protects the last saved version from further changes. If the message
+is absent, check **Local drafts** under the same account. After an unexpected
+exit, check both folders before creating another message.
+
 ## Find and organize drafts
 
 Press **Ctrl+F** in **Local drafts** and type part of a subject, recipient

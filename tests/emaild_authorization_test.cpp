@@ -270,6 +270,11 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   const QString get = QStringLiteral("GetDraft");
   const QString remove = QStringLiteral("DiscardDraft");
   const QString removeMany = QStringLiteral("DiscardDrafts");
+  const QString review = QStringLiteral("ReviewDraft");
+  const QString queue = QStringLiteral("QueueDraft");
+  const QString outbox = QStringLiteral("ListOutbox");
+  const QString retry = QStringLiteral("RetryOutbox");
+  const QString cancel = QStringLiteral("CancelOutbox");
   const QVariantMap filters{{QStringLiteral("search"), QStringLiteral("Private")},
                             {QStringLiteral("recovered"), true},
                             {attachments, true},
@@ -287,6 +292,11 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
     QCOMPARE(invoke(bus, list, page).errorName(), error);
     QCOMPARE(invoke(bus, query, page + QVariantList{filters}).errorName(), error);
     QCOMPARE(invoke(bus, get, draft).errorName(), error);
+    QCOMPARE(invoke(bus, review, discard).errorName(), error);
+    QCOMPARE(invoke(bus, queue, discard).errorName(), error);
+    QCOMPARE(invoke(bus, outbox, page).errorName(), error);
+    QCOMPARE(invoke(bus, retry, draft).errorName(), error);
+    QCOMPARE(invoke(bus, cancel, draft).errorName(), error);
     QCOMPARE(invoke(bus, save, create).errorName(), error);
     QCOMPARE(invoke(bus, remove, discard).errorName(), error);
     QCOMPARE(invoke(bus, removeMany, scope + QVariantList{selection}).errorName(),
@@ -534,6 +544,51 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   for (const auto &removed : {draft, second})
     QCOMPARE(invoke(editor, get, removed).errorName(),
              QStringLiteral("org.hyprshelld.Email1.Error.NotFound"));
+  // Neither the queue acknowledgement nor the list copies the reviewed
+  // Bcc, body or attachment payload. Replaying a lost reply is idempotent.
+  QCOMPARE(invoke(editor, save, create).arguments().value(0), QVariant(1ULL));
+  const auto checked = qdbus_cast<QVariantMap>(
+      invoke(editor, review, discard).arguments().value(0));
+  QCOMPARE(checked.value(QStringLiteral("bcc")), fields.value(QStringLiteral("bcc")));
+  const auto reviewedFiles = qdbus_cast<QVariantList>(checked.value(attachments));
+  QCOMPARE(reviewedFiles.size(), 2);
+  const auto metadata = qdbus_cast<QVariantMap>(reviewedFiles.first());
+  QCOMPARE(metadata.size(), 2);
+  QCOMPARE(metadata.value(QStringLiteral("name")), file.value(QStringLiteral("name")));
+  QCOMPARE(metadata.value(QStringLiteral("size")), QVariant(13U));
+  QCOMPARE(invoke(editor, queue, draft + QVariantList{2ULL}).errorName(), conflict);
+  const auto queued = qdbus_cast<QVariantMap>(
+      invoke(editor, queue, discard).arguments().value(0));
+  QCOMPARE(queued.size(), 3);
+  QCOMPARE(queued.value(QStringLiteral("state")).toString(), QStringLiteral("queued"));
+  QCOMPARE(qdbus_cast<QVariantMap>(invoke(editor, queue, discard).arguments().value(0)), queued);
+  const auto key = queued.value(QStringLiteral("outboxId")).toString();
+  QVERIFY(!QUuid(key).isNull());
+  const auto action = scope + QVariantList{key};
+  for (const auto &method : {retry, cancel}) {
+    QCOMPARE(invoke(other, method, action).errorName(), denied);
+    QCOMPARE(invoke(editor, method, {profileId, receipt, 2ULL, key}).errorName(), unavailable);
+    QCOMPARE(invoke(editor, method, {profileId, uuid(), 1ULL, key}).errorName(), unavailable);
+  }
+  QCOMPARE(qdbus_cast<QVariantMap>(invoke(editor, retry, action).arguments().value(0)), queued);
+  const auto pending = qdbus_cast<QVariantMap>(invoke(editor, outbox, page).arguments().value(0));
+  const auto outboxRows = qdbus_cast<QVariantList>(pending.value(QStringLiteral("items")));
+  QCOMPARE(outboxRows.size(), 1);
+  const auto entry = qdbus_cast<QVariantMap>(outboxRows.first());
+  QCOMPARE(entry.value(QStringLiteral("outboxId")).toString(), key);
+  QCOMPARE(entry.value(count), QVariant(2U));
+  for (const auto &name : {"cc", "bcc", "plainBody", "identityAddress", "attachments"})
+    QVERIFY(!entry.contains(QString::fromLatin1(name)));
+  const auto publicState = QDebug::toString(service.GetSnapshot());
+  QVERIFY(!publicState.contains(key) && !publicState.contains(draftId) &&
+          !publicState.contains(fields.value(QStringLiteral("bcc")).toString()));
+  QCOMPARE(invoke(editor, cancel, action).arguments().value(0), QVariant(2ULL));
+  QCOMPARE(invoke(editor, queue, discard).errorName(), conflict);
+  reply = invoke(editor, get, draft);
+  auto returned = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  checkFiles(returned.take(attachments), {file, emptyFile});
+  QCOMPARE(returned.value(QStringLiteral("bcc")), fields.value(QStringLiteral("bcc")));
+  QCOMPARE(returned.value(QStringLiteral("revision")), QVariant(2ULL));
   QCOMPARE(changed.count(), 0);
   const auto request = uuid();
   QVERIFY(storage.prepareDisable(request, 1).ok());

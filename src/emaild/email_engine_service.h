@@ -116,6 +116,21 @@ public slots:
       const QString &profileId, const QString &bindingReceipt,
       qulonglong generation, const QString &draftId,
       qulonglong expectedRevision, const QVariantMap &fields);
+  [[nodiscard]] QVariantMap ReviewDraft(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &draftId, qulonglong expectedRevision);
+  [[nodiscard]] QVariantMap QueueDraft(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &draftId, qulonglong expectedRevision);
+  [[nodiscard]] QVariantMap ListOutbox(const QString &profileId,
+                                       const QString &bindingReceipt,
+                                       qulonglong generation, uint offset);
+  [[nodiscard]] QVariantMap RetryOutbox(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &outboxId);
+  [[nodiscard]] qulonglong CancelOutbox(
+      const QString &profileId, const QString &bindingReceipt,
+      qulonglong generation, const QString &outboxId);
   [[nodiscard]] bool DiscardDraft(const QString &profileId,
                                   const QString &bindingReceipt,
                                   qulonglong generation, const QString &draftId,

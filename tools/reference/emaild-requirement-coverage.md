@@ -22,7 +22,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 12 |
+| Local storage | Catalog schema version 4 plus isolated profile schema version 13 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -78,7 +78,7 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
-Profile schema 12 stores a private native message ID and a separate table of
+Profile schema 13 stores a private native message ID and a separate table of
 plain text, optional filtered fragments and bounded attachment inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
 the downloaded payloads in a separate in-memory store. No received file
@@ -180,6 +180,7 @@ mutation rejection, and exact request binding for denial replies.
 | Download received files on demand, cancel and retry, preview and save one or all with conflict handling. | **Implemented** | [Received files](../../src/email/EmailReceivedAttachments.qml), [part metadata](../../src/received_part.h), `emaild-mailbox-service`, `email-client`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Reply, Reply All and Forward create local drafts, suppress recognized self addresses and duplicates, exclude incoming Bcc and optionally copy selected files on forward. | **Implemented** | [Draft construction](../../src/email/reply_message.cpp), [account and file selection](../../src/email/EmailReplyDialog.qml), `email-reply-message`, `email-client`, `emaild-imap-sync`, `emaild-storage` and `qml-email-basic` |
 | Gmail and Fastmail JMAP identity discovery, per-account defaults, reply selection, self filtering and sender recovery. | **Implemented** | [Adapter fixtures](../../tests/emaild_api_mail_test.cpp), [client](../../tests/email_client_test.cpp), [storage](../../tests/emaild_storage_test.cpp), [editor](../../tests/email_drafts_test.cpp) and [service admission](../../tests/emaild_authorization_test.cpp) |
+| Local review checks a saved draft, its sender, all recipient fields and stored files. The Outbox protects the reviewed revision, rejects duplicate moves, rechecks in place and returns the same draft on cancellation. | **Implemented** | [Review](../../src/email/EmailSendReview.qml), [Outbox](../../src/email/EmailOutbox.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `email-reply-message`, `qml-email-basic` and the visual matrix |
 | Remote content, draft upload, sending, notifications, spam actions, full mailbox search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix

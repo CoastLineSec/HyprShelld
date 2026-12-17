@@ -196,6 +196,16 @@ the exact active profile, receipt and generation. SaveDraft accepts a sender
 ID and resolves the address locally. Incoming recipients and folder aliases
 never register new sending identities. Reply metadata excludes
 Bcc and is available only through a private message read.
+
+ReviewDraft, QueueDraft, ListOutbox, RetryOutbox and CancelOutbox use the same
+verified window and exact active binding. Review and queue validate the saved
+revision and resolve the sender against the local account directory. Only
+the private review includes Bcc and attachment metadata in this workflow.
+The Outbox list omits Cc, Bcc, sender addresses, message text and file names.
+An identity refresh can invalidate a queued sender. Rechecking requires explicit
+action. A replacement grant can recover local work under the same profile by
+returning it to drafts. It cannot retry the previous grant's queue entry.
+
 Remote content, outgoing submission and server mutation remain disabled.
 
 ## Files boundary

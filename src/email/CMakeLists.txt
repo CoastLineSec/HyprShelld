@@ -41,6 +41,8 @@ qt_add_qml_module(hyprshelld-email
         EmailMessagePreview.qml
         EmailDrafts.qml
         EmailComposer.qml
+        EmailSendReview.qml
+        EmailOutbox.qml
         EmailDraftActions.qml
         EmailRecipientField.qml
         EmailRecipients.js

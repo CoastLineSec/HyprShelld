@@ -77,7 +77,8 @@ packages, add a compatible widget to the bar, and update or remove it.
   preferences, with optional enablement and shared desktop appearance.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
   folders, read formatted or plain-text mail online or offline, download
-  attachments, choose a From address and save replies and forwards as local drafts.
+  attachments, choose a From address, save replies and forwards as drafts,
+  and [review messages in the local Outbox](emaild.md#review-and-queue-a-message).
 
 ## Hypr Ecosystem
 
