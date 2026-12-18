@@ -17,6 +17,8 @@ qt_add_library(hyprshelld-emaild-core STATIC
     smtp_adapter.cpp smtp_adapter.h
     graph_submission.cpp graph_submission.h
     camel_imap_adapter.cpp camel_imap_adapter.h
+    sync_schedule.cpp sync_schedule.h
+    sync_conditions.cpp sync_conditions.h
     imap_sync_coordinator.cpp imap_sync_coordinator.h
     email_engine_service.cpp email_engine_service.h)
 set_target_properties(hyprshelld-emaild-core PROPERTIES POSITION_INDEPENDENT_CODE ON)

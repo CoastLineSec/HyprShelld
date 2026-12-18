@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
   HyprShelld::Emaild::ImapSyncCoordinator syncCoordinator(storage,
                                                            &application);
   HyprShelld::Emaild::EmailEngineService service(storage);
+  service.setAuthorityAvailable(false);
   service.setSyncRuntime(
       [&syncCoordinator](HyprShelld::Emaild::EmailProfileBinding binding,
                          HyprShelld::Emaild::MailboxTarget target,
@@ -55,7 +56,11 @@ int main(int argc, char **argv) {
         syncCoordinator.cancel(std::move(profileId));
       });
   const Email1Adaptor adaptor(&service);
-  service.setAuthorityAvailable(false);
+  HyprShelld::Emaild::SyncConditionsMonitor conditions(QDBusConnection::systemBus());
+  QObject::connect(&conditions, &HyprShelld::Emaild::SyncConditionsMonitor::changed,
+                   &service, [&] { service.setSyncConditions(conditions.conditions()); });
+  conditions.start();
+  service.setSyncConditions(conditions.conditions());
   const auto path = QString::fromLatin1(HyprShelld::Emaild::emailObjectPath);
   if (!bus.registerObject(path, &service, QDBusConnection::ExportAdaptors) ||
       !bus.registerService(

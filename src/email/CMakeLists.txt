@@ -63,6 +63,7 @@ qt_add_qml_module(hyprshelld-email
         EmailIdentityBox.qml
         EmailFormattedBody.qml
         EmailPreferences.qml
+        EmailSyncPreferences.qml
         EmailButton.qml)
 
 target_link_libraries(hyprshelld-email PRIVATE

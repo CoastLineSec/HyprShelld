@@ -487,6 +487,9 @@ private slots:
             QVERIFY2(!registered.value(),
                      "Emaild lifecycle tests require an empty private bus");
         }
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("XDG_DATA_HOME"), root_.filePath(QStringLiteral("data")));
+        configFixture_.setProcessEnvironment(environment);
         configFixture_.start(
             QCoreApplication::applicationFilePath(),
             {QStringLiteral("--config-fixture"), root_.path()}
@@ -533,6 +536,38 @@ private slots:
         fixtureControl(QStringLiteral("Quit"));
         QVERIFY(configFixture_.waitForFinished(5000));
         QCOMPARE(configFixture_.exitCode(), 0);
+    }
+
+    void scheduledMailWakesOnlyTheEnabledEngine()
+    {
+        const auto restart = [&] {
+            fixtureControl(QStringLiteral("Quit"));
+            if (!configFixture_.waitForFinished(5000))
+                return false;
+            configFixture_.start();
+            return configFixture_.waitForStarted();
+        };
+        const auto path = root_.filePath(QStringLiteral("data/hyprshelld/emaild"));
+        QVERIFY(QDir().mkpath(path));
+        QFile hint(path + QStringLiteral("/background"));
+        QVERIFY(hint.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        hint.close();
+        QVERIFY(!serviceRegistered(emailEngineBus));
+        QVERIFY(restart());
+        QTRY_VERIFY_WITH_TIMEOUT(serviceRegistered(endpointControlBus), 5000);
+        QVERIFY(serviceRegistered(emailEngineBus));
+        QVERIFY(!serviceRegistered(emailUiBus));
+        QCOMPARE(setEmailEnabled(false).type(), QDBusMessage::ReplyMessage);
+        endpointControl(QStringLiteral("Quit"));
+        QTRY_VERIFY_WITH_TIMEOUT(!serviceRegistered(emailEngineBus), 5000);
+        QVERIFY(restart());
+        QTRY_VERIFY_WITH_TIMEOUT(affirmative(fixtureControl(QStringLiteral("Ready"))), 5000);
+        QTest::qWait(150);
+        QVERIFY(!serviceRegistered(emailEngineBus));
+        QCOMPARE(setEmailEnabled(true).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY_WITH_TIMEOUT(serviceRegistered(endpointControlBus), 5000);
+        QVERIFY(!serviceRegistered(emailUiBus));
+        QVERIFY(hint.remove());
     }
 
     void launcherWithholdsFileFromUnverifiedWindow()

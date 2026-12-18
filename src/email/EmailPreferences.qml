@@ -10,6 +10,7 @@ ShellAppDialog {
 
     required property var preferences
     required property var mail
+    property string preferredProfileId: ""
     property bool lifecycleBlocked: false
     property string originalDensity: "comfortable"
     property string originalReadingPane: "right"
@@ -17,12 +18,13 @@ ShellAppDialog {
     property string draftReadingPane: "right"
     property bool awaitingSave: false
     property var senderChanges: ({})
+    property string savingSyncScope: ""
     property string savingScope: ""
     property string senderError: ""
     readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
         && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
     readonly property bool layoutChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
-    readonly property bool dirty: visible && (layoutChanged || Object.keys(senderChanges).length > 0)
+    readonly property bool dirty: visible && (layoutChanged || syncPanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
 
@@ -35,7 +37,8 @@ ShellAppDialog {
         implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding + fields.implicitHeight + 8)
     anchors.centerIn: parent
     readonly property bool confirmingDiscard: discardDialog.visible
-    readonly property bool editable: preferences.available && !preferences.busy && !awaitingSave && !lifecycleBlocked
+    readonly property bool editable: preferences.available && !preferences.busy && !mail.syncSettingsBusy
+        && !awaitingSave && !lifecycleBlocked
     readonly property string savedDensity: preferences.density
     readonly property string savedPane: preferences.readingPane
     onSavedDensityChanged: Qt.callLater(refreshChoices)
@@ -63,6 +66,8 @@ ShellAppDialog {
         originalReadingPane = preferences.readingPane || "right";
         draftReadingPane = originalReadingPane;
         senderChanges = {};
+        syncPanel.reset(preferredProfileId);
+        tabs.currentIndex = 0;
         senderError = "";
         awaitingSave = false;
         open();
@@ -102,6 +107,24 @@ ShellAppDialog {
             }
             savingScope = scope;
             mail.requestDraft("defaultIdentity", scope, {identityId});
+        } else if (syncPanel.dirty) {
+            const key = Object.keys(syncPanel.changes)[0];
+            const profile = syncPanel.accounts.find(item => item.draftScope === key);
+            if (!mail.available || !profile?.backgroundEnabled) {
+                awaitingSave = false;
+                tabs.currentIndex = 1;
+                senderError = qsTr("Background access changed. Reopen Preferences and review your accounts.");
+                return;
+            }
+            if (!syncPanel.intervals.includes(profile.syncInterval)) {
+                awaitingSave = false;
+                tabs.currentIndex = 1;
+                syncPanel.selectedScope = key;
+                return;
+            }
+            const edit = syncPanel.changes[key];
+            savingSyncScope = key;
+            mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery);
         } else if (layoutChanged) {
             preferences.save(draftDensity, draftReadingPane);
         } else {
@@ -112,6 +135,22 @@ ShellAppDialog {
 
     Connections {
         target: root.mail
+        function onSyncSettingsSaved() {
+            if (!root.savingSyncScope || !root.awaitingSave)
+                return;
+            syncPanel.forget(root.savingSyncScope);
+            root.savingSyncScope = "";
+            root.saveNext();
+        }
+        function onSyncSettingsSaveFailed() {
+            if (!root.savingSyncScope || !root.awaitingSave)
+                return;
+            tabs.currentIndex = 1;
+            syncPanel.selectedScope = root.savingSyncScope;
+            root.savingSyncScope = "";
+            root.senderError = root.mail.syncSettingsError || qsTr("Background sync settings could not be saved.");
+            root.awaitingSave = false;
+        }
         function onDraftFinished(operation, scope, result, error) {
             if (operation !== "defaultIdentity" || scope !== root.savingScope || !root.awaitingSave)
                 return;
@@ -131,12 +170,12 @@ ShellAppDialog {
     Connections {
         target: root.preferences
         function onSaved() {
-            if (root.awaitingSave && !root.savingScope) {
+            if (root.awaitingSave && !root.savingScope && !root.savingSyncScope) {
                 root.awaitingSave = false;
                 root.close();
             }
         }
-        function onSaveFailed() { if (!root.savingScope) root.awaitingSave = false; }
+        function onSaveFailed() { if (!root.savingScope && !root.savingSyncScope) root.awaitingSave = false; }
     }
 
     contentItem: ShellScrollView {
@@ -152,13 +191,37 @@ ShellAppDialog {
             width: scroll.availableWidth
             spacing: ControlMetrics.panelGap + 4
 
+            ShellTabBar {
+                id: tabs
+                Layout.fillWidth: true
+                enabled: root.editable
+                ShellTabButton {
+                    objectName: "emailGeneralTab"
+                    text: qsTr("General")
+                }
+                ShellTabButton {
+                    objectName: "emailBackgroundTab"
+                    text: qsTr("Background sync")
+                }
+            }
+
+            EmailSyncPreferences {
+                id: syncPanel
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 1
+                editable: root.editable
+                mail: root.mail
+            }
+
             Label {
+                visible: tabs.currentIndex === 0
                 Layout.fillWidth: true
                 text: qsTr("Message list density")
                 color: ShellTheme.onSurface
             }
             ShellComboBox {
                 objectName: "emailDensity"
+                visible: tabs.currentIndex === 0
                 Layout.fillWidth: true
                 implicitHeight: 44
                 model: [qsTr("Comfortable"), qsTr("Compact")]
@@ -169,12 +232,14 @@ ShellAppDialog {
             }
 
             Label {
+                visible: tabs.currentIndex === 0
                 Layout.fillWidth: true
                 text: qsTr("Reading pane")
                 color: ShellTheme.onSurface
             }
             ShellComboBox {
                 objectName: "emailReadingPane"
+                visible: tabs.currentIndex === 0
                 Layout.fillWidth: true
                 implicitHeight: 44
                 model: [qsTr("Show beside the message list"), qsTr("Open messages separately")]
@@ -186,6 +251,7 @@ ShellAppDialog {
 
             Rectangle {
                 Layout.fillWidth: true
+                visible: tabs.currentIndex === 0
                 implicitHeight: explanation.implicitHeight + 28
                 radius: ControlMetrics.fieldRadius
                 color: ShellTheme.infoContainer
@@ -205,7 +271,7 @@ ShellAppDialog {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.accounts.length > 0
+                visible: tabs.currentIndex === 0 && root.accounts.length > 0
                 spacing: 6
 
                 Label {
@@ -280,7 +346,9 @@ ShellAppDialog {
             Layout.rightMargin: 20
             visible: text.length > 0
             text: root.senderError || root.preferences.errorMessage || (!root.preferences.available
-                ? qsTr("Preferences are unavailable. Your choices have not been saved.") : "")
+                ? qsTr("Preferences are unavailable. Your choices have not been saved.")
+                : syncPanel.waiting && (tabs.currentIndex !== 1 || syncPanel.waiting !== syncPanel.profile)
+                    ? qsTr("Retry loading %1 in Background sync before saving.").arg(syncPanel.waiting.accountName) : "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             maximumLineCount: 4
@@ -302,7 +370,7 @@ ShellAppDialog {
                 objectName: "emailPreferencesSave"
                 text: root.awaitingSave ? qsTr("Saving…") : qsTr("Save")
                 highlighted: true
-                enabled: root.editable && root.dirty
+                enabled: root.editable && root.dirty && !syncPanel.waiting
                 onClicked: {
                     root.awaitingSave = true;
                     root.senderError = "";

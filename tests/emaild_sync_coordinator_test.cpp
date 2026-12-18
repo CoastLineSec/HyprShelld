@@ -133,6 +133,7 @@ class EmaildSyncCoordinatorTest final : public QObject {
 private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
   void resumesFromThePersistedNumericCursor();
+  void backgroundChecksAreIncomingOnly();
   void olderPagesDoNotRewindTheForwardCursor();
   void nativeAliasFoldersRefreshTogetherAndSurviveRestart();
   void messageFlagChanges_data();
@@ -208,6 +209,51 @@ void EmaildSyncCoordinatorTest::
   QCOMPARE(messages.messages.front().uid, quint64(15));
   QCOMPARE(messages.messages.front().subject, QStringLiteral("Message 15"));
   QVERIFY(!storedBytes(root).contains(secretSentinel));
+}
+
+void EmaildSyncCoordinatorTest::backgroundChecksAreIncomingOnly() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings({profile.profileId, profile.bindingReceipt, 7},
+                                  {15, false, false}).ok());
+  QStringList roles;
+  QList<ImapPageRequest> requests;
+  ImapSyncCoordinator coordinator(storage, {
+    .acquireLease = [&](EmailCredentialLease::Request request, int) {
+      roles << request.role;
+      return leaseFor(request);
+    },
+    .sync = [&](const MailEndpoint &, QByteArray, const ImapPageRequest &request, GCancellable *) {
+      requests << request;
+      return requests.size() == 1 ? page(15, 16) : page(17, 18);
+    },
+  }, {});
+  MailboxTarget target;
+  target.background = true;
+  profile.backgroundEnabled = false;
+  QVERIFY(!coordinator.request(profile, [](auto) {}, target));
+  profile.backgroundEnabled = true;
+  target.older = true;
+  QVERIFY(!coordinator.request(profile, [](auto) {}, target));
+  target.older = false;
+  target.id = QStringLiteral("sent");
+  QVERIFY(!coordinator.request(profile, [](auto) {}, target));
+  target.id = QStringLiteral("inbox");
+  for (int i = 0; i < 2; ++i) {
+    std::optional<EmailSyncOutcome> outcome;
+    QVERIFY(coordinator.request(profile, [&](auto value) { outcome = std::move(value); }, target));
+    QTRY_VERIFY(outcome.has_value());
+    QCOMPARE(outcome->state, QStringLiteral("metadata-ready"));
+    QCOMPARE(outcome->newMessageIds.size(), i);
+    QVERIFY(!requests.last().discoverIdentities);
+    QVERIFY(!requests.last().body);
+    QVERIFY(!requests.last().sent);
+  }
+  QCOMPARE(roles, QStringList({QStringLiteral("incoming"), QStringLiteral("incoming")}));
+  QCOMPARE(requests.last().firstUid, 16ULL);
 }
 
 void EmaildSyncCoordinatorTest::olderPagesDoNotRewindTheForwardCursor() {

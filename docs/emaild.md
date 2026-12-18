@@ -36,13 +36,51 @@ Email connection and Emaild access are two separate decisions:
 3. Use **Allow Emaild to run in the background** to choose whether that
    account may finish a requested refresh while the Emaild window is closed.
    Closing the application cancels foreground-only refreshes. This option
-   does not start scheduled polling.
+   leaves the refresh interval on **Manual** until you set a schedule.
 
 The saved activation is bound to that exact account connection and credential
 generation. The window receives a non-secret profile description. During
 a refresh, Online Accounts lends the engine the incoming password or a
 provider access token over a private channel. The engine never saves these
 credentials in the mailbox database.
+
+## Schedule inbox checks
+
+In **Emaild → Preferences → Background sync**, select an account, choose
+**Check mail** every 5, 15, 30 or 60 minutes, then save. Each account starts
+on **Manual**, including accounts that already allowed background access.
+If the interval is unavailable, use **Open Online Accounts** to grant access
+or **Retry** to read the saved settings again.
+
+With a schedule, Emaild can check mail while the window is closed and after
+you sign in to HyprShelld. The first check starts shortly after the account is
+eligible. It refreshes Inbox headers and folders you included in All Inboxes.
+It does not fetch bodies or attachments, send messages, mark mail as read or
+verify sending addresses. Use **Sync inbox** for sender verification.
+
+- Automatic checks wait for an unmetered connection. Enable **Allow metered or
+  unknown networks** for an account if it can use mobile data or the network
+  service cannot report cost. This includes systemd-networkd without
+  NetworkManager.
+- On battery, intervals double. You can also pause that account completely
+  on battery. Checks pause during sleep, in Power Saver, and when the battery
+  reports a low charge or reaches 20%. Emaild resumes with one overdue check
+  per account when conditions allow. Manual checks remain available.
+- The panel shows the current state and the latest successful Inbox check
+  for this session. The first check of a folder establishes a baseline.
+  Subsequent checks count newly observed unread messages in the refreshed
+  pages. The count is separate from total unread mail. Older pages do not
+  generate arrivals. Emaild uses provider IDs or Message-ID to avoid counting
+  recent copies across folders. A server that changes identifiers can make a
+  moved message look new. No desktop notifications are sent.
+- Temporary failures retry after one minute, then two, four and so on, up
+  to an hour. On battery the delay doubles up to the same limit. If a check
+  needs attention, review the account in Online Accounts, fix the connection
+  and try **Sync inbox**. A successful Inbox refresh resets the retry delay.
+
+Choose **Manual** and save to stop automatic checks. Pausing an account,
+revoking background access or replacing the connection clears its schedule.
+After restoring access, choose the interval again.
 
 ## Check your inbox
 
@@ -81,9 +119,11 @@ Emaild leaves your delivery rules alone.
 when there is more to fetch. Each request covers up to 50 headers per folder.
 If a busy account returns messages newer than ones already listed from a
 quieter account, Emaild reopens the affected page in date order.
-Missing IMAP identifiers can leave gaps. A fresh Gmail, Graph or JMAP refresh
-starts a new page sequence for that folder. Use **Load older** again to fetch
-earlier pages. Server counts can include messages you have yet to load.
+Missing IMAP identifiers can leave gaps. A manual Gmail, Graph or JMAP refresh
+starts a new page sequence for that folder. Scheduled checks keep older cached
+pages when refreshing the latest headers. If a burst of mail fills the whole
+new page, use **Load older** to fill any gap. Server counts can include
+messages you have yet to load.
 
 If a refresh fails, the last saved page for the folder stays available.
 Check the Email connection in Online Accounts and try the sync again.
@@ -816,7 +856,8 @@ safety acknowledgement. Emaild then disappears from HyprShelld search results
 and launch requests are blocked.
 
 Disabling the application retains its preferences, profiles, drafts, outbox and
-other local state. Re-enable it to use those stores again. Component disablement
+other local state. Re-enabling Emaild also resumes any previously scheduled
+inbox checks for accounts that still have access. Component disablement
 does not disconnect an Online Account or revoke provider-side authorization.
 
 ## Storage, privacy and troubleshooting

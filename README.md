@@ -122,7 +122,9 @@ separately enable its non-secret profile for Emaild. Emaild creates a private
 profile without requesting folders or messages. On request, it reads folders
 and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
 Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
-Custom delivery folders can join All Inboxes. Press **Ctrl+F** to
+Custom delivery folders can join All Inboxes. Optionally
+[schedule inbox checks](docs/emaild.md#schedule-inbox-checks) per account
+with network and battery controls. Press **Ctrl+F** to
 [search synced mail](docs/emaild.md#search-synced-mail) across accounts,
 including message text already saved on this device. Opening a message loads its body
 on demand and leaves its read status unchanged. You can

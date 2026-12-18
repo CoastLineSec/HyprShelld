@@ -197,6 +197,7 @@ public:
         emit SnapshotChanged(snapshot_.value(QStringLiteral("revision")).toULongLong());
     }
 
+    QVariantMap syncStatus;
     QVariantMap lastPreferences;
     QString lastRequestId;
     qulonglong lastExpectedRevision = 0;
@@ -583,6 +584,7 @@ public slots:
         return {};
     }
 
+    QVariantMap GetSyncStatus() { return syncStatus; }
     QVariantMap GetSnapshot()
     {
         ++readCount;
@@ -610,6 +612,7 @@ public slots:
 
 signals:
     void AttachmentProgress(const QString &request, int progress);
+    void SyncStatusChanged();
     void SnapshotChanged(qulonglong revision);
     void MailboxChanged(const QString &id, const QString &state, const QString &error);
     void AuthorityChanged(bool available);
@@ -647,7 +650,9 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 10);
+        QCOMPARE(projected.size(), 11);
+        QVERIFY(projected.value("backgroundEnabled").toBool());
+        QVERIFY(!projected.contains("syncInterval"));
         QCOMPARE(projected.value("sendingProvider").toString(), QStringLiteral("Fastmail"));
         QCOMPARE(projected.value("identityState").toString(), "unknown");
         QVERIFY(projected.value("syncEligible").toBool());
@@ -667,6 +672,37 @@ private slots:
             QVERIFY(!text.contains(connectionId));
             QVERIFY(!text.contains(bindingReceipt));
         }
+    }
+
+    void syncStatusStaysPrivateAndBoundToTheCurrentAccount()
+    {
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        QVariantMap status{{"bindingReceipt", bindingReceipt}, {"generation", 4ULL},
+            {"syncInterval", 15u}, {"allowMetered", false}, {"pauseOnBattery", true},
+            {"backgroundState", "scheduled"}, {"lastSyncUtcMs", 1000LL}, {"newMessages", 3u}};
+        runtime.syncStatus.insert(profileId, status);
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        const auto profile = [&] { return client.profiles().value(0).toMap(); };
+        QTRY_COMPARE(profile().value("syncInterval").toUInt(), 15u);
+        QCOMPARE(profile().value("newMessages").toUInt(), 3u);
+        QVERIFY(!profile().contains("bindingReceipt"));
+        QVERIFY(!profile().contains("generation"));
+        status.insert("generation", 5ULL);
+        runtime.syncStatus.insert(profileId, status);
+        emit runtime.SyncStatusChanged();
+        QTRY_VERIFY(!profile().contains("syncInterval"));
+        QSignalSpy failed(&client, &EmailClient::syncSettingsSaveFailed);
+        client.saveSyncSettings(profileId, 5, false, false);
+        QCOMPARE(failed.count(), 1);
+        status.insert("generation", 4ULL);
+        status.insert("privateField", "unexpected");
+        runtime.syncStatus.insert(profileId, status);
+        emit runtime.SyncStatusChanged();
+        QTest::qWait(50);
+        QVERIFY(!profile().contains("privateField"));
+        QVERIFY(!profile().contains("newMessages"));
     }
 
     void crossAccountSearchRetainsPrivateActionTargets()

@@ -37,7 +37,7 @@ namespace {
 constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
-constexpr auto currentCatalogSchema = 4;
+constexpr auto currentCatalogSchema = 5;
 constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumImapFolderIdentity = 1024;
@@ -669,10 +669,15 @@ PRAGMA user_version=4;
 }
 
 [[nodiscard]] bool migrateCatalog(sqlite3 *database, int version) {
-  if (version == 0)
-    return begin(database) &&
-           (createCatalogSchema(database) ? commit(database)
-                                          : (rollback(database), false));
+  if (version == 0) {
+    if (!begin(database))
+      return false;
+    if (!createCatalogSchema(database) || !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 4;
+  }
   if (version == 1) {
     if (!begin(database))
       return false;
@@ -741,11 +746,50 @@ PRAGMA user_version=4;
                 "UPDATE engine_state SET quiesce_request_id="
                 "'00000000-0000-4000-8000-000000000000' WHERE quiesced=1") &&
         execute(database, "PRAGMA user_version=4") && commit(database);
-    if (!okay)
+    if (!okay) {
       rollback(database);
-    return okay;
+      return false;
+    }
+    version = 4;
+  }
+  if (version == 4) {
+    // A background grant only authorizes scheduling. Existing accounts
+    // remain manual until the user chooses an interval for this binding.
+    constexpr auto settings = R"SQL(
+CREATE TABLE sync_settings (
+  profile_id TEXT PRIMARY KEY REFERENCES profiles(profile_id) ON DELETE CASCADE,
+  interval_minutes INTEGER NOT NULL CHECK(interval_minutes IN (0,5,15,30,60)),
+  allow_metered INTEGER NOT NULL CHECK(allow_metered IN (0,1)),
+  pause_on_battery INTEGER NOT NULL CHECK(pause_on_battery IN (0,1))
+);
+CREATE TRIGGER reset_sync_settings AFTER UPDATE ON profiles
+WHEN NEW.background_enabled=0 OR NEW.activation_state<>'active'
+  OR OLD.binding_receipt<>NEW.binding_receipt OR OLD.binding_generation<>NEW.binding_generation
+  OR OLD.connection_id<>NEW.connection_id OR OLD.provider_id<>NEW.provider_id
+  OR OLD.adapter_kind<>NEW.adapter_kind
+BEGIN
+  DELETE FROM sync_settings WHERE profile_id=NEW.profile_id;
+END;
+PRAGMA user_version=5;
+)SQL";
+    if (!begin(database))
+      return false;
+    if (!execute(database, settings) || !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 5;
   }
   return version == currentCatalogSchema;
+}
+
+[[nodiscard]] bool validSyncInterval(qint64 minutes) {
+  return minutes == 0 || minutes == 5 || minutes == 15 || minutes == 30 || minutes == 60;
+}
+
+[[nodiscard]] SyncSettings readSyncSettings(sqlite3_stmt *row, int index) {
+  return {sqlite3_column_int(row, index), sqlite3_column_int(row, index + 1) != 0,
+          sqlite3_column_int(row, index + 2) != 0};
 }
 
 [[nodiscard]] bool createProfileSchema(sqlite3 *database) {
@@ -836,6 +880,9 @@ CREATE TABLE offline_mutations (
 )SQL";
   return execute(database, sql);
 }
+
+[[nodiscard]] bool hasColumns(sqlite3 *database, QStringView table,
+                              const QStringList &required);
 
 [[nodiscard]] bool migrateProfile(sqlite3 *database, const int version) {
   if (version == currentProfileSchema)
@@ -1076,6 +1123,15 @@ SELECT outbox_id,adapter,message_id,email_id,checkpointed,uncertain
 FROM previous_submissions;
 DROP TABLE previous_submissions;
 )SQL";
+  // -1 means this folder has no arrival baseline yet. Do not derive one
+  // from the cache on upgrade, since it can contain only an older page.
+  constexpr auto arrivals = R"SQL(
+CREATE TABLE IF NOT EXISTS recent_arrivals (
+  digest BLOB PRIMARY KEY NOT NULL CHECK(length(digest)=32),
+  binding_generation INTEGER NOT NULL CHECK(binding_generation>0)
+);
+PRAGMA user_version=19;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1093,7 +1149,11 @@ DROP TABLE previous_submissions;
                     (!rebuildSubmissions || execute(database, renameSubmissions)) &&
                     execute(database, submissions) &&
                     (version != 15 || execute(database, migrateFastmail)) &&
-                    (!rebuildSubmissions || execute(database, migrateSubmissions)) && commit(database);
+                    (!rebuildSubmissions || execute(database, migrateSubmissions)) &&
+                    (hasColumns(database, u"folders", {QStringLiteral("arrival_mark")}) ||
+                     execute(database, "ALTER TABLE folders ADD COLUMN arrival_mark "
+                                       "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
+                    execute(database, arrivals) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1558,6 +1618,9 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                    QStringLiteral("activation_state"),
                    QStringLiteral("allowed_resource_ids"),
                    QStringLiteral("sending_identity_ids")}) ||
+      !hasColumns(database, u"sync_settings",
+                  {QStringLiteral("profile_id"), QStringLiteral("interval_minutes"),
+                   QStringLiteral("allow_metered"), QStringLiteral("pause_on_battery")}) ||
       !hasColumns(database, u"profile_retirements",
                   {QStringLiteral("profile_id"),
                    QStringLiteral("account_id"),
@@ -1724,8 +1787,10 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
          hasColumns(database, u"draft_senders",
                     {QStringLiteral("draft_id"), QStringLiteral("identity_id"),
                      QStringLiteral("address")}) &&
+         hasColumns(database, u"recent_arrivals",
+                    {QStringLiteral("digest"), QStringLiteral("binding_generation")}) &&
          hasColumns(database, u"folders",
-                    {QStringLiteral("folder_id"),
+                    {QStringLiteral("folder_id"), QStringLiteral("arrival_mark"),
                      QStringLiteral("binding_generation"),
                      QStringLiteral("server_name"),
                      QStringLiteral("delimiter"),
@@ -2192,15 +2257,16 @@ public:
   }
 
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>>
-  readBindings() const {
+  readBindings(QHash<QString, SyncSettings> *settings = nullptr) const {
     QVector<EmailProfileBinding> result;
     Statement statement;
     if (!statement.prepare(
             catalog.get(),
-            "SELECT profile_id,account_id,connection_id,provider_id,display_name,"
+            "SELECT p.profile_id,account_id,connection_id,provider_id,display_name,"
             "adapter_kind,binding_receipt,binding_generation,activation_state,"
-            "background_enabled,allowed_resource_ids,sending_identity_ids "
-            "FROM profiles ORDER BY rowid"))
+            "background_enabled,allowed_resource_ids,sending_identity_ids,"
+            "interval_minutes,allow_metered,pause_on_battery "
+            "FROM profiles p LEFT JOIN sync_settings USING(profile_id) ORDER BY p.rowid"))
       return std::nullopt;
     while (true) {
       const auto step = sqlite3_step(statement.get());
@@ -2225,6 +2291,9 @@ public:
           !decodeOpaqueIdList(readTextColumn(statement.get(), 11),
                               binding.sendingIdentityIds))
         return std::nullopt;
+      if (settings && binding.backgroundEnabled && binding.activationState == u"active" &&
+          validSyncInterval(sqlite3_column_int64(statement.get(), 12)))
+        settings->insert(binding.profileId, readSyncSettings(statement.get(), 12));
       result.push_back(std::move(binding));
       if (injectFailure(u"read-bindings-after-row"))
         return std::nullopt;
@@ -2359,7 +2428,8 @@ EmailStorageSnapshot EmailStorage::snapshot() const {
     result.quiesceRequestId = readTextColumn(state.get(), 3);
   }
   const auto preferences = readPreferences(impl_->catalog.get());
-  const auto bindings = impl_->readBindings();
+  QHash<QString, SyncSettings> settings;
+  const auto bindings = impl_->readBindings(&settings);
   if (!preferences || !bindings) {
     // Preserve the disable transaction for recovery, but never publish a
     // partial catalog as the user's current preferences or profile list.
@@ -2368,9 +2438,68 @@ EmailStorageSnapshot EmailStorage::snapshot() const {
   }
   result.preferences = *preferences;
   result.profiles.reserve(bindings->size());
-  for (const auto &binding : *bindings)
-    result.profiles.push_back(impl_->inspectProfile(binding));
+  for (const auto &binding : *bindings) {
+    auto summary = impl_->inspectProfile(binding);
+    summary.syncSettings = settings.value(binding.profileId);
+    result.profiles.push_back(std::move(summary));
+  }
   return result;
+}
+
+RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
+                                             const SyncSettings &settings) {
+  QMutexLocker lock(&impl_->mutex);
+  if (const auto opened = impl_->ensureMutable(); !opened.ok())
+    return {opened, 0};
+  const auto current = impl_->revision();
+  if (!validUuid(scope.profileId) || !validUuid(scope.bindingReceipt) ||
+      !scope.generation || !validSqliteUnsigned(scope.generation) ||
+      !validSyncInterval(settings.intervalMinutes))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-sync-settings")}, current};
+  auto *db = impl_->catalog.get();
+  if (!begin(db))
+    return {{StorageError::StorageFailure, sqliteDetail(db)}, current};
+  const auto fail = [&]() -> RevisionResult {
+    const auto detail = sqliteDetail(db);
+    rollback(db);
+    return {{StorageError::StorageFailure, detail}, current};
+  };
+  Statement granted;
+  if (!granted.prepare(db,
+          "SELECT interval_minutes,allow_metered,pause_on_battery FROM profiles "
+          "LEFT JOIN sync_settings USING(profile_id) WHERE profile_id=? AND "
+          "binding_receipt=? AND binding_generation=? AND activation_state='active' "
+          "AND background_enabled=1") ||
+      !bindText(granted.get(), 1, scope.profileId) ||
+      !bindText(granted.get(), 2, scope.bindingReceipt) ||
+      !bindUnsigned(granted.get(), 3, scope.generation))
+    return fail();
+  const auto step = sqlite3_step(granted.get());
+  if (step == SQLITE_DONE) {
+    rollback(db);
+    return {{StorageError::Conflict, QStringLiteral("background-sync-not-granted")}, current};
+  }
+  if (step != SQLITE_ROW)
+    return fail();
+  const auto same = readSyncSettings(granted.get(), 0) == settings;
+  if (sqlite3_step(granted.get()) != SQLITE_DONE)
+    return fail();
+  if (same) {
+    rollback(db);
+    return {{}, current};
+  }
+  Statement update;
+  quint64 next = 0;
+  if (!update.prepare(db,
+          "INSERT OR REPLACE INTO sync_settings(profile_id,interval_minutes,"
+          "allow_metered,pause_on_battery) VALUES(?,?,?,?)") ||
+      !bindText(update.get(), 1, scope.profileId) ||
+      sqlite3_bind_int(update.get(), 2, settings.intervalMinutes) != SQLITE_OK ||
+      sqlite3_bind_int(update.get(), 3, settings.allowMetered) != SQLITE_OK ||
+      sqlite3_bind_int(update.get(), 4, settings.pauseOnBattery) != SQLITE_OK ||
+      sqlite3_step(update.get()) != SQLITE_DONE || !impl_->advanceRevision(next) || !commit(db))
+    return fail();
+  return {{}, next};
 }
 
 RevisionResult EmailStorage::setPreferences(
@@ -3784,7 +3913,12 @@ StorageResult writeImapInventory(
   // first. Keywords are owned by the message on every schema.
   Statement clearStaleMessages;
   Statement clearStaleFolders;
-  if (!clearStaleMessages.prepare(
+  Statement clearStaleArrivals;
+  if (!clearStaleArrivals.prepare(
+          database.get(), "DELETE FROM recent_arrivals WHERE binding_generation<>?") ||
+      !bindUnsigned(clearStaleArrivals.get(), 1, bindingGeneration) ||
+      sqlite3_step(clearStaleArrivals.get()) != SQLITE_DONE ||
+      !clearStaleMessages.prepare(
           database.get(),
           "DELETE FROM messages WHERE binding_generation<>?") ||
       !bindUnsigned(clearStaleMessages.get(), 1, bindingGeneration) ||
@@ -3895,6 +4029,8 @@ StorageResult writeImapInventory(
             "message_count=excluded.message_count,"
             "unread_count=excluded.unread_count,"
             "display_path=excluded.display_path,"
+            "arrival_mark=CASE WHEN ?17 OR folders.special_use<>excluded.special_use "
+            "THEN -1 ELSE folders.arrival_mark END,"
             "included_in_inbox=CASE WHEN ?17 OR excluded.special_use<>'none' "
             "THEN 0 ELSE folders.included_in_inbox END,"
             "sync_cursor=CASE WHEN ?18 THEN '' ELSE folders.sync_cursor END,"
@@ -3925,6 +4061,26 @@ StorageResult writeImapInventory(
       return {StorageError::StorageFailure, sqliteDetail(database.get())};
   }
   return {};
+}
+
+// Native identifiers survive label changes across folders. IMAP UIDs are
+// folder-local, so use Message-ID for cross-folder matches when available.
+// Keep the fingerprint only, even after the original cache row disappears.
+[[nodiscard]] std::optional<bool> rememberArrival(
+    sqlite3 *db, quint64 generation, const ImapMessageEnvelope &message) {
+  if (message.nativeId.isEmpty() && message.rfcMessageId.isEmpty())
+    return true;
+  const auto key = message.nativeId.isEmpty() ? "rfc:" + message.rfcMessageId.toUtf8()
+                                             : "api:" + message.nativeId.toUtf8();
+  const auto digest = QCryptographicHash::hash(key, QCryptographicHash::Sha256);
+  Statement remember;
+  if (!remember.prepare(db, "INSERT INTO recent_arrivals(digest,binding_generation) "
+                            "VALUES(?,?) ON CONFLICT(digest) DO NOTHING") ||
+      !bindData(remember.get(), 1, digest) ||
+      !bindUnsigned(remember.get(), 2, generation) ||
+      sqlite3_step(remember.get()) != SQLITE_DONE)
+    return std::nullopt;
+  return sqlite3_changes(db) == 1;
 }
 
 ImapEnvelopeBatchResult writeImapEnvelopes(
@@ -3999,7 +4155,8 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   if (!folder.prepare(
           database.get(),
           "SELECT selectable,uid_validity,uid_next,highest_mod_sequence,"
-          "sync_cursor FROM folders WHERE folder_id=? AND "
+          "sync_cursor,special_use,included_in_inbox,arrival_mark "
+          "FROM folders WHERE folder_id=? AND "
           "binding_generation=?") ||
       !bindText(folder.get(), 1, batch.folderId) ||
       !bindUnsigned(folder.get(), 2, bindingGeneration))
@@ -4018,6 +4175,23 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   const auto storedCursor = readTextColumn(folder.get(), 4);
   result.uidValidityReset =
       inventoryReset || (storedUidValidity != 0 && storedUidValidity != batch.uidValidity);
+  const auto role = readTextColumn(folder.get(), 5);
+  const bool inbox = role == u"inbox" ||
+                     (role == u"none" && sqlite3_column_int(folder.get(), 6) == 1);
+  const qint64 previousMark = result.uidValidityReset ? -1 : sqlite3_column_int64(folder.get(), 7);
+  const bool native = batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
+  const bool forward = !batch.older && !batch.exactLookup &&
+                       batch.apiPage != ImapEnvelopeBatch::ApiPage::Older;
+  // API UIDs are hashes. Compare delivery times, allowing multiple new
+  // messages at the same instant. A complete IMAP range also covers holes.
+  qint64 nextMark = previousMark;
+  if (forward) {
+    const auto lastUid = completeRange ? batch.endUid - 1 : maximumUid;
+    nextMark = std::max(previousMark, native ? qint64(0) : qint64(lastUid));
+  }
+  const bool partialRefresh = native && batch.background && forward &&
+                              batch.cursor.startsWith(u"api:") && batch.cursor.size() > 4;
+  bool overlaps = false;
   if (!result.uidValidityReset &&
       ((batch.uidNext != 0 && storedUidNext != 0 &&
         batch.uidNext < storedUidNext) ||
@@ -4035,11 +4209,13 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
         sqlite3_step(clearMessages.get()) != SQLITE_DONE)
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
   } else if (completeRange || batch.apiPage == ImapEnvelopeBatch::ApiPage::First) {
-    // Preserve cached text for surviving messages. Only the scanned UID
-    // range is authoritative for IMAP. An API refresh starts a new sequence.
+    // A partial scheduled refresh only has authority over the new head
+    // of the mailbox. Preserve cached pages and any ties at the page edge.
     QByteArray sql = "DELETE FROM messages WHERE folder_id=? AND binding_generation=?";
     if (completeRange)
       sql += " AND imap_uid>=? AND imap_uid<?";
+    else if (partialRefresh)
+      sql += " AND internal_date_utc_ms>?";
     if (!messages.isEmpty()) {
       sql += " AND imap_uid NOT IN (?";
       sql += QByteArray(",?").repeated(messages.size() - 1);
@@ -4053,6 +4229,14 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                            !bindUnsigned(vanished.get(), 4, batch.endUid))))
       return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     int index = completeRange ? 5 : 3;
+    if (partialRefresh && !completeRange) {
+      const auto oldest = std::min_element(messages.cbegin(), messages.cend(),
+          [](const auto &a, const auto &b) { return a.internalDateUtcMs < b.internalDateUtcMs; });
+      const auto boundary = oldest == messages.cend() ? std::numeric_limits<qint64>::max()
+                                                     : oldest->internalDateUtcMs;
+      if (sqlite3_bind_int64(vanished.get(), index++, boundary) != SQLITE_OK)
+        return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    }
     for (const auto &message : messages)
       if (!bindUnsigned(vanished.get(), index++, message.uid))
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
@@ -4094,6 +4278,21 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                     QStringLiteral("conflicting-imap-message-id"));
       if (conflictStep != SQLITE_DONE)
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+    }
+    overlaps |= !storedMessageId.isEmpty();
+    if (forward && native)
+      nextMark = std::max(nextMark, message.internalDateUtcMs);
+    if (storedMessageId.isEmpty() || (forward && previousMark < 0)) {
+      const auto fresh = rememberArrival(database.get(), bindingGeneration, message);
+      if (!fresh)
+        return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+      constexpr auto excluded = imapMessageFlagSeen | imapMessageFlagDeleted |
+                                imapMessageFlagJunk | imapMessageFlagDraft;
+      const bool newer = native ? message.internalDateUtcMs >= previousMark
+                                : qint64(message.uid) > previousMark;
+      if (*fresh && inbox && forward && previousMark >= 0 && newer &&
+          !(message.systemFlags & excluded))
+        result.newMessageIds.append(messageId);
     }
     Statement upsert;
     if (storedMessageId.isEmpty()) {
@@ -4187,14 +4386,22 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                            ? batch.highestModSequence : storedHighestModSequence;
   const bool paged = completeRange || !messages.isEmpty() ||
                      batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
-  const auto cursor = paged && !batch.exactLookup
+  if (!messages.isEmpty() &&
+      !execute(database.get(), "DELETE FROM recent_arrivals WHERE rowid IN "
+                               "(SELECT rowid FROM recent_arrivals ORDER BY rowid DESC "
+                               "LIMIT -1 OFFSET 4096)"))
+    return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
+  // Retain the continuation reached by Load Older when the new page
+  // overlaps the cache. After a burst with no overlap, fill the gap first.
+  const bool resume = partialRefresh && overlaps && storedCursor.startsWith(u"api:");
+  const auto cursor = paged && !batch.exactLookup && !resume
                           ? batch.cursor
                           : result.uidValidityReset ? QString{} : storedCursor;
   Statement updateFolder;
   if (!updateFolder.prepare(
           database.get(),
           "UPDATE folders SET uid_validity=?,uid_next=?,highest_mod_sequence=?,"
-          "sync_cursor=?,updated_utc_ms=?,"
+          "sync_cursor=?,updated_utc_ms=?,arrival_mark=?10,"
           "oldest_uid=CASE WHEN ?9 OR oldest_uid=0 THEN ?8 WHEN ?8>0 "
           "THEN min(oldest_uid,?8) ELSE oldest_uid END "
           "WHERE folder_id=?6 AND binding_generation=?7") ||
@@ -4207,6 +4414,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
       !bindUnsigned(updateFolder.get(), 7, bindingGeneration) ||
       !bindUnsigned(updateFolder.get(), 8, batch.exactLookup ? 0 : batch.firstUid) ||
       sqlite3_bind_int(updateFolder.get(), 9, result.uidValidityReset) != SQLITE_OK ||
+      sqlite3_bind_int64(updateFolder.get(), 10, nextMark) != SQLITE_OK ||
       sqlite3_step(updateFolder.get()) != SQLITE_DONE ||
       sqlite3_changes(database.get()) != 1)
     return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
@@ -4886,7 +5094,8 @@ StorageResult EmailStorage::setInboxFolder(
     return {StorageError::ProfileUnavailable, error};
   Statement update;
   if (!update.prepare(database.get(),
-        "UPDATE folders SET included_in_inbox=? WHERE folder_id=? AND "
+        "UPDATE folders SET arrival_mark=CASE WHEN included_in_inbox<>?1 THEN -1 "
+        "ELSE arrival_mark END,included_in_inbox=?1 WHERE folder_id=?2 AND "
         "binding_generation=? AND selectable=1 AND special_use='none'") ||
       sqlite3_bind_int(update.get(), 1, included) != SQLITE_OK ||
       !bindText(update.get(), 2, folderId) ||

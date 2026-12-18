@@ -81,7 +81,8 @@ private:
   [[nodiscard]] EmailSyncOutcome savePage(
       const EmailProfileBinding &binding, const ImapPageRequest &request,
       const ImapSyncResult &result, const QString &forwardCursor,
-      bool native, GCancellable *cancellable) const;
+      bool native, GCancellable *cancellable, bool background = false,
+      bool older = false) const;
 
   EmailStorage &storage_;
   Runtime runtime_;

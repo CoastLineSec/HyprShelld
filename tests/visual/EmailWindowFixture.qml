@@ -91,6 +91,10 @@ ApplicationWindow {
         property string errorMessage: ""
         property string notice: ""
         property var profiles: []
+        property bool syncSettingsBusy: false
+        property string syncSettingsError: ""
+        signal syncSettingsSaved()
+        signal syncSettingsSaveFailed()
         property var folders: []
         property var messages: []
         property bool searchActive: false

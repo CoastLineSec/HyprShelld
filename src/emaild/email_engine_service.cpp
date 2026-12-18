@@ -7,6 +7,10 @@
 #include <atomic>
 #include "email_credential_lease_protocol.h"
 
+#include <ctime>
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusError>
@@ -206,6 +210,23 @@ bool supportsMailbox(const EmailProfileBinding &binding) {
   return binding.adapterKind == QStringLiteral("imap-smtp") ||
          binding.adapterKind == QStringLiteral("proton-mail-bridge") ||
          !EmailCredentialLease::mailApiEndpoint(binding.adapterKind).protocol.isEmpty();
+}
+
+qint64 elapsedMs() {
+  timespec time{};
+  clock_gettime(CLOCK_BOOTTIME, &time);
+  return time.tv_sec * 1000LL + time.tv_nsec / 1000000;
+}
+
+// Configd may wake the engine at login. This empty hint never grants access.
+bool updateWakeHint(const QString &root, bool needed) {
+  QFile file(root + QStringLiteral("/background"));
+  const QFileInfo info(file);
+  if (info.isSymLink() || (info.exists() && (!info.isFile() || info.size() != 0)))
+    return false;
+  if (!needed)
+    return !info.exists() || file.remove();
+  return info.exists() || file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
 }
 
 [[nodiscard]] bool hasMailbox(const EmailProfileSummary &profile) {
@@ -495,6 +516,10 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
     : QObject(parent), storage_(storage),
       verifyApplicationPeer_(std::move(verifyApplicationPeer)) {
   searchPool_.setMaxThreadCount(1);
+  syncTimer_.setSingleShot(true);
+  syncTimer_.setTimerType(Qt::PreciseTimer);
+  connect(&syncTimer_, &QTimer::timeout, this, &EmailEngineService::runScheduledSync);
+  connect(this, &EmailEngineService::SnapshotChanged, this, &EmailEngineService::reconcileSchedules);
   connect(&applicationWatcher_, &QDBusServiceWatcher::serviceOwnerChanged,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
     if (oldOwner.isEmpty())
@@ -524,6 +549,11 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (!available && syncCanceller_)
     syncCanceller_(std::nullopt);
   authorityAvailable_ = available;
+  if (!available) {
+    syncTimer_.stop();
+    schedules_.clear();
+    schedulesEnabled_ = false;
+  }
   emit AuthorityChanged(available);
   if (available) {
     const auto revision = storage_.snapshot().revision;
@@ -540,6 +570,142 @@ void EmailEngineService::setSyncRuntime(SyncRequester requester,
                                         SyncCanceller canceller) {
   syncRequester_ = std::move(requester);
   syncCanceller_ = std::move(canceller);
+  reconcileSchedules();
+}
+
+void EmailEngineService::setSyncConditions(SyncConditions conditions) {
+  if (conditions_ == conditions)
+    return;
+  conditions_ = conditions;
+  scheduleNext();
+  if (!schedules_.isEmpty())
+    emit SyncStatusChanged();
+}
+
+void EmailEngineService::reconcileSchedules() {
+  if (!authorityAvailable_)
+    return;
+  const auto snapshot = storage_.snapshot();
+  schedulesEnabled_ = snapshot.revision && !snapshot.quiesced &&
+                      snapshot.preferences.backgroundEnabled;
+  QMap<QString, SyncSchedule> next;
+  bool scheduled = false;
+  for (const auto &profile : snapshot.profiles) {
+    const auto &binding = profile.binding;
+    if (!hasMailbox(profile) || !binding.backgroundEnabled)
+      continue;
+    scheduled |= profile.syncSettings.intervalMinutes != 0;
+    auto previous = schedules_.value(binding.profileId);
+    if (previous.binding.bindingReceipt != binding.bindingReceipt ||
+        previous.binding.bindingGeneration != binding.bindingGeneration ||
+        previous.settings != profile.syncSettings)
+      previous = {binding, profile.syncSettings, elapsedMs()};
+    next.insert(binding.profileId, previous);
+  }
+  schedules_ = std::move(next);
+  if (snapshot.revision && !snapshot.quiesced &&
+      !updateWakeHint(storage_.rootPath(), schedulesEnabled_ && scheduled))
+    qWarning("Emaild could not update the background startup hint.");
+  scheduleNext();
+  emit SyncStatusChanged();
+}
+
+void EmailEngineService::scheduleNext() {
+  syncTimer_.stop();
+  // Condition changes must never cancel a foreground read, send or refresh.
+  for (auto it = pendingTargets_.cbegin(); it != pendingTargets_.cend(); ++it) {
+    if (!it->background)
+      continue;
+    auto item = schedules_.find(it.key());
+    if (item == schedules_.end() || !item->checking ||
+        !item->eligible(conditions_, schedulesEnabled_)) {
+      if (item != schedules_.end())
+        item->checking = false;
+      if (syncCanceller_)
+        syncCanceller_(it.key());
+    }
+  }
+  if (!syncRequester_ || !authorityAvailable_ || !pendingSyncProfiles_.isEmpty() ||
+      !activeReads_.isEmpty() || !queuedReads_.isEmpty())
+    return;
+  std::optional<qint64> due;
+  for (const auto &item : std::as_const(schedules_)) {
+    if (item.eligible(conditions_, schedulesEnabled_) &&
+        (!due || item.dueAt(conditions_) < *due))
+      due = item.dueAt(conditions_);
+  }
+  if (due)
+    syncTimer_.start(int(std::max<qint64>(0, *due - elapsedMs())));
+}
+
+void EmailEngineService::runScheduledSync() {
+  if (!authorityAvailable_ || !schedulesEnabled_ || !syncRequester_ ||
+      !pendingSyncProfiles_.isEmpty() || !activeReads_.isEmpty() || !queuedReads_.isEmpty())
+    return;
+  const auto now = elapsedMs();
+  auto pick = schedules_.end();
+  for (auto it = schedules_.begin(); it != schedules_.end(); ++it) {
+    if (it->eligible(conditions_, schedulesEnabled_) && it->dueAt(conditions_) <= now &&
+        (pick == schedules_.end() || it->dueAt(conditions_) < pick->dueAt(conditions_)))
+      pick = it;
+  }
+  if (pick == schedules_.end()) {
+    scheduleNext();
+    return;
+  }
+  pick->checking = true;
+  MailboxTarget target;
+  target.background = true;
+  if (!startSync(pick->binding, target, {})) {
+    pick->complete(now, 0, 0, u"sync-worker-unavailable");
+    scheduleNext();
+  }
+  emit SyncStatusChanged();
+}
+
+QVariantMap EmailEngineService::GetSyncStatus() {
+  if (!admitApplicationAccess())
+    return {};
+  QVariantMap profiles;
+  for (const auto &item : std::as_const(schedules_)) {
+    profiles.insert(item.binding.profileId, QVariantMap{
+        {QStringLiteral("bindingReceipt"), item.binding.bindingReceipt},
+        {QStringLiteral("generation"), item.binding.bindingGeneration},
+        {QStringLiteral("syncInterval"), uint(item.settings.intervalMinutes)},
+        {QStringLiteral("allowMetered"), item.settings.allowMetered},
+        {QStringLiteral("pauseOnBattery"), item.settings.pauseOnBattery},
+        {QStringLiteral("backgroundState"), item.state(conditions_, schedulesEnabled_)},
+        {QStringLiteral("lastSyncUtcMs"), item.lastSyncUtcMs},
+        {QStringLiteral("newMessages"), uint(item.newMessages)},
+    });
+  }
+  return profiles;
+}
+
+qulonglong EmailEngineService::SetSyncSettings(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    uint intervalMinutes, bool allowMetered, bool pauseOnBattery) {
+  if (!admitApplicationAccess())
+    return 0;
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || !binding->backgroundEnabled || binding->bindingReceipt != bindingReceipt ||
+      binding->bindingGeneration != generation || intervalMinutes > 60) {
+    fail(emailError(u"ProfileUnavailable"), QStringLiteral("Background access is unavailable."));
+    return 0;
+  }
+  if (intervalMinutes && !updateWakeHint(storage_.rootPath(), true)) {
+    fail(emailError(u"StorageFailure"), QStringLiteral("Cannot enable background startup."));
+    return 0;
+  }
+  const auto result = storage_.setSyncSettings({profileId, bindingReceipt, generation},
+                                              {int(intervalMinutes), allowMetered, pauseOnBattery});
+  if (!result.ok()) {
+    reconcileSchedules();
+    fail(errorName(result.error), QStringLiteral("Automatic refresh settings could not be saved."));
+    return 0;
+  }
+  emit SnapshotChanged(result.revision);
+  return result.revision;
 }
 
 QVariantMap EmailEngineService::GetSnapshot() {
@@ -999,6 +1165,7 @@ QVariantMap EmailEngineService::requestChange(const ProfileScope &scope, Mailbox
     guard->pendingTargets_.remove(id);
     guard->foregroundOwners_.remove(id);
     guard->dispatchRead(id);
+    guard->scheduleNext();
     const auto current = guard->profileBinding(id, true);
     if (!guard->authorityAvailable_ || !current ||
         current->bindingReceipt != binding.bindingReceipt ||
@@ -1245,6 +1412,7 @@ void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
     read->reply(QStringLiteral("unavailable"));
   }
   dispatchRead(profileId);
+  scheduleNext();
 }
 
 void EmailEngineService::cancelReads(const QString &profileId, const QString &owner) {
@@ -1298,7 +1466,9 @@ QVariantMap EmailEngineService::RequestFolderSync(
     return {};
   }
   const MailboxTarget selection{target, older};
-  if (syncing(*binding) && pendingTargets_.value(profileId) == selection)
+  auto pending = pendingTargets_.value(profileId);
+  pending.background = false; // A manual Inbox check may join an automatic one.
+  if (syncing(*binding) && pending == selection)
     return {
         {QStringLiteral("version"), emailInterfaceVersion},
         {QStringLiteral("requestId"), requestId},
@@ -1316,15 +1486,31 @@ QVariantMap EmailEngineService::RequestFolderSync(
     return {};
   }
 
-  pendingSyncProfiles_.insert(profileId, {bindingReceipt, bindingGeneration});
+  if (!startSync(*binding, selection, message().service())) {
+    fail(emailError(u"AdapterUnavailable"),
+         QStringLiteral("The mail synchronization worker is stopping."));
+    return {};
+  }
+  return {
+      {QStringLiteral("version"), emailInterfaceVersion},
+      {QStringLiteral("requestId"), requestId},
+      {QStringLiteral("profileId"), profileId},
+      {QStringLiteral("state"), QStringLiteral("queued")},
+  };
+}
+
+bool EmailEngineService::startSync(const EmailProfileBinding &binding,
+                                   const MailboxTarget &selection, const QString &owner) {
+  const auto &profileId = binding.profileId;
+  pendingSyncProfiles_.insert(profileId, {binding.bindingReceipt, binding.bindingGeneration});
   pendingTargets_.insert(profileId, selection);
-  if (!binding->backgroundEnabled)
-    foregroundOwners_.insert(profileId, message().service());
+  if (!selection.background && !binding.backgroundEnabled)
+    foregroundOwners_.insert(profileId, owner);
   syncErrors_.remove(profileId);
   emit MailboxChanged(profileId, QStringLiteral("synchronizing"), {});
   QPointer<EmailEngineService> guarded(this);
   const auto accepted = syncRequester_(
-      *binding, selection, [guarded, binding = *binding](EmailSyncOutcome outcome) mutable {
+      binding, selection, [guarded, binding](EmailSyncOutcome outcome) mutable {
         if (!guarded)
           return;
         QMetaObject::invokeMethod(
@@ -1343,16 +1529,9 @@ QVariantMap EmailEngineService::RequestFolderSync(
     syncErrors_.insert(profileId, QStringLiteral("sync-worker-unavailable"));
     emit MailboxChanged(profileId, QStringLiteral("degraded"),
                         QStringLiteral("sync-worker-unavailable"));
-    fail(emailError(u"AdapterUnavailable"),
-         QStringLiteral("The mail synchronization worker is stopping."));
-    return {};
+    return false;
   }
-  return {
-      {QStringLiteral("version"), emailInterfaceVersion},
-      {QStringLiteral("requestId"), requestId},
-      {QStringLiteral("profileId"), profileId},
-      {QStringLiteral("state"), QStringLiteral("queued")},
-  };
+  return true;
 }
 
 qulonglong EmailEngineService::SetPreferences(
@@ -2189,7 +2368,7 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
   if (!syncing(binding))
     return;
   pendingSyncProfiles_.remove(binding.profileId);
-  pendingTargets_.remove(binding.profileId);
+  const auto target = pendingTargets_.take(binding.profileId);
   foregroundOwners_.remove(binding.profileId);
   dispatchRead(binding.profileId);
   const auto current = profileBinding(binding.profileId, true);
@@ -2205,6 +2384,18 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
       outcome.state != QStringLiteral("cancelled")) {
     outcome.state = QStringLiteral("degraded");
     outcome.errorCode = QStringLiteral("adapter-invalid-result");
+  }
+  auto schedule = schedules_.find(binding.profileId);
+  if (schedule != schedules_.end() && target.id == u"inbox" && !target.older) {
+    if (target.background && !schedule->checking) {
+      // A revoked or paused operation must not record a late success.
+      outcome = {QStringLiteral("cancelled"), {}};
+    } else if (outcome.state == u"metadata-ready" || target.background) {
+      const auto error = outcome.state == u"metadata-ready" ? QString{} :
+          outcome.errorCode.isEmpty() ? QStringLiteral("interrupted") : outcome.errorCode;
+      schedule->complete(elapsedMs(), QDateTime::currentMSecsSinceEpoch(),
+                         int(outcome.newMessageIds.size()), error);
+    }
   }
   if (outcome.state == QStringLiteral("degraded"))
     syncErrors_.insert(binding.profileId, outcome.errorCode);

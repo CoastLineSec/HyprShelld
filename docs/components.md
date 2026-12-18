@@ -55,8 +55,11 @@ disabling it; your saved events, accounts and preferences are retained.
 **Emaild** is also a Shell Application, with an independent background engine.
 Enabling the component makes the application available; it does not grant
 access to a connected mailbox. Grant each account separately in **Settings →
-Online Accounts**. Disabling Emaild first checkpoints its local stores and
-retains profiles, drafts, queued work and preferences. See [Emaild](emaild.md).
+Online Accounts**. If you [schedule inbox checks](emaild.md#schedule-inbox-checks),
+the engine can start at sign-in with the window closed. Disabling Emaild
+stops automatic checks, checkpoints local stores and retains profiles,
+drafts, queued work and preferences. Re-enabling it resumes saved schedules
+for authorized accounts.
 
 ## Add a plugin folder
 

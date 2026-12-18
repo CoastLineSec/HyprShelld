@@ -172,6 +172,22 @@ five minutes, subject to provider expiry. Each password role binds the
 protocol, login, host, port, transport security and any required Bridge
 certificate pin.
 
+The verified EmailApp1 owner can read GetSyncStatus and save SetSyncSettings
+for a specific active profile receipt and generation with background access.
+The schedule is independent of account authorization and defaults to Manual.
+It resets on a pause, revocation or binding change. SyncStatusChanged carries
+no account data. The public snapshot does not contain arrival counts.
+
+Configd may activate the fixed Email1 service when Emaild is enabled and an
+empty background hint exists in Emaild's data directory. That hint conveys no
+authority. The engine rechecks the active binding and saved interval before
+using the existing incoming or API lease path. An automatic check covers
+Inbox headers and explicitly included folders only. It cannot initiate an
+outgoing identity probe, submission, attachment download or flag mutation.
+Per-folder IMAP UID or API delivery time baselines and a bounded set of
+4,096 recent identifier digests commit with the headers. They suppress initial
+and repeated arrivals without keeping a second copy of the message.
+
 Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
 owner for an active matching receipt and generation. Foreground work stops
 when that owner goes away. The worker commits inventory, selected folder
