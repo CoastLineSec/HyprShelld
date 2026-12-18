@@ -33,7 +33,7 @@ target_include_directories(hyprshelld-emaild-mailbox-service-test PRIVATE
 target_link_libraries(hyprshelld-emaild-mailbox-service-test PRIVATE
     hyprshelld-emaild-core hyprshelld-email-client Qt6::Test SQLite3::SQLite3)
 find_program(HYPRSHELLD_EMAILD_DBUS_RUN_SESSION NAMES dbus-run-session REQUIRED)
-foreach(kind IN ITEMS sync-conditions background-sync imap-sync sync-coordinator api-mail smtp smtp-send html)
+foreach(kind IN ITEMS sync-conditions background-sync notifications imap-sync sync-coordinator api-mail smtp smtp-send html)
     string(REPLACE "-" "_" test_source "${kind}")
     qt_add_executable(hyprshelld-emaild-${kind}-test emaild_${test_source}_test.cpp)
     target_link_libraries(hyprshelld-emaild-${kind}-test PRIVATE
@@ -45,6 +45,10 @@ foreach(kind IN ITEMS sync-conditions background-sync imap-sync sync-coordinator
     set_tests_properties(emaild-${kind} PROPERTIES TIMEOUT 90 LABELS email)
 endforeach()
 target_link_libraries(hyprshelld-emaild-background-sync-test PRIVATE hyprshelld-email-client Qt6::Gui)
+target_link_libraries(hyprshelld-emaild-notifications-test PRIVATE hyprshelld-email-client Qt6::Gui)
+target_compile_definitions(hyprshelld-emaild-notifications-test PRIVATE
+    HYPRSHELLD_TEST_NOTIFICATIOND="$<TARGET_FILE:hyprshelld-notification-fixture>")
+add_dependencies(hyprshelld-emaild-notifications-test hyprshelld-notification-fixture)
 set_tests_properties(emaild-imap-sync PROPERTIES TIMEOUT 150)
 qt_add_dbus_adaptor(email_test_adaptor
     "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"

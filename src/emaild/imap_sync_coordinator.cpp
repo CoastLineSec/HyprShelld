@@ -72,6 +72,10 @@ namespace {
     result |= imapMessageFlagDeleted;
   if ((flags & ImapMessageDraft) != 0)
     result |= imapMessageFlagDraft;
+  if ((flags & ImapMessageJunk) != 0)
+    result |= imapMessageFlagJunk;
+  if ((flags & ImapMessageNotJunk) != 0)
+    result |= imapMessageFlagNotJunk;
   return result;
 }
 
@@ -178,6 +182,7 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
   Q_ASSERT(thread() == QThread::currentThread());
   const bool native = !EmailCredentialLease::mailApiEndpoint(binding.adapterKind).protocol.isEmpty();
   if (stopping_ || !runtime_.acquireLease || !completion ||
+      (target.previewNewest && !target.background) ||
       (target.background && (!binding.backgroundEnabled || target.id != u"inbox" ||
                              target.older || target.read || target.submission || target.flags ||
                              target.organization || !target.attachmentId.isEmpty())) ||
@@ -225,7 +230,7 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
           return;
         QMetaObject::invokeMethod(
             guarded,
-            [guarded, profileId, cancellation,
+            [guarded, profileId, cancellation, background = target.background,
              completion = std::move(completion),
              outcome = std::move(outcome)]() mutable {
               if (!guarded)
@@ -234,6 +239,10 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
               if (current != cancellation)
                 return;
               guarded->active_.remove(profileId);
+              // A background check may be cancelled while fetching a preview
+              // or while its completion is waiting on the event loop.
+              if (background && cancelled(cancellation.data()))
+                outcome = cancellationOutcome();
               completion(std::move(outcome));
             },
             Qt::QueuedConnection);
@@ -448,6 +457,15 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
   // alias rules route mail to an explicitly included user folder.
   const QDeadlineTimer deadline(60000);
   EmailSyncOutcome outcome{QStringLiteral("metadata-ready"), {}};
+  // Earlier folders have already committed their arrival baselines. Keep
+  // those IDs on transient failure, never on cancellation or binding loss.
+  const auto partial = [&](EmailSyncOutcome failure) {
+    if (cancelled(cancellable))
+      return cancellationOutcome();
+    if (target.background && failure.state == u"degraded")
+      failure.newMessageIds = outcome.newMessageIds;
+    return failure;
+  };
   QSet<QString> visited;
   while (true) {
     if (cancelled(cancellable))
@@ -459,9 +477,9 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     if (it == inventory.folders.cend() && !visited.isEmpty())
       break;
     if (deadline.hasExpired() || visited.size() >= maximumImapFolders)
-      return {QStringLiteral("degraded"), QStringLiteral("timed-out")};
+      return partial({QStringLiteral("degraded"), QStringLiteral("timed-out")});
     if (lease.expiresAtUnixMs <= QDateTime::currentMSecsSinceEpoch())
-      return {QStringLiteral("degraded"), QStringLiteral("credential-expired")};
+      return partial({QStringLiteral("degraded"), QStringLiteral("credential-expired")});
 
     ImapPageRequest page;
     page.maximumMessages = options_.pageSize;
@@ -526,13 +544,48 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     }
     if (saved.state != u"metadata-ready" || !group ||
         (result.status == ImapSyncStatus::FolderUnavailable && visited.isEmpty()))
-      return saved;
+      return partial(saved);
     outcome.newMessageIds.append(saved.newMessageIds);
     if (result.selectedFolder)
       visited.insert(folderId(binding.profileId, result.selectedFolder->serverIdentity));
     inventory = readFolders();
     if (!inventory.ok())
-      return storageFailure(inventory, cancellable);
+      return partial(storageFailure(inventory, cancellable));
+  }
+  // Only the explicit text-preview option can extend a header check. Use
+  // the same incoming lease and bounded, non-marking reader for one message.
+  // A failed preview still leaves a useful subject and a successful sync.
+  if (target.background && target.previewNewest && !outcome.newMessageIds.isEmpty() &&
+      !cancelled(cancellable) && !deadline.hasExpired() &&
+      lease.expiresAtUnixMs > QDateTime::currentMSecsSinceEpoch()) {
+    const ProfileScope scope{binding.profileId, binding.bindingReceipt, binding.bindingGeneration};
+    const auto arrivals = storage_.notificationMessages(scope, outcome.newMessageIds);
+    if (arrivals.ok() && arrivals.textPreview && !arrivals.messages.isEmpty()) {
+      const auto &newest = arrivals.messages.first();
+      const auto local = storage_.readMessage(scope, newest.folderId, newest.messageId);
+      if (local.ok() && !local.cachedText && !cancelled(cancellable)) {
+        const auto &source = local.source;
+        ImapPageRequest preview;
+        preview.folderServerIdentity = source.serverIdentity;
+        preview.expectedUidValidity = source.uidValidity;
+        preview.body = BodyRequest{source.uid, source.rfcSize, source.nativeId, {}, {}};
+        auto reply = native
+            ? runtime_.apiSync(binding.adapterKind, lease, preview, cancellable)
+            : runtime_.sync(endpoint, lease.secret.bytes(), preview, cancellable);
+        if (cancelled(cancellable) || reply.status == ImapSyncStatus::Cancelled)
+          return cancellationOutcome();
+        if (reply.status == ImapSyncStatus::Ready &&
+            (reply.body.state == BodyState::PlainText || reply.body.state == BodyState::Html)) {
+          auto text = std::move(reply.body.plainText);
+          if (text.trimmed().isEmpty() && reply.body.state == BodyState::Html)
+            text = cleanEmailHtml(reply.body.htmlText).plainText;
+          if (text.isValidUtf16() && !text.contains(QChar::Null)) {
+            outcome.previewMessageId = newest.messageId;
+            outcome.previewText = text.left(640).simplified();
+          }
+        }
+      }
+    }
   }
   return outcome;
 }

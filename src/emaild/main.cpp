@@ -3,6 +3,8 @@
 #include "imap_sync_coordinator.h"
 #include "email_quiescence_recovery.h"
 #include "application/first_party_application_gate.h"
+#include "application/session_bus_peer.h"
+#include "notificationd/banner_protocol.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -44,6 +46,19 @@ int main(int argc, char **argv) {
                                                            &application);
   HyprShelld::Emaild::EmailEngineService service(storage);
   service.setAuthorityAvailable(false);
+  const auto address = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
+  const auto notifications = address.isEmpty() ? bus
+      : QDBusConnection::connectToBus(address, QStringLiteral("emaild-notifications"));
+  service.setNotificationRuntime(notifications, address.isEmpty()
+      ? HyprShelld::BannerProtocol::shellServer : HyprShelld::BannerProtocol::server,
+      [installed = address.isEmpty()](const auto &connection, const auto &owner) {
+        return HyprShelld::isSessionBusPeer(connection, owner,
+            installed ? "hyprshelld-notificationd.service" : nullptr, HYPRSHELLD_NOTIFICATIOND_PATH);
+      }, [bus] {
+        QString error;
+        return HyprShelld::launchFirstPartyApplication(
+            HyprShelld::FirstPartyApplication::Emaild, bus, error);
+      });
   service.setSyncRuntime(
       [&syncCoordinator](HyprShelld::Emaild::EmailProfileBinding binding,
                          HyprShelld::Emaild::MailboxTarget target,

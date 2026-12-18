@@ -134,10 +134,10 @@ TestCase {
                 property var savedSchedules: []
                 signal syncSettingsSaved()
                 signal syncSettingsSaveFailed()
-                function saveSyncSettings(id, interval, metered, battery) {
+                function saveSyncSettings(id, interval, metered, battery, notify, preview) {
                     syncSettingsBusy = true;
                     syncSettingsError = "";
-                    savedSchedules = savedSchedules.concat([[id, interval, metered, battery]]);
+                    savedSchedules = savedSchedules.concat([[id, interval, metered, battery, notify, preview]]);
                 }
                 function finishSyncSettings(error = "") {
                     syncSettingsBusy = false;
@@ -146,10 +146,11 @@ TestCase {
                         syncSettingsSaveFailed();
                         return;
                     }
-                    const [id, syncInterval, allowMetered, pauseOnBattery] = savedSchedules[savedSchedules.length - 1];
+                    const [id, syncInterval, allowMetered, pauseOnBattery, notificationsEnabled, notificationPreview]
+                        = savedSchedules[savedSchedules.length - 1];
                     profiles = profiles.map(row => row.profileId === id
                         ? Object.assign({}, row, {syncInterval, allowMetered, pauseOnBattery,
-                            backgroundState: syncInterval ? "scheduled" : "manual"}) : row);
+                            notificationsEnabled, notificationPreview, backgroundState: syncInterval ? "scheduled" : "manual"}) : row);
                     syncSettingsSaved();
                 }
                 property bool hasNewer: false
@@ -161,6 +162,9 @@ TestCase {
                 function olderMessages() { ++pageMove; }
                 function setInboxFolder(profileId, folderId, included) { inboxChange = [profileId, folderId, included]; }
                 property int accountsOpenCount: 0
+                signal notificationRequested(string profileId, string scope, string folderId, string messageId)
+                property bool deferNavigation: false
+                property string activeFolder: ""
                 property string requestedProfileId: ""
                 property string requestedFolderId: ""
                 property string requestedMessageId: ""
@@ -321,10 +325,19 @@ TestCase {
                     draftFinished("save", scope, {revision}, "");
                 }
 
-                function selectProfile(profileId) { requestedProfileId = profileId; }
+                function selectProfile(profileId) {
+                    requestedProfileId = profileId;
+                    if (deferNavigation) {
+                        activeFolder = "";
+                        busy = true;
+                    }
+                }
                 function selectFolder(profileId, folderId) {
                     requestedProfileId = profileId;
                     requestedFolderId = folderId;
+                    activeFolder = folderId;
+                    if (deferNavigation)
+                        busy = true;
                 }
                 function selectMessage(messageId) {
                     requestedMessageId = messageId;
@@ -3143,7 +3156,7 @@ TestCase {
         const mail = window.mail;
         mail.profiles = mail.profiles.map(row => Object.assign({}, row, {
             backgroundEnabled: true, syncInterval: 0, allowMetered: false,
-            pauseOnBattery: false, backgroundState: "manual"
+            pauseOnBattery: false, backgroundState: "manual", notificationsEnabled: false, notificationPreview: "count"
         }));
         const dialog = window.view.preferencesEditor;
         dialog.showPreferences();
@@ -3188,19 +3201,19 @@ TestCase {
         verify(battery.checked && !metered.checked);
         dialog.draftDensity = "compact";
         save.click();
-        compare(mail.savedSchedules, [["profile-1", 15, true, false]]);
+        compare(mail.savedSchedules, [["profile-1", 15, true, false, false, "count"]]);
         verify(!save.enabled && !window.preferences.busy);
         window.preferences.saved();
         verify(dialog.visible && dialog.awaitingSave);
         mail.finishSyncSettings();
-        compare(mail.savedSchedules[1], ["profile-2", 5, false, true]);
+        compare(mail.savedSchedules[1], ["profile-2", 5, false, true, false, "count"]);
         mail.finishSyncSettings("Please try again");
         compare(dialog.senderError, "Please try again");
         verify(dialog.dirty && save.enabled && battery.checked);
         compare(accounts.displayText, "Studio");
         save.click();
         compare(mail.savedSchedules.length, 3);
-        compare(mail.savedSchedules[2], ["profile-2", 5, false, true]);
+        compare(mail.savedSchedules[2], ["profile-2", 5, false, true, false, "count"]);
         mail.finishSyncSettings();
         compare(window.preferences.lastDensity, "compact");
         verify(window.preferences.busy && dialog.visible);
@@ -3208,6 +3221,248 @@ TestCase {
         window.preferences.saved();
         tryCompare(dialog, "visible", false);
         compare(mail.syncRequests.length, 0);
+    }
+
+    function test_notificationOpenWaitsForExactMailbox() {
+        const window = openWindow({width: 480, height: 480}, false);
+        const mail = window.mail;
+        mail.ready = false;
+        mail.available = false;
+        mail.busy = true;
+        mail.deferNavigation = true;
+        mail.notificationRequested("profile-2", "work", "alias", "message-1");
+        mail.profiles = sampleProfiles().map(row => Object.assign({}, row, {
+            syncEligible: true, draftScope: row.profileId === "profile-1" ? "home" : "work"
+        }));
+        mail.folders = sampleFolders();
+        mail.messages = sampleMessages();
+        mail.ready = true;
+        mail.available = true;
+        tryCompare(window.view, "selectedProfileId", "profile-1");
+        compare(mail.requestedProfileId, "");
+        mail.busy = false;
+        tryCompare(mail, "requestedProfileId", "profile-2");
+        compare(mail.requestedFolderId, "");
+        compare(mail.requestedMessageId, "");
+        mail.folders = sampleFolders().concat([
+            {profileId: "profile-2", folderId: "alias", name: "Projects", role: "folder"}
+        ]);
+        mail.activeFolder = "inbox-2";
+        mail.busy = false;
+        tryCompare(mail, "requestedFolderId", "alias");
+        compare(mail.requestedMessageId, "");
+        const target = Object.assign({}, sampleMessages()[0], {
+            profileId: "profile-2", folderId: "alias", subject: "From the correct account", metadataOnly: true
+        });
+        mail.messages = sampleMessages().concat([target]);
+        mail.busy = false;
+        tryCompare(mail, "requestedMessageId", "message-1");
+        compare(window.view.selectedMessage.subject, target.subject);
+        compare(window.view.compactPage, 2);
+        compare(mail.syncRequests.length, 0);
+    }
+
+    function test_notificationOpenMissingAndStale() {
+        const window = managementWindow();
+        const mail = window.mail;
+        mail.messages = sampleMessages();
+        mail.notificationRequested("profile-1", "profile-1", "inbox-1", "missing");
+        tryCompare(mail, "requestedFolderId", "inbox-1");
+        waitForRendering(window.view);
+        compare(window.view.selectedMessageId, "");
+        compare(mail.requestedMessageId, "");
+        mail.notificationRequested("profile-2", "other", "inbox-2", "message-2");
+        waitForRendering(window.view);
+        compare(window.view.selectedProfileId, "profile-1");
+        mail.deferNavigation = true;
+        mail.notificationRequested("profile-1", "profile-1", "sent-1", "message-3");
+        tryCompare(mail, "busy", true);
+        mail.profiles = mail.profiles.map(row => Object.assign({}, row, {draftScope: "reconnected"}));
+        mail.busy = false;
+        waitForRendering(window.view);
+        compare(mail.requestedFolderId, "inbox-1");
+        compare(mail.requestedMessageId, "");
+    }
+
+    function test_notificationOpenYieldsToNavigation() {
+        const window = managementWindow();
+        const mail = window.mail;
+        mail.messages = sampleMessages();
+        mail.deferNavigation = true;
+        mail.notificationRequested("profile-1", "profile-1", "sent-1", "message-3");
+        tryCompare(mail, "requestedProfileId", "profile-1");
+        window.view.selectFolder("profile-1", "inbox-1");
+        mail.busy = false;
+        waitForRendering(window.view);
+        compare(mail.requestedFolderId, "inbox-1");
+        compare(mail.requestedMessageId, "");
+        mail.deferNavigation = false;
+        mail.busy = true;
+        mail.notificationRequested("profile-1", "profile-1", "sent-1", "message-3");
+        mail.notificationRequested("profile-1", "profile-1", "inbox-1", "message-2");
+        mail.busy = false;
+        tryCompare(mail, "requestedMessageId", "message-2");
+        compare(window.view.selectedMessageId, "message-2");
+    }
+
+    function test_notificationOpenPreservesEditorAndModal() {
+        const window = managementWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        mail.notificationRequested("profile-1", "profile-1", "inbox-1", "message-1");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(window.view.selectedProfileId, "all");
+        window.view.selectProfile("profile-2");
+        window.view.selectLocalDrafts();
+        compose(window);
+        draftControl(window, "Subject").text = "Keep these edits";
+        mail.notificationRequested("profile-1", "profile-1", "inbox-1", "message-1");
+        waitForRendering(window.view);
+        compare(window.view.selectedProfileId, "profile-2");
+        compare(draftControl(window, "Subject").text, "Keep these edits");
+        verify(window.view.showDrafts);
+    }
+
+    function test_notificationOptInAndKeyboard() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        const notify = findChild(dialog.contentItem, "emailSyncNotifications");
+        const preview = findChild(dialog.contentItem, "emailNotificationPreview");
+        const help = findChild(dialog.contentItem, "emailNotificationHelp");
+        const excerpt = findChild(dialog.contentItem, "emailNotificationExcerptHelp");
+        const save = findChild(dialog, "emailPreferencesSave");
+        verify(!notify.checked && !notify.enabled && !preview.visible);
+        verify(help.visible && help.text.includes("check interval"));
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(notify.enabled && !notify.checked);
+        keyClick(Qt.Key_Tab);
+        tryCompare(notify, "activeFocus", true);
+        keyClick(Qt.Key_Space);
+        verify(notify.checked && preview.visible);
+        compare(preview.displayText, "Count only");
+        verify(help.text.includes("by account") && help.text.includes("hidden by default"));
+        keyClick(Qt.Key_Tab);
+        tryCompare(preview, "activeFocus", true);
+        for (const text of ["Sender", "Sender and subject", "Sender, subject and message"]) {
+            keyClick(Qt.Key_Down);
+            compare(preview.displayText, text);
+        }
+        verify(excerpt.visible && excerpt.text.includes("may fetch") && excerpt.text.includes("Attachments"));
+        keyClick(Qt.Key_Up);
+        verify(!excerpt.visible);
+        waitForRendering(window.view);
+        verify(preview.mapToItem(dialog.contentItem, 0, preview.height).y <= dialog.contentItem.height);
+        save.click();
+        compare(mail.savedSchedules, [["profile-1", 5, false, false, true, "subject"]]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        mouseClick(findChild(dialog.contentItem, "emailBackgroundTab"));
+        verify(notify.checked && !dialog.dirty);
+        compare(preview.displayText, "Sender and subject");
+        notify.click();
+        verify(!preview.visible && !notify.checked);
+        save.click();
+        compare(mail.savedSchedules[1], ["profile-1", 5, false, false, false, "count"]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
+        compare(mail.syncRequests.length, 0);
+    }
+
+    function test_notificationAccountIsolationAndRetry() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const accounts = findChild(dialog.contentItem, "emailSyncAccount");
+        const notify = findChild(dialog.contentItem, "emailSyncNotifications");
+        const preview = findChild(dialog.contentItem, "emailNotificationPreview");
+        const unavailable = findChild(dialog.contentItem, "emailNotificationAvailability");
+        const save = findChild(dialog, "emailPreferencesSave");
+        const initial = mail.profiles.map(row => Object.assign({}, row, {
+            syncInterval: 15, backgroundState: "scheduled", notificationsAvailable: false
+        }));
+        mail.profiles = initial;
+        verify(!unavailable.visible);
+        notify.click();
+        verify(unavailable.visible && unavailable.text.includes("notification service"));
+        preview.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(preview.displayText, "Sender");
+        findChild(dialog.contentItem, "emailSyncMetered").click();
+        compare(preview.displayText, "Sender");
+        accounts.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(!notify.checked && !preview.visible && !unavailable.visible);
+        notify.click();
+        compare(preview.displayText, "Count only");
+        mail.profiles = initial.slice().reverse().map(row => Object.assign({}, row, {notificationsAvailable: true}));
+        compare(accounts.displayText, "Studio");
+        verify(!unavailable.visible && save.enabled);
+        accounts.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(accounts.displayText, "CoastLine");
+        compare(preview.displayText, "Sender");
+        mail.profiles = initial.map(row => Object.assign({}, row, {notificationPreview: undefined}));
+        verify(!notify.visible && !save.enabled && dialog.dirty);
+        mail.profiles = initial;
+        compare(preview.displayText, "Sender");
+        save.click();
+        compare(mail.savedSchedules[0], ["profile-1", 15, true, false, true, "sender"]);
+        verify(!notify.enabled && !preview.enabled);
+        mail.finishSyncSettings();
+        compare(mail.savedSchedules[1], ["profile-2", 15, false, false, true, "count"]);
+        mail.finishSyncSettings("Could not save preferences");
+        compare(accounts.displayText, "Studio");
+        verify(save.enabled && notify.checked && dialog.dirty);
+        save.click();
+        compare(mail.savedSchedules[2], mail.savedSchedules[1]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
+        compare(mail.syncRequests.length, 0);
+    }
+
+    function test_notificationManualAndRevocation() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        const notify = findChild(dialog.contentItem, "emailSyncNotifications");
+        const preview = findChild(dialog.contentItem, "emailNotificationPreview");
+        const save = findChild(dialog, "emailPreferencesSave");
+        const initial = mail.profiles.map(row => Object.assign({}, row, {
+            syncInterval: 5, notificationsEnabled: true, notificationPreview: "message"
+        }));
+        mail.profiles = initial;
+        compare(preview.currentIndex, 3);
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Up);
+        verify(!notify.checked && !notify.enabled && !preview.visible);
+        save.click();
+        compare(mail.savedSchedules[0], ["profile-1", 0, false, false, false, "count"]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        mouseClick(findChild(dialog.contentItem, "emailBackgroundTab"));
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(!notify.checked);
+        notify.click();
+        compare(preview.currentIndex, 0);
+        mail.profiles = initial.map(row => Object.assign({}, row, {
+            backgroundEnabled: false, draftScope: "new-" + row.profileId
+        }));
+        verify(!notify.visible && !preview.visible);
+        save.click();
+        compare(mail.savedSchedules.length, 1);
+        verify(!dialog.awaitingSave && !!dialog.senderError && dialog.dirty);
     }
 
     function test_backgroundSyncPermission() {
@@ -3268,7 +3523,7 @@ TestCase {
         mail.profiles = initial;
         compare(interval.currentIndex, 1);
         save.click();
-        compare(mail.savedSchedules, [["profile-1", 5, false, false]]);
+        compare(mail.savedSchedules, [["profile-1", 5, false, false, false, "count"]]);
         mail.finishSyncSettings();
         tryCompare(dialog, "visible", false);
     }
@@ -3301,7 +3556,7 @@ TestCase {
             keyClick(Qt.Key_Up);
         compare(interval.currentIndex, 0);
         findChild(dialog, "emailPreferencesSave").click();
-        compare(mail.savedSchedules, [["profile-1", 0, false, false]]);
+        compare(mail.savedSchedules, [["profile-1", 0, false, false, false, "count"]]);
         mail.finishSyncSettings();
         tryCompare(dialog, "visible", false);
     }

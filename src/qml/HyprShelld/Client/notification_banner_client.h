@@ -17,20 +17,28 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    void upsert(quint32 id, const QString &key, const QString &app, const QString &summary, const QString &body);
+    void upsert(quint32 id, const QString &key, const QString &app, const QString &summary, const QString &body,
+                const QString &token = {}, const QStringList &labels = {});
     void remove(quint32 id);
     void resetEntries();
     int rowForId(quint32 id) const;
 
-private:
+protected:
     struct Entry {
         quint32 id;
         QString key;
         QString app;
         QString summary;
         QString body;
+        QString token;
+        QStringList labels;
     };
-    enum Role { EntryId = Qt::UserRole + 1, EntryKey, EntryAppName, EntrySummary, EntryBody };
+    const Entry *entry(quint32 id) const;
+    quint32 actionId(const QString &token, int index) const;
+
+private:
+    enum Role { EntryId = Qt::UserRole + 1, EntryKey, EntryAppName, EntrySummary, EntryBody,
+                EntryActionToken, EntryActionLabels };
     QList<Entry> entries_;
 };
 
@@ -48,6 +56,8 @@ class NotificationBannerClient final : public NotificationItemModel {
     Q_PROPERTY(QString appName READ appName NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(QString body READ body NOTIFY changed)
+    Q_PROPERTY(QString actionToken READ actionToken NOTIFY changed)
+    Q_PROPERTY(QStringList actionLabels READ actionLabels NOTIFY changed)
 
 public:
     explicit NotificationBannerClient(QObject *parent = nullptr);
@@ -60,6 +70,8 @@ public:
     Q_INVOKABLE void clearHistory();
     bool available() const { return available_; }
     Q_INVOKABLE void dismissNotification(const QString &entryKey);
+    Q_INVOKABLE void dismissBanner(const QString &token);
+    Q_INVOKABLE void invokeAction(const QString &token, int index);
 
     bool enabled() const { return enabled_; }
     void setEnabled(bool enabled);
@@ -67,6 +79,8 @@ public:
     QString appName() const { return app_; }
     QString summary() const { return summary_; }
     QString body() const { return body_; }
+    QString actionToken() const { return actionToken_; }
+    QStringList actionLabels() const { return actionLabels_; }
 
 signals:
     void enabledChanged();
@@ -81,6 +95,8 @@ private slots:
                  const QDBusMessage &message);
     void receiveItem(quint32 id, const QString &app, const QString &summary, const QString &body,
                      const QDBusMessage &message);
+    void receiveActions(quint32 id, const QString &app, const QString &summary, const QString &body,
+                        const QString &token, const QStringList &labels, const QDBusMessage &message);
     void removeItem(quint32 id, const QDBusMessage &message);
     void startSnapshot(const QString &subscription, const QDBusMessage &message);
     void finishSnapshot(const QString &subscription, const QDBusMessage &message);
@@ -94,6 +110,7 @@ private slots:
 private:
     void setHistoryEnabled(bool enabled);
     void requestSnapshot();
+    void setOwner(const QString &owner);
     bool fromServer(const QDBusMessage &message) const;
     bool accepts(const QDBusMessage &message) const;
     QString keyForId(quint32 id) const;
@@ -101,6 +118,7 @@ private:
     void update(quint32 id, const QString &app, const QString &summary, const QString &body);
     QDBusConnection bus_{QString()};
     QString owner_;
+    bool shellOnly_ = false;
     QString subscription_;
     bool receivingSnapshot_ = false;
     NotificationItemModel history_;
@@ -113,6 +131,8 @@ private:
     QString app_;
     QString summary_;
     QString body_;
+    QString actionToken_;
+    QStringList actionLabels_;
 };
 
 } // namespace HyprShelld

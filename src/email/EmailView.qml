@@ -138,7 +138,62 @@ Item {
         }
     }
 
+    // A notification can arrive before the first mailbox page. Reload the
+    // account once to leave search and older pages, then resolve the exact
+    // folder and message as the local pages become available.
+    Timer {
+        id: notification
+        interval: 10000
+        property var target: null
+        readonly property bool blocked: root.lifecycleBlocked || root.unsavedChanges || root.localBusy
+            || root.readerModal || root.downloading || drafts.editing || drafts.confirmingDiscard
+            || drafts.selecting || !!drafts.pending || messageList.selecting || messagePicker.visible
+            || preferencesDialog.visible || previewLoader.active || readingDialog.visible || closeDialog.visible
+        readonly property bool ready: !!target && !blocked && root.mail.available && !root.mail.busy
+            && root.profiles.length > 0
+        onBlockedChanged: if (blocked) target = null
+        onReadyChanged: if (ready) Qt.callLater(advance)
+        onTriggered: target = null
+
+        function open(profileId, scope, folderId, messageId) {
+            target = null;
+            if (blocked || !profileId || !scope || !folderId || !messageId)
+                return;
+            target = {profileId, scope, folderId, messageId, step: "profile"};
+            restart();
+        }
+
+        function advance() {
+            if (!ready)
+                return;
+            const request = target;
+            target = null;
+            const profile = root.profileById(request.profileId);
+            if (!profile.syncEligible || profile.unified || profile.draftScope !== request.scope)
+                return;
+            if (request.step === "profile") {
+                messageList.query = "";
+                root.selectProfile(request.profileId);
+                request.step = "folder";
+            } else {
+                const folder = root.folderById(request.profileId, request.folderId);
+                if (root.selectedProfileId !== request.profileId || !folder.folderId || folder.selectable === false)
+                    return;
+                if (request.step === "message") {
+                    if (root.selectedFolderId === request.folderId && root.mail.activeFolder === request.folderId
+                            && !root.mail.hasNewer && !root.mail.searchActive)
+                        root.selectMessage(request.messageId);
+                    return;
+                }
+                root.selectFolder(request.profileId, request.folderId);
+                request.step = "message";
+            }
+            target = request;
+        }
+    }
+
     function selectProfile(profileId) {
+        notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId)
             return;
         changeFolder(profileId, firstFolder(profileId).folderId || "");
@@ -148,6 +203,7 @@ Item {
     }
 
     function selectFolder(profileId, folderId) {
+        notification.target = null;
         const folder = folderById(profileId, folderId);
         if (lifecycleBlocked || drafts.editing || localBusy || !profileById(profileId).profileId
                 || !folder.folderId || folder.selectable === false)
@@ -159,6 +215,7 @@ Item {
     }
 
     function selectLocalDrafts() {
+        notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || !selectedProfile.draftScope)
             return;
         changeFolder(selectedProfileId, "", "drafts");
@@ -167,6 +224,7 @@ Item {
     }
 
     function selectLocalOutbox() {
+        notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || !selectedProfile.draftScope)
             return;
         changeFolder(selectedProfileId, "", "outbox");
@@ -175,6 +233,7 @@ Item {
     }
 
     function selectMessage(messageId) {
+        notification.target = null;
         if (lifecycleBlocked || localBusy || !messageById(messageId).messageId
                 || (attachments.active && selectedMessageId === messageId))
             return;
@@ -218,6 +277,9 @@ Item {
     Connections {
         target: root.mail
         ignoreUnknownSignals: true
+        function onNotificationRequested(profileId, scope, folderId, messageId) {
+            notification.open(profileId, scope, folderId, messageId);
+        }
         function onMessageFlagsFinished(action, failedIds, error) {
             const request = root.flagRequest;
             if (!request || request.action !== action)
@@ -238,6 +300,7 @@ Item {
     }
 
     function refresh() {
+        notification.target = null;
         if (lifecycleBlocked || drafts.editing || localBusy || mail.busy || syncing || readingPending)
             return;
         if (syncTarget) {
@@ -275,6 +338,7 @@ Item {
     }
 
     function requestClose() {
+        notification.target = null;
         if (drafts.editing) {
             drafts.finishAndClose();
             return false;
@@ -328,6 +392,7 @@ Item {
                 text: qsTr("Back")
                 enabled: !root.lifecycleBlocked
                 onClicked: {
+                    notification.target = null;
                     if (root.compactPage === 2 && root.mail.reading?.messageId)
                         root.mail.selectMessage("");
                     root.compactPage--;
@@ -529,10 +594,12 @@ Item {
                 messages: root.visibleMessages
                 canSearch: root.syncTarget && !!root.mail.searchMessages
                 onSearchRequested: values => {
+                    notification.target = null;
                     root.clearReader();
                     root.mail.searchMessages(values);
                 }
                 onEndSearch: {
+                    notification.target = null;
                     root.clearReader();
                     root.mail.clearSearch();
                 }
@@ -560,10 +627,17 @@ Item {
                 density: root.preferences.density || "comfortable"
                 lifecycleBlocked: root.lifecycleBlocked || root.readerModal
                 onMessageSelected: messageId => root.selectMessage(messageId)
-                onNewerRequested: root.mail.newerMessages()
-                onOlderRequested: root.mail.olderMessages()
+                onNewerRequested: {
+                    notification.target = null;
+                    root.mail.newerMessages();
+                }
+                onOlderRequested: {
+                    notification.target = null;
+                    root.mail.olderMessages();
+                }
                 onInclusionRequested: value => root.mail.setInboxFolder(root.selectedProfileId, root.selectedFolderId, value)
                 onQueryChanged: {
+                    notification.target = null;
                     if (query.trim() && root.selectedMessageId && !visibleMessages.some(
                             message => message.messageId === root.selectedMessageId))
                         root.clearReader();

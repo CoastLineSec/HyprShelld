@@ -25,9 +25,20 @@ Item {
     property string appName: ""
     property string summary: ""
     property string body: ""
+    property string actionToken: ""
+    property list<string> actionLabels: []
+    signal actionRequested(string token, int index)
+    signal dismissRequested(string token)
+    readonly property bool actionable: !!actionToken && actionLabels.length > 0
+    readonly property bool showActions: actionable && upright.planeItem.height >= 76 && upright.planeItem.width >= 210
+    // Only the row of controls is interactive. The rest of the banner remains click-through.
+    readonly property rect actionRect: showActions && requestedOpen && progress === 1
+        ? Qt.rect(choices.x, choices.y, choices.width, choices.height) : Qt.rect(0, 0, 0, 0)
+    readonly property int noticeWidth: actionable ? FrameGeometry.notificationCenterWidth : FrameGeometry.widgetPanelWidth
+    readonly property int noticeHeight: actionable ? 126 : FrameGeometry.widgetPanelHeight
     readonly property int preferredPanelWidth: motion.stacked ? popout.alongExtent
-        : FrameGeometry.vertical(barEdge) ? FrameGeometry.widgetPanelHeight : FrameGeometry.widgetPanelWidth
-    readonly property int preferredPanelHeight: FrameGeometry.vertical(barEdge) ? FrameGeometry.widgetPanelWidth : FrameGeometry.widgetPanelHeight
+        : FrameGeometry.vertical(barEdge) ? noticeHeight : noticeWidth
+    readonly property int preferredPanelHeight: FrameGeometry.vertical(barEdge) ? noticeWidth : noticeHeight
     readonly property real progress: motion.progress
     readonly property bool belowOtherSlot: motion.widgetVisible && root.popout.attachment !== attachment
         && Outline.needsSecondRow(opening, innerRadius, root.popout.anchorX,
@@ -102,7 +113,9 @@ Item {
 
         Column {
             parent: upright.planeItem
-            anchors.verticalCenter: parent.verticalCenter
+            readonly property int textHeight: parent.height - (root.showActions ? 40 : 0)
+            y: Math.max(0, Math.round((textHeight - height) / 2))
+            id: details
             x: 12
             width: Math.max(0, parent.width - 24)
             spacing: 2
@@ -111,7 +124,7 @@ Item {
             Text {
                 width: parent.width
                 text: root.appName
-                visible: text.length > 0 && upright.planeItem.height >= 64
+                visible: text.length > 0 && details.textHeight >= 64
                 color: ShellTheme.onSurfaceMuted
                 font.family: ShellTheme.fontFamily
                 font.pixelSize: 11
@@ -134,15 +147,32 @@ Item {
             Text {
                 width: parent.width
                 text: root.body
-                visible: text.length > 0 && upright.planeItem.height >= 35
+                visible: text.length > 0 && details.textHeight >= 39
                 color: ShellTheme.onSurface
                 font.family: ShellTheme.fontFamily
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
-                maximumLineCount: upright.planeItem.height >= 58 ? 2 : 1
+                maximumLineCount: details.textHeight >= 58 ? 2 : 1
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
             }
+        }
+
+        NotificationActions {
+            id: choices
+
+            parent: upright.planeItem
+            x: 12
+            y: parent.height - height - 10
+            width: Math.max(0, parent.width - x * 2)
+            withDismiss: true
+            token: root.actionToken
+            labels: root.actionLabels
+            visible: root.showActions
+            enabled: visible && root.requestedOpen && root.progress === 1
+            opacity: details.opacity
+            onInvoked: (token, index) => root.actionRequested(token, index)
+            onDismissed: token => root.dismissRequested(token)
         }
     }
 }

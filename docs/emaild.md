@@ -55,8 +55,10 @@ or **Retry** to read the saved settings again.
 With a schedule, Emaild can check mail while the window is closed and after
 you sign in to HyprShelld. The first check starts shortly after the account is
 eligible. It refreshes Inbox headers and folders you included in All Inboxes.
-It does not fetch bodies or attachments, send messages, mark mail as read or
-verify sending addresses. Use **Sync inbox** for sender verification.
+Checks only fetch headers unless you choose message text in notification
+previews. They leave attachments on demand and never send messages, mark
+mail as read or verify sending addresses. Use **Sync inbox** for sender
+verification.
 
 - Automatic checks wait for an unmetered connection. Enable **Allow metered or
   unknown networks** for an account if it can use mobile data or the network
@@ -72,7 +74,7 @@ verify sending addresses. Use **Sync inbox** for sender verification.
   pages. The count is separate from total unread mail. Older pages do not
   generate arrivals. Emaild uses provider IDs or Message-ID to avoid counting
   recent copies across folders. A server that changes identifiers can make a
-  moved message look new. No desktop notifications are sent.
+  moved message look new.
 - Temporary failures retry after one minute, then two, four and so on, up
   to an hour. On battery the delay doubles up to the same limit. If a check
   needs attention, review the account in Online Accounts, fix the connection
@@ -81,6 +83,41 @@ verify sending addresses. Use **Sync inbox** for sender verification.
 Choose **Manual** and save to stop automatic checks. Pausing an account,
 revoking background access or replacing the connection clears its schedule.
 After restoring access, choose the interval again.
+
+## New mail notifications
+
+In **Emaild → Preferences → Background sync**, select an account with a
+check interval, turn on **New mail notifications**, choose a preview and
+save. Each account starts with alerts off. Turning off notifications keeps
+your schedule. Switching to **Manual** turns off both.
+
+- **Count only** is the default. It hides the account, sender, subject and text.
+- **Sender** adds the sender of the newest arrival.
+- **Sender and subject** also shows its subject.
+- **Sender, subject and message** adds a short plain-text excerpt. If no
+  text is cached, Emaild may read the newest arrival during the scheduled
+  check. If that fails, the sender and subject are still available.
+
+Each scheduled check groups new unread mail from an account's Inbox and
+included folders into one alert. A first sync, older pages and manual
+refreshes stay quiet. The [notification center](bar.md#read-active-notifications)
+shows active alerts for 15 seconds. A connected frame can also show a
+banner. Small banners may leave the buttons in the center. Alerts stay out
+of notification history. If the service is unavailable, checks continue
+without replaying old alerts later.
+
+**Open** goes to the newest remaining unread message, or its folder if it
+has left the first page. Finish any open draft or dialog first. **Mark read**
+and **Archive** affect the remaining unread messages in that alert only.
+Archive requires an unambiguous destination. For groups over 100, open the
+mailbox to make changes. If a provider cannot confirm a change, check the
+mailbox before trying again. Emaild never automatically retries that change.
+Use **×** to dismiss without changing any mail.
+
+Hyprlock hides notifications by default. If you turn off **Hide notifications
+on the lock screen** in **Settings → Lock & Login**, the managed lock screen
+can show a read-only preview at the level chosen for the account. Quick
+actions require an unlocked desktop.
 
 ## Check your inbox
 

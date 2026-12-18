@@ -100,6 +100,8 @@ struct SyncSettings final {
   int intervalMinutes = 0;
   bool allowMetered = false;
   bool pauseOnBattery = false;
+  bool notificationsEnabled = false;
+  QString preview = QStringLiteral("count");
   bool operator==(const SyncSettings &) const = default;
 };
 
@@ -407,6 +409,21 @@ struct ImapMessageQueryResult final : StorageResult {
   QVector<ImapMessageEnvelope> messages;
 };
 
+struct NotificationMessage final {
+  QString messageId;
+  QString folderId;
+  QString sender;
+  QString subject;
+  QString excerpt;
+  qint64 receivedUtcMs = 0;
+  bool canArchive = false;
+};
+
+struct NotificationMessages final : StorageResult {
+  QVector<NotificationMessage> messages;
+  bool textPreview = false;
+};
+
 struct MessageSearch final {
   QString text;
   QString sender;
@@ -582,6 +599,9 @@ public:
   [[nodiscard]] StorageResult applyMessageFlags(
       const ProfileScope &scope, const QVector<MessageSource> &confirmed,
       MessageFlagChange change);
+  // Resolve committed arrivals again before display and before each action.
+  [[nodiscard]] NotificationMessages notificationMessages(
+      const ProfileScope &scope, const QStringList &ids) const;
   [[nodiscard]] MessageReadResult readMessage(
       const ProfileScope &scope, QStringView folderId, QStringView messageId) const;
   [[nodiscard]] StorageResult cacheMessageText(

@@ -246,6 +246,80 @@ TestCase {
         compare(list.contentY, before);
     }
 
+    function test_bannerQuickActions_data() {
+        return [
+            {tag: "top", edge: "top", area: 720},
+            {tag: "bottom", edge: "bottom", area: 720},
+            {tag: "left", edge: "left", area: 720},
+            {tag: "right", edge: "right", area: 720},
+            {tag: "narrow", edge: "top", area: 291},
+            {tag: "too narrow", edge: "bottom", area: 186}
+        ];
+    }
+
+    function test_bannerQuickActions(data) {
+        const banner = createTemporaryObject(fixtureBanner, testCase, {
+            barEdge: data.edge, width: data.area, summary: "New messages", body: "Preview",
+            actionToken: "first", actionLabels: ["Open", "Mark all read", "Archive all"]
+        });
+        let invoked = [];
+        let dismissed = [];
+        banner.actionRequested.connect((token, index) => invoked.push([token, index]));
+        banner.dismissRequested.connect(token => dismissed.push(token));
+        const open = findChild(banner, "notificationAction-0");
+        const read = findChild(banner, "notificationAction-1");
+        const archive = findChild(banner, "notificationAction-2");
+        const dismiss = findChild(banner, "dismissBanner");
+        if (data.area < 210) {
+            compare(banner.actionRect.width, 0);
+            verify(!dismiss.visible && !read.visible);
+            return;
+        }
+        tryVerify(() => open.visible && archive.visible && dismiss.visible);
+        compare(read.Accessible.name, "Mark all read");
+        compare(read.contentItem.textFormat, Text.PlainText);
+        tryVerify(() => open.width > 0 && read.x >= open.x + open.width && dismiss.x >= archive.x + archive.width);
+        verify(banner.actionRect.width >= dismiss.x + dismiss.width);
+        verify(banner.actionRect.height >= read.height);
+        mousePress(open);
+        banner.actionToken = "replacement";
+        mouseRelease(open);
+        compare(invoked.length, 0);
+        mouseClick(read);
+        compare(invoked, [["replacement", 1]]);
+        mouseClick(dismiss);
+        compare(dismissed, ["replacement"]);
+        banner.requestedOpen = false;
+        compare(banner.actionRect.width, 0);
+        verify(!read.enabled);
+    }
+
+    function test_centerQuickActionsFocusAndHistory() {
+        const entry = record("mail");
+        entry.entryActionToken = "current";
+        entry.entryActionLabels = ["Open", "Mark read", "Archive"];
+        const entries = [entry];
+        const center = createTemporaryObject(fixtureCenter, testCase, {entries, available: true,
+            historyEnabled: true, historyEntries: entries, width: 274});
+        let invoked = [];
+        center.actionRequested.connect((token, index) => invoked.push([token, index]));
+        const list = findChild(center, "activeNotificationList");
+        tryVerify(() => !!list.currentItem?.firstAction);
+        const read = findChild(list.currentItem, "notificationAction-1");
+        const archive = findChild(list.currentItem, "notificationAction-2");
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => list.currentItem.firstAction.activeFocus);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => read.activeFocus);
+        keyClick(Qt.Key_Return);
+        compare(invoked, [["current", 1]]);
+        mouseClick(archive);
+        compare(invoked, [["current", 1], ["current", 2]]);
+        mouseClick(findChild(center, "notificationHistoryButton"));
+        tryVerify(() => center.showingHistory && list.currentItem !== null && !list.currentItem.firstAction);
+    }
+
     function test_disabledBellRedactsCount() {
         const trigger = createTemporaryObject(fixtureButton, testCase, {notificationCount: 3});
         const badge = findChild(trigger, "notificationUnreadDot");

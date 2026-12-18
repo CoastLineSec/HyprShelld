@@ -109,7 +109,9 @@ public:
     [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
     [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
     Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
-                                      bool allowMetered, bool pauseOnBattery);
+                                      bool allowMetered, bool pauseOnBattery,
+                                      bool notificationsEnabled = false,
+                                      const QString &notificationPreview = QStringLiteral("count"));
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
     Q_INVOKABLE QVariantList moveDestinations(const QStringList &ids) const;
@@ -130,6 +132,8 @@ public:
 
 signals:
     void changed();
+    void notificationRequested(const QString &profileId, const QString &scope,
+                               const QString &folderId, const QString &messageId);
     void syncSettingsSaved();
     void syncSettingsSaveFailed();
     void readingChanged();
@@ -189,6 +193,7 @@ private:
     QDBusPendingCallWatcher *syncStatusCall_ = nullptr;
     QHash<QString, QVariantMap> syncStatus_;
     QString syncSettingsError_;
+    QString handledNotification_;
     QHash<QString, QVariantList> draftBindings_;
     QHash<QString, QVariantMap> directories_;
     QHash<QString, QDBusPendingCallWatcher *> identityCalls_;

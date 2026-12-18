@@ -17,14 +17,21 @@ ColumnLayout {
         row.syncEligible && !row.unified && row.draftScope)
     readonly property var profile: accounts.find(row => row.draftScope === selectedScope) || accounts[0]
     readonly property bool allowed: !!profile?.backgroundEnabled
-    readonly property bool scheduleReady: allowed && intervals.includes(profile.syncInterval)
+    readonly property bool scheduleReady: allowed && loaded(profile)
     readonly property var waiting: accounts.find(row => row.backgroundEnabled && changes[row.draftScope]
-        && !intervals.includes(row.syncInterval))
+        && !loaded(row))
     readonly property var draft: scheduleReady ? (changes[profile.draftScope] || profile) : ({})
     readonly property int interval: draft.syncInterval || 0
     readonly property bool automatic: interval > 0
     readonly property var intervals: [0, 5, 15, 30, 60]
+    readonly property var previews: ["count", "sender", "subject", "message"]
+    readonly property bool notifying: automatic && !!draft.notificationsEnabled
     spacing: 8
+
+    function loaded(row) {
+        return intervals.includes(row.syncInterval) && typeof row.notificationsEnabled === "boolean"
+            && previews.includes(row.notificationPreview);
+    }
 
     function reset(profileId) {
         changes = {};
@@ -37,18 +44,24 @@ ColumnLayout {
         changes = pending;
     }
 
-    function update(minutes, metered, battery) {
-        if (!scheduleReady || !editable || !intervals.includes(minutes))
+    function update(patch) {
+        if (!scheduleReady || !editable)
             return;
-        const allowMetered = minutes > 0 && metered;
-        const pauseOnBattery = minutes > 0 && battery;
-        if (minutes === (profile.syncInterval || 0) && allowMetered === !!profile.allowMetered
-                && pauseOnBattery === !!profile.pauseOnBattery) {
+        const next = Object.assign({}, draft, patch);
+        if (!intervals.includes(next.syncInterval) || !previews.includes(next.notificationPreview))
+            return;
+        const syncInterval = next.syncInterval;
+        const allowMetered = syncInterval > 0 && !!next.allowMetered;
+        const pauseOnBattery = syncInterval > 0 && !!next.pauseOnBattery;
+        const notificationsEnabled = syncInterval > 0 && next.notificationsEnabled;
+        const notificationPreview = notificationsEnabled ? next.notificationPreview : "count";
+        const edit = {syncInterval, allowMetered, pauseOnBattery, notificationsEnabled, notificationPreview};
+        if (Object.keys(edit).every(key => edit[key] === profile[key])) {
             forget(profile.draftScope);
             return;
         }
         const pending = Object.assign({}, changes);
-        pending[profile.draftScope] = {syncInterval: minutes, allowMetered, pauseOnBattery};
+        pending[profile.draftScope] = edit;
         changes = pending;
     }
 
@@ -60,7 +73,8 @@ ColumnLayout {
         if (!scheduleReady)
             return qsTr("The schedule is unavailable. Retry to load this account’s settings.");
         if (changes[profile.draftScope])
-            return automatic ? qsTr("Save to apply the new schedule.") : qsTr("Save to turn off automatic checks.");
+            return automatic ? qsTr("Save to apply your changes.")
+                : qsTr("Save to turn off automatic checks and notifications.");
         switch (profile.backgroundState) {
         case "checking": return qsTr("Checking for new mail…");
         case "scheduled": return qsTr("Automatic checks scheduled");
@@ -78,6 +92,14 @@ ColumnLayout {
         }
     }
 
+    component Hint: Label {
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: ShellTheme.onSurfaceMuted
+        font.pixelSize: 13
+    }
+
     GridLayout {
         Layout.fillWidth: true
         visible: !!root.profile
@@ -86,6 +108,7 @@ ColumnLayout {
         rowSpacing: 8
 
         Label {
+            id: accountLabel
             text: qsTr("Account")
             color: ShellTheme.onSurface
         }
@@ -110,6 +133,7 @@ ColumnLayout {
         }
 
         Label {
+            id: intervalLabel
             visible: root.scheduleReady
             text: qsTr("Check mail")
             color: ShellTheme.onSurface
@@ -125,7 +149,7 @@ ColumnLayout {
             model: [qsTr("Manual"), qsTr("Every 5 minutes"), qsTr("Every 15 minutes"),
                     qsTr("Every 30 minutes"), qsTr("Every hour")]
             currentIndex: root.scheduleReady ? root.intervals.indexOf(root.interval) : -1
-            onActivated: index => root.update(root.intervals[index], !!root.draft.allowMetered, !!root.draft.pauseOnBattery)
+            onActivated: index => root.update({syncInterval: root.intervals[index]})
         }
     }
 
@@ -185,13 +209,69 @@ ColumnLayout {
     }
 
     ShellSwitch {
+        objectName: "emailSyncNotifications"
+        Layout.fillWidth: true
+        visible: root.scheduleReady
+        enabled: root.editable && root.automatic
+        text: qsTr("New mail notifications")
+        checked: root.notifying
+        onClicked: root.update({notificationsEnabled: checked})
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: root.notifying
+        spacing: 16
+
+        Label {
+            Layout.preferredWidth: Math.max(implicitWidth, accountLabel.implicitWidth, intervalLabel.implicitWidth)
+            text: qsTr("Preview")
+            color: ShellTheme.onSurface
+        }
+        ShellComboBox {
+            objectName: "emailNotificationPreview"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            implicitHeight: 44
+            enabled: root.editable && root.notifying
+            Accessible.name: qsTr("New mail notification preview")
+            Accessible.description: excerptHelp.visible ? excerptHelp.text : privacyHelp.text
+            model: [qsTr("Count only"), qsTr("Sender"), qsTr("Sender and subject"),
+                    qsTr("Sender, subject and message")]
+            currentIndex: root.notifying ? root.previews.indexOf(root.draft.notificationPreview) : 0
+            onActivated: index => root.update({notificationPreview: root.previews[index]})
+        }
+    }
+
+    Hint {
+        id: excerptHelp
+        objectName: "emailNotificationExcerptHelp"
+        visible: root.notifying && root.draft.notificationPreview === "message"
+        text: qsTr("Emaild may fetch the newest message’s text for the preview. Attachments stay on demand.")
+    }
+    Hint {
+        id: privacyHelp
+        objectName: "emailNotificationHelp"
+        visible: root.scheduleReady && (!root.automatic || root.notifying)
+        text: !root.automatic ? qsTr("Choose a check interval to enable notifications.")
+            : qsTr("Emaild groups new mail by account. Read-only lock screen previews are hidden by default in Settings → Lock & Login.")
+    }
+    Hint {
+        objectName: "emailNotificationAvailability"
+        visible: root.notifying && root.profile?.notificationsAvailable === false
+        text: root.profile?.notificationsEnabled
+            ? qsTr("Waiting for the HyprShelld notification service.")
+            : qsTr("Save to connect to the HyprShelld notification service.")
+    }
+
+    ShellSwitch {
         objectName: "emailSyncMetered"
         Layout.fillWidth: true
         visible: root.scheduleReady
         enabled: root.editable && root.automatic
         text: qsTr("Allow metered or unknown networks")
         checked: !!root.draft.allowMetered
-        onClicked: root.update(root.interval, checked, !!root.draft.pauseOnBattery)
+        onClicked: root.update({allowMetered: checked})
     }
 
     ShellSwitch {
@@ -201,16 +281,11 @@ ColumnLayout {
         enabled: root.editable && root.automatic
         text: qsTr("Pause on battery power")
         checked: !!root.draft.pauseOnBattery
-        onClicked: root.update(root.interval, !!root.draft.allowMetered, checked)
+        onClicked: root.update({pauseOnBattery: checked})
     }
 
-    Label {
-        Layout.fillWidth: true
+    Hint {
         visible: root.scheduleReady
         text: qsTr("On battery, Emaild checks half as often unless paused. Checks always pause on low battery or in Power Saver.")
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: ShellTheme.onSurfaceMuted
-        font.pixelSize: 13
     }
 }

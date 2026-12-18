@@ -182,11 +182,22 @@ Configd may activate the fixed Email1 service when Emaild is enabled and an
 empty background hint exists in Emaild's data directory. That hint conveys no
 authority. The engine rechecks the active binding and saved interval before
 using the existing incoming or API lease path. An automatic check covers
-Inbox headers and explicitly included folders only. It cannot initiate an
+Inbox headers and explicitly included folders. With per-account message text
+consent and a verified notification service it may use the same incoming
+lease to read one uncached arrival for a plain-text preview. It cannot initiate an
 outgoing identity probe, submission, attachment download or flag mutation.
 Per-folder IMAP UID or API delivery time baselines and a bounded set of
 4,096 recent identifier digests commit with the headers. They suppress initial
 and repeated arrivals without keeping a second copy of the message.
+
+GetInboxPreferences and SetInboxPreferences extend the verified window's
+schedule interface with notification opt-in and a preview level per profile.
+The schedule-only methods remain compatible. Only the verified window can
+read the short-lived Open target. Notification keys are random and each
+action is consumed once. The engine checks the active receipt, generation,
+policy and remaining unread messages again before dispatching the same
+provider operations as a foreground edit. A missing confirmation stops the
+remaining work without an automatic retry.
 
 Email1 accepts RequestSync and RequestFolderSync from the verified EmailApp1
 owner for an active matching receipt and generation. Foreground work stops

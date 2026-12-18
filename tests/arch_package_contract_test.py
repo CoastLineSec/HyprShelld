@@ -193,7 +193,7 @@ class ArchPackageContract(unittest.TestCase):
                       "system-time-locale", "config-client", "configd-dbus", "time-clock",
                       "time-formatter", "appearance-schedule", "hyprsunset-controller",
                       "wallpaper-rotation", "lock-prepare", "audio-dbus", "audio-client",
-                      "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
+                      "qml-notification-center-basic", "qml-audio-osd-basic", "qml-audio-widget-basic", "qml-audio-settings-basic", "qml-playback-mixer-basic", "qml-microphone-widget-basic", "network-client", "networkd-links", "nm-wifi", "iwd-wifi", "qml-network-ip-page-basic", "network-ip-client", "networkd-profile", "nm-ip-fields", "qml-network-widget-basic", "firewall-client", "qml-firewall-settings-basic", "tray-dbus", "tray-client", "qml-system-tray-basic"):
             self.assertIn(f"|{check}|", recipe)
         self.assertIn("|quickshell-launcher-ipc|", recipe)
         self.assertIn("|session-lock-state|", recipe)
@@ -228,7 +228,7 @@ class ArchPackageContract(unittest.TestCase):
                       "email-credential-lease", "email-consumer-bridge-activation",
                       "email-consumer-bridge-activation-failure", "emaild-component",
                       "emaild-storage", "emaild-search-performance",
-                      "emaild-sync-conditions", "emaild-background-sync", "emaild-authorization", "email-client",
+                      "emaild-sync-conditions", "emaild-background-sync", "emaild-notifications", "emaild-authorization", "email-client",
                       "emaild-disable-lifecycle", "qml-online-accounts-basic", "qml-email-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
         for suite in ("accounts-handoff", "online-accounts-coverage"):

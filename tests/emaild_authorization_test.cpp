@@ -174,6 +174,8 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
   for (const auto &query : {
            std::pair<QString, QVariantList>{"GetMailbox", {profileId, QString{}, 50u}},
            {"GetSyncStatus", {}},
+           {"GetInboxPreferences", {}},
+           {"SetInboxPreferences", {profileId, receipt, 1ULL, 5u, true, false, true, QStringLiteral("message")}},
            {"SetSyncSettings", {profileId, receipt, 1ULL, 5u, true, false}},
            {"GetUnifiedInbox", {50u}},
            {"GetMailboxPage", {profileId, QString{}, 0LL, QString{}, 50u}},

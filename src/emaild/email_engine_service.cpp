@@ -524,6 +524,8 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
           this, [this](const QString &, const QString &oldOwner, const QString &) {
     if (oldOwner.isEmpty())
       return;
+    if (openRequest_ && openRequest_->owner == oldOwner)
+      openRequest_.reset();
     if (sendReview_ && sendReview_->owner == oldOwner)
       sendReview_.reset();
     undoGroups_.removeIf([&](const auto &group) { return group.owner == oldOwner; });
@@ -552,6 +554,9 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   if (!available) {
     syncTimer_.stop();
     schedules_.clear();
+    openRequest_.reset();
+    if (notifications_)
+      notifications_->reconcile({}, false);
     schedulesEnabled_ = false;
   }
   emit AuthorityChanged(available);
@@ -571,6 +576,115 @@ void EmailEngineService::setSyncRuntime(SyncRequester requester,
   syncRequester_ = std::move(requester);
   syncCanceller_ = std::move(canceller);
   reconcileSchedules();
+}
+
+void EmailEngineService::setNotificationRuntime(
+    const QDBusConnection &bus, const QString &server, MailNotifications::PeerCheck trusted,
+    std::function<bool()> launch) {
+  notifications_ = std::make_unique<MailNotifications>(storage_, bus, server, std::move(trusted));
+  launchWindow_ = std::move(launch);
+  connect(notifications_.get(), &MailNotifications::availabilityChanged,
+          this, &EmailEngineService::SyncStatusChanged);
+  connect(notifications_.get(), &MailNotifications::activated,
+          this, &EmailEngineService::notificationAction);
+  notifications_->reconcile(schedules_, schedulesEnabled_);
+}
+
+void EmailEngineService::notificationAction(ProfileScope scope, MailNotifications::Action action,
+                                            const QVector<NotificationMessage> &messages) {
+  if (!authorityAvailable_ || !schedulesEnabled_ || messages.isEmpty())
+    return;
+  const auto &id = scope.profileId;
+  if (action == MailNotifications::Action::Open) {
+    const auto &latest = messages.first();
+    // No message identifiers travel in launcher arguments, notification
+    // action keys or broadcast signals. Only the verified window can read them.
+    openRequest_ = OpenRequest{scope, QUuid::createUuid().toString(QUuid::WithoutBraces),
+                               latest.folderId, latest.messageId, QDeadlineTimer(15000)};
+    if (!launchWindow_ || !launchWindow_()) {
+      openRequest_.reset();
+      notifications_->reportFailure(scope);
+    } else {
+      emit SyncStatusChanged();
+    }
+    return;
+  }
+  if (!syncRequester_ || pendingSyncProfiles_.size() >= 4 ||
+      pendingSyncProfiles_.contains(id) || activeReads_.contains(id) ||
+      messages.size() > Organization::selectionLimit) {
+    notifications_->reportFailure(scope);
+    return;
+  }
+
+  QMap<QString, QStringList> folders;
+  for (const auto &message : messages) {
+    if (action == MailNotifications::Action::Archive && !message.canArchive) {
+      notifications_->reportFailure(scope);
+      return;
+    }
+    folders[message.folderId].append(message.messageId);
+  }
+  auto change = std::make_shared<NotificationChange>();
+  change->scope = scope;
+  for (auto it = folders.cbegin(); it != folders.cend(); ++it) {
+    const auto limit = std::min(maximumFlagTargets, Organization::groupLimit);
+    for (qsizetype offset = 0; offset < it->size(); offset += limit) {
+      const auto ids = it->mid(offset, limit);
+      MailboxTarget target{it.key()};
+      if (action == MailNotifications::Action::Read)
+        target.flags = FlagOperation{{true, true}, ids};
+      else
+        target.organization = OrganizationOperation{QStringLiteral("archive"), ids, {}};
+      change->targets.append(std::move(target));
+    }
+  }
+  dispatchNotificationChange(change);
+}
+
+void EmailEngineService::dispatchNotificationChange(const std::shared_ptr<NotificationChange> &change) {
+  const auto &scope = change->scope;
+  const auto &id = scope.profileId;
+  const auto schedule = schedules_.constFind(id);
+  if (!authorityAvailable_ || !schedulesEnabled_ || schedule == schedules_.cend() ||
+      !schedule->settings.notificationsEnabled ||
+      schedule->binding.bindingReceipt != scope.bindingReceipt ||
+      schedule->binding.bindingGeneration != scope.generation)
+    return;
+
+  const auto target = change->targets.takeFirst();
+  pendingSyncProfiles_.insert(id, {scope.bindingReceipt, scope.generation});
+  pendingTargets_.insert(id, target);
+  QPointer<EmailEngineService> guard(this);
+  const auto finish = [guard, change, target, binding = schedule->binding](EmailSyncOutcome result) {
+    if (!guard || !guard->syncing(binding) || guard->pendingTargets_.value(binding.profileId) != target)
+      return;
+    const auto &id = binding.profileId;
+    guard->pendingSyncProfiles_.remove(id);
+    guard->pendingTargets_.remove(id);
+    const auto &ids = target.flags ? target.flags->ids : target.organization->ids;
+    const bool confirmed = result.state == u"complete" &&
+        result.confirmedMessages.size() == ids.size() &&
+        std::ranges::all_of(ids, [&](const auto &key) { return result.confirmedMessages.contains(key); });
+    // Do not repeat a refused, partially completed or uncertain provider write.
+    if (confirmed && !change->targets.isEmpty() && guard->syncRequester_) {
+      guard->dispatchNotificationChange(change);
+      if (guard->pendingSyncProfiles_.contains(id))
+        return;
+    } else if (!confirmed && guard->notifications_) {
+      guard->notifications_->reportFailure(change->scope);
+    }
+    guard->dispatchRead(id);
+    guard->scheduleNext();
+    if (guard->authorityAvailable_)
+      emit guard->SnapshotChanged(guard->storage_.snapshot().revision);
+  };
+  if (!syncRequester_(schedule->binding, target, [guard, finish](EmailSyncOutcome result) {
+        if (guard)
+          QMetaObject::invokeMethod(guard, [finish, result = std::move(result)]() mutable {
+            finish(std::move(result));
+          }, Qt::QueuedConnection);
+      }))
+    finish({QStringLiteral("unavailable"), {}});
 }
 
 void EmailEngineService::setSyncConditions(SyncConditions conditions) {
@@ -603,6 +717,16 @@ void EmailEngineService::reconcileSchedules() {
     next.insert(binding.profileId, previous);
   }
   schedules_ = std::move(next);
+  if (notifications_)
+    notifications_->reconcile(schedules_, schedulesEnabled_);
+  if (openRequest_) {
+    const auto &scope = openRequest_->scope;
+    const auto item = schedules_.constFind(scope.profileId);
+    if (!schedulesEnabled_ || item == schedules_.cend() || !item->settings.notificationsEnabled ||
+        item->binding.bindingReceipt != scope.bindingReceipt ||
+        item->binding.bindingGeneration != scope.generation || openRequest_->expiry.hasExpired())
+      openRequest_.reset();
+  }
   if (snapshot.revision && !snapshot.quiesced &&
       !updateWakeHint(storage_.rootPath(), schedulesEnabled_ && scheduled))
     qWarning("Emaild could not update the background startup hint.");
@@ -656,6 +780,8 @@ void EmailEngineService::runScheduledSync() {
   pick->checking = true;
   MailboxTarget target;
   target.background = true;
+  target.previewNewest = notifications_ && notifications_->available() &&
+                         pick->settings.notificationsEnabled && pick->settings.preview == u"message";
   if (!startSync(pick->binding, target, {})) {
     pick->complete(now, 0, 0, u"sync-worker-unavailable");
     scheduleNext();
@@ -682,9 +808,43 @@ QVariantMap EmailEngineService::GetSyncStatus() {
   return profiles;
 }
 
+QVariantMap EmailEngineService::GetInboxPreferences() {
+  watchApplication();
+  auto profiles = GetSyncStatus();
+  for (auto it = profiles.begin(); it != profiles.end(); ++it) {
+    const auto settings = schedules_.value(it.key()).settings;
+    auto row = it.value().toMap();
+    row.insert(QStringLiteral("notificationsEnabled"), settings.notificationsEnabled);
+    row.insert(QStringLiteral("notificationPreview"), settings.preview);
+    row.insert(QStringLiteral("notificationsAvailable"), notifications_ && notifications_->available());
+    if (openRequest_ && openRequest_->scope.profileId == it.key() && !openRequest_->expiry.hasExpired() &&
+        (openRequest_->owner.isEmpty() || openRequest_->owner == message().service())) {
+      // Parallel status reads may supersede each other in the same window.
+      // A reopened application must never inherit a previous window's click.
+      openRequest_->owner = message().service();
+      row.insert(QStringLiteral("openRequest"),
+                 QStringList{openRequest_->id, openRequest_->folder, openRequest_->message});
+    }
+    it.value() = row;
+  }
+  return profiles;
+}
+
 qulonglong EmailEngineService::SetSyncSettings(
     const QString &profileId, const QString &bindingReceipt, qulonglong generation,
     uint intervalMinutes, bool allowMetered, bool pauseOnBattery) {
+  // Keep the original schedule-only API from changing notification consent.
+  const auto previous = schedules_.value(profileId).settings;
+  return SetInboxPreferences(profileId, bindingReceipt, generation, intervalMinutes,
+                             allowMetered, pauseOnBattery,
+                             intervalMinutes && previous.notificationsEnabled,
+                             intervalMinutes ? previous.preview : QStringLiteral("count"));
+}
+
+qulonglong EmailEngineService::SetInboxPreferences(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    uint intervalMinutes, bool allowMetered, bool pauseOnBattery, bool notificationsEnabled,
+    const QString &preview) {
   if (!admitApplicationAccess())
     return 0;
   const auto binding = profileBinding(profileId, true);
@@ -698,7 +858,8 @@ qulonglong EmailEngineService::SetSyncSettings(
     return 0;
   }
   const auto result = storage_.setSyncSettings({profileId, bindingReceipt, generation},
-                                              {int(intervalMinutes), allowMetered, pauseOnBattery});
+                                              {int(intervalMinutes), allowMetered, pauseOnBattery,
+                                               notificationsEnabled, preview});
   if (!result.ok()) {
     reconcileSchedules();
     fail(errorName(result.error), QStringLiteral("Automatic refresh settings could not be saved."));
@@ -1467,6 +1628,7 @@ QVariantMap EmailEngineService::RequestFolderSync(
   }
   const MailboxTarget selection{target, older};
   auto pending = pendingTargets_.value(profileId);
+  pending.previewNewest = false;
   pending.background = false; // A manual Inbox check may join an automatic one.
   if (syncing(*binding) && pending == selection)
     return {
@@ -2395,6 +2557,10 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
           outcome.errorCode.isEmpty() ? QStringLiteral("interrupted") : outcome.errorCode;
       schedule->complete(elapsedMs(), QDateTime::currentMSecsSinceEpoch(),
                          int(outcome.newMessageIds.size()), error);
+      if (target.background && notifications_ && schedule->settings.notificationsEnabled &&
+          !outcome.newMessageIds.isEmpty())
+        notifications_->post({binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
+                             outcome.newMessageIds, outcome.previewMessageId, outcome.previewText);
     }
   }
   if (outcome.state == QStringLiteral("degraded"))

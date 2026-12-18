@@ -1,7 +1,7 @@
 #pragma once
 
 #include "email_storage.h"
-#include "sync_schedule.h"
+#include "mail_notifications.h"
 
 #include <QDBusContext>
 #include <QDBusServiceWatcher>
@@ -35,6 +35,8 @@ struct EmailSyncOutcome final {
   QStringList confirmedMessages;
   QVector<MovedMessage> moves;
   QStringList newMessageIds;
+  QString previewMessageId;
+  QString previewText;
 };
 
 struct OutboxOperation final {
@@ -68,11 +70,12 @@ struct MailboxTarget final {
   std::optional<FlagOperation> flags;
   std::optional<OrganizationOperation> organization;
   bool background = false;
+  bool previewNewest = false;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
            a.attachmentId == b.attachmentId && a.submission == b.submission &&
            a.flags == b.flags && a.organization == b.organization &&
-           a.background == b.background;
+           a.background == b.background && a.previewNewest == b.previewNewest;
   }
 };
 
@@ -92,12 +95,19 @@ public:
   ~EmailEngineService() override;
   void setAuthorityAvailable(bool available);
   [[nodiscard]] bool authorityAvailable() const;
+  void setNotificationRuntime(const QDBusConnection &bus, const QString &server,
+                              MailNotifications::PeerCheck trusted, std::function<bool()> launch);
   void setSyncConditions(SyncConditions conditions);
   void setSyncRuntime(SyncRequester requester, SyncCanceller canceller);
 
 public slots:
   [[nodiscard]] QVariantMap GetSnapshot();
   [[nodiscard]] QVariantMap GetSyncStatus();
+  [[nodiscard]] QVariantMap GetInboxPreferences();
+  [[nodiscard]] qulonglong SetInboxPreferences(const QString &profileId, const QString &bindingReceipt,
+                                              qulonglong generation, uint intervalMinutes, bool allowMetered,
+                                              bool pauseOnBattery, bool notificationsEnabled,
+                                              const QString &preview);
   [[nodiscard]] qulonglong SetSyncSettings(const QString &profileId, const QString &bindingReceipt,
                                           qulonglong generation, uint intervalMinutes,
                                           bool allowMetered, bool pauseOnBattery);
@@ -286,6 +296,24 @@ private:
   bool startSync(const EmailProfileBinding &binding, const MailboxTarget &selection,
                  const QString &owner);
   void reconcileSchedules();
+  void notificationAction(ProfileScope scope, MailNotifications::Action action,
+                          const QVector<NotificationMessage> &messages);
+  struct NotificationChange {
+    ProfileScope scope;
+    QList<MailboxTarget> targets;
+  };
+  void dispatchNotificationChange(const std::shared_ptr<NotificationChange> &change);
+  std::unique_ptr<MailNotifications> notifications_;
+  std::function<bool()> launchWindow_;
+  struct OpenRequest {
+    ProfileScope scope;
+    QString id;
+    QString folder;
+    QString message;
+    QDeadlineTimer expiry;
+    QString owner;
+  };
+  std::optional<OpenRequest> openRequest_;
   void scheduleNext();
   void runScheduledSync();
   QTimer syncTimer_;

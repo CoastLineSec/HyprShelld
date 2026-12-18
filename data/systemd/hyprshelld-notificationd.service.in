@@ -1,0 +1,16 @@
+[Unit]
+Description=HyprShelld private notification service
+PartOf=hyprshelld.target graphical-session.target
+Requisite=hyprshelld.service graphical-session.target
+After=hyprshelld.service graphical-session.target
+StartLimitIntervalSec=30s
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.hyprshelld.Notifications1
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/hyprshelld/hyprshelld-notificationd --shell-only
+Slice=session-hyprshelld.slice
+Restart=on-failure
+RestartSec=1s
+UMask=0077

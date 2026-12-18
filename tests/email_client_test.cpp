@@ -584,7 +584,7 @@ public slots:
         return {};
     }
 
-    QVariantMap GetSyncStatus() { return syncStatus; }
+    QVariantMap GetInboxPreferences() { return syncStatus; }
     QVariantMap GetSnapshot()
     {
         ++readCount;
@@ -680,6 +680,8 @@ private slots:
         QVERIFY(runtime.start());
         QVariantMap status{{"bindingReceipt", bindingReceipt}, {"generation", 4ULL},
             {"syncInterval", 15u}, {"allowMetered", false}, {"pauseOnBattery", true},
+            {"notificationsEnabled", false}, {"notificationPreview", "count"},
+            {"notificationsAvailable", true},
             {"backgroundState", "scheduled"}, {"lastSyncUtcMs", 1000LL}, {"newMessages", 3u}};
         runtime.syncStatus.insert(profileId, status);
         EmailClient client(draftBus(), nullptr, testEngine);

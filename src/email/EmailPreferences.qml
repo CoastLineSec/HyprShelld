@@ -116,7 +116,7 @@ ShellAppDialog {
                 senderError = qsTr("Background access changed. Reopen Preferences and review your accounts.");
                 return;
             }
-            if (!syncPanel.intervals.includes(profile.syncInterval)) {
+            if (!syncPanel.loaded(profile)) {
                 awaitingSave = false;
                 tabs.currentIndex = 1;
                 syncPanel.selectedScope = key;
@@ -124,7 +124,8 @@ ShellAppDialog {
             }
             const edit = syncPanel.changes[key];
             savingSyncScope = key;
-            mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery);
+            mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery,
+                edit.notificationsEnabled, edit.notificationPreview);
         } else if (layoutChanged) {
             preferences.save(draftDensity, draftReadingPane);
         } else {

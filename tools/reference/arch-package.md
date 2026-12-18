@@ -46,14 +46,22 @@ ctest --test-dir build -V -R '^notification-dbus$'
 
 The check starts a private D-Bus daemon and sends a notification with libnotify’s
 `notify-send`. The packaged helper, `/usr/lib/hyprshelld/hyprshelld-notificationd`,
-requires `--bus-address ADDRESS`. It keeps up to 256 active notifications in
+supports `--bus-address ADDRESS` on a private broker. It keeps up to 256 active notifications in
 memory. Replacement keeps the ID and uses the new timeout. A timeout of zero
 keeps the notification active until closed, and the server default is five
 seconds. The helper exits if another provider owns the name. Its installation
-leaves the desktop’s current provider responsible for visible notifications.
+leaves the desktop’s current provider in control of `org.freedesktop.Notifications`.
+
+Bard and Emaild can request `hyprshelld-notificationd.service` directly from
+the user service manager. Its `--shell-only` mode uses the separate
+`org.hyprshelld.Notifications1` name. It requires the running shell, stops
+with its target, and has no bus activation descriptor. The installed
+sender, renderer and lock helper are verified against their executables and
+user services. Only the managed lock helper can request a read-only preview
+with current permission from Configd.
 
 In an isolated HyprShelld session, start the
-helper with the private broker’s address and pass that same address to Bard in
+helper with the private broker’s address and pass that same address to Bard, Emaild and the lock helper in
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`. Point the test application at that
 broker with `DBUS_SESSION_BUS_ADDRESS`. When the shell runs Config1 on a
 separate broker, give the helper both addresses:
@@ -70,8 +78,8 @@ To route system battery warnings to this private renderer, set
 `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS` to the private broker address in configd's
 environment too. By default configd sends warnings to the notification provider
 on the desktop session bus.
-With one broker, `--bus-address` alone serves both purposes. Only the history
-preference travels over the Config1 connection. History defaults off and
+With one broker, `--bus-address` alone serves both purposes. The history and
+lock privacy preferences come from Config1. History defaults off and
 the helper clears its in-memory list if it loses the preference service.
 
 Open the Notifications bell on either

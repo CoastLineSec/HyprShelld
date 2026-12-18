@@ -38,6 +38,7 @@ set(
     hyprshelld-calendard.service.in
     hyprshelld-email.service.in
     hyprshelld-emaild.service.in
+    hyprshelld-notificationd.service.in
     hyprshelld-bard.service.in
     hyprshelld-launcherd.service.in
     hyprshelld-dockd.service.in
