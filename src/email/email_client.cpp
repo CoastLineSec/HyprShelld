@@ -1,5 +1,6 @@
 #include "email_client.h"
 #include "email_html.h"
+#include "email_spelling.h"
 
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
@@ -851,6 +852,13 @@ void EmailClient::start()
         QString::fromLatin1(interface), u"AttachmentProgress"_s,
         this, SLOT(attachmentProgress(QString,int)));
     refresh();
+}
+
+QObject *EmailClient::spelling()
+{
+    if (!spelling_)
+        spelling_ = new EmailSpelling(this);
+    return spelling_;
 }
 
 QString EmailClient::density() const

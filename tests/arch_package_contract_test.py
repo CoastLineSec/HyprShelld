@@ -159,7 +159,7 @@ class ArchPackageContract(unittest.TestCase):
         self.assertIn("'pango'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         self.assertIn("optdepends=('geoclue:", recipe)
         optional = recipe.split("optdepends=(", 1)[1].split(")", 1)[0]
-        for dependency in ("gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "upower", "power-profiles-daemon", "bluez", "firewalld", "iw", "dnsmasq", "dbus-python", "python-gobject", "nftables"):
+        for dependency in ("hunspell", "hunspell-en_us", "gsettings-desktop-schemas", "dconf", "pipewire-pulse", "networkmanager", "iwd", "hyprhwmon", "upower", "power-profiles-daemon", "bluez", "firewalld", "iw", "dnsmasq", "dbus-python", "python-gobject", "nftables"):
             self.assertIn(f"'{dependency}:", optional)
             self.assertNotIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
         checks = recipe.split("checkdepends=(", 1)[1].split(")", 1)[0]
@@ -168,10 +168,11 @@ class ArchPackageContract(unittest.TestCase):
                            "xdg-desktop-portal-gtk", "pipewire", "pipewire-session-manager", "grim", "slurp"):
             self.assertIn(f"'{dependency}'", runtime)
             self.assertNotIn(f"'{dependency}:", optional)
-        for dependency in ("pipewire-pulse", "wireplumber"):
+        for dependency in ("hunspell", "pipewire-pulse", "wireplumber"):
             self.assertIn(f"'{dependency}'", checks)
         for dependency in ("tzdata", "polkit", "libpulse"):
             self.assertIn(f"'{dependency}'", recipe.split("depends=(", 1)[1].split(")", 1)[0])
+        self.assertIn("'enchant>=2'", runtime)
         self.assertIn("'hyprpolkitagent>=0.2.0'", runtime)
         self.assertIn("'hyprtoolkit>=0.8.0'", runtime)
         self.assertIn("'hyprgraphics>=0.8.0'", runtime)
@@ -226,7 +227,7 @@ class ArchPackageContract(unittest.TestCase):
                       "caldav-provider", "mail-probe", "webdav-provider",
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
                       "email-credential-lease", "email-consumer-bridge-activation",
-                      "email-consumer-bridge-activation-failure", "emaild-component",
+                      "email-consumer-bridge-activation-failure", "emaild-component", "email-spelling",
                       "emaild-storage", "emaild-search-performance",
                       "emaild-sync-conditions", "emaild-background-sync", "emaild-notifications", "emaild-authorization", "email-client",
                       "emaild-disable-lifecycle", "qml-online-accounts-basic", "qml-email-basic"):

@@ -1,3 +1,13 @@
+qt_add_executable(hyprshelld-email-spelling-test email_spelling_dictionary_test.cpp)
+target_compile_definitions(hyprshelld-email-spelling-test PRIVATE
+    HYPRSHELLD_SPELLING_IMPORTS="${QT_QML_OUTPUT_DIRECTORY}"
+    HYPRSHELLD_SPELLING_VIEW="${PROJECT_SOURCE_DIR}/src/email/EmailSpelling.qml")
+target_link_libraries(hyprshelld-email-spelling-test PRIVATE
+    hyprshelld-email-client hyprshelld-ui Qt6::Quick Qt6::Test)
+add_test(NAME email-spelling COMMAND hyprshelld-email-spelling-test)
+set_tests_properties(email-spelling PROPERTIES TIMEOUT 30 LABELS email
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
+
 qt_add_executable(hyprshelld-emaild-storage-test emaild_storage_test.cpp)
 target_include_directories(hyprshelld-emaild-storage-test PRIVATE
     "${PROJECT_SOURCE_DIR}/src")

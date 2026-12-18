@@ -53,11 +53,13 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool canFetchOlder READ canFetchOlder NOTIFY changed)
     Q_PROPERTY(QObject *messagePreview READ messagePreview CONSTANT)
     Q_PROPERTY(QObject *attachmentStore READ attachmentStore CONSTANT)
+    Q_PROPERTY(QObject *spelling READ spelling CONSTANT)
     Q_PROPERTY(QString density READ density NOTIFY changed)
     Q_PROPERTY(QString readingPane READ readingPane NOTIFY changed)
 
 public:
     explicit EmailClient(QObject *parent = nullptr);
+    QObject *spelling();
     using EngineVerifier = std::function<bool(const QDBusConnection &, const QString &)>;
     EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine = {});
 
@@ -201,6 +203,7 @@ private:
     QHash<QString, QDBusPendingCallWatcher *> identityCalls_;
     EmailMessagePreview preview_{this};
     EmailAttachments attachments_{this};
+    QObject *spelling_ = nullptr;
     QDBusPendingCallWatcher *draftCall_ = nullptr;
     QString draftOperation_;
     QString draftScope_;

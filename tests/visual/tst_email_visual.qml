@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Window
 import QtTest
 import HyprShelld.UI
+import "../qml" as Fixtures
 
 TestCase {
     id: testCase
@@ -14,6 +15,12 @@ TestCase {
         id: harness
 
         EmailWindowFixture {}
+    }
+
+    Component {
+        id: spellingFixture
+
+        Fixtures.TestSpelling {}
     }
 
     function profiles() {
@@ -78,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -95,6 +102,43 @@ TestCase {
             }
         }
         return rows;
+    }
+
+    function exerciseSpelling(window, state) {
+        const mail = window.mail;
+        mail.spelling = createTemporaryObject(spellingFixture, window);
+        mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
+        mail.folders = folders();
+        tryCompare(window.view, "selectedProfileId", "coastline");
+        window.view.editCreatedDraft("coastline", Object.assign({}, mail.workshopDraft, {
+            cc: "", bcc: "", subject: "Saturday print workshp",
+            plainBody: "Hi Avery,\n\nI can bring the paper sampels on Saturday. Would you like a second set for the studio?\n\nThanks,\nAlex"
+        }));
+        tryCompare(mail.spelling, "inspected", true);
+        const button = findChild(window, "emailSpellingButton");
+        verify(button.visible && button.enabled);
+        const point = button.mapToItem(window.captureRoot, 0, 0);
+        verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
+        verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
+        if (state === "spelling")
+            return;
+        if (state === "dictionary") {
+            button.click();
+        } else {
+            const subject = findChild(window, "emailDraftSubject");
+            subject.forceActiveFocus();
+            subject.cursorPosition = 0;
+            keyClick(Qt.Key_F7);
+        }
+        const popup = findChild(window, state === "dictionary" ? "emailSpellingDialog" : "emailSpellingMenu");
+        tryCompare(popup, "opened", true);
+        if (state === "suggestions")
+            tryVerify(() => !!findChild(popup.contentItem, "emailSpellingSuggestion0")?.visible);
+        wait(ControlMetrics.popupDuration);
+        const item = popup.contentItem;
+        const p = item.mapToItem(window.captureRoot, 0, 0);
+        verify(p.x >= -0.5 && p.x + item.width <= window.width + 0.5);
+        verify(p.y >= -0.5 && p.y + item.height <= window.height + 0.5);
     }
 
     function exerciseReply(window, data) {
@@ -167,7 +211,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (data.state === "grouping") {
+        if (["spelling", "suggestions", "dictionary"].includes(data.state)) {
+            exerciseSpelling(window, data.state);
+        } else if (data.state === "grouping") {
             window.mail.profiles = profiles().map((row, i) => Object.assign({}, row, {
                 draftScope: row.profileId, syncEligible: true, conversationView: i === 0
             }));

@@ -37,6 +37,7 @@ ApplicationWindow {
 
         property bool ready: true
         property bool available: true
+        property var spelling: null
         property QtObject messagePreview: QtObject {}
         readonly property var workshopDraft: ({
             draftId: "workshop", revision: "3", identityId: "coastline-1", identityAddress: "workshop@coastline.test",

@@ -537,6 +537,30 @@ Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Saving a draft never
 contacts recipients or uploads the message to your account.
 
+### Check spelling
+
+Open a draft and choose **Spelling** beside the subject. Choose an installed
+dictionary or **Off**. Emaild starts with a dictionary matching your system
+language when available. Your choice applies immediately to drafts across
+accounts on this device and is remembered when you reopen Emaild.
+
+- Press **F7** to review the next underlined word in the subject or message.
+  You can also right-click the word or place the cursor in it and press
+  **Shift+F10**. Choose a suggestion with the arrow keys and **Enter**.
+  Press **Escape** to dismiss the menu. **Ctrl+Z** undoes a correction.
+- **Ignore in this draft** skips the same spelling until you change language
+  or close the draft. **Add to personal dictionary** saves the word in your
+  local Enchant dictionary for that language. Other applications using that
+  dictionary can recognize it too.
+- If you have no dictionaries, install a local Enchant provider and a language
+  pack. For example, on Arch Linux install `hunspell` and `hunspell-en_us`
+  for US English, then close and reopen Emaild.
+
+Spelling checks run locally. They skip recipient fields, email addresses,
+web links and quoted lines beginning with `>`. The **Spelling** dialog tells
+you when checking stops early. Each field has a limit of 65,536 UTF-16 units
+and 128 flagged words. You can always save or send without making corrections.
+
 ## Review and queue a message
 
 The Outbox holds reviewed messages on this device.

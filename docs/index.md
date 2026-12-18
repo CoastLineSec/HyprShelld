@@ -85,6 +85,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   [archive, move and restore messages](emaild.md#organize-messages),
   [manage junk mail](emaild.md#manage-junk-mail),
   download attachments, choose a From address, save replies and forwards as drafts,
+  [check spelling locally](emaild.md#check-spelling),
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message)
   and send with [Gmail, Microsoft or Fastmail JMAP](emaild.md#send-a-message)
   or [encrypted SMTP, including Proton Mail Bridge](emaild.md#send-with-smtp).

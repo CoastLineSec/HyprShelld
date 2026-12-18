@@ -187,6 +187,7 @@ TestCase {
                 property var pages: []
                 property bool delaySave: false
                 property int identifiers: 0
+                property QtObject spelling: null
                 property QtObject messagePreview: QtObject {
                     property var fields: ({})
                     property bool loading: false
@@ -1270,6 +1271,158 @@ TestCase {
         tryCompare(list, "count", 0);
         compare(mail.writes.length, 3);
         compare(mail.writes[2].values.revision, "2");
+    }
+
+    Component {
+        id: spellingFixture
+        TestSpelling {}
+    }
+
+    function spellingDraft(options = {}) {
+        const window = draftWindow({width: 480, height: 480});
+        const spelling = createTemporaryObject(spellingFixture, window, options);
+        window.mail.spelling = spelling;
+        compose(window);
+        return {window, spelling, subject: draftControl(window, "Subject"), body: draftControl(window, "Body"),
+            menu: findChild(window, "emailSpellingMenu"), dialog: findChild(window, "emailSpellingDialog")};
+    }
+
+    function spellingAction(menu, name) {
+        tryCompare(menu, "opened", true);
+        const action = () => findChild(menu.contentItem, "emailSpelling" + name);
+        tryVerify(() => action()?.visible && action().enabled);
+        // Suggestions arrive asynchronously and change the menu's height.
+        waitForPolish(menu.contentItem);
+        return action();
+    }
+
+    function test_spellingCorrections() {
+        const {window, spelling, subject, body, menu} = spellingDraft();
+        draftControl(window, "Bcc").text = "private@example.test";
+        subject.text = "Print workshp";
+        body.text = "📦 Bring the sampels.";
+        tryCompare(spelling, "checkedBody", body.text);
+        compare(spelling.checkedSubject, subject.text);
+        subject.forceActiveFocus();
+        subject.cursorPosition = 0;
+        keyClick(Qt.Key_F7);
+        const replacement = spellingAction(menu, "Suggestion0");
+        tryVerify(() => replacement.activeFocus);
+        keyClick(Qt.Key_Return);
+        tryCompare(subject, "text", "Print workshop");
+        tryCompare(menu, "visible", false);
+        tryCompare(spelling, "checkedSubject", subject.text);
+        const rect = body.positionToRectangle(body.text.indexOf("sampels") + 2);
+        mouseClick(body, rect.x, rect.y + rect.height / 2, Qt.RightButton);
+        mouseClick(spellingAction(menu, "Suggestion0"));
+        tryCompare(body, "text", "📦 Bring the samples.");
+        body.undo();
+        compare(body.text, "📦 Bring the sampels.");
+        body.redo();
+        compare(body.text, "📦 Bring the samples.");
+        subject.undo();
+        compare(subject.text, "Print workshp");
+        subject.redo();
+        compare(subject.text, "Print workshop");
+        tryCompare(window.view, "unsavedChanges", false);
+        const saved = window.mail.drafts[0];
+        compare(saved.subject, subject.text);
+        compare(saved.plainBody, body.text);
+        compare(saved.bcc, "private@example.test");
+    }
+
+    function test_spellingScrolledSubject() {
+        const {window, spelling, subject, menu} = spellingDraft();
+        subject.text = "Details of the 2026 exhibition and open studio for our print workshp";
+        subject.forceActiveFocus();
+        subject.cursorPosition = subject.length;
+        tryCompare(spelling, "checkedSubject", subject.text);
+        const cursor = subject.cursorRectangle;
+        mouseClick(subject, cursor.x - 3, cursor.y + cursor.height / 2, Qt.RightButton);
+        mouseClick(spellingAction(menu, "Suggestion0"));
+        tryVerify(() => subject.text.endsWith("print workshop"));
+        subject.undo();
+        compare(subject.text, "Details of the 2026 exhibition and open studio for our print workshp");
+    }
+
+    function test_spellingAddAndIgnore() {
+        const {window, spelling, subject, body, menu, dialog} = spellingDraft();
+        subject.text = "Print workshp";
+        body.text = "New workshp sampels";
+        tryCompare(spelling, "checkedBody", body.text);
+        subject.forceActiveFocus();
+        subject.cursorPosition = 8;
+        keyClick(Qt.Key_F10, Qt.ShiftModifier);
+        mouseClick(spellingAction(menu, "Ignore"));
+        tryCompare(menu, "visible", false);
+        compare(spelling.addedWord, "");
+        body.forceActiveFocus();
+        body.cursorPosition = 0;
+        keyClick(Qt.Key_F7);
+        mouseClick(spellingAction(menu, "Add"));
+        tryCompare(spelling, "addedWord", "sampels");
+        tryCompare(menu, "visible", false);
+        keyClick(Qt.Key_F7);
+        tryCompare(dialog, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(draftControl(window, "Body").text, "New workshp sampels");
+        compare(subject.text, "Print workshp");
+    }
+
+    function test_spellingStaleResults() {
+        const {window, spelling, body, menu} = spellingDraft({delaySuggestions: true});
+        body.text = "workshp";
+        tryCompare(spelling, "checkedBody", body.text);
+        body.forceActiveFocus();
+        keyClick(Qt.Key_F7);
+        tryCompare(menu, "opened", true);
+        const oldRequest = spelling.suggestionRequest;
+        verify(oldRequest > 0);
+        keyClick(Qt.Key_Escape);
+        tryCompare(menu, "visible", false);
+        compare(draftControl(window, "Body").text, "workshp");
+        body.text = "sampels";
+        tryCompare(spelling, "checkedBody", body.text);
+        keyClick(Qt.Key_F7);
+        tryCompare(menu, "opened", true);
+        verify(spelling.suggestionRequest > oldRequest);
+        spelling.suggested(spelling.suggestionRequest, ["samples"]);
+        spelling.suggested(oldRequest, ["workshop"]);
+        compare(spellingAction(menu, "Suggestion0").text, "samples");
+        window.mail.available = false;
+        tryCompare(menu, "visible", false);
+        verify(body.readOnly);
+        verify(!findChild(window, "emailSpellingButton").enabled);
+        compare(body.text, "sampels");
+    }
+
+    function test_spellingLanguages_data() {
+        return [{tag: "installed", languages: ["en_US", "de_DE"]}, {tag: "missing", languages: []}];
+    }
+
+    function test_spellingLanguages(data) {
+        const {window, spelling, dialog, body} = spellingDraft({languages: data.languages,
+            language: data.languages[0] || ""});
+        mouseClick(findChild(window, "emailSpellingButton"));
+        tryCompare(dialog, "opened", true);
+        const picker = findChild(dialog, "emailSpellingLanguage");
+        if (data.languages.length) {
+            compare(picker.currentIndex, 1);
+            picker.activated(2);
+            compare(spelling.language, "de_DE");
+            picker.activated(0);
+            compare(spelling.language, "");
+        } else {
+            verify(!picker.visible || !picker.enabled);
+        }
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        verify(!window.view.unsavedChanges);
+        body.text = "Save workshp anyway";
+        tryVerify(() => window.mail.drafts.length === 1);
+        compare(window.mail.drafts[0].plainBody, body.text);
+        verify(!spelling.inspected || !spelling.checkedBody);
     }
 
     function test_recipientPasteAndReviewAcrossFields() {

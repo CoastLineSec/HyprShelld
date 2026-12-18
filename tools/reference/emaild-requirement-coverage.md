@@ -103,6 +103,13 @@ display a withdrawn address without making it selectable for new drafts.
 Only the private editor methods expose those addresses. Local MIME exports
 continue to omit From and Bcc.
 
+The [composer](../../src/email/EmailSpelling.qml) sends only subject and body
+text to the editor's local [Enchant worker](../../src/email/email_spelling.cpp).
+The language choice belongs to the device. Only explicit additions reach
+the personal word list. Run `email-spelling` with the Hunspell provider for
+isolated dictionaries, Unicode offsets, persistence and failed writes.
+`qml-email-basic` exercises corrections, stale results and draft autosave.
+
 The [MIME writer](../../src/email_mime.cpp) is shared by local draft export
 and [outbound preparation](../../src/emaild/outbound_message.cpp). Only the
 engine resolves a concrete From address for delivery. It generates the date,

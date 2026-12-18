@@ -36,7 +36,7 @@ Item {
     property bool uncertainCreation: false
     property string error: ""
     readonly property bool dirty: edits !== savedEdits
-    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy
+    readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy || spelling.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
     readonly property bool locked: lifecycleBlocked || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
@@ -216,7 +216,7 @@ Item {
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy)
+        if (lifecycleBlocked || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy || spelling.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -367,7 +367,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Save]
-        enabled: !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy
+        enabled: !spelling.busy && !root.locked && !root.conflict && !confirm.visible && !attachments.busy && !actions.busy
         onActivated: {
             root.inputMethod.commit();
             root.save();
@@ -375,7 +375,7 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
+        enabled: !spelling.busy && !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
             && !attachments.busy && !actions.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
         onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
@@ -465,7 +465,7 @@ Item {
                 EmailDraftActions {
                     id: actions
                     compact: root.small
-                    enabled: !!store && !root.locked && !root.conflict && !root.empty
+                    enabled: !!store && !spelling.busy && !root.locked && !root.conflict && !root.empty
                         && !attachments.busy && !confirm.visible
                     store: attachments.store
                     scope: root.session.scope
@@ -608,6 +608,14 @@ Item {
                     font.weight: Font.DemiBold
                     Accessible.name: qsTr("Subject")
                 }
+                EmailSpelling {
+                    id: spelling
+                    engine: root.mail.spelling ?? null
+                    subject: subjectField
+                    body: message
+                    locked: root.locked || confirm.visible || actions.busy || attachments.busy || sender.popup.visible
+                    implicitHeight: subjectField.implicitHeight
+                }
             }
             ShellScrollView {
                 Layout.fillWidth: true
@@ -638,7 +646,7 @@ Item {
                 Layout.fillWidth: true
                 visible: !!store
                 store: root.mail.attachmentStore ?? null
-                locked: root.locked || confirm.visible || actions.busy
+                locked: root.locked || confirm.visible || actions.busy || spelling.busy
                 compact: root.small
                 onEdited: root.edited()
             }
@@ -711,7 +719,7 @@ Item {
                     text: root.small ? qsTr("Review") : qsTr("Review message")
                     Accessible.name: qsTr("Review message for the local Outbox")
                     Accessible.description: qsTr("Ctrl+Enter")
-                    enabled: !root.locked && !root.empty && !root.conflict && !attachments.busy
+                    enabled: !spelling.busy && !root.locked && !root.empty && !root.conflict && !attachments.busy
                         && !actions.busy && !confirm.visible && !sender.popup.visible
                     onClicked: root.reviewSend()
                 }
