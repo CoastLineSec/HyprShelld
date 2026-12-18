@@ -6,6 +6,8 @@
 #include <QDBusConnectionInterface>
 #include <QDBusReply>
 #include <QDebug>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <QUuid>
 #include <QVariantMap>
 
@@ -233,6 +235,7 @@ void ComponentConfigService::applyCatalog(
         return;
     }
 
+    const bool establishing = !available_ || !catalogAvailable_;
     QVariantMap changed;
     if (!loadedOnce_) {
         const auto loaded = store_.load(catalog, legacyWorkspaceSettings_);
@@ -325,6 +328,8 @@ void ComponentConfigService::applyCatalog(
     publishProperties(changed);
     if (available_) {
         emit authoritativeSnapshotEstablished();
+        if (establishing)
+            resumeScheduledMail();
     }
 }
 
@@ -780,12 +785,39 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
         );
         return revision();
     }
+    const auto email = QString::fromLatin1(firstPartyApplicationDescriptor(
+        FirstPartyApplication::Emaild).componentId);
+    const bool enablingMail = !state_.components.value(email).enabled
+        && next.components.value(email).enabled;
     state_ = std::move(next);
+    if (enablingMail)
+        resumeScheduledMail();
     publishProperties({
         {QStringLiteral("Revision"),
          QVariant::fromValue<qulonglong>(state_.revision)},
     });
     return revision();
+}
+
+void ComponentConfigService::resumeScheduledMail()
+{
+    const auto id = QString::fromLatin1(firstPartyApplicationDescriptor(
+        FirstPartyApplication::Emaild).componentId);
+    const auto desired = state_.components.constFind(id);
+    if (!available_ || !catalogAvailable_ || desired == state_.components.cend()
+        || !desired->enabled || !catalog_.entries.contains(id))
+        return;
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QFileInfo hint(data + QStringLiteral("/hyprshelld/emaild/background"));
+    if (data.isEmpty() || !hint.isFile() || hint.isSymLink() || hint.size() != 0)
+        return;
+    // Only wake the installed engine. It rechecks component authority, account
+    // grants, schedules and device conditions before requesting any lease.
+    auto call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("StartServiceByName"));
+    call << QStringLiteral("org.hyprshelld.Email1") << quint32(0);
+    connection_.asyncCall(call, 5000);
 }
 
 void ComponentConfigService::reportError(

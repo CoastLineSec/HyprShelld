@@ -715,6 +715,7 @@ Item {
 
     EmailPreferences {
         id: preferencesDialog
+        preferredProfileId: root.selectedProfileId
         preferences: root.preferences
         mail: root.mail
         lifecycleBlocked: root.lifecycleBlocked || closeDialog.visible

@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 18;
+inline constexpr quint32 emailStorageSchemaVersion = 19;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -96,6 +96,13 @@ struct EmailProfileBinding final {
   QStringList sendingIdentityIds;
 };
 
+struct SyncSettings final {
+  int intervalMinutes = 0;
+  bool allowMetered = false;
+  bool pauseOnBattery = false;
+  bool operator==(const SyncSettings &) const = default;
+};
+
 struct EmailProfileSummary final {
   EmailProfileBinding binding;
   ProfileStorageHealth storageHealth = ProfileStorageHealth::Missing;
@@ -103,6 +110,7 @@ struct EmailProfileSummary final {
   quint64 queuedOutbox = 0;
   quint64 unknownOutbox = 0;
   quint64 pendingMutations = 0;
+  SyncSettings syncSettings;
 };
 
 struct EmailStorageSnapshot final {
@@ -375,6 +383,8 @@ struct ImapEnvelopeBatch final {
   ApiPage apiPage = ApiPage::None;
   // A targeted Sent lookup is independent of both paging directions.
   bool exactLookup = false;
+  bool background = false;
+  bool older = false;
 };
 
 struct ImapFolderInventoryResult final : StorageResult {
@@ -386,6 +396,7 @@ struct ImapEnvelopeBatchResult final : StorageResult {
   quint64 duplicateMessages = 0;
   QString cursor;
   bool uidValidityReset = false;
+  QStringList newMessageIds;
 };
 
 struct ImapFolderQueryResult final : StorageResult {
@@ -444,6 +455,8 @@ public:
   [[nodiscard]] QString rootPath() const;
 
   [[nodiscard]] EmailStorageSnapshot snapshot() const;
+  [[nodiscard]] RevisionResult setSyncSettings(const ProfileScope &scope,
+                                               const SyncSettings &settings);
   [[nodiscard]] RevisionResult setPreferences(
       quint64 expectedRevision, const EmailPreferences &preferences);
 

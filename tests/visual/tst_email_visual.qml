@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history", "background", "permission"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -164,7 +164,29 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["review", "outbox", "confirm"].includes(data.state)) {
+        if (["background", "permission"].includes(data.state)) {
+            const allowed = data.state === "background";
+            window.mail.profiles = profiles().map(row => Object.assign({}, senderProfile(row), {
+                backgroundEnabled: allowed, syncInterval: allowed ? 15 : 0, allowMetered: false,
+                pauseOnBattery: true, lastSyncUtcMs: allowed ? 1797526800000 : 0, newMessages: 3,
+                backgroundState: data.layout === "wide" ? "scheduled" : "metered"
+            }));
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            waitForRendering(window.view);
+            mouseClick(findChild(dialog.contentItem, "emailBackgroundTab"));
+            wait(ControlMetrics.popupDuration);
+            const control = findChild(dialog.contentItem, allowed ? "emailSyncBattery" : "emailSyncOnlineAccounts");
+            verify(control.visible && control.enabled);
+            compare(findChild(dialog.contentItem, "emailSyncLastCheck").visible, allowed);
+            const point = control.mapToItem(window.captureRoot, 0, 0);
+            verify(point.y + control.height <= window.height);
+            verify(point.x >= 0 && point.x + control.width <= window.width);
+        } else if (["review", "outbox", "confirm"].includes(data.state)) {
             const mail = window.mail;
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
                 sendingProvider: row.profileId === "coastline" ? data.provider || "Fastmail" : "",

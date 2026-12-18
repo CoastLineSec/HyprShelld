@@ -129,6 +129,29 @@ TestCase {
                 }
                 property int refreshCount: 0
                 property var syncRequests: []
+                property bool syncSettingsBusy: false
+                property string syncSettingsError: ""
+                property var savedSchedules: []
+                signal syncSettingsSaved()
+                signal syncSettingsSaveFailed()
+                function saveSyncSettings(id, interval, metered, battery) {
+                    syncSettingsBusy = true;
+                    syncSettingsError = "";
+                    savedSchedules = savedSchedules.concat([[id, interval, metered, battery]]);
+                }
+                function finishSyncSettings(error = "") {
+                    syncSettingsBusy = false;
+                    syncSettingsError = error;
+                    if (error) {
+                        syncSettingsSaveFailed();
+                        return;
+                    }
+                    const [id, syncInterval, allowMetered, pauseOnBattery] = savedSchedules[savedSchedules.length - 1];
+                    profiles = profiles.map(row => row.profileId === id
+                        ? Object.assign({}, row, {syncInterval, allowMetered, pauseOnBattery,
+                            backgroundState: syncInterval ? "scheduled" : "manual"}) : row);
+                    syncSettingsSaved();
+                }
                 property bool hasNewer: false
                 property bool hasOlder: false
                 property bool canFetchOlder: false
@@ -3113,6 +3136,174 @@ TestCase {
         findChild(dialog, "emailPreferencesSave").click();
         compare(mail.writes.length, 0);
         verify(!dialog.awaitingSave && !!dialog.senderError && dialog.dirty);
+    }
+
+    function syncWindow() {
+        const window = managementWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.profiles = mail.profiles.map(row => Object.assign({}, row, {
+            backgroundEnabled: true, syncInterval: 0, allowMetered: false,
+            pauseOnBattery: false, backgroundState: "manual"
+        }));
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        waitForRendering(window.view);
+        mouseClick(findChild(dialog.contentItem, "emailBackgroundTab"));
+        waitForRendering(window.view);
+        verify(findChild(dialog.contentItem, "emailSyncInterval").visible);
+        return window;
+    }
+
+    function test_backgroundSyncAccountEdits() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const accounts = findChild(dialog.contentItem, "emailSyncAccount");
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        const metered = findChild(dialog.contentItem, "emailSyncMetered");
+        const battery = findChild(dialog.contentItem, "emailSyncBattery");
+        const save = findChild(dialog, "emailPreferencesSave");
+        compare(accounts.count, 2);
+        compare(accounts.displayText, "CoastLine");
+        compare(interval.displayText, "Manual");
+        verify(!metered.enabled && !battery.enabled && !save.enabled);
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        verify(metered.enabled && battery.enabled);
+        metered.click();
+        accounts.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        compare(accounts.displayText, "Studio");
+        compare(interval.currentIndex, 0);
+        verify(!metered.checked);
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        battery.click();
+        verify(window.view.unsavedChanges);
+        mail.profiles = mail.profiles.slice().reverse();
+        compare(accounts.displayText, "Studio");
+        compare(accounts.currentIndex, 0);
+        verify(battery.checked && !metered.checked);
+        dialog.draftDensity = "compact";
+        save.click();
+        compare(mail.savedSchedules, [["profile-1", 15, true, false]]);
+        verify(!save.enabled && !window.preferences.busy);
+        window.preferences.saved();
+        verify(dialog.visible && dialog.awaitingSave);
+        mail.finishSyncSettings();
+        compare(mail.savedSchedules[1], ["profile-2", 5, false, true]);
+        mail.finishSyncSettings("Please try again");
+        compare(dialog.senderError, "Please try again");
+        verify(dialog.dirty && save.enabled && battery.checked);
+        compare(accounts.displayText, "Studio");
+        save.click();
+        compare(mail.savedSchedules.length, 3);
+        compare(mail.savedSchedules[2], ["profile-2", 5, false, true]);
+        mail.finishSyncSettings();
+        compare(window.preferences.lastDensity, "compact");
+        verify(window.preferences.busy && dialog.visible);
+        window.preferences.busy = false;
+        window.preferences.saved();
+        tryCompare(dialog, "visible", false);
+        compare(mail.syncRequests.length, 0);
+    }
+
+    function test_backgroundSyncPermission() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        const accounts = findChild(dialog.contentItem, "emailSyncOnlineAccounts");
+        const initial = mail.profiles;
+        mail.profiles = initial.map(row => Object.assign({}, row, {backgroundEnabled: false}));
+        compare(interval.enabled, false);
+        compare(interval.visible, false);
+        compare(accounts.visible, true);
+        accounts.click();
+        compare(mail.accountsOpenCount, 1);
+        verify(!dialog.dirty);
+        mail.profiles = initial;
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(dialog.dirty);
+        mail.profiles = initial.map(row => Object.assign({}, row, {draftScope: "new-" + row.profileId}));
+        compare(interval.currentIndex, 0);
+        findChild(dialog, "emailPreferencesSave").click();
+        verify(!dialog.awaitingSave && !!dialog.senderError && dialog.dirty);
+        compare(mail.savedSchedules.length, 0);
+        dialog.requestClose();
+        tryCompare(dialog, "confirmingDiscard", true);
+    }
+
+    function test_backgroundSyncUnavailable() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        const retry = findChild(dialog.contentItem, "emailSyncRetry");
+        const save = findChild(dialog, "emailPreferencesSave");
+        const initial = mail.profiles;
+        const missing = initial.map(row => Object.assign({}, row, {syncInterval: undefined}));
+        mail.profiles = missing;
+        verify(!interval.enabled && !interval.visible && !save.enabled);
+        compare(interval.currentIndex, -1);
+        verify(retry.visible && retry.enabled);
+        verify(findChild(dialog.contentItem, "emailSyncStatus").text.includes("Retry"));
+        verify(!findChild(dialog.contentItem, "emailSyncOnlineAccounts").visible);
+        const before = mail.refreshCount;
+        retry.click();
+        compare(mail.refreshCount, before + 1);
+        compare(mail.syncRequests.length, 0);
+        mail.profiles = initial;
+        verify(!retry.visible && interval.enabled && interval.visible);
+        interval.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        verify(dialog.dirty && save.enabled);
+        mail.profiles = missing;
+        verify(dialog.dirty && !save.enabled && retry.visible);
+        compare(mail.savedSchedules.length, 0);
+        retry.click();
+        mail.profiles = initial;
+        compare(interval.currentIndex, 1);
+        save.click();
+        compare(mail.savedSchedules, [["profile-1", 5, false, false]]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
+    }
+
+    function test_backgroundSyncStatus() {
+        const window = syncWindow();
+        const mail = window.mail;
+        const dialog = window.view.preferencesEditor;
+        const status = findChild(dialog.contentItem, "emailSyncStatus");
+        const last = findChild(dialog.contentItem, "emailSyncLastCheck");
+        const interval = findChild(dialog.contentItem, "emailSyncInterval");
+        verify(!last.visible);
+        for (const [backgroundState, phrase] of [["offline", "connection"], ["metered", "unmetered"],
+            ["unknown-network", "cost"], ["battery", "battery"], ["low-battery", "low"],
+            ["power-saver", "Power Saver"], ["checking", "Checking"], ["scheduled", "scheduled"],
+            ["retrying", "try again"], ["needs-attention", "Online Accounts"],
+            ["sleeping", "wake up"], ["suspended", "paused"]]) {
+            mail.profiles = mail.profiles.map(row => Object.assign({}, row, {
+                backgroundState, syncInterval: 60, pauseOnBattery: true,
+                lastSyncUtcMs: 1797526800000, newMessages: 3
+            }));
+            verify(status.text.includes(phrase), backgroundState + " " + status.text);
+            compare(last.visible, true);
+            verify(last.text.includes("Last successful check") && last.text.includes("3 new"), last.text);
+            compare(interval.currentIndex, 4);
+            verify(!dialog.dirty);
+        }
+        interval.forceActiveFocus();
+        for (let i = 0; i < 4; ++i)
+            keyClick(Qt.Key_Up);
+        compare(interval.currentIndex, 0);
+        findChild(dialog, "emailPreferencesSave").click();
+        compare(mail.savedSchedules, [["profile-1", 0, false, false]]);
+        mail.finishSyncSettings();
+        tryCompare(dialog, "visible", false);
     }
 
     function test_preferencesAcknowledgeSaveBeforeClosing() {

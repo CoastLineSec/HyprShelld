@@ -1,8 +1,8 @@
 # Emaild foundation requirement coverage
 
 This record defines the accepted boundary for Emaild's product and consumer
-foundation. It covers account handoff, local drafts, on-demand folder and header
-synchronization, explicit read and star changes, filing and Undo, formatted reading, offline copies and
+foundation. It covers account handoff, local drafts, manual folder refreshes,
+scheduled Inbox checks, explicit read and star changes, filing and Undo, formatted reading, offline copies and
 received attachment downloads, Outbox recovery, message preparation and
 submission through Gmail, Microsoft Graph, Fastmail JMAP and encrypted SMTP.
 A row marked **Implemented** has a product path and focused automated evidence.
@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 4 plus isolated profile schema version 18 |
+| Local storage | Catalog schema version 5 plus isolated profile schema version 19 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -293,6 +293,8 @@ mutation rejection, and exact request binding for denial replies.
 | Local attachments can be selected, dropped, previewed and removed. The engine saves copies atomically with draft changes, reuses retained files by ID and exposes only their count in draft lists. | **Implemented** | [Attachment controls](../../src/email/EmailAttachmentBar.qml), [local copies](../../src/email/email_attachments.cpp), [limits](../../src/email_attachment.h), draft recovery, storage, authorization, client and QML tests |
 | Local attachments support individual and batch saves, numbered copies and explicit overwrite decisions. The preview renders one PDF page at a time. Keyboard controls cover attachment selection, page navigation, saving, cancellation and removal. | **Implemented** | [Destination checks](../../src/email/attachment_export.cpp), [PDF rendering](../../src/email/attachment_pdf.cpp), [preview](../../src/email/EmailAttachmentViewer.qml), `email-attachment-export`, `email-attachment-pdf`, `email-drafts` and `qml-email-basic` |
 | Local multi-account search supports literal text, combined filters, cached body excerpts, keyboard navigation and opt-in session history. | **Implemented** | [Storage](../../src/emaild/email_storage.cpp) applies filters before paging. [Service tests](../../tests/emaild_mailbox_service_test.cpp) exercise window-to-engine paging. [Performance tests](../../tests/emaild_search_performance_test.cpp) measure two synthetic accounts with 100,000 headers and 256 cached bodies. [View tests](../../tests/qml/tst_email.qml) cover highlights, folder filtering and history. |
+| Per-account background checks require a current grant and an explicit schedule. One account checks at a time. Power, sleep and network changes can suspend a check. | **Implemented** | [Scheduling and recovery](../../tests/emaild_background_sync_test.cpp), [system conditions](../../tests/emaild_sync_conditions_test.cpp), [login activation](../../tests/emaild_disable_lifecycle_test.cpp) and [Preferences](../../tests/qml/tst_email.qml) cover isolated services and synthetic accounts. |
+| Inbox arrival detection establishes a silent baseline, ignores backfill and suppresses repeated messages. | **Implemented** | [Storage tests](../../tests/emaild_storage_test.cpp) cover upgrade, restart, cancellation, alias copies, UID validity and API paging. [Coordinator tests](../../tests/emaild_sync_coordinator_test.cpp) verify that automatic checks do not request outgoing credentials. |
 | Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent and All Trash. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
 | Explicit message reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
@@ -312,7 +314,7 @@ mutation rejection, and exact request binding for denial replies.
 
 | Adapter | Foundation binding | Credential prototype | Mailbox operations |
 | --- | --- | --- | --- |
-| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. **Implemented prototype** for authenticated SMTP submission and a single IMAP Sent append after confirmed acceptance. |
+| IMAP/SMTP | **Implemented** typed binding and explicit activation | **Implemented prototype** for exact incoming/outgoing password roles | **Implemented** manual and scheduled IMAP folder discovery and bounded folder headers with implicit TLS or mandatory STARTTLS. Opening a message requests only its structure and bounded plain-text and HTML alternatives via BODY.PEEK. **Implemented prototype** for authenticated SMTP submission and a single IMAP Sent append after confirmed acceptance. |
 | Proton Mail Bridge | **Implemented** typed binding to the local companion record | **Implemented prototype** with a loopback-only certificate pin | **Implemented** IMAP reading with repeated refresh and certificate rotation covered by a local fixture. **Implemented prototype** for SMTP submission and lookup of the provider-filed Sent copy. Live Bridge acceptance remains open. |
 | Gmail API | **Implemented** typed binding | **Implemented prototype** for the Gmail access token | **Implemented** label discovery, verified send-as addresses, paged metadata and selected text from the bounded MIME response |
 | Microsoft Graph Mail | **Implemented** typed binding | **Implemented prototype** for the Graph Mail access token | **Implemented** well-known and nested folders, paged properties and HTML and text body projections. **Implemented prototype** for verified primary senders, confirmed submission and Sent recovery |
@@ -366,6 +368,12 @@ Synthetic tests use temporary storage, private D-Bus sessions, reserved example
 identities and controlled fake secrets. They exercise local TLS and protocol
 behavior. Provider interoperability, a real Secret Service session and
 installed-system peer evidence require separate qualification.
+
+Live scheduling checks still need a real session startup, sleep and wake,
+a change between metered and unmetered networks, battery and charger
+transitions, a locked keyring, and mail delivered to an included alias folder.
+Verify that no old messages appear new after the first check and that a paused
+account requests no further credentials.
 
 Foundation-level manual acceptance still covers physical interaction and
 accessibility review; installed desktop/Searchd/component activation; real

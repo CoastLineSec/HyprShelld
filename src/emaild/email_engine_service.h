@@ -1,14 +1,17 @@
 #pragma once
 
 #include "email_storage.h"
+#include "sync_schedule.h"
 
 #include <QDBusContext>
 #include <QDBusServiceWatcher>
-#include <QHash>
 #include <QDeadlineTimer>
+#include <QHash>
+#include <QMap>
 #include <QObject>
-#include <QVariantMap>
 #include <QThreadPool>
+#include <QTimer>
+#include <QVariantMap>
 
 #include <functional>
 #include <optional>
@@ -31,6 +34,7 @@ struct EmailSyncOutcome final {
   QString submissionState;
   QStringList confirmedMessages;
   QVector<MovedMessage> moves;
+  QStringList newMessageIds;
 };
 
 struct OutboxOperation final {
@@ -63,10 +67,12 @@ struct MailboxTarget final {
   std::optional<OutboxOperation> submission;
   std::optional<FlagOperation> flags;
   std::optional<OrganizationOperation> organization;
+  bool background = false;
   friend bool operator==(const MailboxTarget &a, const MailboxTarget &b) {
     return a.id == b.id && a.older == b.older && a.read == b.read &&
            a.attachmentId == b.attachmentId && a.submission == b.submission &&
-           a.flags == b.flags && a.organization == b.organization;
+           a.flags == b.flags && a.organization == b.organization &&
+           a.background == b.background;
   }
 };
 
@@ -86,10 +92,15 @@ public:
   ~EmailEngineService() override;
   void setAuthorityAvailable(bool available);
   [[nodiscard]] bool authorityAvailable() const;
+  void setSyncConditions(SyncConditions conditions);
   void setSyncRuntime(SyncRequester requester, SyncCanceller canceller);
 
 public slots:
   [[nodiscard]] QVariantMap GetSnapshot();
+  [[nodiscard]] QVariantMap GetSyncStatus();
+  [[nodiscard]] qulonglong SetSyncSettings(const QString &profileId, const QString &bindingReceipt,
+                                          qulonglong generation, uint intervalMinutes,
+                                          bool allowMetered, bool pauseOnBattery);
   [[nodiscard]] QVariantMap GetMailbox(const QString &profileId,
                                        const QString &folderId, uint limit);
   [[nodiscard]] QVariantMap GetUnifiedInbox(uint limit);
@@ -209,6 +220,7 @@ public slots:
       const QString &disposition);
 
 signals:
+  void SyncStatusChanged();
   void SnapshotChanged(qulonglong revision);
   void AuthorityChanged(bool available);
   void MailboxChanged(const QString &profileId, const QString &state,
@@ -271,6 +283,15 @@ private:
 
   EmailStorage &storage_;
   ApplicationPeerCheck verifyApplicationPeer_;
+  bool startSync(const EmailProfileBinding &binding, const MailboxTarget &selection,
+                 const QString &owner);
+  void reconcileSchedules();
+  void scheduleNext();
+  void runScheduledSync();
+  QTimer syncTimer_;
+  SyncConditions conditions_;
+  QMap<QString, SyncSchedule> schedules_;
+  bool schedulesEnabled_ = false;
   bool authorityAvailable_ = true;
   SyncRequester syncRequester_;
   SyncCanceller syncCanceller_;

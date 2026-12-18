@@ -173,6 +173,8 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized"));
   for (const auto &query : {
            std::pair<QString, QVariantList>{"GetMailbox", {profileId, QString{}, 50u}},
+           {"GetSyncStatus", {}},
+           {"SetSyncSettings", {profileId, receipt, 1ULL, 5u, true, false}},
            {"GetUnifiedInbox", {50u}},
            {"GetMailboxPage", {profileId, QString{}, 0LL, QString{}, 50u}},
            {"GetUnifiedPage", {QStringLiteral("sent"), 0LL, QString{}, 50u}},

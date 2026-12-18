@@ -984,6 +984,7 @@ Page {
                                 wrapMode: Text.Wrap
                             }
                             ShellCheckBox {
+                                id: emaildBackgroundPolicy
                                 objectName: "onlineAccountsEmaildBackground"
                                 Layout.fillWidth: true
                                 visible: Boolean(root.emailConsumerAvailable && root.selectedEmailService
@@ -995,6 +996,14 @@ Page {
                                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                 onClicked: if (enabled) root.emailConsumerStateRequested(
                                     root.selectedAccountId, "active", checked)
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: emaildBackgroundPolicy.visible
+                                text: qsTr("Mail checks default to Manual. Choose an interval in Emaild → Preferences → Background sync.")
+                                color: ShellTheme.onSurfaceMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
                             }
                             Flow {
                                 Layout.fillWidth: true

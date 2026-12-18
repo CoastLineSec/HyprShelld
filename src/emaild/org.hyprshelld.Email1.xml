@@ -6,6 +6,19 @@
       <arg name="snapshot" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="GetSyncStatus">
+      <arg name="profiles" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SetSyncSettings">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="intervalMinutes" type="u" direction="in"/>
+      <arg name="allowMetered" type="b" direction="in"/>
+      <arg name="pauseOnBattery" type="b" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
     <method name="GetMailbox">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="folderId" type="s" direction="in"/>
@@ -315,6 +328,7 @@
       <arg name="acknowledgement" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <signal name="SyncStatusChanged"/>
     <signal name="SnapshotChanged">
       <arg name="revision" type="t"/>
     </signal>

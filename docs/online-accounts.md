@@ -71,7 +71,7 @@ contacts are not accessed. You do not need a separate HyprShelld cloud account.
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
-| Email | Enable Emaild separately. Manual folder discovery and header sync cover IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
+| Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
@@ -253,8 +253,10 @@ service. A successful SMTP login is not proof that a later message will be
 delivered. The saved metadata is preparation for Emaild, not an enabled mail
 application. After connecting, use **Enable in Emaild** on the Email card to
 create a generation-bound profile. This explicit second action does not read
-folders or messages. See
-[Give an account access](emaild.md#give-an-account-access).
+folders or messages. **Allow Emaild to run in the background** permits
+checks with the window closed. Refresh stays manual until you
+[schedule inbox checks](emaild.md#schedule-inbox-checks) in Emaild.
+See [Give an account access](emaild.md#give-an-account-access).
 
 For [SMTP sending](emaild.md#send-with-smtp), the outgoing login must be a
 full email address accepted by the SMTP server. In Emaild, choose **Sync inbox**
@@ -654,8 +656,8 @@ Browser accounts verify identity/session only. Calendar-only accounts repeat
 calendar discovery. Attached services have their own **Check calendars**,
 **Check email** and **Check files** actions so one unavailable endpoint does not
 hide the state of the others. These checks do not enable a consumer. Previously
-enabled calendar synchronization can continue, while Email never retrieves
-messages and Files never enumerates or transfers content.
+enabled calendar synchronization and scheduled Emaild inbox checks can continue
+independently. A connection check alone retrieves no messages or files.
 
 | Status | What it means |
 | --- | --- |
@@ -814,9 +816,8 @@ it; local cancellation cannot guarantee remote revocation.
 
 Opening the page reads local account metadata. It does not open your browser,
 unlock the keyring, or validate every account online. Only explicit account
-actions start those operations. Previously enabled calendar sharing can resume
-its authorized synchronization independently of opening Settings. No remote
-avatar is downloaded.
+actions start those operations. Calendar sharing and scheduled Emaild inbox
+checks can run independently once enabled. No remote avatar is downloaded.
 
 Non-secret metadata is stored in
 `$XDG_DATA_HOME/hyprshelld/accounts/accounts.json` (normally

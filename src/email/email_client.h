@@ -25,6 +25,8 @@ class EmailClient final : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool available READ available NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool syncSettingsBusy READ syncSettingsBusy NOTIFY changed)
+    Q_PROPERTY(QString syncSettingsError READ syncSettingsError NOTIFY changed)
     Q_PROPERTY(bool changingFlags READ changingFlags NOTIFY changed)
     Q_PROPERTY(bool organizing READ organizing NOTIFY changed)
     Q_PROPERTY(bool canUndoOrganization READ canUndoOrganization NOTIFY changed)
@@ -104,6 +106,10 @@ public:
     Q_INVOKABLE void requestDraft(const QString &operation, const QString &scope,
                                   const QVariantMap &values);
     Q_INVOKABLE void save(const QString &density, const QString &readingPane);
+    [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
+    [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
+    Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
+                                      bool allowMetered, bool pauseOnBattery);
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
     Q_INVOKABLE QVariantList moveDestinations(const QStringList &ids) const;
@@ -124,6 +130,8 @@ public:
 
 signals:
     void changed();
+    void syncSettingsSaved();
+    void syncSettingsSaveFailed();
     void readingChanged();
     void searchFoldersChanged();
     void organizationFinished(const QString &action, const QStringList &failedIds,
@@ -137,6 +145,7 @@ signals:
 
 private slots:
     void attachmentProgress(const QString &requestId, int progress);
+    void loadSyncStatus();
     void snapshotChanged(qulonglong revision);
     void authorityChanged(bool available);
     void mailboxChanged(const QString &profileId, const QString &state, const QString &errorCode);
@@ -175,6 +184,11 @@ private:
     QDBusConnection connection_;
     EngineVerifier verifyEngine_;
     QString verifiedOwner_;
+    void failSyncSettings();
+    QDBusPendingCallWatcher *syncSave_ = nullptr;
+    QDBusPendingCallWatcher *syncStatusCall_ = nullptr;
+    QHash<QString, QVariantMap> syncStatus_;
+    QString syncSettingsError_;
     QHash<QString, QVariantList> draftBindings_;
     QHash<QString, QVariantMap> directories_;
     QHash<QString, QDBusPendingCallWatcher *> identityCalls_;

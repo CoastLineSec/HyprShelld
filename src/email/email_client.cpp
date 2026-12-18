@@ -828,6 +828,9 @@ void EmailClient::start()
                 refresh();
         });
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), QStringLiteral("SyncStatusChanged"),
+        this, SLOT(loadSyncStatus()));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("SnapshotChanged"),
         this, SLOT(snapshotChanged(qulonglong)));
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
@@ -867,7 +870,7 @@ void EmailClient::refresh()
 {
     if (!started_)
         return;
-    if (refreshing_ || saving_) {
+    if (refreshing_ || saving_ || syncSave_) {
         refreshQueued_ = true;
         return;
     }
@@ -991,6 +994,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
             {QStringLiteral("profileId"), profileId},
             {QStringLiteral("draftScope"), scope},
             {u"sendingProvider"_s, sendingProvider},
+            {u"backgroundEnabled"_s, syncEligible && profile.value(u"backgroundEnabled"_s).toBool()},
             {QStringLiteral("accountName"), profile.value(QStringLiteral("displayName"))},
             {QStringLiteral("statusText"), status},
             {QStringLiteral("unread"), 0}});
@@ -1014,6 +1018,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     // Retain selection across preference and draft updates, never across
     // account replacement or loss of the exact authorization generation.
     if (mailboxScopes_ != mailboxScopes) {
+        syncStatus_.clear();
+        syncStatusCall_ = nullptr;
         loadSearchFolders({});
         searchHistory_.clear();
         undoGroups_.clear();
@@ -1059,6 +1065,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     if (available() && !directories_.isEmpty() && (!verifiedOwner_.isEmpty() || (!readable && verifyOwner())))
         for (const auto &scope : directories_.keys())
             loadIdentities(scope);
+    loadSyncStatus();
     return true;
 }
 
@@ -1072,9 +1079,109 @@ QVariantList EmailClient::profiles() const
         const auto scope = profile.value(u"draftScope"_s).toString();
         profile.insert(u"identityState"_s, directories_.contains(scope) ? u"unknown"_s : u"unsupported"_s);
         profile.insert(directories_.value(scope));
+        if (profile.value(u"backgroundEnabled"_s).toBool())
+            profile.insert(syncStatus_.value(scope));
         entry = profile;
     }
     return result;
+}
+
+void EmailClient::loadSyncStatus()
+{
+    if (!available() || !authorityAvailable_ || syncSave_
+        || !std::ranges::any_of(profiles_, [](const QVariant &item) {
+            return item.toMap().value(u"backgroundEnabled"_s).toBool();
+        }) || verifiedOwner_.isEmpty())
+        return;
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"GetSyncStatus"_s);
+    call.setAutoStartService(false);
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    syncStatusCall_ = watcher;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (syncStatusCall_ != watcher)
+            return;
+        syncStatusCall_ = nullptr;
+        QHash<QString, QVariantMap> status;
+        const auto reply = watcher->reply();
+        const auto rows = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? variantMap(reply.arguments().first()) : QVariantMap{};
+        for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+            auto row = normalizedMap(variantMap(it.value()));
+            const auto scope = mailboxScopes_.value(it.key());
+            const auto binding = draftBindings_.value(scope);
+            const auto receipt = row.take(u"bindingReceipt"_s);
+            const auto generation = row.take(u"generation"_s);
+            const auto interval = row.value(u"syncInterval"_s);
+            if (scope.isEmpty() || binding.size() != 3 || binding.at(1) != receipt
+                || generation.typeId() != QMetaType::ULongLong || binding.at(2) != generation
+                || row.size() != 6 || interval.typeId() != QMetaType::UInt
+                || !QList<uint>{0, 5, 15, 30, 60}.contains(interval.toUInt())
+                || !boolean(row.value(u"allowMetered"_s)) || !boolean(row.value(u"pauseOnBattery"_s))
+                || row.value(u"newMessages"_s).typeId() != QMetaType::UInt
+                || row.value(u"lastSyncUtcMs"_s).typeId() != QMetaType::LongLong
+                || !boundedText(row.value(u"backgroundState"_s), 32, false))
+                continue;
+            status.insert(scope, row);
+        }
+        if (status != syncStatus_) {
+            syncStatus_ = std::move(status);
+            emit changed();
+        }
+    });
+}
+
+void EmailClient::failSyncSettings()
+{
+    syncSettingsError_ = tr("Could not save this schedule. Check background access and try again.");
+    emit changed();
+    emit syncSettingsSaveFailed();
+}
+
+void EmailClient::saveSyncSettings(const QString &profileId, int interval,
+                                   bool allowMetered, bool pauseOnBattery)
+{
+    const auto scope = mailboxScopes_.value(profileId);
+    const auto binding = draftBindings_.value(scope);
+    if (!available() || !authorityAvailable_ || syncSave_ || refreshing_ || saving_
+        || !syncStatus_.contains(scope) || !QList<int>{0, 5, 15, 30, 60}.contains(interval)
+        || binding.size() != 3 || !verifyOwner()) {
+        failSyncSettings();
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"SetSyncSettings"_s);
+    call.setAutoStartService(false);
+    call.setArguments(binding + QVariantList{uint(interval), allowMetered, pauseOnBattery});
+    syncStatusCall_ = nullptr;
+    syncSettingsError_.clear();
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    syncSave_ = watcher;
+    emit changed();
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher, scope, binding, interval, allowMetered, pauseOnBattery] {
+        watcher->deleteLater();
+        if (syncSave_ != watcher)
+            return;
+        syncSave_ = nullptr;
+        const auto reply = watcher->reply();
+        const auto next = reply.arguments().value(0);
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1
+            || next.typeId() != QMetaType::ULongLong || next.toULongLong() < revision_
+            || binding != draftBindings_.value(scope)) {
+            failSyncSettings();
+        } else {
+            revision_ = next.toULongLong();
+            auto &status = syncStatus_[scope];
+            status.insert(u"syncInterval"_s, uint(interval));
+            status.insert(u"allowMetered"_s, allowMetered);
+            status.insert(u"pauseOnBattery"_s, pauseOnBattery);
+            emit changed();
+            emit syncSettingsSaved();
+        }
+        refresh();
+    });
 }
 
 void EmailClient::loadIdentities(const QString &scope)
@@ -1851,6 +1958,12 @@ void EmailClient::clearSelection()
 
 void EmailClient::clearMail()
 {
+    syncStatus_.clear();
+    syncStatusCall_ = nullptr;
+    if (syncSave_) {
+        syncSave_ = nullptr;
+        failSyncSettings();
+    }
     loadSearchFolders({});
     searchHistory_.clear();
     undoGroups_.clear();
