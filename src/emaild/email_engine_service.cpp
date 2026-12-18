@@ -1829,10 +1829,14 @@ qulonglong EmailEngineService::SetPreferences(
   EmailPreferences parsed;
   QString validationError;
   auto layout = preferences;
+  const bool legacyLayout = !layout.contains(QStringLiteral("undoSendSeconds"));
+  if ((!legacyLayout || layout.contains(QStringLiteral("conversationChanges"))) &&
+      !admitApplicationAccess())
+    return 0;
+  if (legacyLayout)
+    layout.insert(QStringLiteral("undoSendSeconds"), parsed.undoSendSeconds);
   QMap<QString, bool> changes;
   if (layout.contains(QStringLiteral("conversationChanges"))) {
-    if (!admitApplicationAccess())
-      return 0;
     const auto edits = layout.take(QStringLiteral("conversationChanges"));
     const auto rows = qdbus_cast<QVariantMap>(edits);
     if (rows.isEmpty() || rows.size() > maximumEmailProfiles) {
@@ -1852,7 +1856,7 @@ qulonglong EmailEngineService::SetPreferences(
          QStringLiteral("The preference snapshot is invalid."));
     return 0;
   }
-  const auto result = storage_.setPreferences(expectedRevision, parsed, changes);
+  const auto result = storage_.setPreferences(expectedRevision, parsed, changes, legacyLayout);
   if (!result.ok()) {
     fail(errorName(result.error),
          result.error == StorageError::Conflict
@@ -2204,6 +2208,12 @@ qulonglong EmailEngineService::CancelOutbox(
     const qulonglong generation, const QString &outboxId) {
   if (!admitApplicationAccess())
     return 0;
+  // Undo withdraws this approval even when storage cannot restore the draft.
+  // A queued message must then go through a fresh review before submission.
+  if (sendReview_ && sendReview_->owner == message().service() &&
+      sendReview_->scope.profileId == profileId && sendReview_->scope.bindingReceipt == bindingReceipt &&
+      sendReview_->scope.generation == generation && sendReview_->outboxId == outboxId)
+    sendReview_.reset();
   const auto result =
       storage_.cancelOutbox({profileId, bindingReceipt, generation}, outboxId);
   if (!result.ok()) {

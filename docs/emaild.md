@@ -705,12 +705,33 @@ addresses.
 2. Check the **From** address, every **To**, **Cc** and **Bcc** recipient,
    the subject and attachment count. Choose **Cancel** to keep the message
    in the Outbox. To change anything, choose **Return to drafts**.
-3. Choose **Send now** to send that message once. A review expires after two
-   minutes. If it expires, open **Review & send…** again.
+3. Choose **Send** to start the [Undo Send countdown](#undo-send). If you
+   turned off Undo Send, **Send now** starts submission immediately.
+   The review is valid for two minutes, including the countdown. If it
+   expires, open **Review & send…** again.
 
 Emaild checks the selected From address again before sending. If an alias
 was removed or lost verification, sync the Inbox, return the message to
 drafts and choose an available address.
+
+### Undo Send
+
+By default, Emaild waits **10 seconds** after you confirm a send. During
+that time the message stays in the local Outbox. The countdown shows the
+provider and time remaining. Choose **Undo** or press **Ctrl+Z** to stop
+the send and return the message to **Local drafts**. The From address,
+recipients including Bcc, signature, reply details and attachments stay with it.
+
+Open **Preferences → General → Undo Send**, choose **5**, **10**, **20** or
+**30 seconds**, or **Off**, then choose **Save**. This applies to all accounts
+in Emaild. The provider receives the submission only after the countdown ends.
+Once submission starts, Emaild cannot recall the message.
+
+Keep the Outbox open during the countdown. To leave early, use **Undo**.
+If the app or mail service stops during the countdown, reopen the Outbox
+and review the queued message again. If the app could not confirm a return
+to drafts, check both **Local drafts** and **Outbox**. A failed return
+does not restart the send.
 
 ### Send with Gmail
 
@@ -738,7 +759,7 @@ unavailable. If the address is missing, choose **Reauthorize Email** in
 Online Accounts, allow profile access and choose **Sync inbox** again.
 An older connection can still read mail while you decide.
 
-After **Send now**, Emaild creates a draft on Microsoft’s server. Replies
+When submission starts, Emaild creates a draft on Microsoft’s server. Replies
 use the original Outlook conversation when the sending account has a
 single matching message and subject. Otherwise Emaild keeps the reply
 headers and lets Outlook group the conversation. Emaild checks the sender
@@ -790,8 +811,8 @@ responsibility for sending. A recipient's server may still reject the message
 later. Check your Inbox for delivery notices.
 
 Opening Emaild, syncing folders, rechecking a message and restarting the
-computer never send queued mail. Closing the window after **Send now** cannot
-guarantee cancellation. Reopen the Outbox to check the result.
+computer never send queued mail. If Emaild closes during submission,
+reopen the Outbox to check the result before trying to send another copy.
 
 ## Check the Outbox or cancel a queued message
 

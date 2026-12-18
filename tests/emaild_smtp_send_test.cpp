@@ -187,6 +187,10 @@ private slots:
     const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
     EmailStorage storage(temp.filePath(u"mail"_s));
     QVERIFY(storage.open().ok());
+    // These fixtures exercise immediate provider handoff and rejection of replays.
+    auto settings = storage.snapshot();
+    settings.preferences.undoSendSeconds = 0;
+    QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
     QVERIFY(storage.reconcileProfile(profile).ok());
     QStringList roles;
     bool initial = true;

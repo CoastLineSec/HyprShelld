@@ -76,6 +76,7 @@ struct EmailPreferences final {
   QString messageListDensity = QStringLiteral("comfortable");
   QString readingPane = QStringLiteral("right");
   bool conversationView = true;
+  int undoSendSeconds = 10;
 
   friend bool operator==(const EmailPreferences &,
                          const EmailPreferences &) = default;
@@ -494,8 +495,9 @@ public:
   [[nodiscard]] RevisionResult setSyncSettings(const ProfileScope &scope,
                                                const SyncSettings &settings);
   [[nodiscard]] RevisionResult setPreferences(
-      quint64 expectedRevision, const EmailPreferences &preferences,
-      const QMap<QString, bool> &conversationChanges = {});
+      quint64 expectedRevision, EmailPreferences preferences,
+      const QMap<QString, bool> &conversationChanges = {},
+      bool preserveUndoSendSeconds = false);
 
   // Accountsd is the binding authority. This internal operation consumes one
   // already-validated, non-secret binding projection and never accepts a

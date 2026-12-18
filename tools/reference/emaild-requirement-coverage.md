@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 7 plus isolated profile schema version 21 |
+| Local storage | Catalog schema version 8 plus isolated profile schema version 21 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -126,6 +126,16 @@ Message-ID and multipart boundary from the original queue timestamp and
 opaque queue identity. It records whether envelope addresses require SMTPUTF8.
 Canonical MIME omits blind recipients. Reply headers follow
 [RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
+
+Catalog schema 8 stores the app-wide Undo Send delay in seconds. The
+revisioned preference accepts 0, 5, 10, 20 or 30 and defaults to 10.
+Only the verified mail application can change the delay. Legacy layout
+updates preserve it. The window client holds the exact binding, provider,
+Outbox ID and single-use confirmation until a monotonic deadline. Cancelling
+drops that intent before returning the queued entry to drafts. The engine
+still validates the original review at dispatch. No timer or confirmation
+is persisted. Interruption before handoff leaves the queue intact, and
+provider recovery rules apply once handoff starts.
 
 Profile schema 14 adds a digest over the sender, recipient list and prepared
 bytes, plus an exclusive attempt ID. Rebuilding the message must reproduce
@@ -334,6 +344,7 @@ mutation rejection, and exact request binding for denial replies.
 | Local review checks a saved draft, its sender, all recipient fields and stored files. The Outbox protects the reviewed revision, rejects duplicate moves, rechecks in place and returns the same draft on cancellation. | **Implemented** | [Review](../../src/email/EmailSendReview.qml), [Outbox](../../src/email/EmailOutbox.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `email-reply-message`, `qml-email-basic` and the visual matrix |
 | Prepare MIME for verified senders, preserve attachment bytes and thread headers, and keep Bcc in the private envelope. | **Implemented** | [Encoder](../../src/emaild/outbound_message.cpp), [independent parser](../../tests/emaild_outbound_reopen.py) and [storage](../../src/emaild/email_storage.cpp) |
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
+| Undo Send holds a confirmed message locally, shows remaining time, cancels back to drafts and stops on interruption. The delay is configurable across accounts and can be disabled. | **Implemented** | [Outbox](../../src/email/EmailOutbox.qml), [client](../../src/email/email_client.cpp), [preferences](../../src/email/EmailPreferences.qml), `email-client`, `email-drafts`, `emaild-storage`, `emaild-authorization`, `qml-email-basic` and the visual matrix |
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
 | Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |
 | Mark selected messages read, unread, starred or unstarred. Recover partial results without toggling confirmed items. | **Implemented prototype** | [API tests](../../tests/emaild_api_mail_test.cpp), [IMAP tests](../../tests/emaild_imap_sync_test.cpp), `emaild-mailbox-service`, `emaild-sync-coordinator`, `email-client`, `qml-email-basic` and the visual matrix. Live provider and shared mailbox checks remain pending. |

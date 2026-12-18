@@ -146,13 +146,20 @@ bool boundedOpaqueIdList(const QVariant &candidate)
     return true;
 }
 
+bool validUndoSeconds(int seconds)
+{
+    return seconds == 0 || seconds == 5 || seconds == 10 || seconds == 20 || seconds == 30;
+}
+
 bool validPreferences(const QVariantMap &preferences)
 {
     static const QSet<QString> keys{
         QStringLiteral("backgroundEnabled"), QStringLiteral("remoteImagesDefault"),
         QStringLiteral("notificationPreview"), QStringLiteral("messageListDensity"),
-        QStringLiteral("readingPane"), QStringLiteral("conversationView")};
+        QStringLiteral("readingPane"), QStringLiteral("conversationView"), QStringLiteral("undoSendSeconds")};
+    const auto delay = preferences.value(u"undoSendSeconds"_s);
     if (!hasExactKeys(preferences, keys)
+        || delay.typeId() != QMetaType::Int || !validUndoSeconds(delay.toInt())
         || !boolean(preferences.value(QStringLiteral("backgroundEnabled")))
         || !boolean(preferences.value(QStringLiteral("remoteImagesDefault")))
         || !boolean(preferences.value(QStringLiteral("conversationView")))
@@ -854,6 +861,9 @@ EmailClient::EmailClient(QObject *parent)
 EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine)
     : QObject(parent), connection_(std::move(connection)), verifyEngine_(std::move(verifyEngine))
 {
+    sendTimer_.setSingleShot(true);
+    sendTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&sendTimer_, &QTimer::timeout, this, &EmailClient::updateSendCountdown);
     if (!verifyEngine_) {
         verifyEngine_ = [](const QDBusConnection &bus, const QString &owner) {
             return isSessionBusPeer(bus, owner, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_INSTALL_PATH);
@@ -934,6 +944,11 @@ QString EmailClient::readingPane() const
 {
     return preferences_.value(QStringLiteral("readingPane"),
         QStringLiteral("right")).toString();
+}
+
+int EmailClient::undoSendSeconds() const
+{
+    return preferences_.value(u"undoSendSeconds"_s, 10).toInt();
 }
 
 QString EmailClient::notice() const
@@ -1497,10 +1512,66 @@ ReplyMessage::Result EmailClient::responseDraft(const QString &operation, const 
     return draft;
 }
 
+QString EmailClient::sendingProvider(const QString &scope) const
+{
+    for (const auto &entry : profiles_) {
+        const auto profile = entry.toMap();
+        if (profile.value(u"draftScope"_s) == scope)
+            return profile.value(u"sendingProvider"_s).toString();
+    }
+    return {};
+}
+
+bool EmailClient::stopPendingSend()
+{
+    if (!pendingSend_)
+        return false;
+    sendTimer_.stop();
+    pendingSend_.reset();
+    sendCountdown_ = 0;
+    emit sendCountdownChanged();
+    emit changed();
+    return true;
+}
+
+void EmailClient::updateSendCountdown()
+{
+    if (!pendingSend_)
+        return;
+    // A monotonic deadline keeps a slow event loop or clock adjustment from
+    // shortening the cancellation window. Only the app owns this intent.
+    const auto ms = pendingSend_->deadline.remainingTime();
+    if (ms > 0) {
+        const int seconds = static_cast<int>((ms + 999) / 1000);
+        sendTimer_.start(static_cast<int>(ms - 1000 * (seconds - 1)));
+        if (sendCountdown_ != seconds) {
+            sendCountdown_ = seconds;
+            emit sendCountdownChanged();
+        }
+        return;
+    }
+
+    // Consume the intent before dispatch. No restart can replay it and a late
+    // Undo cannot race the engine's one-use confirmation.
+    const auto send = std::exchange(pendingSend_, std::nullopt);
+    sendCountdown_ = 0;
+    emit sendCountdownChanged();
+    processDraft(u"sendOutbox"_s, send->scope, send->request, true);
+    emit changed();
+}
+
 void EmailClient::requestDraft(const QString &operation, const QString &scope,
                                const QVariantMap &values)
 {
-    if (draftCall_ || pendingResponse_) {
+    processDraft(operation, scope, values, false);
+}
+
+void EmailClient::processDraft(const QString &operation, const QString &scope,
+                               const QVariantMap &values, bool afterDelay)
+{
+    if (operation == u"sendOutbox" && (pendingSend_ || draftOperation_ == operation))
+        return;
+    if (pendingSend_ || draftCall_ || pendingResponse_) {
         emit draftFinished(operation, scope, {}, tr("Wait for the current draft operation to finish."));
         return;
     }
@@ -1512,11 +1583,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
 
     const auto draftId = values.value(u"draftId"_s);
     const auto outboxId = values.value(u"outboxId"_s);
-    const bool sendingEnabled = (operation == u"outbox" || operation == u"reviewOutbox" || submissionRequest(operation))
-        && std::ranges::any_of(profiles_, [&](const QVariant &value) {
-            const auto profile = value.toMap();
-            return profile.value(u"draftScope"_s) == scope && !profile.value(u"sendingProvider"_s).toString().isEmpty();
-        });
+    const auto provider = operation == u"outbox" || operation == u"reviewOutbox" || submissionRequest(operation)
+        ? sendingProvider(scope) : QString{};
+    const bool sendingEnabled = !provider.isEmpty();
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
     const bool duplicating = operation == u"duplicate";
@@ -1710,6 +1779,15 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
         emit draftFinished(operation, scope, {}, tr("Could not verify the local Emaild service."));
         return;
     }
+    if (!afterDelay && operation == u"sendOutbox" && undoSendSeconds() > 0) {
+        // Keep only the scoped Outbox ID and confirmation in memory. The
+        // queued draft remains untouched until Undo or the actual handoff.
+        pendingSend_ = PendingSend{scope, provider, values,
+            QDeadlineTimer(undoSendSeconds() * 1000, Qt::PreciseTimer)};
+        updateSendCountdown();
+        emit changed();
+        return;
+    }
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
         QString::fromLatin1(interface), method);
     call.setAutoStartService(false);
@@ -1864,6 +1942,12 @@ void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
 
 void EmailClient::cancelUnavailableDraft()
 {
+    if (pendingSend_ && (!available() || !draftBindings_.contains(pendingSend_->scope)
+        || sendingProvider(pendingSend_->scope) != pendingSend_->provider)) {
+        const auto scope = pendingSend_->scope;
+        stopPendingSend();
+        emit draftFinished(u"sendOutbox"_s, scope, {}, tr("Send stopped. Review the message in the Outbox again."));
+    }
     if (pendingResponse_ && (!available() || !mailboxScopes_.values().contains(pendingResponse_->scope)
         || !mailboxScopes_.values().contains(reading_.value(u"sourceScope"_s).toString())))
         cancelAttachment();
@@ -1878,7 +1962,7 @@ void EmailClient::cancelUnavailableDraft()
 }
 
 void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane,
-                       const QVariantMap &conversationChanges)
+                       const QVariantMap &conversationChanges, int undoSeconds)
 {
     // Draft scopes identify the exact binding the user saw when editing.
     // Only the engine's local profile IDs belong in the revisioned update.
@@ -1893,7 +1977,7 @@ void EmailClient::save(const QString &nextDensity, const QString &nextReadingPan
         }
         edits.insert(profile, it.value());
     }
-    if (!available() || busy() || (!edits.isEmpty() && !verifyOwner())
+    if (!available() || busy() || !validUndoSeconds(undoSeconds) || !verifyOwner()
         || !QStringList{QStringLiteral("comfortable"), QStringLiteral("compact")}.contains(nextDensity)
         || !QStringList{QStringLiteral("right"), QStringLiteral("hidden")}.contains(nextReadingPane)) {
         error_ = tr("Preferences cannot be saved right now. Your choices have been kept.");
@@ -1904,12 +1988,13 @@ void EmailClient::save(const QString &nextDensity, const QString &nextReadingPan
     auto requested = preferences_;
     requested.insert(QStringLiteral("messageListDensity"), nextDensity);
     requested.insert(QStringLiteral("readingPane"), nextReadingPane);
+    requested.insert(u"undoSendSeconds"_s, undoSeconds);
     saving_ = true;
     preserveSaveError_ = false;
     error_.clear();
     emit changed();
     const auto ownerGeneration = ownerGeneration_;
-    auto call = QDBusMessage::createMethodCall(QString::fromLatin1(service),
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_,
         QString::fromLatin1(path), QString::fromLatin1(interface),
         QStringLiteral("SetPreferences"));
     auto update = requested;

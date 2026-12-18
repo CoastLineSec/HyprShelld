@@ -687,12 +687,27 @@ void EmailDraftsTest::outboxAcrossWindows()
         const auto drafts = storage.listDrafts(scope, 0, 50);
         QVERIFY(drafts.ok() && drafts.drafts.isEmpty());
         QTRY_VERIFY(!mail.busy());
+        const auto confirmSend = [&] {
+            QTRY_VERIFY(control(u"emailOutboxReview-0") && control(u"emailOutboxReview-0")->isEnabled());
+            QVERIFY(click(u"emailOutboxReview-0"));
+            auto *confirm = view->findChild<QObject *>(u"emailConfirmSend"_s);
+            QVERIFY(confirm);
+            QTRY_VERIFY(confirm->property("opened").toBool());
+            QVERIFY(click(u"emailSendNow"));
+            QCOMPARE(mail.sendCountdown(), 10);
+            QTRY_VERIFY(control(u"emailUndoSend") && control(u"emailUndoSend")->isVisible());
+            QVERIFY(!control(u"emailSendCountdown")->property("text").toString().contains(bcc));
+            QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 1);
+        };
         if (!reopening) {
             // Replaying a request after losing the acknowledgement is idempotent.
             replies.clear();
             mail.requestDraft("queue", draftScope, selection);
             QTRY_COMPARE(result(u"queue").value("outboxId").toString(), outboxId);
             QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 1);
+            // Interrupt the countdown by destroying the application window and
+            // client. Reopening must leave a queued message for another review.
+            confirmSend();
             continue;
         }
 
@@ -703,8 +718,12 @@ void EmailDraftsTest::outboxAcrossWindows()
         QTRY_COMPARE(result(u"retryOutbox").value("state").toString(), "queued");
         QCOMPARE(result(u"retryOutbox").value("outboxId").toString(), outboxId);
         QTRY_VERIFY(!mail.busy() && control(u"emailOutboxCancel-0") && control(u"emailOutboxCancel-0")->isEnabled());
-        QVERIFY(click(u"emailOutboxCancel-0"));
+        QCOMPARE(mail.sendCountdown(), 0);
+        confirmSend();
+        QVERIFY(click(u"emailUndoSend"));
+        QCOMPARE(mail.sendCountdown(), 0);
         QTRY_VERIFY(view->property("localDrafts").toBool());
+        QVERIFY(result(u"sendOutbox").isEmpty());
         QTRY_COMPARE(result(u"list").value("drafts").toList().size(), 1);
         const auto saved = storage.readDraft(scope, selection.value("draftId").toString());
         QVERIFY(saved.ok());

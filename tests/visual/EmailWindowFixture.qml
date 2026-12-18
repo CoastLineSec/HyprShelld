@@ -50,6 +50,13 @@ ApplicationWindow {
             {id: "schedule", name: "Workshop schedule.pdf", size: 98304}
         ]
         signal draftFinished(string operation, string scope, var result, string error)
+        readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
+        property int sendCountdown: 0
+        function stopPendingSend() {
+            const waiting = sendCountdown > 0;
+            sendCountdown = 0;
+            return waiting;
+        }
         function newDraftId() { return "local-new"; }
         function requestDraft(operation, scope, values) {
             const draft = {draftId: "local-one", revision: "1", interrupted: true,
@@ -66,6 +73,8 @@ ApplicationWindow {
                 draftFinished(operation, scope, Object.assign({}, workshopDraft, {
                     attachments: workshopFiles.map(file => ({name: file.name, size: file.size}))
                 }), "");
+            else if (operation === "sendOutbox")
+                sendCountdown = undoSendSeconds;
             else if (operation === "reviewOutbox")
                 draftFinished(operation, scope, {outboxId: values.outboxId, confirmation: "confirm-workshop",
                     identityAddress: workshopDraft.identityAddress, to: workshopDraft.to, cc: workshopDraft.cc,
@@ -189,9 +198,10 @@ ApplicationWindow {
         property string errorMessage: ""
         property string density: "comfortable"
         property string readingPane: "right"
+        property int undoSendSeconds: 10
         signal saved()
         signal saveFailed()
-        function save(density, readingPane) {}
+        function save(density, readingPane, changes, seconds) {}
     }
 
     Rectangle {

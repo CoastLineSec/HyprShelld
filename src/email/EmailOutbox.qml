@@ -16,6 +16,7 @@ ShellSectionBackground {
     readonly property bool active: visible && !!scope && mail.available && !lifecycleBlocked
     readonly property bool small: width < 560 || height < 445
     readonly property bool confirming: confirmation.visible
+    readonly property bool waiting: pending === "sendOutbox" && mail.sendCountdown > 0
     property string pending: ""
     property string pendingId: ""
     property string notice: ""
@@ -59,8 +60,26 @@ ShellSectionBackground {
         mail.requestDraft(operation, scope, {outboxId: entry.outboxId});
     }
 
+    function undoSend() {
+        if (!active || !waiting || !mail.stopPendingSend())
+            return;
+        // Stopping the timer comes first. Even if restoring the draft fails,
+        // the expired confirmation must never be dispatched.
+        pending = "cancelOutbox";
+        notice = qsTr("Send stopped. Returning the message to drafts…");
+        mail.requestDraft(pending, scope, {outboxId: pendingId});
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: root.active && root.waiting
+        onActivated: root.undoSend()
+    }
+
     EmailSendReview {
         id: confirmation
+        undoSeconds: root.mail.undoSendSeconds
+        onClosed: if (root.waiting) undo.forceActiveFocus(Qt.TabFocusReason)
         account: root.profile.accountName || ""
         finalSend: true
         sendingProvider: root.provider
@@ -78,6 +97,10 @@ ShellSectionBackground {
     }
 
     function reset() {
+        if (waiting && mail.stopPendingSend()) {
+            pending = "";
+            pendingId = "";
+        }
         if (confirming) {
             confirmation.draft = {};
             confirmation.close();
@@ -128,6 +151,7 @@ ShellSectionBackground {
                 else
                     confirmation.show(result);
             } else if (error) {
+                root.notice = "";
                 root.error = error;
                 if (operation === "outbox") {
                     root.rows = [];
@@ -181,8 +205,31 @@ ShellSectionBackground {
                 horizontalAlignment: Text.AlignRight
             }
         }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.waiting
+            spacing: 12
+            Detail {
+                objectName: "emailSendCountdown"
+                text: qsTr("Sending with %1 in %2 s").arg(root.provider).arg(root.mail.sendCountdown)
+                color: ShellTheme.accentText
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            EmailButton {
+                id: undo
+                objectName: "emailUndoSend"
+                highlighted: true
+                enabled: root.active && root.waiting
+                text: qsTr("Undo")
+                Accessible.name: qsTr("Undo send")
+                Accessible.description: qsTr("Return this message and its attachments to drafts. Ctrl+Z")
+                onClicked: root.undoSend()
+            }
+        }
         Detail {
             objectName: "emailOutboxNotice"
+            visible: !root.waiting
             text: root.pending === "sendOutbox" ? qsTr("Sending with %1…").arg(root.provider)
                 : root.pending === "checkSubmission" ? qsTr("Checking %1 and syncing Sent…").arg(root.provider)
                 : root.notice || (root.provider ? qsTr("Review a message to send it through %1.").arg(root.provider)
@@ -249,7 +296,8 @@ ShellSectionBackground {
                     }
                     Label {
                         objectName: "emailOutboxState-" + item.index
-                        text: item.working && root.pending === "sendOutbox" ? qsTr("Sending…")
+                        text: item.working && root.waiting ? qsTr("Waiting")
+                            : item.working && root.pending === "sendOutbox" ? qsTr("Sending…")
                             : item.working && root.pending === "checkSubmission" ? qsTr("Checking…")
                             : item.modelData.deliveryFailed ? qsTr("Delivery issue")
                             : item.entryState === "accepted" ? qsTr("Accepted")

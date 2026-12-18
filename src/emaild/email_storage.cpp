@@ -38,7 +38,7 @@ namespace {
 constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
-constexpr auto currentCatalogSchema = 7;
+constexpr auto currentCatalogSchema = 8;
 constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumImapFolderIdentity = 1024;
@@ -811,7 +811,23 @@ PRAGMA user_version=6;
     }
     version = 7;
   }
+  if (version == 7) {
+    if (!begin(database))
+      return false;
+    if (!execute(database, "ALTER TABLE app_preferences ADD COLUMN undo_send_seconds "
+                           "INTEGER NOT NULL DEFAULT 10 CHECK(undo_send_seconds IN "
+                           "(0,5,10,20,30)); PRAGMA user_version=8;") ||
+        !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 8;
+  }
   return version == currentCatalogSchema;
+}
+
+[[nodiscard]] bool validUndoSendSeconds(qint64 seconds) {
+  return seconds == 0 || seconds == 5 || seconds == 10 || seconds == 20 || seconds == 30;
 }
 
 [[nodiscard]] bool validSyncInterval(qint64 minutes) {
@@ -1679,9 +1695,11 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
   if (!statement.prepare(
           database,
           "SELECT background_enabled,remote_images_default,"
-          "notification_preview,message_list_density,reading_pane,conversation_view FROM "
-          "app_preferences WHERE singleton=1") ||
-      sqlite3_step(statement.get()) != SQLITE_ROW)
+          "notification_preview,message_list_density,reading_pane,conversation_view,"
+          "undo_send_seconds FROM app_preferences WHERE singleton=1") ||
+      sqlite3_step(statement.get()) != SQLITE_ROW ||
+      sqlite3_column_type(statement.get(), 6) != SQLITE_INTEGER ||
+      !validUndoSendSeconds(sqlite3_column_int64(statement.get(), 6)))
     return std::nullopt;
   result.backgroundEnabled = sqlite3_column_int(statement.get(), 0) != 0;
   result.remoteImagesDefault = sqlite3_column_int(statement.get(), 1) != 0;
@@ -1693,6 +1711,7 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
   result.messageListDensity = readTextColumn(statement.get(), 3);
   result.readingPane = readTextColumn(statement.get(), 4);
   result.conversationView = sqlite3_column_int(statement.get(), 5) != 0;
+  result.undoSendSeconds = sqlite3_column_int(statement.get(), 6);
   return result;
 }
 
@@ -1729,7 +1748,8 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                    QStringLiteral("notification_preview"),
                    QStringLiteral("message_list_density"),
                    QStringLiteral("reading_pane"),
-                   QStringLiteral("conversation_view")}) ||
+                   QStringLiteral("conversation_view"),
+                   QStringLiteral("undo_send_seconds")}) ||
       !hasColumns(database, u"profiles",
                   {QStringLiteral("profile_id"), QStringLiteral("account_id"),
                    QStringLiteral("connection_id"),
@@ -1779,8 +1799,10 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
           database,
           "SELECT singleton,background_enabled,remote_images_default,"
           "notification_preview,message_list_density,reading_pane,"
-          "conversation_view FROM app_preferences") ||
-      sqlite3_step(preferences.get()) != SQLITE_ROW)
+          "conversation_view,undo_send_seconds FROM app_preferences") ||
+      sqlite3_step(preferences.get()) != SQLITE_ROW ||
+      sqlite3_column_type(preferences.get(), 7) != SQLITE_INTEGER ||
+      !validUndoSendSeconds(sqlite3_column_int64(preferences.get(), 7)))
     return false;
   const auto notification = readTextColumn(preferences.get(), 3);
   const auto density = readTextColumn(preferences.get(), 4);
@@ -2653,8 +2675,8 @@ RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
 }
 
 RevisionResult EmailStorage::setPreferences(
-    const quint64 expectedRevision, const EmailPreferences &preferences,
-    const QMap<QString, bool> &conversationChanges) {
+    const quint64 expectedRevision, EmailPreferences preferences,
+    const QMap<QString, bool> &conversationChanges, bool preserveUndoSendSeconds) {
   QMutexLocker lock(&impl_->mutex);
   const auto opened = impl_->ensureMutable();
   if (!opened.ok())
@@ -2673,6 +2695,11 @@ RevisionResult EmailStorage::setPreferences(
   if (!stored || current == 0)
     return {{StorageError::StorageFailure, QStringLiteral("preferences-unavailable")},
             current};
+  // Legacy layout-only updates must never reset a newer Undo Send choice.
+  if (preserveUndoSendSeconds)
+    preferences.undoSendSeconds = stored->undoSendSeconds;
+  if (!validUndoSendSeconds(preferences.undoSendSeconds))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-undo-send")}, current};
   if (conversationChanges.size() > maximumEmailProfiles)
     return {{StorageError::InvalidValue, QStringLiteral("too-many-accounts")}, current};
   bool changed = *stored != preferences;
@@ -2712,8 +2739,8 @@ RevisionResult EmailStorage::setPreferences(
                         impl_->catalog.get(),
                         "UPDATE app_preferences SET background_enabled=?,"
                         "remote_images_default=?,notification_preview=?,"
-                        "message_list_density=?,reading_pane=?,conversation_view=? WHERE "
-                        "singleton=1") &&
+                        "message_list_density=?,reading_pane=?,conversation_view=?,"
+                        "undo_send_seconds=? WHERE singleton=1") &&
                     sqlite3_bind_int(update.get(), 1,
                                      preferences.backgroundEnabled ? 1 : 0) ==
                         SQLITE_OK &&
@@ -2726,6 +2753,8 @@ RevisionResult EmailStorage::setPreferences(
                     bindText(update.get(), 5, preferences.readingPane) &&
                     sqlite3_bind_int(update.get(), 6,
                                      preferences.conversationView ? 1 : 0) ==
+                        SQLITE_OK &&
+                    sqlite3_bind_int(update.get(), 7, preferences.undoSendSeconds) ==
                         SQLITE_OK &&
                     sqlite3_step(update.get()) == SQLITE_DONE &&
                     sqlite3_changes(impl_->catalog.get()) == 1 &&
@@ -6948,7 +6977,8 @@ QVariantMap preferencesToVariantMap(const EmailPreferences &preferences) {
           {QStringLiteral("messageListDensity"),
            preferences.messageListDensity},
           {QStringLiteral("readingPane"), preferences.readingPane},
-          {QStringLiteral("conversationView"), preferences.conversationView}};
+          {QStringLiteral("conversationView"), preferences.conversationView},
+          {QStringLiteral("undoSendSeconds"), preferences.undoSendSeconds}};
 }
 
 bool preferencesFromVariantMap(const QVariantMap &values,
@@ -6960,7 +6990,8 @@ bool preferencesFromVariantMap(const QVariantMap &values,
       QStringLiteral("notificationPreview"),
       QStringLiteral("messageListDensity"),
       QStringLiteral("readingPane"),
-      QStringLiteral("conversationView")};
+      QStringLiteral("conversationView"),
+      QStringLiteral("undoSendSeconds")};
   if (values.size() != accepted.size()) {
     error = QStringLiteral("preference-fields-incomplete");
     return false;
@@ -6977,12 +7008,14 @@ bool preferencesFromVariantMap(const QVariantMap &values,
   const auto density = values.value(QStringLiteral("messageListDensity"));
   const auto readingPane = values.value(QStringLiteral("readingPane"));
   const auto conversation = values.value(QStringLiteral("conversationView"));
+  const auto undo = values.value(QStringLiteral("undoSendSeconds"));
   if (background.metaType().id() != QMetaType::Bool ||
       remote.metaType().id() != QMetaType::Bool ||
       preview.metaType().id() != QMetaType::QString ||
       density.metaType().id() != QMetaType::QString ||
       readingPane.metaType().id() != QMetaType::QString ||
-      conversation.metaType().id() != QMetaType::Bool) {
+      conversation.metaType().id() != QMetaType::Bool ||
+      undo.metaType().id() != QMetaType::Int) {
     error = QStringLiteral("invalid-preference-type");
     return false;
   }
@@ -7009,6 +7042,11 @@ bool preferencesFromVariantMap(const QVariantMap &values,
     error = QStringLiteral("invalid-reading-pane");
     return false;
   }
+  if (!validUndoSendSeconds(undo.toInt())) {
+    error = QStringLiteral("invalid-undo-send");
+    return false;
+  }
+  preferences.undoSendSeconds = undo.toInt();
   preferences.backgroundEnabled = background.toBool();
   preferences.remoteImagesDefault = remote.toBool();
   preferences.messageListDensity = densityName;

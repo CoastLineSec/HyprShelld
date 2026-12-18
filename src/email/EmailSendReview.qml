@@ -11,6 +11,7 @@ ShellAppDialog {
     required property string account
     required property bool queuing
     property bool finalSend: false
+    property int undoSeconds: 0
     property string sendingProvider: ""
     property var draft: ({})
     readonly property string body: draft.plainBody || ""
@@ -69,8 +70,9 @@ ShellAppDialog {
     contentItem: ColumnLayout {
         spacing: 12
         Detail {
-            text: root.finalSend ? qsTr("Check the sender and all recipients before sending.")
-                : qsTr("Moving this message to the Outbox saves it locally without sending.")
+            text: !root.finalSend ? qsTr("Moving this message to the Outbox saves it locally without sending.")
+                : root.undoSeconds ? qsTr("Check the sender and recipients. You’ll have %1 seconds to undo.").arg(root.undoSeconds)
+                : qsTr("Check the sender and all recipients before sending.")
             color: ShellTheme.accentText
             font.weight: Font.Medium
         }
@@ -187,7 +189,7 @@ ShellAppDialog {
             EmailButton {
                 objectName: root.finalSend ? "emailSendNow" : "emailQueueDraft"
                 highlighted: true
-                text: root.finalSend ? qsTr("Send now") : root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
+                text: root.finalSend ? (root.undoSeconds ? qsTr("Send") : qsTr("Send now")) : root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
                 enabled: !root.queuing && (!root.finalSend || !!root.draft.confirmation)
                 onClicked: root.finalSend ? root.sendRequested() : root.queueRequested()
             }

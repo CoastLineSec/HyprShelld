@@ -14,8 +14,10 @@ ShellAppDialog {
     property bool lifecycleBlocked: false
     property string originalDensity: "comfortable"
     property string originalReadingPane: "right"
+    property int originalUndoSendSeconds: 10
     property string draftDensity: "comfortable"
     property string draftReadingPane: "right"
+    property int draftUndoSendSeconds: 10
     property bool awaitingSave: false
     property var senderChanges: ({})
     property var conversationChanges: ({})
@@ -28,12 +30,13 @@ ShellAppDialog {
     property string senderError: ""
     readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
         && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
-    readonly property bool layoutChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
-        || Object.keys(conversationChanges).length > 0
-    readonly property bool dirty: visible && (layoutChanged || syncPanel.dirty
+    readonly property bool generalChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
+        || draftUndoSendSeconds !== originalUndoSendSeconds || Object.keys(conversationChanges).length > 0
+    readonly property bool dirty: visible && (generalChanged || syncPanel.dirty
         || signaturePanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
+    readonly property var undoSendOptions: [0, 5, 10, 20, 30]
 
     objectName: "emailPreferences"
     modal: true
@@ -48,9 +51,11 @@ ShellAppDialog {
         && !awaitingSave && !lifecycleBlocked
     readonly property string savedDensity: preferences.density
     readonly property string savedPane: preferences.readingPane
+    readonly property int savedUndoSendSeconds: preferences.undoSendSeconds
     onClosed: recipientDialog.close()
     onSavedDensityChanged: Qt.callLater(refreshChoices)
     onSavedPaneChanged: Qt.callLater(refreshChoices)
+    onSavedUndoSendSecondsChanged: Qt.callLater(refreshChoices)
     onEditableChanged: if (editable) Qt.callLater(refreshChoices)
 
     function refreshChoices() {
@@ -62,8 +67,11 @@ ShellAppDialog {
             draftDensity = preferences.density;
         if (draftReadingPane === originalReadingPane)
             draftReadingPane = preferences.readingPane;
+        if (draftUndoSendSeconds === originalUndoSendSeconds)
+            draftUndoSendSeconds = savedUndoSendSeconds;
         originalDensity = preferences.density;
         originalReadingPane = preferences.readingPane;
+        originalUndoSendSeconds = savedUndoSendSeconds;
     }
 
     function showPreferences() {
@@ -73,6 +81,8 @@ ShellAppDialog {
         draftDensity = originalDensity;
         originalReadingPane = preferences.readingPane || "right";
         draftReadingPane = originalReadingPane;
+        originalUndoSendSeconds = savedUndoSendSeconds;
+        draftUndoSendSeconds = originalUndoSendSeconds;
         senderChanges = {};
         conversationChanges = {};
         syncPanel.reset(preferredProfileId);
@@ -156,7 +166,7 @@ ShellAppDialog {
             savingSyncScope = key;
             mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery,
                 edit.notificationsEnabled, edit.notificationPreview);
-        } else if (layoutChanged) {
+        } else if (generalChanged) {
             const scopes = Object.keys(conversationChanges);
             if (scopes.some(key => !conversationAccounts.some(profile => profile.draftScope === key))) {
                 awaitingSave = false;
@@ -164,7 +174,7 @@ ShellAppDialog {
                 senderError = qsTr("An account changed. Reopen Preferences to review your conversation settings.");
                 return;
             }
-            preferences.save(draftDensity, draftReadingPane, conversationChanges);
+            preferences.save(draftDensity, draftReadingPane, conversationChanges, draftUndoSendSeconds);
         } else {
             awaitingSave = false;
             close();
@@ -453,6 +463,50 @@ ShellAppDialog {
                 }
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 0
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+                    Label {
+                        text: qsTr("Undo Send")
+                        font.weight: Font.DemiBold
+                        color: ShellTheme.onSurface
+                    }
+                    ShellComboBox {
+                        id: undoSeconds
+                        objectName: "emailUndoSendSeconds"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: 44
+                        enabled: root.editable
+                        Accessible.name: qsTr("Undo Send delay")
+                        Accessible.description: undoHint.text
+                        model: [qsTr("Off"), qsTr("5 seconds"), qsTr("10 seconds"),
+                                qsTr("20 seconds"), qsTr("30 seconds")]
+                        currentIndex: root.undoSendOptions.indexOf(root.draftUndoSendSeconds)
+                        onActivated: index => {
+                            if (root.editable && index >= 0 && index < root.undoSendOptions.length)
+                                root.draftUndoSendSeconds = root.undoSendOptions[index];
+                        }
+                    }
+                }
+                Label {
+                    id: undoHint
+                    objectName: "emailUndoSendHint"
+                    Layout.fillWidth: true
+                    text: root.draftUndoSendSeconds
+                        ? qsTr("Emaild waits before sending to your provider. During the countdown, choose Undo to return the message to Local drafts.")
+                        : qsTr("Emaild sends immediately after you confirm. Undo is unavailable.")
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 13
+                }
+            }
+
             EmailButton {
                 objectName: "emailRecipientManage"
                 Layout.fillWidth: true
@@ -517,7 +571,8 @@ ShellAppDialog {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.visible && !root.lifecycleBlocked && !root.confirmingDiscard && !signaturePanel.popupOpen
+        enabled: root.visible && !root.lifecycleBlocked && !root.confirmingDiscard
+            && !signaturePanel.popupOpen && !undoSeconds.popup.visible
         onActivated: root.requestClose()
     }
 

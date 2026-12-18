@@ -237,6 +237,7 @@ class EmaildStorageTest final : public QObject {
 private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
+  void undoSendPreferences();
   void accountConversationPreferences();
   void syncSettingsFollowBackgroundGrant();
   void notificationOptInAfterUpgrade();
@@ -336,13 +337,14 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QVERIFY(initial.profiles.isEmpty());
   QVERIFY(!initial.quiesced);
   QCOMPARE(initial.preferences, EmailPreferences{});
+  QCOMPARE(initial.preferences.undoSendSeconds, 10);
 
   const auto profile = binding();
   const auto reconciled = storage.reconcileProfile(profile);
   QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
   QCOMPARE(reconciled.revision, quint64(2));
   requirePrivateTree(root, profile.profileId);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 7);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 8);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
            int(emailStorageSchemaVersion));
@@ -420,11 +422,12 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   const auto catalog = root + "/catalog.sqlite";
   QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "ALTER TABLE sync_settings DROP COLUMN notifications_enabled;"
       "ALTER TABLE sync_settings DROP COLUMN preview; PRAGMA user_version=5;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 7);
+  QCOMPARE(userVersion(catalog), 8);
   const auto upgraded = storage.snapshot();
   QCOMPARE(upgraded.revision, revision);
   QCOMPARE(upgraded.profiles.first().syncSettings, schedule);
@@ -564,6 +567,7 @@ void EmaildStorageTest::accountConversationPreferences() {
   QVERIFY(storage.setPreferences(before.revision, before.preferences).ok());
   storage.close();
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view; PRAGMA user_version=6;"));
   QVERIFY(storage.open().ok());
   const auto initial = storage.snapshot();
@@ -610,6 +614,54 @@ void EmaildStorageTest::revisionedPreferences() {
   const auto lostReplyRetry = storage.setPreferences(1, preferences);
   QVERIFY(lostReplyRetry.ok());
   QCOMPARE(lostReplyRetry.revision, quint64(2));
+}
+
+void EmaildStorageTest::undoSendPreferences() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  const auto catalog = root + "/catalog.sqlite";
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  auto layout = storage.snapshot().preferences;
+  layout.readingPane = QStringLiteral("hidden");
+  layout.messageListDensity = QStringLiteral("compact");
+  const auto saved = storage.setPreferences(1, layout);
+  QVERIFY(saved.ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds; PRAGMA user_version=7;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(userVersion(catalog), 8);
+  QCOMPARE(storage.snapshot().revision, saved.revision);
+  QCOMPARE(storage.snapshot().preferences, layout);
+
+  auto revision = saved.revision;
+  for (const int delay : {0, 5, 10, 20, 30}) {
+    layout.undoSendSeconds = delay;
+    const auto update = storage.setPreferences(revision, layout);
+    QVERIFY(update.ok());
+    QCOMPARE(update.revision, revision + 1);
+    QCOMPARE(storage.setPreferences(revision, layout).revision, update.revision);
+    revision = update.revision;
+    storage.close();
+    QVERIFY(storage.open().ok());
+    QCOMPARE(storage.snapshot().preferences, layout);
+  }
+  auto invalid = layout;
+  for (const int delay : {-1, 1, 15, 31}) {
+    invalid.undoSendSeconds = delay;
+    QCOMPARE(storage.setPreferences(revision, invalid).error, StorageError::InvalidValue);
+  }
+  invalid.undoSendSeconds = 0;
+  QCOMPARE(storage.setPreferences(revision - 1, invalid).error, StorageError::Conflict);
+  QCOMPARE(storage.snapshot().revision, revision);
+  QCOMPARE(storage.snapshot().preferences, layout);
+
+  // An out-of-range integer must never be narrowed to zero and disable Undo.
+  storage.close();
+  QVERIFY(createLegacyDatabase(catalog,
+      "PRAGMA ignore_check_constraints=ON; UPDATE app_preferences SET undo_send_seconds=4294967296;"));
+  QCOMPARE(storage.open().error, StorageError::CorruptCatalog);
 }
 
 void EmaildStorageTest::draftPersistenceAndPagination() {
@@ -2860,7 +2912,8 @@ PRAGMA user_version=1;
   QCOMPARE(snapshot.preferences.messageListDensity,
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 7);
+  QCOMPARE(snapshot.preferences.undoSendSeconds, 10);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 8);
   QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), int(emailStorageSchemaVersion));
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
@@ -3005,6 +3058,8 @@ void EmaildStorageTest::serviceSnapshotAndDisableContract() {
            QStringLiteral("comfortable"));
   QCOMPARE(preferences.value(QStringLiteral("readingPane")).toString(),
            QStringLiteral("right"));
+  QCOMPARE(preferences.value(QStringLiteral("undoSendSeconds")).typeId(), QMetaType::Int);
+  QCOMPARE(preferences.value(QStringLiteral("undoSendSeconds")).toInt(), 10);
 
   const auto request = id();
   const auto prepared = service.PrepareDisable(request, 73);
@@ -3610,6 +3665,9 @@ void EmaildStorageTest::publicPreferenceSurfaceRejectsSecretSentinel() {
   auto preferences = preferencesToVariantMap(storage.snapshot().preferences);
   const QByteArray sentinel("HSD_EMAILD_SECRET_SENTINEL_b718dc7a");
   preferences.insert(QStringLiteral("password"), QString::fromLatin1(sentinel));
+  EmailPreferences parsed;
+  QString error;
+  QVERIFY(!preferencesFromVariantMap(preferences, parsed, error));
   QCOMPARE(service.SetPreferences(id(), storage.snapshot().revision, preferences),
            qulonglong(0));
   QVERIFY(!allStoredBytes(root).contains(sentinel));
@@ -3638,6 +3696,7 @@ void EmaildStorageTest::arrivalBaselineOnUpgradeAndRestart() {
     QVERIFY(save(storage, 1).ok());
   }
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "DROP TRIGGER reset_sync_settings; DROP TABLE sync_settings; PRAGMA user_version=4;"));
   QVERIFY(createLegacyDatabase(database, "DROP TABLE recent_arrivals;"

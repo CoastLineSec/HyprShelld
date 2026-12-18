@@ -1857,6 +1857,10 @@ private:
     QVERIFY(sender.has_value());
     draft.identityId = sender->id;
     QVERIFY(storage.open().ok());
+    // These fixtures exercise immediate provider handoff and rejection of replays.
+    auto settings = storage.snapshot();
+    settings.preferences.undoSendSeconds = 0;
+    QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
     QVERIFY(storage.reconcileProfile(profile).ok());
     QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
     QVERIFY(storage.saveDraft(scope, draft).ok());
@@ -2023,7 +2027,10 @@ private slots:
     namespace Lease = HyprShelld::EmailCredentialLease;
     const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
     QTemporaryDir temporary;
-    EmailStorage storage(temporary.filePath(u"mail"_s));
+    bool failReturn = false;
+    EmailStorage storage(temporary.filePath(u"mail"_s), [&](QStringView point) {
+      return point == u"outbox-cancel-before-commit" && failReturn;
+    });
     const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
         .serviceConnectionId = uuid(), .providerId = u"fastmail"_s,
         .displayName = u"Test"_s, .adapterKind = fastmail, .bindingReceipt = uuid(),
@@ -2136,6 +2143,17 @@ private slots:
         wrong.last() = uuid();
         QCOMPARE(call(send, wrong + QVariantList{reviewed[confirm]}).type(), QDBusMessage::ErrorMessage);
         QCOMPARE(call(send, args + QVariantList{reviewed[confirm]}).type(), QDBusMessage::ErrorMessage);
+        if (fault.isEmpty()) {
+          const auto withdrawn = review()[confirm];
+          QVERIFY(!withdrawn.toString().isEmpty());
+          failReturn = true;
+          QCOMPARE(call(u"CancelOutbox"_s, args).type(), QDBusMessage::ErrorMessage);
+          failReturn = false;
+          QCOMPARE(storage.listOutbox(scope, 0).entries.size(), 1);
+          QCOMPARE(call(send, args + QVariantList{withdrawn}).errorName(),
+                   u"org.hyprshelld.Email1.Error.InvalidRequest"_s);
+          QCOMPARE(leases, 0);
+        }
         const auto authorized = args + QVariantList{review()[confirm]};
         QVERIFY(fixture.calls.isEmpty());
         reply = call(send, authorized);

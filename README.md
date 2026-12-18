@@ -155,7 +155,9 @@ and its attachments, move it to the account’s [local Outbox](docs/emaild.md#re
 or return it to drafts. For verified senders, Emaild prepares the message
 and attachments locally. [Send a reviewed message](docs/emaild.md#send-a-message)
 through Gmail, Microsoft Graph, Fastmail JMAP or encrypted SMTP and sync its
-Sent copy. [SMTP and Proton Mail Bridge](docs/emaild.md#send-with-smtp) use
+Sent copy. [Undo Send](docs/emaild.md#undo-send) gives you 10 seconds by
+default to return a message to drafts before it goes to the provider.
+[SMTP and Proton Mail Bridge](docs/emaild.md#send-with-smtp) use
 the authenticated outgoing email address. Bcc stays out of message summaries
 and draft exports. Scripts and remote content stay blocked.
 

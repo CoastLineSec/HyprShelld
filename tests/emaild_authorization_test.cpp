@@ -167,6 +167,13 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
   // insufficient, even with the exact public profile projection.
   const auto appName = QStringLiteral("org.hyprshelld.EmailApp1");
   QVERIFY(strangerConnection.registerService(appName));
+  const auto snapshot = storage.snapshot();
+  auto preferences = preferencesToVariantMap(snapshot.preferences);
+  preferences[QStringLiteral("undoSendSeconds")] = 0;
+  reply = invoke(strangerConnection, QStringLiteral("SetPreferences"),
+                 {uuid(), snapshot.revision, preferences});
+  QCOMPARE(reply.errorName(), QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized"));
+  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 10);
   reply = invoke(strangerConnection, QStringLiteral("ListDrafts"),
                  {profileId, receipt, 1ULL, 0U});
   QCOMPARE(reply.errorName(),
@@ -323,6 +330,28 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   blocked(editor,
           QStringLiteral("org.hyprshelld.Email1.Error.AuthorityUnavailable"));
   service.setAuthorityAvailable(true);
+
+  const auto before = storage.snapshot();
+  auto layout = preferencesToVariantMap(before.preferences);
+  const auto set = [&](const QDBusConnection &caller, qulonglong revision) {
+    return invoke(caller, QStringLiteral("SetPreferences"), {uuid(), revision, layout});
+  };
+  const auto undo = QStringLiteral("undoSendSeconds");
+  for (const auto &bad : QVariantList{false, QStringLiteral("5"), 5u, 10.0, -1, 15, 45}) {
+    layout[undo] = bad;
+    QCOMPARE(set(editor, before.revision).errorName(), invalid);
+  }
+  QCOMPARE(storage.snapshot().revision, before.revision);
+  layout[undo] = 20;
+  QCOMPARE(set(other, before.revision).errorName(), denied);
+  QCOMPARE(set(editor, before.revision).type(), QDBusMessage::ReplyMessage);
+  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 20);
+  // A legacy layout update cannot disable, shorten or reset the chosen delay.
+  layout.remove(undo);
+  layout[QStringLiteral("readingPane")] = QStringLiteral("hidden");
+  QCOMPARE(set(editor, before.revision + 1).type(), QDBusMessage::ReplyMessage);
+  QCOMPARE(storage.snapshot().preferences.readingPane, QStringLiteral("hidden"));
+  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 20);
   changed.clear();
 
   auto malformed = fields;

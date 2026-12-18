@@ -294,8 +294,35 @@ TestCase {
                 }
                 signal draftFinished(string operation, string scope, var result, string error)
 
+                // Time advances explicitly so expiry and cancellation can be tested
+                // on either side of the handoff without depending on wall time.
+                readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
+                property int sendCountdown: 0
+                property var pendingSend: null
+                property int sendConfirmations: 0
+                function stopPendingSend() {
+                    if (!pendingSend)
+                        return false;
+                    pendingSend = null;
+                    sendCountdown = 0;
+                    return true;
+                }
+                function expirePendingSend() {
+                    const entry = pendingSend;
+                    if (stopPendingSend())
+                        writes.push(entry);
+                }
+
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
+                    if (operation === "sendOutbox") {
+                        ++sendConfirmations;
+                        if (undoSendSeconds) {
+                            pendingSend = {scope, operation, values};
+                            sendCountdown = undoSendSeconds;
+                            return;
+                        }
+                    }
                     if (["reply", "replyAll", "forward", "defaultIdentity", "signature", "review", "queue",
                             "outbox", "retryOutbox", "cancelOutbox", "reviewOutbox", "sendOutbox",
                             "checkSubmission"].includes(operation)) {
@@ -410,16 +437,19 @@ TestCase {
                 property string errorMessage: ""
                 property string density: "comfortable"
                 property string readingPane: "right"
+                property int undoSendSeconds: 10
                 property string lastDensity: ""
                 property string lastReadingPane: ""
+                property int lastUndoSendSeconds: -1
                 signal saved()
                 signal saveFailed()
 
                 property var lastConversationChanges: ({})
-                function save(nextDensity, nextReadingPane, changes) {
+                function save(nextDensity, nextReadingPane, changes, nextUndoSendSeconds) {
                     lastConversationChanges = changes;
                     lastDensity = nextDensity;
                     lastReadingPane = nextReadingPane;
+                    lastUndoSendSeconds = nextUndoSendSeconds;
                     busy = true;
                 }
             }
@@ -1197,6 +1227,7 @@ TestCase {
 
     function test_sendRequiresFreshConfirmation(data) {
         const window = draftWindow({width: 480, height: 480});
+        window.preferences.undoSendSeconds = 0;
         const mail = window.mail;
         const row = providerOutbox(window, data.provider);
         const dialog = reviewForSend(window, row);
@@ -1226,6 +1257,132 @@ TestCase {
         compare(findChild(window, "emailOutboxList").count, 0);
         verify(notice.text.includes("Sent"));
         verify(window.view.requestClose());
+    }
+
+    function startUndoSend(window, provider) {
+        const mail = window.mail;
+        const row = providerOutbox(window, provider);
+        const dialog = reviewForSend(window, row);
+        findChild(dialog, "emailSendNow").click();
+        dialog.sendRequested();
+        tryCompare(dialog, "visible", false);
+        compare(dialog.draft, {});
+        compare(mail.sendConfirmations, 1);
+        compare(mail.writes.length, 2);
+        compare(mail.pendingSend, {scope: "local", operation: "sendOutbox",
+            values: {outboxId: "first", confirmation: "nonce"}});
+        const undo = findChild(window, "emailUndoSend");
+        const countdown = findChild(window, "emailSendCountdown");
+        tryVerify(() => undo.visible && undo.enabled && countdown.visible);
+        verify(countdown.text.includes(String(window.preferences.undoSendSeconds)));
+        for (const label of [countdown, undo, findChild(window, "emailOutboxNotice")])
+            verify(!label.text.includes("blind@example.test"));
+        return undo;
+    }
+
+    function test_undoSendReturnsToDrafts_data() {
+        return submissionProviders();
+    }
+
+    function test_undoSendReturnsToDrafts(data) {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const undo = startUndoSend(window, data.provider);
+        compare(mail.sendCountdown, 10);
+        const point = undo.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= 0 && point.x + undo.width <= window.width);
+        verify(point.y >= 0 && point.y + undo.height <= window.height);
+        verify(!window.view.requestClose());
+        verify(!window.view.openMailto(mailtoFields()));
+        window.view.selectLocalDrafts();
+        verify(window.view.showOutbox);
+        verify(!findChild(window, "emailOutboxList").enabled);
+        mail.sendCountdown = 3;
+        verify(findChild(window, "emailSendCountdown").text.includes("3"));
+        if (data.provider === "Gmail")
+            keyClick(Qt.Key_Z, Qt.ControlModifier);
+        else
+            mouseClick(undo);
+        compare(mail.sendCountdown, 0);
+        verify(!undo.visible);
+        mail.expirePendingSend();
+        keyClick(Qt.Key_Z, Qt.ControlModifier);
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2], {scope: "local", operation: "cancelOutbox", values: {outboxId: "first"}});
+        verify(window.view.showOutbox);
+        verify(!window.view.requestClose());
+        mail.drafts = [{scope: "local", draftId: "d", revision: "3", subject: "Print",
+            to: "to@example.test", attachmentCount: 1, updatedUtcMs: 1710000000000}];
+        mail.draftFinished("cancelOutbox", "local", {revision: "3"}, "");
+        tryCompare(window.view, "showDrafts", true);
+        tryCompare(draftControl(window, "List"), "count", 1);
+        verify(!mail.writes.some(change => change.operation === "sendOutbox"));
+    }
+
+    function test_undoSendExpiresOnce() {
+        const window = draftWindow();
+        window.preferences.undoSendSeconds = 30;
+        const mail = window.mail;
+        const undo = startUndoSend(window, "Fastmail");
+        window.preferences.undoSendSeconds = 0;
+        compare(mail.sendCountdown, 30);
+        mail.expirePendingSend();
+        verify(!undo.visible);
+        verify(!findChild(window, "emailSendCountdown").visible);
+        verify(findChild(window, "emailOutboxNotice").text.includes("Sending with Fastmail"));
+        keyClick(Qt.Key_Z, Qt.ControlModifier);
+        mail.expirePendingSend();
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2], {scope: "local", operation: "sendOutbox", values: {outboxId: "first", confirmation: "nonce"}});
+        mail.draftFinished("sendOutbox", "local", {outboxId: "first", state: "unknown"}, "");
+        compare(mail.writes[3].operation, "outbox");
+        verify(findChild(window, "emailOutboxError").text.includes("unconfirmed"));
+        verify(!undo.visible);
+    }
+
+    function test_undoSendFailedRestore() {
+        const window = draftWindow();
+        const mail = window.mail;
+        startUndoSend(window, "SMTP").click();
+        compare(mail.writes[2].operation, "cancelOutbox");
+        mail.draftFinished("cancelOutbox", "local", {unconfirmed: true}, "Check Local drafts and the Outbox");
+        verify(window.view.showOutbox);
+        verify(findChild(window, "emailOutboxError").text.includes("Local drafts"));
+        verify(!findChild(window, "emailUndoSend").visible);
+        mail.expirePendingSend();
+        verify(!mail.writes.some(change => change.operation === "sendOutbox"));
+    }
+
+    function test_undoSendInvalidated_data() {
+        return ["scope", "provider", "owner", "unavailable", "disabled"].map(tag => ({tag, change: tag}));
+    }
+
+    function test_undoSendInvalidated(data) {
+        const window = draftWindow();
+        const mail = window.mail;
+        const undo = startUndoSend(window, "Gmail");
+        if (data.change === "owner") {
+            // The native client may already have dropped the countdown when
+            // the service owner changes and the window observes disconnection.
+            verify(mail.stopPendingSend());
+            mail.available = false;
+            mail.draftFinished("sendOutbox", "local", {}, "Send stopped.");
+        } else if (data.change === "unavailable")
+            mail.available = false;
+        else if (data.change === "disabled")
+            window.view.lifecycleBlocked = true;
+        else
+            mail.profiles = [Object.assign({}, mail.profiles[0], data.change === "scope"
+                ? {draftScope: "other"} : {sendingProvider: "Microsoft"})];
+        tryCompare(mail, "sendCountdown", 0);
+        verify(!undo.visible);
+        mail.available = true;
+        window.view.lifecycleBlocked = false;
+        mail.expirePendingSend();
+        tryVerify(() => mail.writes.length === 3);
+        compare(mail.writes[2], {scope: data.change === "scope" ? "other" : "local",
+            operation: "outbox", values: {offset: 0}});
+        verify(!mail.pendingSend);
     }
 
     function test_graphReviewWithoutBlindRecipients() {
@@ -4636,12 +4793,90 @@ TestCase {
         findChild(dialog, "emailPreferencesSave").click();
         compare(window.preferences.lastConversationChanges, {scope1: true});
         compare(window.preferences.lastDensity, "compact");
+        compare(window.preferences.lastUndoSendSeconds, 10);
         window.preferences.busy = false;
         window.preferences.saveFailed();
         verify(dialog.visible && dialog.dirty && toggle(0).checked);
         window.mail.profiles = [accounts[0]];
         findChild(dialog, "emailPreferencesSave").click();
         verify(!window.preferences.busy && dialog.visible && dialog.senderError.length > 0);
+    }
+
+    function test_undoSendPreferences() {
+        const window = openWindow({width: 480, height: 480});
+        const dialog = window.view.preferencesEditor;
+        const prefs = window.preferences;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const delay = findChild(dialog.contentItem, "emailUndoSendSeconds");
+        const hint = findChild(dialog.contentItem, "emailUndoSendHint");
+        const save = findChild(dialog, "emailPreferencesSave");
+        compare(delay.currentText, "10 seconds");
+        verify(!dialog.dirty && !save.enabled);
+        delay.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(() => delay.mapToItem(dialog.contentItem, 0, delay.height).y <= dialog.contentItem.height + 1);
+        keyClick(Qt.Key_Space);
+        tryCompare(delay.popup, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(delay.popup, "visible", false);
+        verify(dialog.opened && !dialog.dirty);
+        const choices = [0, 5, 10, 20, 30];
+        for (let index = 0; index < choices.length; ++index) {
+            const seconds = choices[index];
+            delay.activated(index);
+            compare(dialog.draftUndoSendSeconds, seconds);
+            compare(delay.currentText, seconds ? seconds + " seconds" : "Off");
+            compare(save.enabled, seconds !== 10);
+        }
+        verify(hint.text.includes("Local drafts"));
+        delay.activated(0);
+        verify(hint.text.includes("immediately"));
+        compare(prefs.undoSendSeconds, 10);
+        save.click();
+        compare(prefs.lastUndoSendSeconds, 0);
+        verify(dialog.awaitingSave && !delay.enabled && !save.enabled);
+        prefs.undoSendSeconds = 0;
+        prefs.busy = false;
+        prefs.saved();
+        tryCompare(dialog, "visible", false);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        compare(delay.currentText, "Off");
+        verify(!dialog.dirty);
+    }
+
+    function test_undoSendPreferencesConflictAndDiscard() {
+        const window = openWindow();
+        const dialog = window.view.preferencesEditor;
+        const prefs = window.preferences;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const delay = findChild(dialog.contentItem, "emailUndoSendSeconds");
+        const save = findChild(dialog, "emailPreferencesSave");
+        prefs.undoSendSeconds = 0;
+        tryCompare(delay, "currentText", "Off");
+        verify(!dialog.dirty);
+        delay.activated(4);
+        save.click();
+        compare(prefs.lastUndoSendSeconds, 30);
+        prefs.undoSendSeconds = 5;
+        prefs.readingPane = "hidden";
+        prefs.errorMessage = "Preferences changed.";
+        prefs.busy = false;
+        prefs.saveFailed();
+        tryCompare(dialog, "originalUndoSendSeconds", 5);
+        compare(dialog.draftReadingPane, "hidden");
+        compare(delay.currentText, "30 seconds");
+        verify(dialog.dirty && save.enabled);
+        findChild(dialog, "emailPreferencesCancel").click();
+        const discard = findChild(window, "emailDiscardPreferences");
+        tryCompare(discard, "opened", true);
+        discard.standardButton(Dialog.Discard).click();
+        tryCompare(dialog, "visible", false);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        compare(delay.currentText, "5 seconds");
+        verify(!dialog.dirty && !save.enabled);
     }
 
     function test_preferencesAcknowledgeSaveBeforeClosing() {

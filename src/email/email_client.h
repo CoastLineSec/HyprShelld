@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QSet>
 #include <QObject>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -57,6 +58,8 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QObject *spelling READ spelling CONSTANT)
     Q_PROPERTY(QString density READ density NOTIFY changed)
     Q_PROPERTY(QString readingPane READ readingPane NOTIFY changed)
+    Q_PROPERTY(int undoSendSeconds READ undoSendSeconds NOTIFY changed)
+    Q_PROPERTY(int sendCountdown READ sendCountdown NOTIFY sendCountdownChanged)
 
 public:
     explicit EmailClient(QObject *parent = nullptr);
@@ -69,7 +72,7 @@ public:
     [[nodiscard]] bool changingFlags() const { return batch_ && !batch_->organization; }
     [[nodiscard]] bool organizing() const { return batch_ && batch_->organization; }
     [[nodiscard]] bool canUndoOrganization() const { return available() && !undoGroups_.isEmpty(); }
-    [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
+    [[nodiscard]] bool busy() const { return batch_.has_value() || refreshing_ || saving_ || pendingSend_ || draftCall_ || mailboxLoading_ || settingInbox_ || !identityCalls_.isEmpty(); }
     [[nodiscard]] QString errorMessage() const { return error_.isEmpty() ? mailboxError_ : error_; }
     [[nodiscard]] QString notice() const;
     [[nodiscard]] QVariantList profiles() const;
@@ -104,6 +107,9 @@ public:
     [[nodiscard]] QObject *attachmentStore() { return &attachments_; }
     [[nodiscard]] QString density() const;
     [[nodiscard]] QString readingPane() const;
+    [[nodiscard]] int undoSendSeconds() const;
+    [[nodiscard]] int sendCountdown() const { return sendCountdown_; }
+    Q_INVOKABLE bool stopPendingSend();
 
     void start();
 
@@ -111,8 +117,12 @@ public:
     Q_INVOKABLE QString newDraftId() const;
     Q_INVOKABLE void requestDraft(const QString &operation, const QString &scope,
                                   const QVariantMap &values);
+    void save(const QString &density, const QString &readingPane, const QVariantMap &conversationChanges = {})
+    {
+        save(density, readingPane, conversationChanges, undoSendSeconds());
+    }
     Q_INVOKABLE void save(const QString &density, const QString &readingPane,
-                          const QVariantMap &conversationChanges = {});
+                          const QVariantMap &conversationChanges, int undoSeconds);
     [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
     [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
     Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
@@ -147,6 +157,7 @@ signals:
     void readingChanged();
     void searchFoldersChanged();
     void recipientHistoryChanged();
+    void sendCountdownChanged();
     void organizationFinished(const QString &action, const QStringList &failedIds,
                               const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
@@ -193,6 +204,10 @@ private:
     void updateSyncStatus();
     void finishDraft(const QVariantMap &result, const QString &error);
     void cancelUnavailableDraft();
+    QString sendingProvider(const QString &scope) const;
+    void updateSendCountdown();
+    void processDraft(const QString &operation, const QString &scope, const QVariantMap &values,
+                      bool afterDelay);
 
     QDBusConnection connection_;
     EngineVerifier verifyEngine_;
@@ -209,6 +224,15 @@ private:
     EmailMessagePreview preview_{this};
     EmailAttachments attachments_{this};
     QObject *spelling_ = nullptr;
+    struct PendingSend {
+        QString scope;
+        QString provider;
+        QVariantMap request;
+        QDeadlineTimer deadline;
+    };
+    std::optional<PendingSend> pendingSend_;
+    QTimer sendTimer_;
+    int sendCountdown_ = 0;
     QDBusPendingCallWatcher *draftCall_ = nullptr;
     QString draftOperation_;
     QString draftScope_;

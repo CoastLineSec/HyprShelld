@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QTest>
 #include <QUuid>
 
@@ -30,6 +31,7 @@ QVariantMap preferences()
         {QStringLiteral("messageListDensity"), QStringLiteral("comfortable")},
         {QStringLiteral("readingPane"), QStringLiteral("right")},
         {QStringLiteral("conversationView"), true},
+        {QStringLiteral("undoSendSeconds"), 10},
     };
 }
 
@@ -2303,7 +2305,7 @@ private slots:
     {
         FakeEmailRuntime runtime;
         QVERIFY(runtime.start());
-        EmailClient client(QDBusConnection::sessionBus(), nullptr);
+        EmailClient client(draftBus(), nullptr, testEngine);
         client.start();
         QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
         emit runtime.AuthorityChanged(false);
@@ -2485,6 +2487,9 @@ private slots:
         account["adapterKind"] = adapter;
         auto accounts = snapshot();
         accounts["profiles"] = QVariantList{account};
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        accounts["preferences"] = options;
         FakeEmailRuntime runtime(accounts);
         QVERIFY(runtime.start());
         EmailClient client(draftBus(), nullptr, testEngine);
@@ -2575,6 +2580,82 @@ private slots:
         QVERIFY(done.first()[3].toString().contains("expired"));
     }
 
+    void undoSendDefersExactlyOneSubmission()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        QCOMPARE(client.undoSendSeconds(), 10);
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const auto token = client.newDraftId();
+        const QVariantMap send{{"outboxId", key}, {"confirmation", token}};
+        client.save(client.density(), client.readingPane(), {}, 5);
+        QTRY_VERIFY(!client.busy() && client.undoSendSeconds() == 5);
+        QCOMPARE(runtime.lastPreferences.value("undoSendSeconds").toInt(), 5);
+        runtime.draft = {{"outboxId", key}, {"state", "accepted"}};
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        client.requestDraft("sendOutbox", scope, send);
+        QCOMPARE(client.sendCountdown(), 5);
+        QVERIFY(client.busy());
+        client.requestDraft("sendOutbox", scope, send);
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCountdown(), 4, 2000);
+        QVERIFY(runtime.submissions.isEmpty() && done.isEmpty());
+        QVERIFY(client.stopPendingSend());
+        QVERIFY(!client.stopPendingSend());
+        QCOMPARE(client.sendCountdown(), 0);
+        QVERIFY(!client.busy());
+
+        // The old deadline must not dispatch either intent.
+        elapsed.restart();
+        client.requestDraft("sendOutbox", scope, send);
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCountdown(), 1, 5000);
+        QVERIFY(runtime.submissions.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 2500);
+        QVERIFY(elapsed.elapsed() >= 5000);
+        QCOMPARE(client.sendCountdown(), 0);
+        QVERIFY(!client.stopPendingSend());
+        QCOMPARE(runtime.submissions.size(), 1);
+        QCOMPARE(runtime.submissions.first(), QStringList({key, token}));
+        QCOMPARE(done.first()[2].toMap(), runtime.draft);
+    }
+
+    void undoSendLosesIntentOnInterruption()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const QVariantMap send{{"outboxId", client.newDraftId()}, {"confirmation", client.newDraftId()}};
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.requestDraft("sendOutbox", scope, send);
+        QCOMPARE(client.sendCountdown(), 10);
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(client.sendCountdown(), 0);
+        QVERIFY(!done.first()[3].toString().isEmpty());
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.busy());
+        client.requestDraft("sendOutbox", scope, send);
+        QCOMPARE(client.sendCountdown(), 10);
+        runtime.stop();
+        QTRY_VERIFY(!client.available());
+        QCOMPARE(client.sendCountdown(), 0);
+        QCOMPARE(done.size(), 2);
+        QVERIFY(runtime.start());
+        QTRY_VERIFY(client.available() && !client.busy());
+        QCOMPARE(client.sendCountdown(), 0);
+        QVERIFY(!client.stopPendingSend());
+        QVERIFY(runtime.submissions.isEmpty());
+    }
+
     void sendingRejectsUnknownScopesAndLateResults()
     {
         FakeEmailRuntime runtime(imapSnapshot());
@@ -2591,7 +2672,11 @@ private slots:
         QVERIFY(!done.first()[3].toString().isEmpty());
         QVERIFY(runtime.submissions.isEmpty());
 
-        runtime.replaceSnapshot(snapshot(8));
+        auto updated = snapshot(8);
+        auto options = preferences();
+        options["undoSendSeconds"] = 0;
+        updated["preferences"] = options;
+        runtime.replaceSnapshot(updated);
         QTRY_COMPARE(client.profiles().first().toMap().value("sendingProvider").toString(), QStringLiteral("Fastmail"));
         runtime.delaySave = true;
         client.requestDraft("sendOutbox", scope, send);
@@ -3090,7 +3175,7 @@ private slots:
     {
         FakeEmailRuntime runtime;
         QVERIFY(runtime.start());
-        EmailClient client(QDBusConnection::sessionBus(), nullptr);
+        EmailClient client(draftBus(), nullptr, testEngine);
         QSignalSpy saved(&client, &EmailClient::saved);
         client.start();
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
@@ -3099,7 +3184,8 @@ private slots:
         QCOMPARE(runtime.saveCount, 1);
         QCOMPARE(runtime.lastExpectedRevision, 7);
         QCOMPARE(runtime.lastRequestId.size(), 36);
-        QCOMPARE(runtime.lastPreferences.size(), 6);
+        QCOMPARE(runtime.lastPreferences.size(), 7);
+        QCOMPARE(runtime.lastPreferences.value("undoSendSeconds").toInt(), 10);
         QCOMPARE(runtime.lastPreferences.value(QStringLiteral("messageListDensity")).toString(),
             QStringLiteral("compact"));
         QCOMPARE(runtime.lastPreferences.value(QStringLiteral("readingPane")).toString(),
@@ -3117,10 +3203,14 @@ private slots:
     {
         FakeEmailRuntime runtime;
         QVERIFY(runtime.start());
-        EmailClient client(QDBusConnection::sessionBus(), nullptr);
+        EmailClient client(draftBus(), nullptr, testEngine);
         QSignalSpy failed(&client, &EmailClient::saveFailed);
         client.start();
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
+        client.save(client.density(), client.readingPane(), {}, 15);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(client.undoSendSeconds(), 10);
+        failed.clear();
         client.save(QStringLiteral("spacious"), QStringLiteral("right"));
         QCOMPARE(failed.size(), 1);
         QCOMPARE(runtime.saveCount, 0);
@@ -3132,7 +3222,7 @@ private slots:
         FakeEmailRuntime runtime;
         runtime.unchangedRevision = true;
         QVERIFY(runtime.start());
-        EmailClient client(QDBusConnection::sessionBus(), nullptr);
+        EmailClient client(draftBus(), nullptr, testEngine);
         QSignalSpy failed(&client, &EmailClient::saveFailed);
         QSignalSpy saved(&client, &EmailClient::saved);
         client.start();
@@ -3152,7 +3242,7 @@ private slots:
         FakeEmailRuntime runtime;
         runtime.failSave = true;
         QVERIFY(runtime.start());
-        EmailClient client(QDBusConnection::sessionBus(), nullptr);
+        EmailClient client(draftBus(), nullptr, testEngine);
         QSignalSpy failed(&client, &EmailClient::saveFailed);
         client.start();
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
@@ -3189,6 +3279,14 @@ private slots:
         QTest::newRow("map instead of list") << value;
         QTest::newRow("zero revision") << snapshot(0);
         QTest::newRow("older revision") << snapshot(6);
+        value = snapshot(8);
+        auto options = preferences();
+        options["undoSendSeconds"] = 7;
+        value["preferences"] = options;
+        QTest::newRow("invalid send delay") << value;
+        options["undoSendSeconds"] = QStringLiteral("0");
+        value["preferences"] = options;
+        QTest::newRow("non-integer send delay") << value;
         value = snapshot(8);
         value["quiesceGeneration"] = QVariant::fromValue<qulonglong>(9);
         QTest::newRow("ready with disable generation") << value;

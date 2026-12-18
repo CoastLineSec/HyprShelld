@@ -91,6 +91,8 @@ TestCase {
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
+                rows.push({tag: "undo-send-" + style + "-" + layout, mode, state: "undo-send", style, layout, provider: "Fastmail"});
+                rows.push({tag: "undo-prefs-" + style + "-" + layout, mode, state: "undo-prefs", style, layout});
                 for (const state of ["outbox", "confirm"]) {
                     const tag = state + "-" + style + "-" + layout;
                     rows.push({tag, mode, state, style, layout, provider: "Fastmail"});
@@ -307,7 +309,7 @@ TestCase {
         const junkReview = ["junk", "not-junk"].includes(data.state);
         const junkFolder = ["not-junk", "all-junk"].includes(data.state);
         const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
-        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
+        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm", "undo-send"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -369,7 +371,25 @@ TestCase {
             const point = control.mapToItem(window.captureRoot, 0, 0);
             verify(point.y + control.height <= window.height);
             verify(point.x >= 0 && point.x + control.width <= window.width);
-        } else if (["review", "outbox", "confirm"].includes(data.state)) {
+        } else if (data.state === "undo-prefs") {
+            window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            waitForRendering(window.view);
+            const viewport = dialog.contentItem.contentItem;
+            viewport.contentY = Math.max(0, viewport.contentHeight - viewport.height);
+            const combo = findChild(dialog.contentItem, "emailUndoSendSeconds");
+            compare(combo.currentIndex, 2);
+            for (const control of [combo, findChild(dialog.contentItem, "emailUndoSendHint")]) {
+                verify(control.visible);
+                const point = control.mapToItem(viewport, 0, 0);
+                verify(point.y >= -0.5 && point.y + control.height <= viewport.height + 0.5);
+            }
+        } else if (["review", "outbox", "confirm", "undo-send"].includes(data.state)) {
             const mail = window.mail;
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
                 sendingProvider: row.profileId === "coastline" ? data.provider || "Fastmail" : "",
@@ -402,7 +422,7 @@ TestCase {
                 tryVerify(() => !!findChild(list, "emailOutboxRetry-1")?.enabled);
                 const review = findChild(list, "emailOutboxReview-0");
                 verify(review.visible && review.enabled);
-                if (data.state === "confirm") {
+                if (data.state === "confirm" || data.state === "undo-send") {
                     review.click();
                     const dialog = findChild(window, "emailConfirmSend");
                     tryCompare(dialog, "opened", true);
@@ -417,6 +437,19 @@ TestCase {
                     const point = button.mapToItem(window.captureRoot, 0, 0);
                     verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
+                    if (data.state === "undo-send") {
+                        button.click();
+                        tryCompare(dialog, "visible", false);
+                        const undo = findChild(window, "emailUndoSend");
+                        const countdown = findChild(window, "emailSendCountdown");
+                        verify(undo.visible && undo.enabled && countdown.visible);
+                        verify(countdown.text.includes("10") && !countdown.text.includes(mail.workshopDraft.bcc));
+                        for (const element of [undo, countdown]) {
+                            const position = element.mapToItem(window.captureRoot, 0, 0);
+                            verify(position.x >= -0.5 && position.x + element.width <= window.width + 0.5);
+                            verify(position.y >= -0.5 && position.y + element.height <= window.height + 0.5);
+                        }
+                    }
                 }
             }
         } else if (data.state === "sender" && data.style === "structured") {
