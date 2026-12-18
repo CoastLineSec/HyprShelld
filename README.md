@@ -143,7 +143,8 @@ saves a bounded offline copy. You can download selected attachments, preview
 images and PDFs, and save one file or a batch.
 
 Reply, Reply All and Forward create recoverable local drafts under the
-account you choose. Emaild [suggests recent recipients](docs/emaild.md#use-recent-recipients)
+account you choose. You can also [review email links](docs/emaild.md#open-an-email-link)
+from other apps before creating a draft. Emaild [suggests recent recipients](docs/emaild.md#use-recent-recipients)
 from that account’s sent To and Cc fields. [Set a signature for each address](docs/emaild.md#set-a-signature-for-each-address)
 and [check spelling offline](docs/emaild.md#check-spelling)
 with an installed dictionary or turn checking off. Gmail and Fastmail JMAP let you

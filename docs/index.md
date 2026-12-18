@@ -86,6 +86,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   [manage junk mail](emaild.md#manage-junk-mail),
   download attachments, choose a From address, save replies and forwards as drafts,
   [set signatures for verified addresses](emaild.md#set-a-signature-for-each-address),
+  [open email links for review](emaild.md#open-an-email-link),
   [manage recent recipients](emaild.md#use-recent-recipients),
   [check spelling locally](emaild.md#check-spelling),
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message)

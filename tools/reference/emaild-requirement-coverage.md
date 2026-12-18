@@ -212,6 +212,17 @@ content policy and disabled scripting. The plain alternative remains available
 without WebEngine. Local message previews use the same filter and renderer.
 Imported drafts use only plain text and supported local files.
 
+The desktop entry accepts one local message file or mail link. Both peers
+verify the installed executable before sharing the argument. The launcher
+and receiving window each [validate the link](../../src/email/mailto_link.cpp)
+before the editor receives any text. The parser accepts a bounded subset of
+[RFC 6068](https://www.rfc-editor.org/rfc/rfc6068.html#section-4). It splits
+fields before decoding once, preserves literal plus signs, limits each
+recipient list to 4096 UTF-16 code units and the subject to 998, and rejects
+unknown fields. Only To, Cc, subject and plain body reach the review dialog.
+The selected account and sender come from the current profile snapshot.
+The normal draft, signature, recovery and Outbox rules still apply.
+
 The profile stores a private native message ID and a separate table of
 plain text, optional filtered fragments and bounded attachment inventories.
 The inventory holds display metadata and opaque part IDs. The reader keeps
@@ -304,6 +315,7 @@ mutation rejection, and exact request binding for denial replies.
 | Local plain-text composition, autosaving, reopening, recovery and confirmed discard work across window sizes. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [editor](../../src/email/EmailComposer.qml), `email-drafts`, `qml-email-basic` and the visual matrix |
 | Local draft search covers subject, recipient fields and attachment names before paging. Recovery and attachment filters combine with creation or modification order. Confirmed page selections discard up to 50 exact revisions atomically. | **Implemented** | [Draft list](../../src/email/EmailDrafts.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts` and `qml-email-basic` |
 | Duplicating a draft creates independent attachment copies in its account. Export produces a local unsent MIME message with To, Cc and attachments, excludes Bcc and checks filename conflicts before writing. | **Implemented** | [Draft actions](../../src/email/EmailDraftActions.qml), [message encoding](../../src/email/draft_message.cpp), [independent reader](../../tests/email_draft_reopen.py), `email-draft-message`, `email-client`, `email-drafts`, `email-attachment-export` and `qml-email-basic` |
+| Mail links require review and an explicit account-bound create action. Invalid or hidden fields, stale senders, unverified handoffs and conflicts with an editor or preview are rejected. | **Implemented** | [Review dialog](../../src/email/EmailMailtoDialog.qml), [launcher](../../src/email/application_lifecycle.cpp), `email-mailto-link`, `email-drafts`, `emaild-disable-lifecycle`, `staged-install` and `qml-email-basic` |
 | Local .eml opening and drop show an account-independent formatted or plain-text preview with attachments. A confirmed import creates a separate draft under an active account, excluding sender identity and Bcc. | **Implemented** | [Message reader](../../src/email/message_import.cpp), [preview and account choice](../../src/email/EmailMessagePreview.qml), `email-message-import`, `email-drafts`, `emaild-disable-lifecycle` and `qml-email-basic` |
 | To, Cc and Bcc support editable recipient chips, pasted lists, format checks and cross-field duplicate warnings. The existing text fields retain partial edits and continue to exclude Cc and Bcc from draft summaries. | **Implemented** | [Recipient field](../../src/email/EmailRecipientField.qml), [address parsing](../../src/email/EmailRecipients.js), `qml-email-recipients-basic`, `qml-email-basic` and `email-drafts` |
 | Recent recipients come from confirmed local To and Cc only. Account changes, Bcc exclusion, keyboard selection, duplicate filtering, removal, clearing and opt-out are covered. | **Implemented** | [Field](../../src/email/EmailRecipientField.qml), [preferences](../../src/email/EmailRecipientPreferences.qml), `emaild-storage`, `emaild-mailbox-service`, `emaild-authorization`, `email-client`, `qml-email-recipients-basic` and `qml-email-basic` |

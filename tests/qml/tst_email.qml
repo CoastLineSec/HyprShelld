@@ -527,6 +527,207 @@ TestCase {
         return list;
     }
 
+    function mailtoFields() {
+        return {to: "avery+prints@example.test", cc: "morgan@example.test",
+            subject: "<b>Studio + café</b>", plainBody: "Hi Avery,\n\n<img src='https://example.test/pixel'>"};
+    }
+
+    function mailtoAccounts() {
+        return sampleProfiles().map((row, index) => withSenders(Object.assign({}, row, {
+            draftScope: index ? "studio" : "personal", sendingProvider: "Fastmail"
+        })));
+    }
+
+    function test_mailtoColdStartAndCancel() {
+        const window = openWindow({width: 480, height: 480}, false);
+        const mail = window.mail;
+        mail.ready = false;
+        mail.available = false;
+        mail.busy = true;
+        const fields = mailtoFields();
+        verify(window.view.openMailto(fields));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        const create = findChild(dialog, "emailMailtoCreate");
+        verify(!create.enabled);
+        verify(!window.view.openMailto(Object.assign({}, fields, {to: "other@example.test"})));
+        verify(!window.view.openMessage(Qt.resolvedUrl("sample.eml")));
+        for (const [name, value] of [["To", fields.to], ["Cc", fields.cc], ["Subject", fields.subject],
+                ["Body", fields.plainBody]]) {
+            const label = findChild(dialog, "emailMailto" + name);
+            compare(label.textFormat, Text.PlainText);
+            compare(label.text, value);
+        }
+        mail.ready = true;
+        mail.available = true;
+        const accounts = mailtoAccounts();
+        mail.profiles = [Object.assign({}, accounts[0], {syncEligible: false})];
+        mail.busy = false;
+        tryCompare(findChild(dialog, "emailMailtoAccounts"), "visible", true);
+        verify(!create.enabled);
+        mail.busy = true;
+        mail.profiles = accounts;
+        mail.folders = sampleFolders();
+        mail.messages = sampleMessages();
+        verify(!create.enabled);
+        mail.busy = false;
+        tryCompare(create, "enabled", true);
+        compare(findChild(dialog, "emailMailtoAccount").displayText, "CoastLine");
+        mail.notificationRequested("profile-2", "studio", "inbox-2", "message-1");
+        waitForRendering(window.view);
+        compare(mail.requestedProfileId, "");
+        compare(mail.identifiers, 0);
+        compare(mail.writes.length, 0);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes.length, 0);
+        compare(mail.drafts.length, 0);
+        verify(!window.view.unsavedChanges);
+    }
+
+    function test_mailtoLongReview() {
+        const window = openWindow({width: 480, height: 480});
+        window.mail.profiles = mailtoAccounts();
+        const fields = mailtoFields();
+        fields.subject = "S".repeat(998);
+        fields.plainBody = "Review the entire text.\n".repeat(2000);
+        verify(window.view.openMailto(fields));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        const scroll = findChild(dialog, "emailMailtoDetails");
+        const viewport = scroll.contentItem;
+        const cancel = findChild(dialog, "emailMailtoCancel");
+        const create = findChild(dialog, "emailMailtoCreate");
+        tryVerify(() => cancel.activeFocus);
+        tryVerify(() => viewport.height > 0 && viewport.contentHeight > viewport.height + 1000);
+        scroll.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Down);
+        tryVerify(() => viewport.contentY > viewport.originY);
+        for (const button of [cancel, create]) {
+            const p = button.mapToItem(window.view, 0, 0);
+            verify(p.x >= 0 && p.y >= 0 && p.x + button.width <= 480 && p.y + button.height <= 480);
+        }
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        verify(window.view.openMailto(mailtoFields()));
+        tryCompare(dialog, "opened", true);
+        tryCompare(viewport, "contentY", viewport.originY);
+        keyClick(Qt.Key_Space);
+        tryCompare(dialog, "visible", false);
+        compare(window.mail.writes.length, 0);
+        compare(window.mail.identifiers, 0);
+    }
+
+    function test_mailtoReviewAndAutosave() {
+        const window = openWindow();
+        const mail = window.mail;
+        const accounts = mailtoAccounts();
+        accounts[0].identities[1].signature = {text: "Alex Rivera", newMessages: true, replies: false,
+            placement: "beforeQuote"};
+        mail.profiles = accounts;
+        window.view.selectProfile("profile-2");
+        const fields = mailtoFields();
+        verify(window.view.openMailto(fields));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        const account = findChild(dialog, "emailMailtoAccount");
+        compare(account.currentIndex, 1);
+        account.activated(0);
+        const identity = findChild(dialog, "emailMailtoIdentity");
+        identity.activated(1);
+        compare(identity.displayText, "proofs@personal.test");
+        mail.profiles = [accounts[1], accounts[0]];
+        tryCompare(account, "currentIndex", 1);
+        compare(identity.displayText, "proofs@personal.test");
+        compare(mail.writes.length, 0);
+        mail.delaySave = true;
+        findChild(dialog, "emailMailtoCreate").click();
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(window.view.selectedProfileId, "profile-1");
+        compare(draftControl(window, "Identity").displayText, "proofs@personal.test");
+        compare(draftControl(window, "To").text, fields.to);
+        verify(draftControl(window, "Cc").visible);
+        compare(draftControl(window, "Cc").text, fields.cc);
+        compare(draftControl(window, "Bcc").text, "");
+        compare(draftControl(window, "Subject").text, fields.subject);
+        const body = fields.plainBody + "\n\n-- \nAlex Rivera";
+        compare(draftControl(window, "Body").text, body);
+        compare(mail.attachmentStore.items.length, 0);
+        tryVerify(() => mail.writes.length === 1);
+        compare(mail.writes[0].operation, "save");
+        compare(mail.writes[0].scope, "personal");
+        compare(mail.writes[0].values.identityId, "personal-proofs");
+        verify(!window.view.openMailto(fields));
+        mail.acknowledge();
+        tryCompare(window.view, "unsavedChanges", false);
+        compare(mail.drafts.length, 1);
+        compare(mail.drafts[0].plainBody, body);
+        compare(mail.drafts[0].bcc, "");
+        verify(!window.view.openMailto(fields));
+        compare(mail.writes.length, 1);
+    }
+
+    function test_mailtoStaleSelection() {
+        const window = openWindow();
+        const mail = window.mail;
+        const [personal, studio] = mailtoAccounts();
+        mail.profiles = [personal, studio];
+        verify(window.view.openMailto(mailtoFields()));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        const account = findChild(dialog, "emailMailtoAccount");
+        const identity = findChild(dialog, "emailMailtoIdentity");
+        const create = findChild(dialog, "emailMailtoCreate");
+        identity.activated(1);
+        verify(create.enabled);
+        mail.profiles = [Object.assign({}, personal, {identities: [personal.identities[0]]}), studio];
+        tryCompare(create, "enabled", false);
+        identity.activated(0);
+        tryCompare(create, "enabled", true);
+        const changed = Object.assign({}, personal.identities[0], {address: "replacement@personal.test"});
+        mail.profiles = [Object.assign({}, personal, {identities: [changed]}), studio];
+        tryCompare(create, "enabled", false);
+        identity.activated(0);
+        tryCompare(create, "enabled", true);
+        mail.profiles = [Object.assign({}, personal, {draftScope: "replacement"}), studio];
+        tryCompare(create, "enabled", false);
+        account.activated(1);
+        tryCompare(create, "enabled", true);
+        compare(identity.displayText, "primary@studio.test");
+        findChild(dialog, "emailMailtoCancel").click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes.length, 0);
+        verify(!findChild(window, "emailDraftBody"));
+    }
+
+    function test_mailtoBlankAndProtectedDraft() {
+        const window = openWindow();
+        const mail = window.mail;
+        mail.profiles = [Object.assign({}, sampleProfiles()[0], {draftScope: "personal", syncEligible: true})];
+        window.view.lifecycleBlocked = true;
+        verify(!window.view.openMailto(mailtoFields()));
+        window.view.lifecycleBlocked = false;
+        verify(window.view.openMailto({to: "", cc: "", subject: "", plainBody: ""}));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        const create = findChild(dialog, "emailMailtoCreate");
+        verify(create.enabled);
+        create.click();
+        tryCompare(dialog, "visible", false);
+        const body = draftControl(window, "Body");
+        compare(body.text, "");
+        wait(750);
+        verify(!window.view.unsavedChanges);
+        compare(mail.writes.length, 0);
+        body.text = "Keep these edits";
+        verify(window.view.unsavedChanges);
+        verify(!window.view.openMailto(mailtoFields()));
+        compare(body.text, "Keep these edits");
+        compare(draftControl(window, "To").text, "");
+        compare(mail.identifiers, 1);
+    }
+
     function test_openMessageWithoutAccount() {
         const window = openWindow({width: 480, height: 480}, false);
         const file = Qt.resolvedUrl("sample.eml");
@@ -534,6 +735,7 @@ TestCase {
         verify(!window.view.openMessage(file));
         const dialog = findChild(window, "emailMessagePreview");
         tryCompare(dialog, "opened", true);
+        verify(!window.view.openMailto(mailtoFields()));
         const body = findChild(window, "emailMessageBody");
         compare(body.textFormat, Text.PlainText);
         compare(body.text, window.mail.messagePreview.fields.plainBody);

@@ -20,7 +20,7 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool readerModal: replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool readerModal: mailtoDialog.visible || replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
@@ -316,13 +316,24 @@ Item {
     }
 
     function restoreSeparateReader() {
-        if (!compact && compactPage === 2 && !sideBySide && selectedMessageId && !replyDialog.visible && !readingDialog.visible)
+        if (!compact && compactPage === 2 && !sideBySide && selectedMessageId && !readerModal && !readingDialog.visible)
             readingDialog.open();
     }
 
     function openAccounts() {
         if (!lifecycleBlocked)
             mail.openOnlineAccounts();
+    }
+
+    function openMailto(fields: var): bool {
+        if (!canOpenMessage || messagePicker.visible || drafts.selecting || messageList.selecting || unsavedChanges) {
+            if (drafts.composer && !drafts.composer.actionError)
+                drafts.composer.actionError = qsTr("Finish this draft, then open the email link again.");
+            return false;
+        }
+        notification.target = null;
+        mailtoDialog.show(fields, selectedProfile.draftScope || "");
+        return true;
     }
 
     function openMessage(file: url): bool {
@@ -549,7 +560,7 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked
-                previewOpen: previewLoader.active || replyDialog.visible
+                previewOpen: previewLoader.active || replyDialog.visible || mailtoDialog.visible
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
                 onCloseRequested: root.closeRequested()
@@ -776,6 +787,19 @@ Item {
                     drafts.reload();
                 }
             }
+        }
+    }
+
+    EmailMailtoDialog {
+        id: mailtoDialog
+        mail: root.mail
+        profiles: root.profiles
+        blocked: root.lifecycleBlocked || root.localBusy || drafts.editing || !!drafts.pending
+        onCreated: (profileId, draft) => root.editCreatedDraft(profileId, draft)
+        onClosed: {
+            root.restoreSeparateReader();
+            if (!drafts.editing)
+                drafts.reload();
         }
     }
 

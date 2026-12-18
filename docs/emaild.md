@@ -542,6 +542,38 @@ fields. Sync its folder and reopen the message. Use **Load older** if
 needed to refresh an earlier page. For Microsoft accounts, refresh the
 folder once before loading older pages.
 
+## Open an email link
+
+Choose Emaild as the email link handler in your desktop or browser to open
+`mailto:` links. Installing Emaild leaves your existing choice alone. To try
+a link without changing your default, run
+
+```sh
+hyprshelld-email 'mailto:alex+print@example.test?subject=Print%20workshop&body=Hello%21'
+```
+
+1. Check **To**, **Cc**, the subject and the plain-text message in
+   **Review email link**. Select the account and From address you want.
+   If no mail account is enabled, open **Online Accounts** to enable one.
+2. Choose **Cancel** or press **Escape** to leave without saving anything.
+   **Create draft** opens the editor. Prefilled drafts autosave locally.
+   An empty `mailto:` opens a blank draft after review.
+3. Edit the message and check any signature added for your From address.
+   You can save without a verified sender. To send, choose a verified address
+   and [review the message in the Outbox](#review-and-queue-a-message).
+
+Finish an open draft, preview or other dialog before opening another link.
+Emaild never replaces an open draft, queues a message or sends mail just
+because you opened a link.
+
+Links can supply comma-separated addresses in the path or `to`, plus `cc`,
+`subject` and `body`. Use UTF-8 percent encoding, including `%20` for a
+space and `%0D%0A` for a line break in the body. A plus sign stays a plus
+sign. Emaild rejects malformed links, repeated fields, duplicate recipients,
+links over 64 KiB and other fields including Bcc, From and attachments.
+Avoid putting secrets in links. The originating app and command line may
+retain the link.
+
 ## Write a local draft
 
 1. Choose an enabled account, open **Local drafts** and select **New draft**.

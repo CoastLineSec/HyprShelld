@@ -50,6 +50,7 @@ ApplicationWindow {
             {id: "schedule", name: "Workshop schedule.pdf", size: 98304}
         ]
         signal draftFinished(string operation, string scope, var result, string error)
+        function newDraftId() { return "local-new"; }
         function requestDraft(operation, scope, values) {
             const draft = {draftId: "local-one", revision: "1", interrupted: true,
                 subject: "Winter print workshop", to: "library@example.test",

@@ -570,18 +570,26 @@ private slots:
         QVERIFY(hint.remove());
     }
 
-    void launcherWithholdsFileFromUnverifiedWindow()
+    void launcherWithholdsPrivateInputFromUnverifiedWindow()
     {
         startEndpoints();
-        QProcess launcher;
-        launcher.start(QStringLiteral(HYPRSHELLD_EMAIL_TEST_EXECUTABLE),
-                       {QStringLiteral("Private message.EML")});
-        QVERIFY(launcher.waitForFinished(8000));
-        QCOMPARE(launcher.exitStatus(), QProcess::NormalExit);
-        QCOMPARE(launcher.exitCode(), 1);
-        const auto output = launcher.readAllStandardError();
-        QVERIFY2(output.contains("Could not verify"), output.constData());
-        QVERIFY(!output.contains("Private message"));
+        const QList<QStringList> requests{
+            {QStringLiteral("Private message.EML")},
+            {QStringLiteral("--"), QStringLiteral("file:///tmp/Private%20message.eml")},
+            {QStringLiteral("mailto:Private+tag@example.test?subject=Hello%20world")},
+            {QStringLiteral("--"), QStringLiteral("mailto:?cc=Private@example.test&body=Secret%0D%0Aline")},
+        };
+        for (const auto &arguments : requests) {
+            QProcess launcher;
+            launcher.start(QStringLiteral(HYPRSHELLD_EMAIL_TEST_EXECUTABLE), arguments);
+            QVERIFY(launcher.waitForFinished(8000));
+            QCOMPARE(launcher.exitStatus(), QProcess::NormalExit);
+            QCOMPARE(launcher.exitCode(), 1);
+            const auto output = launcher.readAllStandardError();
+            QVERIFY(output.contains("Could not verify"));
+            QVERIFY(!output.contains("Private") && !output.contains("Secret") && !output.contains("Hello"));
+            QVERIFY(launcher.readAllStandardOutput().isEmpty());
+        }
     }
 
     void nativeWindowClosesAfterPendingRefresh()
@@ -604,12 +612,15 @@ private slots:
         QVERIFY(app.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT(serviceRegistered(emailUiBus), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(endpointStats().value("snapshotCalls").toInt() > 0, 5000);
-        // A client which is not the installed launcher cannot inject local paths.
-        const auto denied = call(emailUiBus, emailUiPath + QStringLiteral("/Launcher"),
-            QStringLiteral("org.hyprshelld.Email.Launcher"), QStringLiteral("OpenMessage"),
-            {QStringLiteral("/tmp/fixture.eml")});
-        QCOMPARE(denied.type(), QDBusMessage::ReplyMessage);
-        QCOMPARE(denied.arguments(), QVariantList{false});
+        // Neither local files nor compose fields may be injected by another bus client.
+        const auto denied = [&](const QString &method, const QString &input) {
+            const auto reply = call(emailUiBus, emailUiPath + QStringLiteral("/Launcher"),
+                QStringLiteral("org.hyprshelld.Email.Launcher"), method, {input});
+            QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
+            QCOMPARE(reply.arguments(), QVariantList{false});
+        };
+        denied(QStringLiteral("OpenMessage"), QStringLiteral("/tmp/fixture.eml"));
+        denied(QStringLiteral("OpenMailto"), QStringLiteral("mailto:Private@example.test?subject=Secret"));
         QCOMPARE(endpointControl(QStringLiteral("SetMutation"), {11}).type(), QDBusMessage::ReplyMessage);
         const auto before = endpointStats().value("snapshotCalls").toInt();
         QTRY_COMPARE_WITH_TIMEOUT(setEmailEnabled(false).type(), QDBusMessage::ReplyMessage, 5000);
@@ -620,6 +631,7 @@ private slots:
         const auto output = app.readAllStandardError();
         QCOMPARE(app.exitStatus(), QProcess::NormalExit);
         QVERIFY2(app.exitCode() == 0, output.constData());
+        QVERIFY(!output.contains("Private@example.test") && !output.contains("Secret"));
         QVERIFY2(!output.contains("failed to load component") && !output.contains("ReferenceError")
             && !output.contains("TypeError") && !output.contains("Unable to assign"), output.constData());
     }

@@ -148,6 +148,12 @@ target_link_libraries(hyprshelld-email-reply-message-test PRIVATE hyprshelld-ema
 add_test(NAME email-reply-message COMMAND hyprshelld-email-reply-message-test)
 set_tests_properties(email-reply-message PROPERTIES TIMEOUT 30 LABELS email)
 
+qt_add_executable(hyprshelld-email-mailto-link-test email_mailto_link_test.cpp)
+target_include_directories(hyprshelld-email-mailto-link-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-email-mailto-link-test PRIVATE hyprshelld-email-client Qt6::Test)
+add_test(NAME email-mailto-link COMMAND hyprshelld-email-mailto-link-test)
+set_tests_properties(email-mailto-link PROPERTIES TIMEOUT 30 LABELS email)
+
 qt_add_executable(hyprshelld-email-message-import-test email_message_import_test.cpp)
 target_include_directories(hyprshelld-email-message-import-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-email-message-import-test PRIVATE hyprshelld-email-client Qt6::Test)

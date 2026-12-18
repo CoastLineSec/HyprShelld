@@ -4,8 +4,8 @@
 
 namespace HyprShelld {
 
-[[nodiscard]] QString messageFileArgument(const QString &argument);
-[[nodiscard]] bool launchEmailMessage(const QDBusConnection &bus, const QString &path, QString &error);
+[[nodiscard]] QString emailLaunchArgument(const QString &argument);
+[[nodiscard]] bool launchEmailItem(const QDBusConnection &bus, const QString &item, QString &error);
 
 class EmailApplicationLifecycle final : public FirstPartyApplicationLifecycle {
     Q_OBJECT

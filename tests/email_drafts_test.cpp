@@ -1,5 +1,6 @@
 #include "email/email_client.h"
 #include "email/draft_message.h"
+#include "email/mailto_link.h"
 #include "emaild/email_engine_service.h"
 
 #include <QClipboard>
@@ -52,6 +53,7 @@ private slots:
     void attachmentIntake();
     void attachmentSaving();
     void replyThroughReader();
+    void mailtoThroughWindow();
     void outboxAcrossWindows();
     void recoverAcrossWindows();
 };
@@ -432,6 +434,97 @@ void EmailDraftsTest::replyThroughReader()
     mail.requestDraft("defaultIdentity", draftScope, {{"identityId", QString{}}});
     QTRY_COMPARE(account().value("suggestedIdentityId").toString(), primary->id);
     QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
+}
+
+void EmailDraftsTest::mailtoThroughWindow()
+{
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(temporary.isValid() && storage.open().ok());
+    const EmailProfileBinding binding{
+        .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
+        .providerId = u"google"_s, .displayName = u"me@example.test"_s,
+        .adapterKind = u"gmail-api"_s, .bindingReceipt = id(),
+        .bindingGeneration = 1, .activationState = u"active"_s};
+    QVERIFY(storage.reconcileProfile(binding).ok());
+    const DraftScope scope{binding.profileId, binding.bindingReceipt, 1};
+    const auto primary = EmailIdentity::make(u"gmail", u"me@example.test", u"Me", true);
+    QVERIFY(primary);
+    QVERIFY(storage.replaceIdentities(scope, {*primary}, true).ok());
+
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"link-engine"_s);
+    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"link-window"_s);
+    EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
+    QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+    QVERIFY(backend.registerService(QString::fromLatin1(emailBusName)));
+    QVERIFY(frontend.registerService(u"org.hyprshelld.EmailApp1"_s));
+    const auto release = qScopeGuard([&] {
+        frontend.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+        backend.unregisterService(QString::fromLatin1(emailBusName));
+    });
+    EmailClient mail(frontend, nullptr, [&](const auto &, const QString &owner) { return owner == backend.baseService(); });
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(HYPRSHELLD_DRAFT_IMPORTS));
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(HYPRSHELLD_DRAFT_VIEW)));
+    const auto client = QVariant::fromValue(&mail);
+    QQuickWindow window;
+    window.resize(1180, 760);
+    std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"mail"_s, client}, {u"preferences"_s, client}}));
+    QVERIFY2(view, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(view.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setSize(window.size());
+    window.show();
+
+    // Exercise the same typed window invocation as the verified launcher,
+    // including a cold start before the first profile snapshot.
+    const auto fields = MailtoLink::parse(u"mailto:alex+shop@example.test?cc=studio%40example.test"
+        u"&subject=Caf%C3%A9%20%2B%20tea&body=First%20line%0D%0A%3Cb%3Eplain%3C%2Fb%3E"_s);
+    QVERIFY(fields);
+    const auto open = [&](const QVariant &payload) {
+        bool accepted = false;
+        const bool invoked = QMetaObject::invokeMethod(view.get(), "openMailto", Qt::DirectConnection,
+            Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, payload));
+        return invoked && accepted;
+    };
+    QVERIFY(open(*fields));
+    QSignalSpy done(&mail, &EmailClient::draftFinished);
+    mail.start();
+    auto *create = view->findChild<QQuickItem *>(u"emailMailtoCreate"_s);
+    QVERIFY(create);
+    QTRY_VERIFY(create->isVisible() && create->isEnabled());
+    QVERIFY(done.isEmpty());
+    QVERIFY(storage.listDrafts(scope, 0, 50).drafts.isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(create, "click"));
+    QTRY_COMPARE(storage.listDrafts(scope, 0, 50).drafts.size(), 1);
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done.first().at(0).toString(), "save");
+    QCOMPARE(done.first().at(3).toString(), "");
+    const auto page = storage.listDrafts(scope, 0, 50);
+    QVERIFY(page.ok() && page.drafts.size() == 1);
+    const auto draftId = page.drafts.first().draftId;
+    const auto saved = storage.readDraft(scope, draftId);
+    QVERIFY(saved.ok());
+    QVERIFY(saved.draft.interrupted);
+    QCOMPARE(saved.draft.revision, 1);
+    QCOMPARE(saved.draft.to, "alex+shop@example.test");
+    QCOMPARE(saved.draft.cc, "studio@example.test");
+    QVERIFY(saved.draft.bcc.isEmpty());
+    QCOMPARE(saved.draft.subject, u"Café + tea"_s);
+    QCOMPARE(saved.draft.plainBody, u"First line\n<b>plain</b>"_s);
+    QCOMPARE(saved.draft.identityId, primary->id);
+    QCOMPARE(saved.draft.identityAddress, primary->address);
+    QCOMPARE(saved.draft.attachmentCount, 0);
+    auto *body = view->findChild<QQuickItem *>(u"emailDraftBody"_s);
+    QVERIFY(body && body->setProperty("text", u"Unsaved work"_s));
+    const auto next = MailtoLink::parse(u"mailto:other@example.test"_s);
+    QVERIFY(next && !open(*next));
+    QCOMPARE(body->property("text").toString(), u"Unsaved work"_s);
+    QTRY_COMPARE(storage.readDraft(scope, draftId).draft.plainBody, u"Unsaved work"_s);
+    QCOMPARE(storage.listDrafts(scope, 0, 50).drafts.size(), 1);
+    QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 0);
 }
 
 void EmailDraftsTest::outboxAcrossWindows()

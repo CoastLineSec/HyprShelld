@@ -51,6 +51,10 @@ ApplicationWindow {
         }
     }
 
+    function openMailto(fields: var): bool {
+        return !confirmedClose && view.openMailto(fields);
+    }
+
     function openMessage(file: url): bool {
         return view.openMessage(file);
     }

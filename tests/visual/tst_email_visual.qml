@@ -85,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -102,6 +102,38 @@ TestCase {
             }
         }
         return rows;
+    }
+
+    function exerciseMailto(window, state) {
+        const mail = window.mail;
+        mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
+        mail.folders = folders();
+        mail.messages = messages();
+        tryCompare(window.view, "selectedProfileId", "coastline");
+        const fields = {to: "classes@studio.test", cc: "avery@example.test",
+            subject: "Saturday print workshop",
+            plainBody: "Hello,\n\nCould you reserve two places for the Saturday workshop? We’ll bring our own paper."};
+        verify(window.view.openMailto(fields));
+        const dialog = findChild(window, "emailMailtoDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailMailtoIdentity").activated(1);
+        const create = findChild(dialog, "emailMailtoCreate");
+        verify(create.visible && create.enabled);
+        const point = create.mapToItem(window.captureRoot, 0, 0);
+        verify(point.x >= -0.5 && point.x + create.width <= window.width + 0.5);
+        verify(point.y >= -0.5 && point.y + create.height <= window.height + 0.5);
+        if (state === "linked") {
+            create.click();
+            tryCompare(dialog, "visible", false);
+            const body = findChild(window, "emailDraftBody");
+            tryCompare(body, "text", fields.plainBody);
+            compare(findChild(window, "emailDraftIdentity").displayText, "workshop@coastline.test");
+            compare(findChild(window, "emailDraftCc").text, fields.cc);
+            compare(findChild(window, "emailDraftBcc").text, "");
+            body.forceActiveFocus();
+            keyClick(Qt.Key_S, Qt.ControlModifier);
+            tryVerify(() => !window.view.unsavedChanges);
+        }
     }
 
     function exerciseRecipients(window, state) {
@@ -284,7 +316,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["recipients", "autocomplete"].includes(data.state)) {
+        if (["mailto", "linked"].includes(data.state)) {
+            exerciseMailto(window, data.state);
+        } else if (["recipients", "autocomplete"].includes(data.state)) {
             exerciseRecipients(window, data.state);
         } else if (["signatures", "signed"].includes(data.state)) {
             exerciseSignatures(window, data.state);

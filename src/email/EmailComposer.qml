@@ -114,11 +114,14 @@ Item {
         initialized = true;
         if (available)
             mail.requestRecipientHistory(session.scope, "load", "");
-        if (revision === "0" || (session.draft.fresh && !session.draft.to)) {
+        const linked = session.draft.fresh === "mailto";
+        if (linked && !empty)
+            edited();
+        if ((!linked && revision === "0") || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
         } else {
             if (session.draft.fresh)
-                message.cursorPosition = 0;
+                message.cursorPosition = linked ? session.draft.plainBody.length : 0;
             message.forceActiveFocus();
         }
     }

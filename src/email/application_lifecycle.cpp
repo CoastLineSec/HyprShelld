@@ -1,4 +1,5 @@
 #include "application_lifecycle.h"
+#include "mailto_link.h"
 #include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
@@ -27,7 +28,7 @@ bool localMessagePath(const QString &path)
 }
 
 // This private handoff is separate from the public lifecycle interface. The
-// launcher and window both verify their peer before exchanging a file path.
+// launcher and window verify each other before exchanging paths or mail links.
 class MessageOpener final : public QDBusVirtualObject {
 public:
     explicit MessageOpener(EmailApplicationLifecycle *lifecycle)
@@ -40,9 +41,11 @@ public:
                 if (!reply_)
                     return;
                 bool accepted = false;
-                const auto url = QUrl::fromLocalFile(path_);
-                const bool invoked = QMetaObject::invokeMethod(window, "openMessage",
-                    Qt::DirectConnection, Q_RETURN_ARG(bool, accepted), Q_ARG(QUrl, url));
+                const bool invoked = fields_.isValid()
+                    ? QMetaObject::invokeMethod(window, "openMailto", Qt::DirectConnection,
+                        Q_RETURN_ARG(bool, accepted), Q_ARG(QVariant, fields_))
+                    : QMetaObject::invokeMethod(window, "openMessage", Qt::DirectConnection,
+                        Q_RETURN_ARG(bool, accepted), Q_ARG(QUrl, file_));
                 finish(invoked && accepted);
             });
     }
@@ -51,16 +54,25 @@ public:
 
     bool handleMessage(const QDBusMessage &call, const QDBusConnection &bus) override
     {
-        if (call.interface() != QLatin1String(openerInterface) || call.member() != u"OpenMessage"
+        const bool mailto = call.member() == u"OpenMailto";
+        if (call.interface() != QLatin1String(openerInterface) || (!mailto && call.member() != u"OpenMessage")
             || call.signature() != u"s" || !call.isReplyRequired())
             return false;
-        const auto path = call.arguments().first().toString();
-        if (reply_ || !localMessagePath(path)
-            || !isSessionBusPeer(bus, call.service(), nullptr, HYPRSHELLD_EMAIL_INSTALL_PATH))
+        if (reply_ || !isSessionBusPeer(bus, call.service(), nullptr, HYPRSHELLD_EMAIL_INSTALL_PATH))
             return bus.send(call.createReply(QVariant(false)));
 
+        const auto item = call.arguments().first().toString();
+        if (mailto) {
+            const auto fields = MailtoLink::parse(item);
+            if (!fields)
+                return bus.send(call.createReply(QVariant(false)));
+            fields_ = *fields;
+        } else {
+            if (!localMessagePath(item))
+                return bus.send(call.createReply(QVariant(false)));
+            file_ = QUrl::fromLocalFile(item);
+        }
         call.setDelayedReply(true);
-        path_ = path;
         reply_ = [bus, call](bool accepted) { bus.send(call.createReply(QVariant(accepted))); };
         deadline_.start(10000);
         // Recheck availability even if another instance already owned the name.
@@ -72,13 +84,15 @@ private:
     void finish(bool accepted)
     {
         deadline_.stop();
-        path_.clear();
+        file_.clear();
+        fields_.clear();
         if (auto send = std::exchange(reply_, {}))
             send(accepted);
     }
 
     EmailApplicationLifecycle *lifecycle_;
-    QString path_;
+    QUrl file_;
+    QVariant fields_;
     QTimer deadline_;
     std::function<void(bool)> reply_;
 };
@@ -97,15 +111,33 @@ bool EmailApplicationLifecycle::registerMessageOpener(QDBusConnection &bus)
     return bus.registerVirtualObject(QString::fromLatin1(openerPath), new MessageOpener(this));
 }
 
-QString messageFileArgument(const QString &argument)
+QString emailLaunchArgument(const QString &argument)
 {
-    if (argument.startsWith(u'-') || argument.startsWith(u"//") || !QUrl(argument).scheme().isEmpty())
+    // Keep the original escaping through the handoff. A tolerant URL parser
+    // could silently repair a malformed escape before the receiver sees it.
+    if (argument.startsWith(u"mailto:", Qt::CaseInsensitive))
+        return MailtoLink::parse(argument) ? argument : QString{};
+    if (argument.startsWith(u'-') || argument.startsWith(u"//"))
+        return {};
+    if (argument.startsWith(u"file:/", Qt::CaseInsensitive)) {
+        const QUrl url(argument, QUrl::StrictMode);
+        if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty()
+            || url.hasQuery() || url.hasFragment())
+            return {};
+        const auto path = url.toLocalFile();
+        return localMessagePath(path) && !path.contains(QChar::ReplacementCharacter) ? path : QString{};
+    }
+    // A malformed URI can have an empty QUrl scheme. Never reinterpret it
+    // as a relative filename. A literal colon in a filename can use "./".
+    const auto colon = argument.indexOf(u':');
+    const auto slash = argument.indexOf(u'/');
+    if (colon >= 0 && (slash < 0 || colon < slash))
         return {};
     const auto path = QDir::current().absoluteFilePath(argument);
     return localMessagePath(path) ? path : QString{};
 }
 
-bool launchEmailMessage(const QDBusConnection &bus, const QString &path, QString &error)
+bool launchEmailItem(const QDBusConnection &bus, const QString &item, QString &error)
 {
     const auto service = QString::fromLatin1(emaildBus);
     QDBusServiceWatcher watcher(service, bus, QDBusServiceWatcher::WatchForRegistration);
@@ -125,13 +157,16 @@ bool launchEmailMessage(const QDBusConnection &bus, const QString &path, QString
         error = u"Could not verify the Emaild window."_s;
         return false;
     }
+    const bool mailto = item.startsWith(u"mailto:", Qt::CaseInsensitive);
     auto call = QDBusMessage::createMethodCall(owner.value(), QString::fromLatin1(openerPath),
-        QString::fromLatin1(openerInterface), u"OpenMessage"_s);
-    call << path;
+        QString::fromLatin1(openerInterface), mailto ? u"OpenMailto"_s : u"OpenMessage"_s);
+    call << item;
     const QDBusReply<bool> reply = bus.call(call, QDBus::Block, 12000);
     if (reply.isValid() && reply.value())
         return true;
-    error = u"Emaild could not open the message. Close any open editor or preview and try again."_s;
+    error = mailto
+        ? u"Emaild could not open the link. Finish the current task and try again."_s
+        : u"Emaild could not open the message. Close any open editor or preview and try again."_s;
     return false;
 }
 

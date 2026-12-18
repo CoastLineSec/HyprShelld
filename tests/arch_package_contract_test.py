@@ -230,7 +230,8 @@ class ArchPackageContract(unittest.TestCase):
                       "email-consumer-bridge-activation-failure", "emaild-component", "email-spelling",
                       "emaild-storage", "emaild-search-performance",
                       "emaild-sync-conditions", "emaild-background-sync", "emaild-notifications", "emaild-authorization", "email-client",
-                      "emaild-disable-lifecycle", "qml-online-accounts-basic", "qml-email-basic"):
+                      "email-mailto-link", "email-drafts", "emaild-disable-lifecycle",
+                      "qml-online-accounts-basic", "qml-email-basic"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
         for suite in ("accounts-handoff", "online-accounts-coverage"):
             self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))

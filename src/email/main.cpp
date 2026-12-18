@@ -18,21 +18,31 @@ int main(int argc, char **argv)
 {
     const bool runService = argc == 2 && QByteArray(argv[1]) == "--run-service";
     if (!runService) {
-        QCoreApplication application(argc, argv);
-        if (argc == 2 && QByteArray(argv[1]) == "--help") {
-            QTextStream(stdout) << "Emaild — HyprShelld email\nUsage: hyprshelld-email [FILE.eml]\n";
+        // Desktop-provided arguments are data, including anything resembling
+        // an option. Only the program name belongs in the Qt argument parser.
+        int count = 1;
+        char *program[] = {argv[0], nullptr};
+        QCoreApplication application(count, program);
+        if (argc == 2 && QByteArrayView(argv[1]) == "--help") {
+            QTextStream(stdout) << "Emaild — HyprShelld email\nUsage: hyprshelld-email [FILE.eml | mailto:URI]\n";
             return 0;
         }
-        const auto file = argc == 2 ? HyprShelld::messageFileArgument(QString::fromLocal8Bit(argv[1])) : QString{};
-        if (argc != 1 && file.isEmpty()) {
-            QTextStream(stderr) << "Expected one local .eml file.\n";
-            return 2;
+        const int first = argc > 1 && QByteArrayView(argv[1]) == "--" ? 2 : 1;
+        QString item;
+        if (argc > first) {
+            const QByteArrayView argument(argv[first]);
+            if (argc == first + 1 && argument.isValidUtf8())
+                item = HyprShelld::emailLaunchArgument(QString::fromUtf8(argument));
+            if (item.isEmpty()) {
+                QTextStream(stderr) << "Expected one local .eml file or a supported mailto: link.\n";
+                return 2;
+            }
         }
         QString error;
         const auto bus = QDBusConnection::sessionBus();
-        if (file.isEmpty()
+        if (item.isEmpty()
                 ? HyprShelld::launchFirstPartyApplication(HyprShelld::FirstPartyApplication::Emaild, bus, error)
-                : HyprShelld::launchEmailMessage(bus, file, error))
+                : HyprShelld::launchEmailItem(bus, item, error))
             return 0;
         QTextStream(stderr) << error << Qt::endl;
         return 1;

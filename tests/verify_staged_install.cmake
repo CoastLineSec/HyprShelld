@@ -684,9 +684,9 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "The staged Emaild desktop entry is invalid\n${output}\n${error}")
 endif()
 file(READ "${email_desktop_file}" email_desktop_contents)
-if(NOT email_desktop_contents MATCHES "/hyprshelld-email %f\n"
-   OR NOT email_desktop_contents MATCHES "MimeType=message/rfc822;\n")
-    message(FATAL_ERROR "The staged Emaild desktop entry does not accept local message files")
+if(NOT email_desktop_contents MATCHES "/hyprshelld-email -- %u\n"
+   OR NOT email_desktop_contents MATCHES "MimeType=message/rfc822;x-scheme-handler/mailto;\n")
+    message(FATAL_ERROR "The staged Emaild desktop entry must accept a single file or mail link")
 endif()
 file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${bin_root}/hyprshelld-email" "${bin_root}/hyprshelld-emaild"
@@ -703,19 +703,28 @@ execute_process(
     ERROR_VARIABLE error
     TIMEOUT 10
 )
-if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-email" OR NOT output MATCHES "FILE.eml")
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-email"
+   OR NOT output MATCHES "FILE.eml" OR NOT output MATCHES "mailto:")
     message(FATAL_ERROR "The staged Emaild help command failed\n${output}\n${error}")
 endif()
 foreach(invalid_message IN ITEMS "https://example.org/untrusted.eml" "file://host/share/mail.eml"
-        "mailto:user@example.eml" "//host/share/mail.eml" "--unknown.eml" "other.txt" "one.eml;two.eml")
+        "https://[broken/private.eml" "file:%2Ftmp%2Fprivate.eml"
+        "file:relative.eml" "file:///tmp/private.eml?query" "file:///tmp/private.eml#fragment"
+        "file:///tmp/private%00.eml" "file:///tmp/private%xy.eml" "//host/share/mail.eml"
+        "--run-service" "--help" "--unknown.eml" "other.txt" "one.eml;two.eml"
+        "mailto://host/private.eml" "mailto:private@example.test?attach=file:///tmp/secret"
+        "mailto:private@example.test?subject=Hi%0D%0ABcc:other@example.test"
+        "mailto:private@example.test?body=%ZZ" "mailto:?Bcc=private@example.test")
     execute_process(
-        COMMAND "${bin_root}/hyprshelld-email" ${invalid_message}
+        COMMAND "${CMAKE_EXECUTABLE}" -E env "DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null"
+            "${bin_root}/hyprshelld-email" -- ${invalid_message}
         RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
         ERROR_VARIABLE error
         TIMEOUT 10
     )
-    if(NOT result EQUAL 2 OR NOT error MATCHES "one local .eml file")
-        message(FATAL_ERROR "Staged Emaild did not reject an invalid file argument")
+    if(NOT result EQUAL 2 OR NOT error MATCHES "one local .eml file" OR output OR error MATCHES "private")
+        message(FATAL_ERROR "Staged Emaild did not privately reject an invalid launch argument")
     endif()
 endforeach()
 
