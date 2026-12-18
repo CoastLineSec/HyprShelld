@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringDecoder>
 #include <QTimer>
@@ -92,6 +93,14 @@ bool identifier(QStringView id, qsizetype maximum = 1024) {
   return !id.isEmpty() && id.size() <= maximum &&
          std::ranges::all_of(
              id, [](QChar c) { return c.unicode() > 32 && c.unicode() < 127; });
+}
+
+bool apiId(QStringView value) {
+  return !value.isEmpty() && value.size() <= 255 &&
+         std::ranges::all_of(value, [](QChar c) {
+           return c == u'-' || c == u'_' ||
+                  (c.unicode() < 128 && c.isLetterOrNumber());
+         });
 }
 
 // One native message can be filed under multiple labels. Preserve its identity
@@ -758,7 +767,7 @@ bool Operation::gmail() {
     const auto url =
         QString::fromLatin1(gmailBase) + u"messages/" +
         QString::fromLatin1(QUrl::toPercentEncoding(id)) +
-        u"?format=metadata&fields=id,labelIds,internalDate,sizeEstimate,"
+        u"?format=metadata&fields=id,threadId,labelIds,internalDate,sizeEstimate,"
         u"payload/headers"
         "&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc"
         "&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders="
@@ -774,6 +783,9 @@ bool Operation::gmail() {
     if (!gmailMember(tags, folder.serverIdentity))
       continue; // Moved between list and get.
     ImapEnvelopeMetadata message;
+    const auto thread = item[u"threadId"].toString();
+    if (apiId(thread) && (entry[u"threadId"].isUndefined() || entry[u"threadId"] == thread))
+      message.threadId = thread;
     message.internalDateUtcMs = item[u"internalDate"].toString().toLongLong();
     message.rfcSize = item[u"sizeEstimate"].toInteger(0);
     if (!tags.contains("UNREAD"))
@@ -1209,12 +1221,19 @@ bool Operation::graph() {
     return true;
   const auto folderId = QString::fromLatin1(
       QUrl::toPercentEncoding(result_.selectedFolder->serverIdentity));
-  const auto projection = u"id,subject,receivedDateTime,internetMessageId,from,sender,"
-                          "toRecipients,ccRecipients,replyTo,isRead,isDraft,flag"_s;
+  const auto legacy = u"id,subject,receivedDateTime,internetMessageId,from,sender,"
+                      "toRecipients,ccRecipients,replyTo,isRead,isDraft,flag"_s;
+  const auto projection = legacy + u",conversationId";
+  // A saved nextLink is bound to its original field list. Finish that page
+  // sequence without broadening graphPage's allowlist or rewriting the URL.
+  const bool legacyPage = !request_.pageToken.isEmpty() &&
+      QUrlQuery(QUrl(request_.pageToken, QUrl::StrictMode))
+          .queryItemValue(u"$select"_s, QUrl::FullyDecoded) == legacy;
   const auto &target = request_.sentEmailId;
   const auto listUrl = [&](int size) {
     return QUrl(base + u'/' + folderId + u"/messages?$top=" + QString::number(size) +
-                u"&$orderby=receivedDateTime%20desc&$select=" + projection);
+                u"&$orderby=receivedDateTime%20desc&$select=" +
+                (legacyPage ? legacy : projection));
   };
   const auto pageSize = limit_ - (target.isEmpty() ? 0 : 1);
   auto initial = listUrl(pageSize);
@@ -1271,6 +1290,12 @@ bool Operation::graph() {
     if (message.sender.isEmpty())
       message.sender = address(item[u"sender"], true);
     message.rfcMessageId = line(item[u"internetMessageId"].toString());
+    // Conversation IDs are opaque data, not paths. Preserve base64 padding
+    // and slashes that would be unsuitable in an item URL.
+    static const QRegularExpression conversation(uR"(\A[A-Za-z0-9_+/-]+={0,2}\z)"_s);
+    const auto thread = item[u"conversationId"].toString();
+    if (thread.size() <= 1024 && conversation.match(thread).hasMatch())
+      message.threadId = thread;
     if (item[u"isRead"].toBool())
       message.systemFlags |= ImapMessageSeen;
     if (item[u"isDraft"].toBool())
@@ -1462,7 +1487,7 @@ bool Operation::fastmail(const QString &account) {
       jmap(url, account, u"Email/get"_s,
            {{"ids", ids},
             {"properties",
-             QJsonArray{"id", "mailboxIds", "messageId", "receivedAt", "size",
+             QJsonArray{"id", "threadId", "mailboxIds", "messageId", "receivedAt", "size",
                         "from", "sender", "to", "cc", "subject", "keywords",
                         "replyTo", "references", "inReplyTo"}}});
   if (!emails[u"list"].isArray() || !emails[u"notFound"].isArray())
@@ -1491,6 +1516,9 @@ bool Operation::fastmail(const QString &account) {
     if (message.sender.isEmpty())
       message.sender = address(item[u"sender"][0], false);
     message.rfcMessageId = line(item[u"messageId"][0].toString());
+    const auto thread = item[u"threadId"].toString();
+    if (apiId(thread))
+      message.threadId = thread;
     const auto keywords = item[u"keywords"].toObject();
     if (keywords[u"$flagged"].toBool())
       message.systemFlags |= ImapMessageFlagged;
@@ -1693,14 +1721,6 @@ bool usableIdentity(const QJsonObject &item, bool gmail) {
       return false;
   }
   return true;
-}
-
-bool apiId(QStringView value) {
-  return !value.isEmpty() && value.size() <= 255 &&
-         std::ranges::all_of(value, [](QChar c) {
-           return c == u'-' || c == u'_' ||
-                  (c.unicode() < 128 && c.isLetterOrNumber());
-         });
 }
 
 // Gmail accepts a native thread id only alongside matching reply headers and

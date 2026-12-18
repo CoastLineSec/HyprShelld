@@ -375,7 +375,9 @@ TestCase {
                 signal saved()
                 signal saveFailed()
 
-                function save(nextDensity, nextReadingPane) {
+                property var lastConversationChanges: ({})
+                function save(nextDensity, nextReadingPane, changes) {
+                    lastConversationChanges = changes;
                     lastDensity = nextDensity;
                     lastReadingPane = nextReadingPane;
                     busy = true;
@@ -2111,6 +2113,142 @@ TestCase {
         compare(mail.reading.plainText, "Keep this open.");
     }
 
+    function conversationWindow(width = 1160, truncated = false) {
+        const window = managementWindow({width, height: 740});
+        const [anchor, other] = window.mail.messages;
+        const incoming = Object.assign({}, anchor, {conversationId: anchor.messageId, folderName: "Inbox",
+            conversationContext: false, conversationTruncated: truncated, conversationSent: false,
+            conversationPreview: "Meet at <studio> & bring paper",
+            receivedAtUtcMs: 1740020000000});
+        const first = Object.assign({}, incoming, {messageId: "first", receivedAtUtcMs: 1740000000000});
+        const sent = Object.assign({}, incoming, {messageId: "answer", receivedAtUtcMs: 1740010000000,
+            senderName: "Alex", senderAddress: "alex@example.test", folderName: "Sent", conversationSent: true,
+            recipients: "avery@example.test", conversationContext: true, unread: false});
+        window.mail.messages = [incoming, Object.assign({}, other, {subject: incoming.subject}), first, sent];
+        const list = findChild(window, "emailMessageList");
+        tryCompare(list, "count", 2);
+        tryVerify(() => !!list.itemAtIndex(0)?.summary);
+        return window;
+    }
+
+    function test_conversationNavigation() {
+        const window = conversationWindow();
+        const list = findChild(window, "emailMessageList");
+        const summary = list.itemAtIndex(0);
+        verify(summary.sender.includes("You"));
+        compare(summary.snippet, "Meet at <studio> & bring paper");
+        window.preferences.density = "compact";
+        compare(summary.snippet, "");
+        window.preferences.density = "comfortable";
+        verify(summary.context.includes("3 messages") && summary.context.includes("2 unread"));
+        verify(!list.itemAtIndex(1).summary);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Right);
+        tryCompare(list, "count", 5);
+        compare(list.currentIndex, 0);
+        tryVerify(() => !!list.itemAtIndex(2));
+        compare(list.itemAtIndex(1).modelData.messageId, "message-1");
+        compare(list.itemAtIndex(2).sender, "To avery@example.test");
+        verify(list.itemAtIndex(2).context.includes("Sent"));
+        compare(list.itemAtIndex(3).modelData.messageId, "first");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Left);
+        tryCompare(list, "count", 2);
+        compare(window.mail.requestedMessageId, "");
+        compare(list.currentIndex, 0);
+        keyClick(Qt.Key_Return);
+        tryCompare(list, "count", 5);
+        keyClick(Qt.Key_Right);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        tryCompare(window.mail, "requestedMessageId", "answer");
+        window.mail.reading = {messageId: "answer", state: "loaded", plainText: "From Sent"};
+        const reader = findChild(window, "emailWideReader");
+        tryVerify(() => findChild(reader, "emailReaderAccount").text.includes("Sent"));
+        const star = findChild(reader, "emailToggleStar");
+        tryVerify(() => star.visible && star.enabled);
+        star.click();
+        compare(window.mail.flagRequests[0].ids, ["answer"]);
+        window.mail.finishFlags();
+        tryCompare(list, "count", 5);
+    }
+
+    function test_conversationActions() {
+        const window = conversationWindow(480);
+        const panel = findChild(window, "emailCompactMessages");
+        const list = findChild(panel, "emailMessageList");
+        mouseClick(list.itemAtIndex(0));
+        tryCompare(list, "count", 5);
+        tryVerify(() => !!list.itemAtIndex(0)?.modelData.opened);
+        const select = findChild(list.itemAtIndex(0), "emailSelectConversation-0");
+        tryVerify(() => select.visible && select.enabled);
+        mouseClick(select);
+        compare(list.currentIndex, 0);
+        compare(panel.selection, ["message-1", "answer", "first"]);
+        compare(window.mail.requestedMessageId, "");
+        findChild(panel, "emailBulk-read").click();
+        compare(window.mail.flagRequests[0].ids, ["message-1", "answer", "first"]);
+        window.mail.finishFlags(["answer"], "One reply needs access.");
+        compare(panel.selection, ["answer"]);
+        findChild(window, "emailRetryFlags").click();
+        compare(window.mail.flagRequests[1].ids, ["answer"]);
+        window.mail.finishFlags();
+        verify(!panel.selecting);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Space, Qt.ControlModifier);
+        compare(panel.selection, ["message-1", "answer", "first"]);
+        const options = openOrganization(window, findChild(panel, "emailOrganizeSelection"));
+        options.itemAtIndex(0).click();
+        compare(window.mail.moveRequests[0].ids, ["message-1", "answer", "first"]);
+        window.mail.finishMove();
+        tryCompare(list, "count", 1);
+        verify(!panel.selecting);
+        compare(window.mail.messages[0].messageId, "message-2");
+    }
+
+    function test_conversationTruncationAndPage() {
+        const window = conversationWindow(900, true);
+        const panel = findChild(window, "emailWideMessages");
+        const list = findChild(panel, "emailMessageList");
+        panel.selectPage();
+        compare(panel.selection, ["message-2"]);
+        panel.clearSelection();
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Right);
+        tryCompare(list, "count", 5);
+        tryVerify(() => !!list.itemAtIndex(0)?.modelData.opened);
+        verify(!findChild(list.itemAtIndex(0), "emailSelectConversation-0").visible);
+        keyClick(Qt.Key_Space, Qt.ControlModifier);
+        verify(!panel.selection.length);
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(panel.selection, ["message-1", "first", "message-2"]);
+        keyClick(Qt.Key_Left);
+        tryCompare(list, "count", 2);
+        compare(panel.selection, ["message-2"]);
+        window.mail.messages = [window.mail.messages[1]];
+        tryCompare(list, "count", 1);
+        verify(!panel.selecting);
+        compare(window.mail.flagRequests.length, 0);
+    }
+
+    function test_conversationReveal() {
+        const window = conversationWindow(480);
+        const list = findChild(window, "emailMessageList");
+        window.view.selectMessage("first");
+        tryCompare(window.view, "compactPage", 2);
+        findChild(window, "emailCompactBack").click();
+        tryCompare(list, "count", 5);
+        tryCompare(list, "currentIndex", 3);
+        compare(window.view.selectedMessage.messageId, "first");
+        window.mail.messages = window.mail.messages.map(message => Object.assign({}, message, {conversationId: ""}));
+        tryCompare(list, "count", 4);
+        tryCompare(list, "currentIndex", 2);
+        compare(window.view.selectedMessage.messageId, "first");
+    }
+
     function test_bulkFlagsKeepOnlyUnconfirmedMessages() {
         const window = managementWindow({width: 480, height: 480});
         const mail = window.mail;
@@ -3690,6 +3828,36 @@ TestCase {
         compare(mail.savedSchedules, [["profile-1", 0, false, false, false, "count"]]);
         mail.finishSyncSettings();
         tryCompare(dialog, "visible", false);
+    }
+
+    function test_conversationPreferences() {
+        const window = openWindow({width: 480, height: 620});
+        const dialog = window.view.preferencesEditor;
+        const accounts = sampleProfiles().map((item, i) => Object.assign({}, item, {
+            syncEligible: true, backgroundEnabled: false, draftScope: "scope" + i, conversationView: i === 0
+        }));
+        window.mail.profiles = accounts;
+        dialog.showPreferences();
+        const toggle = i => findChild(dialog.contentItem, "emailConversation-" + i);
+        tryVerify(() => toggle(0) && toggle(1));
+        verify(toggle(0).checked && !toggle(1).checked);
+        toggle(0).click();
+        verify(dialog.dirty && !toggle(0).checked);
+        toggle(0).click();
+        verify(!dialog.dirty);
+        toggle(1).click();
+        window.mail.profiles = accounts.slice().reverse();
+        tryVerify(() => toggle(0).checked && toggle(1).checked);
+        dialog.draftDensity = "compact";
+        findChild(dialog, "emailPreferencesSave").click();
+        compare(window.preferences.lastConversationChanges, {scope1: true});
+        compare(window.preferences.lastDensity, "compact");
+        window.preferences.busy = false;
+        window.preferences.saveFailed();
+        verify(dialog.visible && dialog.dirty && toggle(0).checked);
+        window.mail.profiles = [accounts[0]];
+        findChild(dialog, "emailPreferencesSave").click();
+        verify(!window.preferences.busy && dialog.visible && dialog.senderError.length > 0);
     }
 
     function test_preferencesAcknowledgeSaveBeforeClosing() {

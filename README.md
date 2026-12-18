@@ -123,7 +123,9 @@ profile without requesting folders or messages. On request, it reads folders
 and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
 Fastmail JMAP. All Inboxes, All Sent, All Trash and All Junk combine
 enabled accounts.
-Custom delivery folders can join All Inboxes. Optionally
+Custom delivery folders can join All Inboxes. Each account can
+[group related messages](docs/emaild.md#read-conversations), including
+synced replies from Sent. Optionally
 [schedule inbox checks](docs/emaild.md#schedule-inbox-checks) per account
 with network and battery controls. Choose [grouped new mail alerts](docs/emaild.md#new-mail-notifications)
 and their preview level separately for each account. Press **Ctrl+F** to

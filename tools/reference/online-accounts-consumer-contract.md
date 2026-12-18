@@ -213,6 +213,22 @@ folder roles. Junk is excluded from inbox alerts and matching API label
 copies are hidden in All Inboxes. IMAP follows physical folder membership
 even if the server retains a junk flag on a restored message.
 A successful activation alone says nothing about synchronization health.
+For grouped accounts, the two page methods add a private `conversations`
+list. Each entry names same-account page anchors and supplies related header
+rows with real source folders, a truncation flag and an optional cached
+plain-text preview of the newest member (up to 120 Unicode characters).
+No provider thread IDs or reference chains cross this boundary. The
+supplement is limited to 100 additional headers for the entire page and
+does not affect pagination, search results or unread badges. The older
+GetMailbox and GetUnifiedInbox replies omit it. Each read or mutation uses
+the original profile, folder and local message ID.
+
+The effective `conversationView` on each profile inherits the application
+preference until explicitly changed. SetPreferences accepts an optional
+`conversationChanges` map of active profile IDs to booleans from the
+verified window. Layout and conversation edits share a revision check
+and a single catalog transaction. They do not require background access.
+
 ListSearchFolders checks the selected account receipt and generation before
 returning selectable local folder IDs and names. SearchMessages accepts
 literal text and filters from the verified EmailApp1 owner. An optional

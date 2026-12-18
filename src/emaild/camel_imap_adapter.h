@@ -96,6 +96,7 @@ struct ImapEnvelopeMetadata final {
   QStringList cc;
   QStringList replyTo;
   QStringList references;
+  QString threadId; // Native API conversation, never an RFC header.
 
   friend bool operator==(const ImapEnvelopeMetadata &,
                          const ImapEnvelopeMetadata &) = default;

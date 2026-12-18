@@ -186,6 +186,9 @@ void requirePrivateTree(const QString &root, const QString &profileId) {
 DROP TABLE message_keywords;
 DROP INDEX messages_imap_uid;
 DROP INDEX messages_recent;
+DROP INDEX messages_by_thread;
+DROP INDEX messages_by_rfc_id;
+DROP INDEX replies_by_parent;
 DROP TRIGGER discard_changed_message_text;
 DROP TABLE message_text;
 ALTER TABLE messages DROP COLUMN native_id;
@@ -234,6 +237,7 @@ class EmaildStorageTest final : public QObject {
 private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
+  void accountConversationPreferences();
   void syncSettingsFollowBackgroundGrant();
   void notificationOptInAfterUpgrade();
   void notificationMessagesRespectScopeAndPreview();
@@ -307,6 +311,12 @@ private slots:
   void searchCombinesFiltersAndRestrictsCachedText();
   void searchPaginatesAfterLabelDeduplication();
   void searchChecksScopeBeforeAndAfterScan();
+  void conversationReferences_data();
+  void conversationReferences();
+  void conversationNativeIds_data();
+  void conversationNativeIds();
+  void conversationBounds();
+  void conversationIndexesUpgradeExistingCache();
   void bodyCacheIsBoundedAndIsolated();
   void imapCacheDoesNotBlockExplicitRemoval();
 };
@@ -329,7 +339,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
   QCOMPARE(reconciled.revision, quint64(2));
   requirePrivateTree(root, profile.profileId);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 6);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 7);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
            int(emailStorageSchemaVersion));
@@ -407,10 +417,11 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   const auto catalog = root + "/catalog.sqlite";
   QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "ALTER TABLE sync_settings DROP COLUMN notifications_enabled;"
       "ALTER TABLE sync_settings DROP COLUMN preview; PRAGMA user_version=5;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 6);
+  QCOMPARE(userVersion(catalog), 7);
   const auto upgraded = storage.snapshot();
   QCOMPARE(upgraded.revision, revision);
   QCOMPARE(upgraded.profiles.first().syncSettings, schedule);
@@ -534,6 +545,45 @@ void EmaildStorageTest::notificationMessagesRespectScopeAndPreview() {
   QVERIFY(storage.setSyncSettings(scope, {5, false, false, true}).ok());
   QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 9).ok());
   QCOMPARE(current().error, StorageError::Conflict);
+}
+
+void EmaildStorageTest::accountConversationPreferences() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  EmailStorage storage(root);
+  auto first = binding(), second = binding();
+  second.backgroundEnabled = false;
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(first).ok());
+  QVERIFY(storage.reconcileProfile(second).ok());
+  auto before = storage.snapshot();
+  before.preferences.conversationView = false;
+  QVERIFY(storage.setPreferences(before.revision, before.preferences).ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE profiles DROP COLUMN conversation_view; PRAGMA user_version=6;"));
+  QVERIFY(storage.open().ok());
+  const auto initial = storage.snapshot();
+  QCOMPARE(initial.profiles.size(), 2);
+  QVERIFY(!initial.profiles[0].conversationView && !initial.profiles[1].conversationView);
+  auto layout = initial.preferences;
+  layout.readingPane = QStringLiteral("hidden");
+  const QMap<QString, bool> change{{second.profileId, true}};
+  QCOMPARE(storage.setPreferences(before.revision, layout, change).error, StorageError::Conflict);
+  QVERIFY(!storage.setPreferences(initial.revision, layout, {{first.profileId, true}, {id(), true}}).ok());
+  QCOMPARE(storage.snapshot().revision, initial.revision);
+  QCOMPARE(storage.snapshot().preferences, initial.preferences);
+  const auto saved = storage.setPreferences(initial.revision, layout, change);
+  QVERIFY(saved.ok());
+  QCOMPARE(storage.setPreferences(initial.revision, layout, change).revision, saved.revision);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto restored = storage.snapshot();
+  QCOMPARE(restored.preferences, layout);
+  QVERIFY(!restored.profiles[0].conversationView && restored.profiles[1].conversationView);
+  QVERIFY(!restored.profiles[1].binding.backgroundEnabled);
+  QVERIFY(storage.prepareProfilePause(second.profileId, second.bindingReceipt, 7).ok());
+  QVERIFY(!storage.setPreferences(storage.snapshot().revision, layout, {{second.profileId, false}}).ok());
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -2544,7 +2594,7 @@ PRAGMA user_version=1;
   QCOMPARE(snapshot.preferences.messageListDensity,
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 6);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 7);
   QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), int(emailStorageSchemaVersion));
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
@@ -3322,6 +3372,7 @@ void EmaildStorageTest::arrivalBaselineOnUpgradeAndRestart() {
     QVERIFY(save(storage, 1).ok());
   }
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "DROP TRIGGER reset_sync_settings; DROP TABLE sync_settings; PRAGMA user_version=4;"));
   QVERIFY(createLegacyDatabase(database, "DROP TABLE recent_arrivals;"
       "ALTER TABLE folders DROP COLUMN arrival_mark; PRAGMA user_version=18;"));
@@ -3629,6 +3680,247 @@ void EmaildStorageTest::restoredMailDoesNotAnnounceDelivery() {
   QVERIFY(std::ranges::any_of(combined.messages, [&](const auto &row) {
     return row.messageId == restored.messageId;
   }));
+}
+
+void EmaildStorageTest::conversationReferences_data() {
+  QTest::addColumn<QString>("adapter");
+  for (const auto &name : QStringList{"imap-smtp", "proton-mail-bridge", "fastmail-jmap-mail"})
+    QTest::newRow(qPrintable(name)) << name;
+}
+
+void EmaildStorageTest::conversationReferences() {
+  QFETCH(QString, adapter);
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  profile.adapterKind = adapter;
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  auto inbox = imapFolder();
+  auto sent = imapFolder(u"Sent");
+  sent.specialUse = "sent";
+  auto junk = imapFolder(u"Spam");
+  junk.specialUse = "junk";
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1,
+                                              {inbox, sent, junk}).ok());
+
+  const auto mail = [&](quint64 uid, QStringList refs = {}) {
+    auto row = imapMessage(uid, u"Weekly update", 1000 + uid);
+    row.threadId.clear();
+    row.replyHeaders = ReplyHeaders{.references = refs};
+    if (adapter == u"fastmail-jmap-mail") {
+      row.nativeId = QStringLiteral("id-%1").arg(uid);
+      row.rfcMessageId = QStringLiteral("%1@example.test").arg(uid);
+    }
+    return row;
+  };
+  const auto root = mail(1);
+  auto reply = mail(2, {"<1@example.test>"});
+  reply.subject = "Updated title";
+  auto latest = mail(3, {"<1@example.test>", "<2@example.test>"});
+  auto sameSubject = mail(4);
+  auto orphan = mail(5, {"<missing@example.test>"});
+  auto another = mail(6, {"<missing@example.test>"});
+  auto collision = mail(7);
+  auto duplicate = mail(8);
+  duplicate.rfcMessageId = collision.rfcMessageId;
+  const auto ambiguous = mail(9, {"<7@example.test>"});
+  auto firstLoop = mail(10, {"<11@example.test>"});
+  auto lastLoop = mail(11, {"<10@example.test>"});
+  auto bad = mail(12, {"malformed", "<1@example.test>"});
+  auto hidden = mail(13, {"<1@example.test>"});
+  auto deleted = mail(14, {"<1@example.test>"});
+  deleted.systemFlags |= imapMessageFlagDeleted;
+  const auto save = [&](const auto &folder, const QVector<ImapMessageEnvelope> &rows) {
+    return storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                            imapBatch(folder.folderId, rows));
+  };
+  QVERIFY(save(inbox, {root, latest, sameSubject, orphan, another, collision, duplicate,
+                       ambiguous, firstLoop, lastLoop, bad, deleted}).ok());
+  QVERIFY(save(sent, {reply}).ok());
+  QVERIFY(save(junk, {hidden}).ok());
+  for (const auto &key : {root.messageId, reply.messageId, latest.messageId}) {
+    const auto result = storage.conversations(scope, {key});
+    QVERIFY2(result.ok(), qPrintable(result.detail));
+    QCOMPARE(result.groups.size(), 1);
+    const auto &group = result.groups.first();
+    QVERIFY(!group.truncated);
+    QCOMPARE(group.messages.size(), 3);
+    QCOMPARE(group.messages[0].messageId, latest.messageId);
+    QCOMPARE(group.messages[1].messageId, reply.messageId);
+    QCOMPARE(group.messages[1].sourceFolderId, sent.folderId);
+    QCOMPARE(group.messages[2].messageId, root.messageId);
+    QCOMPARE(group.messages[2].sourceFolderId, inbox.folderId);
+  }
+  const auto noMatch = storage.conversations(scope, {sameSubject.messageId, orphan.messageId,
+      another.messageId, collision.messageId, duplicate.messageId, ambiguous.messageId,
+      firstLoop.messageId, lastLoop.messageId, bad.messageId, hidden.messageId, deleted.messageId});
+  QVERIFY(noMatch.ok() && noMatch.groups.isEmpty());
+
+  const auto snapshot = storage.snapshot();
+  QVERIFY(storage.setPreferences(snapshot.revision, snapshot.preferences,
+                                  {{profile.profileId, false}}).ok());
+  const auto disabled = storage.conversations(scope, {root.messageId});
+  QVERIFY(disabled.ok() && disabled.groups.isEmpty());
+  QCOMPARE(storage.conversations({profile.profileId, id(), 1}, {root.messageId}).error,
+           StorageError::Conflict);
+  QCOMPARE(storage.conversations({profile.profileId, scope.bindingReceipt, 2},
+                                 {root.messageId}).error, StorageError::Conflict);
+  QCOMPARE(storage.conversations(scope, {root.messageId, root.messageId}).error,
+           StorageError::InvalidValue);
+}
+
+void EmaildStorageTest::conversationNativeIds_data() {
+  QTest::addColumn<QString>("adapter");
+  for (const auto &name : QStringList{"gmail-api", "microsoft-graph-mail", "fastmail-jmap-mail"})
+    QTest::newRow(qPrintable(name)) << name;
+}
+
+void EmaildStorageTest::conversationNativeIds() {
+  QFETCH(QString, adapter);
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  profile.adapterKind = adapter;
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto inbox = imapFolder();
+  auto sent = imapFolder(u"SENT");
+  sent.specialUse = "sent";
+  auto alias = imapFolder(u"Label_4");
+  auto trash = imapFolder(u"TRASH");
+  trash.specialUse = "trash";
+  auto drafts = imapFolder(u"DRAFT");
+  drafts.specialUse = "drafts";
+  auto important = imapFolder(u"IMPORTANT");
+  important.specialUse = "important";
+  auto category = imapFolder(u"CATEGORY_SOCIAL");
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1,
+      {inbox, sent, alias, trash, drafts, important, category}).ok());
+  const auto mail = [](quint64 uid) {
+    auto row = imapMessage(uid, u"Same subject", 1000 + uid);
+    row.nativeId = QStringLiteral("provider-%1").arg(uid);
+    row.threadId = "Thread";
+    return row;
+  };
+  auto first = mail(1);
+  auto copy = first;
+  copy.messageId = id();
+  auto response = mail(2);
+  auto other = mail(3);
+  other.threadId = "thread";
+  other.replyHeaders = ReplyHeaders{.references = {first.rfcMessageId}};
+  auto legacy = mail(4);
+  legacy.threadId.clear();
+  legacy.replyHeaders = other.replyHeaders;
+  auto junk = mail(5);
+  junk.systemFlags |= imapMessageFlagJunk;
+  auto draft = mail(6);
+  draft.systemFlags |= imapMessageFlagDraft;
+  const auto save = [&](const auto &folder, const QVector<ImapMessageEnvelope> &rows) {
+    return storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                            imapBatch(folder.folderId, rows));
+  };
+  QVERIFY(save(inbox, {first, other, legacy, junk, draft}).ok());
+  QVERIFY(save(sent, {response}).ok());
+  QVERIFY(save(alias, {copy}).ok());
+  QVERIFY(save(trash, {mail(7)}).ok());
+  QVERIFY(save(drafts, {mail(8)}).ok());
+  QVERIFY(save(important, {mail(9)}).ok());
+  if (adapter == u"gmail-api")
+    QVERIFY(save(category, {mail(10)}).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  for (const auto &key : {first.messageId, copy.messageId}) {
+    const auto result = storage.conversations(scope, {key, other.messageId, legacy.messageId});
+    QVERIFY2(result.ok(), qPrintable(result.detail));
+    QCOMPARE(result.groups.size(), 1);
+    const auto &group = result.groups.first();
+    QCOMPARE(group.messages.size(), 2);
+    QCOMPARE(group.messages[0].messageId, response.messageId);
+    QCOMPARE(group.messages[1].messageId, key);
+    QVERIFY(!group.truncated);
+  }
+}
+
+void EmaildStorageTest::conversationBounds() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  profile.adapterKind = "gmail-api";
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  auto inbox = imapFolder();
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  QVector<ImapMessageEnvelope> messages;
+  QStringList ids;
+  for (quint64 i = 1; i <= 220; ++i) {
+    auto message = imapMessage(i, u"Meeting", 1000 + i);
+    message.nativeId = QStringLiteral("server-%1").arg(i);
+    message.threadId = i <= 140 ? "first" : "second";
+    messages.append(message);
+    ids.append(message.messageId);
+  }
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                          imapBatch(inbox.folderId, messages)).ok());
+  const auto small = storage.conversations(scope, {ids.at(0), ids.at(140)});
+  QVERIFY2(small.ok(), qPrintable(small.detail));
+  QCOMPARE(small.groups.size(), 2);
+  QCOMPARE(small.groups[0].messages.size(), 100);
+  QCOMPARE(small.groups[0].messages.first().messageId, ids.at(139));
+  QCOMPARE(small.groups[0].messages.last().messageId, ids.at(0));
+  QCOMPARE(small.groups[1].messages.size(), 2);
+  QCOMPARE(small.groups[1].messages.first().messageId, ids.last());
+  QCOMPARE(small.groups[1].messages.last().messageId, ids.at(140));
+  QVERIFY(small.groups[0].truncated && small.groups[1].truncated);
+  const auto large = storage.conversations(scope, ids.first(200));
+  QVERIFY2(large.ok(), qPrintable(large.detail));
+  QCOMPARE(large.groups.size(), 2);
+  QCOMPARE(large.groups[0].messages.size(), 140);
+  QVERIFY(large.groups[0].truncated);
+  QCOMPARE(large.groups[1].messages.size(), 80);
+  QVERIFY(!large.groups[1].truncated);
+  QCOMPARE(storage.conversations(scope, ids.first(201)).error, StorageError::InvalidValue);
+}
+
+void EmaildStorageTest::conversationIndexesUpgradeExistingCache() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const auto inbox = imapFolder();
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  QVector<ImapMessageEnvelope> rows;
+  for (quint64 uid = 1; uid <= 120; ++uid) {
+    auto row = imapMessage(uid, u"Long discussion", 1000 + uid);
+    row.threadId.clear();
+    if (!rows.isEmpty())
+      row.replyHeaders = ReplyHeaders{.references = {rows.last().rfcMessageId}};
+    rows.append(row);
+  }
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                          imapBatch(inbox.folderId, rows)).ok());
+  const auto path = storage.rootPath() + "/profiles/" + profile.profileId + "/mail.sqlite";
+  storage.close();
+  QVERIFY(createLegacyDatabase(path, "DROP INDEX messages_by_thread; DROP INDEX messages_by_rfc_id;"
+                                     "DROP INDEX replies_by_parent; PRAGMA user_version=19;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(storage.snapshot().profiles.size(), 1);
+  QCOMPARE(scalar(path, "SELECT count(*) FROM sqlite_master WHERE type='index' AND "
+                        "name IN ('messages_by_thread','messages_by_rfc_id','replies_by_parent')"), 3);
+  const auto result = storage.conversations(scope, {rows.last().messageId});
+  QVERIFY2(result.ok(), qPrintable(result.detail));
+  QCOMPARE(result.groups.size(), 1);
+  const auto &group = result.groups.first();
+  QVERIFY(group.truncated);
+  QCOMPARE(group.messages.size(), 100);
+  QCOMPARE(group.messages.first().messageId, rows.last().messageId);
+  QCOMPARE(group.messages.last().messageId, rows.at(20).messageId);
 }
 
 void EmaildStorageTest::apiArrivalAliasesAndBackgroundPaging() {

@@ -105,7 +105,8 @@ public:
     Q_INVOKABLE QString newDraftId() const;
     Q_INVOKABLE void requestDraft(const QString &operation, const QString &scope,
                                   const QVariantMap &values);
-    Q_INVOKABLE void save(const QString &density, const QString &readingPane);
+    Q_INVOKABLE void save(const QString &density, const QString &readingPane,
+                          const QVariantMap &conversationChanges = {});
     [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
     [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
     Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
@@ -226,6 +227,9 @@ private:
         bool operator==(const MessageSource &) const = default;
     };
     QHash<QString, MessageSource> messageSources_;
+    bool appendConversations(const QVariant &groups, const QString &selected,
+                             const QHash<QString, QVariantList> &filing, QVariantList &headers,
+                             QHash<QString, MessageSource> &sources) const;
     QHash<QString, QVariantList> filingFolders_;
     struct ChangeGroup {
         MessageSource source;

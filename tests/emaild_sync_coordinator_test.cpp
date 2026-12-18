@@ -175,7 +175,9 @@ void EmaildSyncCoordinatorTest::
             observedSecret = password;
             observedPage = request;
             password.fill('\0');
-            return page(15, 16);
+            auto output = page(15, 16);
+            output.messages.front().threadId = QStringLiteral("not-native");
+            return output;
           },
       },
       {.maximumActiveProfiles = 2,
@@ -210,6 +212,7 @@ void EmaildSyncCoordinatorTest::
   QCOMPARE(messages.messages.size(), 1);
   QCOMPARE(messages.messages.front().uid, quint64(15));
   QCOMPARE(messages.messages.front().subject, QStringLiteral("Message 15"));
+  QVERIFY(messages.messages.front().threadId.isEmpty());
   QVERIFY(!storedBytes(root).contains(secretSentinel));
 }
 
@@ -496,6 +499,7 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
         output.messages = {message(!custom ? 111 : request.pageToken == u"page2" ? 3 : 99)};
         output.messages.first().nativeId =
             QStringLiteral("opaque-%1").arg(output.messages.first().uid);
+        output.messages.first().threadId = QStringLiteral("topic-1");
         return output;
       }}, {});
   const auto refresh = [&](const QString &id, bool older = false) {
@@ -537,6 +541,8 @@ void EmaildSyncCoordinatorTest::nativeAliasFoldersRefreshTogetherAndSurviveResta
       profile.profileId, profile.bindingReceipt, profile.bindingGeneration, aliasId, 10);
   QCOMPARE(saved.messages.size(), 2);
   QCOMPARE(saved.messages.last().uid, 3ULL);
+  QCOMPARE(saved.messages.first().threadId, QStringLiteral("topic-1"));
+  QCOMPARE(saved.messages.last().threadId, QStringLiteral("topic-1"));
   QVERIFY(!folders().last().canFetchOlder());
   const auto source = storage.readMessage(
       {profile.profileId, profile.bindingReceipt, profile.bindingGeneration},

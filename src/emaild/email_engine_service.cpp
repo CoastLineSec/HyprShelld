@@ -177,6 +177,7 @@ namespace {
 [[nodiscard]] QVariantMap profileMap(const EmailProfileSummary &profile) {
   return {
       {QStringLiteral("profileId"), profile.binding.profileId},
+      {QStringLiteral("conversationView"), profile.conversationView},
       {QStringLiteral("accountId"), profile.binding.accountId},
       {QStringLiteral("serviceConnectionId"),
        profile.binding.serviceConnectionId},
@@ -257,6 +258,7 @@ QVariantMap legacyPage(QVariantMap page) {
   page.remove(QStringLiteral("olderProfiles"));
   page.remove(QStringLiteral("inboxUnread"));
   page.remove(QStringLiteral("filingFolders"));
+  page.remove(QStringLiteral("conversations"));
   for (const auto &key : {QStringLiteral("folders"), QStringLiteral("messages")}) {
     if (!page.contains(key))
       continue;
@@ -349,6 +351,48 @@ void trimMergedPage(QVector<QVariantMap> &merged, uint limit) {
       {QStringLiteral("metadataOnly"), true},
       {QStringLiteral("attachmentState"), QStringLiteral("unknown")},
   };
+}
+
+// The normal page retains its order and cursor. Related headers are a
+// bounded supplement, private to the same authorized application. Provider
+// thread IDs, Message-IDs and References stay in the engine.
+QVariantList conversationRows(EmailStorage &storage, const QVariantList &messages,
+                              const QMap<QString, ProfileScope> &scopes) {
+  using namespace Qt::StringLiterals;
+  QMap<QString, QStringList> anchors;
+  for (const auto &item : messages) {
+    const auto row = item.toMap();
+    anchors[row.value(u"profileId"_s).toString()].append(row.value(u"messageId"_s).toString());
+  }
+  QVariantList rows;
+  qsizetype remaining = Organization::selectionLimit;
+  for (auto it = anchors.cbegin(); it != anchors.cend(); ++it) {
+    if (!scopes.contains(it.key()))
+      continue;
+    const auto result = storage.conversations(scopes.value(it.key()), it.value());
+    if (!result.ok())
+      continue; // The original mailbox remains usable when history is unavailable.
+    for (const auto &group : result.groups) {
+      QStringList members;
+      QVariantList history;
+      bool truncated = group.truncated;
+      for (const auto &message : group.messages) {
+        if (it.value().contains(message.messageId))
+          members.append(message.messageId);
+        else if (remaining > 0) {
+          history.append(messageMap(it.key(), message.sourceFolderId, message));
+          --remaining;
+        } else {
+          truncated = true;
+        }
+      }
+      if (!members.isEmpty() && members.size() + history.size() >= 2)
+        rows.append(QVariantMap{{u"anchors"_s, members}, {u"history"_s, history},
+                                {u"truncated"_s, truncated},
+                                {u"preview"_s, truncated ? QString{} : group.preview}});
+    }
+  }
+  return rows;
 }
 
 [[nodiscard]] bool exactBindingMap(const QVariantMap &values,
@@ -925,6 +969,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
   bool degraded = false;
   QVariantMap olderProfiles;
   QVariantMap inboxUnread;
+  QMap<QString, ProfileScope> scopes;
   QVariantMap filingFolders;
   QString firstError;
   const auto snapshot = storage_.snapshot();
@@ -945,6 +990,9 @@ QVariantMap EmailEngineService::GetUnifiedPage(
       continue;
     }
     filingFolders.insert(profile.binding.profileId, organizationFolders(profile.binding, folders.folders));
+    if (profile.conversationView && (role == u"inbox" || role == u"sent"))
+      scopes.insert(profile.binding.profileId, {profile.binding.profileId,
+                    profile.binding.bindingReceipt, profile.binding.bindingGeneration});
     QHash<QString, QString> names;
     // The next batch from a busy folder can sort ahead of mail already
     // displayed from a quieter folder. Report the earliest affected page.
@@ -1001,6 +1049,7 @@ QVariantMap EmailEngineService::GetUnifiedPage(
                                            : QStringLiteral("ready")},
       {QStringLiteral("errorCode"), firstError},
       {QStringLiteral("messages"), messages},
+      {QStringLiteral("conversations"), conversationRows(storage_, messages, scopes)},
       {QStringLiteral("hasMore"), hasMore},
       {QStringLiteral("canFetchOlder"), !olderProfiles.isEmpty()},
       {QStringLiteral("olderProfiles"), olderProfiles},
@@ -1459,7 +1508,8 @@ QVariantMap EmailEngineService::requestRead(
     return {};
   }
   // Only the requesting window receives the response. Never put body text
-  // on a mailbox signal, in a list page or in the account snapshot.
+  // on a mailbox signal or in the account snapshot. Conversation summaries
+  // use a separate bounded excerpt from the local cache.
   auto read = std::make_shared<ReadRequest>(
       ReadRequest{connection(), message(), scope, local.source, requestId, attachmentId});
   read->replyHeaders = local.replyHeaders;
@@ -1720,12 +1770,31 @@ qulonglong EmailEngineService::SetPreferences(
   }
   EmailPreferences parsed;
   QString validationError;
-  if (!preferencesFromVariantMap(preferences, parsed, validationError)) {
+  auto layout = preferences;
+  QMap<QString, bool> changes;
+  if (layout.contains(QStringLiteral("conversationChanges"))) {
+    if (!admitApplicationAccess())
+      return 0;
+    const auto edits = layout.take(QStringLiteral("conversationChanges"));
+    const auto rows = qdbus_cast<QVariantMap>(edits);
+    if (rows.isEmpty() || rows.size() > maximumEmailProfiles) {
+      fail(emailError(u"InvalidRequest"), tr("Check the selected accounts."));
+      return 0;
+    }
+    for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+      if (!EmailStorage::validOpaqueId(it.key()) || it.value().typeId() != QMetaType::Bool) {
+        fail(emailError(u"InvalidRequest"), tr("Check the conversation preferences."));
+        return 0;
+      }
+      changes.insert(it.key(), it.value().toBool());
+    }
+  }
+  if (!preferencesFromVariantMap(layout, parsed, validationError)) {
     fail(emailError(u"InvalidRequest"),
          QStringLiteral("The preference snapshot is invalid."));
     return 0;
   }
-  const auto result = storage_.setPreferences(expectedRevision, parsed);
+  const auto result = storage_.setPreferences(expectedRevision, parsed, changes);
   if (!result.ok()) {
     fail(errorName(result.error),
          result.error == StorageError::Conflict
@@ -2525,6 +2594,8 @@ QVariantMap EmailEngineService::projectMailbox(
       {QStringLiteral("filingFolders"), QVariantMap{
           {binding.profileId, organizationFolders(binding, folders.folders)}}},
       {QStringLiteral("messages"), projectedMessages},
+      {QStringLiteral("conversations"), conversationRows(storage_, projectedMessages,
+          {{binding.profileId, {binding.profileId, binding.bindingReceipt, binding.bindingGeneration}}})},
       {QStringLiteral("hasMore"), hasMore},
       {QStringLiteral("canFetchOlder"), canFetchOlder},
   };

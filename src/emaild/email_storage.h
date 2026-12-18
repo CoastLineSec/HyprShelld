@@ -113,6 +113,7 @@ struct EmailProfileSummary final {
   quint64 unknownOutbox = 0;
   quint64 pendingMutations = 0;
   SyncSettings syncSettings;
+  bool conversationView = true;
 };
 
 struct EmailStorageSnapshot final {
@@ -409,6 +410,16 @@ struct ImapMessageQueryResult final : StorageResult {
   QVector<ImapMessageEnvelope> messages;
 };
 
+struct Conversation final {
+  QVector<ImapMessageEnvelope> messages;
+  bool truncated = false;
+  QString preview;
+};
+
+struct ConversationResult final : StorageResult {
+  QVector<Conversation> groups;
+};
+
 struct NotificationMessage final {
   QString messageId;
   QString folderId;
@@ -475,7 +486,8 @@ public:
   [[nodiscard]] RevisionResult setSyncSettings(const ProfileScope &scope,
                                                const SyncSettings &settings);
   [[nodiscard]] RevisionResult setPreferences(
-      quint64 expectedRevision, const EmailPreferences &preferences);
+      quint64 expectedRevision, const EmailPreferences &preferences,
+      const QMap<QString, bool> &conversationChanges = {});
 
   // Accountsd is the binding authority. This internal operation consumes one
   // already-validated, non-secret binding projection and never accepts a
@@ -581,6 +593,8 @@ public:
       qsizetype limit, qint64 beforeUtcMs = 0,
       QStringView beforeMessageId = {}, QStringView unifiedRole = {},
       bool nativeIds = false) const;
+  [[nodiscard]] ConversationResult conversations(const ProfileScope &scope,
+                                                  const QStringList &anchors) const;
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>> activeSearchProfiles() const;
   [[nodiscard]] ImapFolderQueryResult searchFolders(const ProfileScope &scope) const;
   [[nodiscard]] MessageSearchResult searchMessages(

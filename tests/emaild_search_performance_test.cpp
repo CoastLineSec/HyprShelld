@@ -47,7 +47,7 @@ INSERT INTO messages(message_id,provider_id,folder_id,thread_id,rfc_message_id,
                      sender,recipients,subject,received_utc_ms,flags,binding_generation,
                      imap_uid,internal_date_utc_ms,rfc_size,native_id)
 SELECT substr(folder_id,1,24)||printf('%012x',n), provider_id, folder_id,
-       'thread-'||n, '<notice-'||n||'@example.test>', sender, recipients,
+       'thread-'||((n-1)/2), '<notice-'||n||'@example.test>', sender, recipients,
        'Status update '||n||CASE WHEN n%10000=1000 THEN ' · Reykjavík' ELSE '' END,
        internal_date_utc_ms+(n-1)*60000, flags, binding_generation,
        n, internal_date_utc_ms+(n-1)*60000, rfc_size,
@@ -56,7 +56,9 @@ FROM series CROSS JOIN (SELECT * FROM messages WHERE imap_uid=1 LIMIT 1);
 UPDATE messages SET folder_id=(SELECT folder_id FROM folders WHERE special_use='archive')
 WHERE imap_uid>(SELECT message_count FROM folders WHERE special_use='inbox');
 INSERT INTO message_reply_headers(message_id,recipients_to,recipients_cc,reply_to,thread_refs)
-SELECT message_id,recipients,'[]','[]','[]' FROM messages;
+SELECT message_id,recipients,'[]','[]',
+       CASE WHEN imap_uid%2=0 THEN json_array('<notice-'||(imap_uid-1)||'@example.test>')
+            ELSE '[]' END FROM messages;
 COMMIT;
 )SQL";
   QVERIFY2(sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK, sqlite3_errmsg(db));
@@ -150,6 +152,28 @@ private slots:
     seed(store, scopes.last(), true);
     qInfo("profiles=2 headers=%llu bodies=%llu setup_ms=%lld",
           2 * messageCount, 2 * cachedCount, timer.elapsed());
+  }
+
+  void conversationPage() {
+    QHash<QString, QStringList> anchors;
+    for (const auto &scope : scopes) {
+      const auto page = store.searchMessages(scope, {.text = QStringLiteral("status")}, 2 * pageSize);
+      QVERIFY(page.ok());
+      QCOMPARE(page.hits.size(), 2 * pageSize);
+      // Each of these 100 messages has one matching reply outside the selection.
+      for (int i = 0; i < page.hits.size(); i += 2)
+        anchors[scope.profileId].append(page.hits[i].message.messageId);
+    }
+    measure("conversation-page", [&](const ProfileScope &scope) {
+      const auto page = store.conversations(scope, anchors.value(scope.profileId));
+      QVERIFY2(page.ok(), qPrintable(page.detail));
+      QCOMPARE(page.groups.size(), pageSize);
+      for (const auto &group : page.groups) {
+        QCOMPARE(group.messages.size(), 2);
+        QVERIFY(!group.truncated);
+        QCOMPARE(group.messages.first().uid, group.messages.last().uid + 1);
+      }
+    });
   }
 
   void pagedResults() {

@@ -650,7 +650,8 @@ private slots:
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 12);
+        QCOMPARE(projected.size(), 13);
+        QVERIFY(projected.value("conversationView").toBool());
         QVERIFY(projected.value("backgroundEnabled").toBool());
         QVERIFY(!projected.contains("syncInterval"));
         QCOMPARE(projected.value("sendingProvider").toString(), QStringLiteral("Fastmail"));
@@ -2084,6 +2085,26 @@ private slots:
         QTest::newRow("another account's destinations") << box;
         box["filingFolders"] = QVariantMap{{profileId, filingChoices() + filingChoices()}};
         QTest::newRow("duplicate destinations") << box;
+        box["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        auto member = cachedHeader();
+        member["messageId"] = accountId;
+        member["folderId"] = archiveId;
+        const auto badHistory = [&](const char *label, const QVariantMap &row, QStringList anchors) {
+            box["conversations"] = QVariantList{QVariantMap{
+                {"anchors", anchors}, {"history", QVariantList{row}}, {"truncated", false}, {"preview", ""}}};
+            QTest::newRow(label) << box;
+        };
+        badHistory("duplicate history", cachedHeader(), {messageId});
+        badHistory("unknown conversation root", member, {projectsId});
+        badHistory("repeated conversation root", member, {messageId, messageId});
+        member["folderId"] = trashId;
+        badHistory("trash in conversation", member, {messageId});
+        member["folderId"] = archiveId;
+        member["profileId"] = accountId;
+        badHistory("mixed account conversation", member, {messageId});
+        member["profileId"] = profileId;
+        member["threadId"] = "private-error";
+        badHistory("provider ID in conversation", member, {messageId});
     }
 
     void malformedMailboxRepliesAreAtomic()

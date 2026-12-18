@@ -37,7 +37,7 @@ namespace {
 constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
-constexpr auto currentCatalogSchema = 6;
+constexpr auto currentCatalogSchema = 7;
 constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumImapFolderIdentity = 1024;
@@ -797,6 +797,19 @@ PRAGMA user_version=6;
     }
     version = 6;
   }
+  if (version == 6) {
+    // A null override inherits the existing application preference. Reading
+    // conversations is independent of the background scheduling grant.
+    if (!begin(database))
+      return false;
+    if (!execute(database, "ALTER TABLE profiles ADD COLUMN conversation_view INTEGER "
+                           "CHECK(conversation_view IN (0,1)); PRAGMA user_version=7;") ||
+        !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 7;
+  }
   return version == currentCatalogSchema;
 }
 
@@ -902,8 +915,19 @@ CREATE TABLE offline_mutations (
                               const QStringList &required);
 
 [[nodiscard]] bool migrateProfile(sqlite3 *database, const int version) {
+  // These secondary indexes apply to existing caches as well as new ones.
+  // The last accepted References ID is the direct parent, including the
+  // In-Reply-To fallback already normalized during header ingestion.
+  constexpr auto conversationIndexes = R"SQL(
+CREATE INDEX IF NOT EXISTS messages_by_thread
+ ON messages(thread_id,binding_generation,internal_date_utc_ms DESC,message_id)
+ WHERE thread_id<>'';
+CREATE INDEX IF NOT EXISTS messages_by_rfc_id ON messages(rfc_message_id,binding_generation);
+CREATE INDEX IF NOT EXISTS replies_by_parent ON message_reply_headers(
+ CASE WHEN json_valid(thread_refs) THEN json_extract(thread_refs,'$[#-1]') END);
+)SQL";
   if (version == currentProfileSchema)
-    return true;
+    return execute(database, conversationIndexes);
   if (version < 0 || version > currentProfileSchema || !begin(database))
     return false;
   constexpr auto additionalTables = R"SQL(
@@ -1170,7 +1194,8 @@ PRAGMA user_version=19;
                     (hasColumns(database, u"folders", {QStringLiteral("arrival_mark")}) ||
                      execute(database, "ALTER TABLE folders ADD COLUMN arrival_mark "
                                        "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
-                    execute(database, arrivals) && commit(database);
+                    execute(database, arrivals) && execute(database, conversationIndexes) &&
+                    commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1646,6 +1671,7 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                    QStringLiteral("activation_state"),
                    QStringLiteral("allowed_resource_ids"),
                    QStringLiteral("sending_identity_ids")}) ||
+      !hasColumns(database, u"profiles", {QStringLiteral("conversation_view")}) ||
       !hasColumns(database, u"sync_settings",
                   {QStringLiteral("profile_id"), QStringLiteral("interval_minutes"),
                    QStringLiteral("allow_metered"), QStringLiteral("pause_on_battery"),
@@ -2286,7 +2312,8 @@ public:
   }
 
   [[nodiscard]] std::optional<QVector<EmailProfileBinding>>
-  readBindings(QHash<QString, SyncSettings> *settings = nullptr) const {
+  readBindings(QHash<QString, SyncSettings> *settings = nullptr,
+               QHash<QString, bool> *conversationViews = nullptr) const {
     QVector<EmailProfileBinding> result;
     Statement statement;
     if (!statement.prepare(
@@ -2294,7 +2321,8 @@ public:
             "SELECT p.profile_id,account_id,connection_id,provider_id,display_name,"
             "adapter_kind,binding_receipt,binding_generation,activation_state,"
             "background_enabled,allowed_resource_ids,sending_identity_ids,"
-            "interval_minutes,allow_metered,pause_on_battery,notifications_enabled,preview "
+            "interval_minutes,allow_metered,pause_on_battery,notifications_enabled,preview,"
+            "p.conversation_view "
             "FROM profiles p LEFT JOIN sync_settings USING(profile_id) ORDER BY p.rowid"))
       return std::nullopt;
     while (true) {
@@ -2322,6 +2350,8 @@ public:
         return std::nullopt;
       if (settings && binding.backgroundEnabled && binding.activationState == u"active")
         settings->insert(binding.profileId, readSyncSettings(statement.get(), 12));
+      if (conversationViews && sqlite3_column_type(statement.get(), 17) != SQLITE_NULL)
+        conversationViews->insert(binding.profileId, sqlite3_column_int(statement.get(), 17) != 0);
       result.push_back(std::move(binding));
       if (injectFailure(u"read-bindings-after-row"))
         return std::nullopt;
@@ -2457,7 +2487,8 @@ EmailStorageSnapshot EmailStorage::snapshot() const {
   }
   const auto preferences = readPreferences(impl_->catalog.get());
   QHash<QString, SyncSettings> settings;
-  const auto bindings = impl_->readBindings(&settings);
+  QHash<QString, bool> conversationViews;
+  const auto bindings = impl_->readBindings(&settings, &conversationViews);
   if (!preferences || !bindings) {
     // Preserve the disable transaction for recovery, but never publish a
     // partial catalog as the user's current preferences or profile list.
@@ -2469,6 +2500,7 @@ EmailStorageSnapshot EmailStorage::snapshot() const {
   for (const auto &binding : *bindings) {
     auto summary = impl_->inspectProfile(binding);
     summary.syncSettings = settings.value(binding.profileId);
+    summary.conversationView = conversationViews.value(binding.profileId, preferences->conversationView);
     result.profiles.push_back(std::move(summary));
   }
   return result;
@@ -2535,7 +2567,8 @@ RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
 }
 
 RevisionResult EmailStorage::setPreferences(
-    const quint64 expectedRevision, const EmailPreferences &preferences) {
+    const quint64 expectedRevision, const EmailPreferences &preferences,
+    const QMap<QString, bool> &conversationChanges) {
   QMutexLocker lock(&impl_->mutex);
   const auto opened = impl_->ensureMutable();
   if (!opened.ok())
@@ -2554,7 +2587,20 @@ RevisionResult EmailStorage::setPreferences(
   if (!stored || current == 0)
     return {{StorageError::StorageFailure, QStringLiteral("preferences-unavailable")},
             current};
-  if (*stored == preferences)
+  if (conversationChanges.size() > maximumEmailProfiles)
+    return {{StorageError::InvalidValue, QStringLiteral("too-many-accounts")}, current};
+  bool changed = *stored != preferences;
+  for (auto it = conversationChanges.cbegin(); it != conversationChanges.cend(); ++it) {
+    Statement row;
+    if (!validUuid(it.key()) ||
+        !row.prepare(impl_->catalog.get(), "SELECT conversation_view FROM profiles "
+                    "WHERE profile_id=? AND activation_state='active'") ||
+        !bindText(row.get(), 1, it.key()) || sqlite3_step(row.get()) != SQLITE_ROW)
+      return {{StorageError::ProfileUnavailable, QStringLiteral("profile-unavailable")}, current};
+    changed |= sqlite3_column_type(row.get(), 0) == SQLITE_NULL ||
+               sqlite3_column_int(row.get(), 0) != int(it.value());
+  }
+  if (!changed)
     return {{}, current};
   if (expectedRevision != current)
     return {{StorageError::Conflict, QStringLiteral("revision-conflict")},
@@ -2562,6 +2608,17 @@ RevisionResult EmailStorage::setPreferences(
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
+  for (auto it = conversationChanges.cbegin(); it != conversationChanges.cend(); ++it) {
+    Statement row;
+    if (!row.prepare(impl_->catalog.get(), "UPDATE profiles SET conversation_view=? "
+                     "WHERE profile_id=? AND activation_state='active'") ||
+        sqlite3_bind_int(row.get(), 1, it.value()) != SQLITE_OK ||
+        !bindText(row.get(), 2, it.key()) || sqlite3_step(row.get()) != SQLITE_DONE ||
+        sqlite3_changes(impl_->catalog.get()) != 1) {
+      rollback(impl_->catalog.get());
+      return {{StorageError::StorageFailure, QStringLiteral("conversation-save-failed")}, current};
+    }
+  }
   Statement update;
   const auto preview = notificationPreviewName(preferences.notificationPreview);
   quint64 next = 0;
@@ -5508,6 +5565,299 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     result.messages.clear();
     result.error = StorageError::StorageFailure;
     result.detail = sqliteDetail(database.get());
+  }
+  return result;
+}
+
+namespace {
+
+struct ConversationLink {
+  QString id;
+  QString native;
+  QString thread;
+  QString rfc;
+  QString parent;
+  qint64 date = 0;
+};
+
+QString messageReference(QString value, bool jmap) {
+  if (jmap && !value.startsWith(u'<'))
+    value = u'<' + value + u'>';
+  return EmailThread::validId(value) ? value : QString{};
+}
+
+} // namespace
+
+ConversationResult EmailStorage::conversations(const ProfileScope &scope,
+                                               const QStringList &anchors) const {
+  if (anchors.isEmpty() || anchors.size() > 200 || !validOpaqueIdList(anchors))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-conversation-page")}};
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  QString adapter;
+  if (const auto open = impl_->openBoundProfile(scope, database, &adapter, true); !open.ok())
+    return {open};
+  Statement setting;
+  if (!setting.prepare(impl_->catalog.get(),
+        "SELECT coalesce(p.conversation_view,a.conversation_view),a.message_list_density FROM profiles p "
+        "CROSS JOIN app_preferences a WHERE p.profile_id=? AND a.singleton=1") ||
+      !bindText(setting.get(), 1, scope.profileId) || sqlite3_step(setting.get()) != SQLITE_ROW)
+    return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())}};
+  if (sqlite3_column_int(setting.get(), 0) != 1)
+    return {};
+
+  auto *db = database.get();
+  const auto failed = [&] {
+    return ConversationResult{{StorageError::StorageFailure, sqliteDetail(db)}};
+  };
+  const bool api = !EmailIdentity::usesSmtp(adapter);
+  const bool jmap = adapter == u"fastmail-jmap-mail";
+  constexpr auto excluded = imapMessageFlagDraft | imapMessageFlagDeleted | imapMessageFlagJunk;
+  QByteArray eligible =
+      " JOIN folders f ON f.folder_id=m.folder_id AND f.binding_generation=m.binding_generation "
+      "WHERE m.binding_generation=?1 AND f.selectable=1 AND (m.flags & ?2)=0 "
+      "AND f.special_use IN ('inbox','sent','archive','none') AND ";
+  if (adapter == u"gmail-api")
+    eligible += "(f.server_name IN ('INBOX','SENT','hyprshelld_archive') "
+                "OR f.server_name GLOB 'Label_*') AND ";
+  const QByteArray links =
+      "SELECT m.message_id,m.native_id,m.thread_id,m.rfc_message_id,h.thread_refs,"
+      "m.internal_date_utc_ms FROM messages m "
+      "LEFT JOIN message_reply_headers h ON h.message_id=m.message_id" + eligible;
+  const auto prepare = [&](Statement &query, const QByteArray &sql) {
+    return query.prepare(db, sql.constData()) &&
+           bindUnsigned(query.get(), 1, scope.generation) &&
+           bindUnsigned(query.get(), 2, excluded);
+  };
+  Statement anchor, relative, replies, peers;
+  if (!prepare(anchor, links + "m.message_id=?3") ||
+      !prepare(relative, links + "m.rfc_message_id IN (?3,?4) LIMIT 2") ||
+      !prepare(replies, "SELECT m.rfc_message_id FROM message_reply_headers h "
+                       "CROSS JOIN messages m ON m.message_id=h.message_id" + eligible +
+                       "CASE WHEN json_valid(h.thread_refs) THEN "
+                       "json_extract(h.thread_refs,'$[#-1]') END=?3") ||
+      !prepare(peers, links + "m.thread_id<>'' AND m.thread_id=?3 AND m.native_id<>'' "
+                              "ORDER BY m.internal_date_utc_ms DESC,m.message_id"))
+    return failed();
+
+  const auto readLink = [&](sqlite3_stmt *row) {
+    ConversationLink link;
+    link.id = readTextColumn(row, 0);
+    link.date = sqlite3_column_int64(row, 5);
+    if (api) {
+      link.native = readTextColumn(row, 1);
+      link.thread = readTextColumn(row, 2);
+      if (!link.thread.isEmpty()) {
+        if (link.native.isEmpty() || !validSingleLine(link.thread, 1024))
+          return ConversationLink{};
+        return link;
+      }
+    }
+    link.rfc = messageReference(readTextColumn(row, 3), jmap);
+    QStringList ids;
+    if (sqlite3_column_type(row, 4) != SQLITE_NULL &&
+        (!decodeStringList(readTextColumn(row, 4), ids, 32) ||
+         (!ids.isEmpty() && !EmailThread::valid(ids.last(), ids.join(u' ')))))
+      return ConversationLink{};
+    if (!ids.isEmpty())
+      link.parent = ids.last();
+    return link;
+  };
+
+  // Require one cached owner for every supplied Message-ID. Two replies
+  // pointing at the same missing parent must stay separate.
+  QHash<QString, ConversationLink> cache;
+  constexpr int linkLimit = 2048;
+  bool error = false;
+  const auto unique = [&](const QString &id) -> ConversationLink {
+    if (id.isEmpty())
+      return {};
+    if (const auto it = cache.constFind(id); it != cache.cend())
+      return it.value();
+    auto *row = relative.get();
+    sqlite3_reset(row);
+    if (!bindText(row, 3, id) || !bindText(row, 4, jmap ? id.mid(1, id.size() - 2) : id)) {
+      error = true;
+      return {};
+    }
+    ConversationLink link;
+    auto step = sqlite3_step(row);
+    if (step == SQLITE_ROW) {
+      link = readLink(row);
+      step = sqlite3_step(row);
+      if (step == SQLITE_ROW || !link.thread.isEmpty())
+        link = {};
+    }
+    if (step != SQLITE_DONE && step != SQLITE_ROW)
+      error = true;
+    cache.insert(id, link);
+    return link;
+  };
+
+  // Walk only the connected part of the reply graph. Never join different
+  // native threads, even when their sender-supplied headers are identical.
+  const auto rootOf = [&](ConversationLink link) -> QString {
+    if (!link.thread.isEmpty())
+      return u't' + link.thread;
+    QSet<QString> path;
+    while (!link.rfc.isEmpty() && path.size() < maximumImapMessagesPerQuery &&
+           cache.size() < linkLimit) {
+      if (path.contains(link.rfc) || unique(link.rfc).id != link.id)
+        return {};
+      path.insert(link.rfc);
+      const auto parent = unique(link.parent);
+      if (parent.id.isEmpty())
+        return u'r' + link.rfc;
+      link = parent;
+    }
+    return {};
+  };
+  QHash<QString, QVector<ConversationLink>> pages;
+  QStringList order;
+  QSet<QString> represented;
+  for (const auto &id : anchors) {
+    sqlite3_reset(anchor.get());
+    if (!bindText(anchor.get(), 3, id))
+      return failed();
+    const auto step = sqlite3_step(anchor.get());
+    if (step == SQLITE_DONE)
+      continue;
+    if (step != SQLITE_ROW)
+      return failed();
+    const auto link = readLink(anchor.get());
+    const auto key = rootOf(link);
+    if (error)
+      return failed();
+    if (key.isEmpty())
+      continue;
+    if (!link.native.isEmpty())
+      represented.insert(link.native);
+    if (!pages.contains(key))
+      order.append(key);
+    pages[key].append(link);
+  }
+
+  ConversationResult result;
+  QHash<QString, qsizetype> selected;
+  qsizetype remaining = 100;
+  // Bound traversal separately from emitted headers. Long chains, duplicate
+  // labels and crowded reply lists must not materialize an entire mailbox.
+  int remainingLinks = linkLimit;
+  for (const auto &key : order) {
+    const auto &page = pages[key];
+    const bool native = key.front() == u't';
+    QVector<ConversationLink> extra;
+    bool truncated = page.size() > 100;
+    if (native) {
+      sqlite3_reset(peers.get());
+      if (!bindText(peers.get(), 3, key.mid(1)))
+        return failed();
+      int step;
+      while ((step = sqlite3_step(peers.get())) == SQLITE_ROW) {
+        if (--remainingLinks < 0) {
+          truncated = true;
+          break;
+        }
+        const auto link = readLink(peers.get());
+        if (link.id.isEmpty() || represented.contains(link.native))
+          continue;
+        represented.insert(link.native);
+        extra.append(link);
+        if (extra.size() > remaining || extra.size() + page.size() > 100)
+          break;
+      }
+      if (step != SQLITE_DONE && step != SQLITE_ROW)
+        return failed();
+    } else {
+      QStringList queue{key.mid(1)};
+      const auto root = unique(queue.first());
+      if (!anchors.contains(root.id))
+        extra.append(root);
+      for (qsizetype i = 0; i < queue.size(); ++i) {
+        const auto parent = queue.at(i);
+        sqlite3_reset(replies.get());
+        if (!bindText(replies.get(), 3, parent))
+          return failed();
+        int step;
+        while ((step = sqlite3_step(replies.get())) == SQLITE_ROW) {
+          if (--remainingLinks < 0) {
+            truncated = true;
+            break;
+          }
+          const auto id = messageReference(readTextColumn(replies.get(), 0), jmap);
+          const auto child = unique(id);
+          if (child.id.isEmpty() || child.parent != parent)
+            continue;
+          queue.append(id);
+          if (!anchors.contains(child.id))
+            extra.append(child);
+        }
+        if (error || (step != SQLITE_DONE && step != SQLITE_ROW))
+          return failed();
+        if (remainingLinks < 0)
+          break;
+      }
+      std::ranges::sort(extra, [](const auto &a, const auto &b) {
+        return a.date == b.date ? a.id < b.id : a.date > b.date;
+      });
+    }
+    const auto count = std::min({remaining, extra.size(), std::max<qsizetype>(0, 100 - page.size())});
+    if (page.size() + count < 2)
+      continue;
+    for (const auto &link : page)
+      selected.insert(link.id, result.groups.size());
+    for (qsizetype i = 0; i < count; ++i)
+      selected.insert(extra[i].id, result.groups.size());
+    result.groups.append(Conversation{{}, truncated || count < extra.size(), {}});
+    remaining -= count;
+  }
+  if (selected.isEmpty())
+    return {};
+
+  // Drive the join from the small list of IDs. An IN filter lets SQLite
+  // choose a full scan over the active generation for larger selections.
+  Statement headers;
+  if (!headers.prepare(db,
+        "SELECT m.message_id,m.imap_uid,m.mod_sequence,m.internal_date_utc_ms,m.rfc_size,"
+        "m.rfc_message_id,m.thread_id,m.sender,m.recipients,m.subject,m.flags,m.folder_id "
+        "FROM json_each(?) ids CROSS JOIN messages m ON m.message_id=ids.value "
+        "WHERE m.binding_generation=? ORDER BY m.internal_date_utc_ms DESC,m.message_id") ||
+      !bindText(headers.get(), 1, encodeStringList(selected.keys())) ||
+      !bindUnsigned(headers.get(), 2, scope.generation))
+    return failed();
+  int step;
+  while ((step = sqlite3_step(headers.get())) == SQLITE_ROW) {
+    ImapMessageEnvelope message;
+    if (const auto read = readMailboxEnvelope(headers.get(), message, true); !read.ok())
+      return {read};
+    result.groups[selected.take(message.messageId)].messages.append(std::move(message));
+  }
+  if (step != SQLITE_DONE || !selected.isEmpty())
+    return failed();
+
+  // The preview belongs to the newest member only. Never substitute an
+  // older cached reply or fetch a body just to populate the list.
+  if (readTextColumn(setting.get(), 1) == u"comfortable") {
+    Statement preview;
+    if (!preview.prepare(db, "SELECT substr(plain_text,1,120) FROM message_text WHERE message_id=?"))
+      return failed();
+    for (auto &group : result.groups) {
+      if (group.truncated || group.messages.isEmpty())
+        continue;
+      sqlite3_reset(preview.get());
+      if (!bindText(preview.get(), 1, group.messages.first().messageId))
+        return failed();
+      const auto state = sqlite3_step(preview.get());
+      if (state == SQLITE_ROW) {
+        auto text = readTextColumn(preview.get(), 0);
+        for (auto &ch : text)
+          if (ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format)
+            ch = u' ';
+        group.preview = text.simplified();
+      } else if (state != SQLITE_DONE) {
+        return failed();
+      }
+    }
   }
   return result;
 }

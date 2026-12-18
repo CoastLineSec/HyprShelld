@@ -41,8 +41,14 @@ ShellSectionBackground {
     readonly property bool canSelect: canManage && !busy && !syncing && !lifecycleBlocked
         && !changingFlags && visibleMessages.length > 0
     readonly property var visibleIds: visibleMessages.map(message => message.messageId)
-    readonly property string pageKey: JSON.stringify(visibleIds)
-    readonly property bool allSelected: selection.length > 0 && selection.length === visibleIds.length
+    readonly property string pageKey: JSON.stringify(visibleMessages.map(row =>
+        [row.messageId, row.conversationId, row.conversationContext, row.conversationTruncated]))
+    property var expanded: []
+    readonly property var rows: conversationRows(visibleMessages)
+    // A page selection never picks up replies from another folder or a collapsed conversation.
+    readonly property var pageIds: rows.filter(row => row.messageId && !row.conversationContext)
+        .map(row => row.messageId)
+    readonly property bool allSelected: pageIds.length > 0 && pageIds.every(id => selection.includes(id))
     property bool hasNewer: false
     property bool hasOlder: false
     property bool canFetchOlder: false
@@ -132,6 +138,95 @@ ShellSectionBackground {
         onSubmitted: query => root.submit(query)
     }
 
+    function conversationRows(messages) {
+        if (results || (!canSearch && query.trim()) || !messages.some(row => row.conversationId))
+            return messages;
+        const groups = new Map();
+        const ordered = [];
+        for (const row of messages) {
+            const key = row.conversationId;
+            if (!key) {
+                ordered.push(row);
+                continue;
+            }
+            if (!groups.has(key)) {
+                const group = {conversationId: key, history: []};
+                ordered.push(group);
+                groups.set(key, group);
+            }
+            groups.get(key).history.push(row);
+        }
+        const display = [];
+        for (const group of ordered) {
+            if (!group.history) {
+                display.push(group);
+                continue;
+            }
+            const history = group.history;
+            history.sort((a, b) => b.receivedAtUtcMs - a.receivedAtUtcMs);
+            const latest = history[0];
+            const people = new Set(history.map(row => row.conversationSent
+                ? qsTr("You") : row.senderName || row.senderAddress || qsTr("Unknown sender")));
+            const names = Array.from(people).slice(0, 3).join(", ");
+            const unread = history.filter(row => row.unread).length;
+            const partial = history.length > 100 || history.some(row => row.conversationTruncated);
+            const summary = Object.assign(group, {
+                memberIds: history.map(row => row.messageId), partial, unreadCount: unread, unread: unread > 0,
+                preview: history.find(row => row.conversationPreview)?.conversationPreview || "",
+                senderName: people.size > 3 ? qsTr("%1 +%2").arg(names).arg(people.size - 3) : names,
+                subject: latest.subject, accountName: latest.accountName,
+                receivedAtUtcMs: latest.receivedAtUtcMs, receivedLabel: latest.receivedLabel,
+                flagged: history.some(row => row.flagged), opened: expanded.includes(group.conversationId)
+            });
+            display.push(summary);
+            if (summary.opened)
+                display.push(...history);
+        }
+        return display;
+    }
+
+    function disclose(key, open) {
+        if (!key || lifecycleBlocked || changingFlags)
+            return;
+        const index = rows.findIndex(row => row.history && row.conversationId === key);
+        if (index < 0)
+            return;
+        const group = rows[index];
+        if (open && group.opened) {
+            list.currentIndex = index + 1;
+        } else {
+            if (!open && selection.some(id => group.memberIds.includes(id))) {
+                selection = selection.filter(id => !group.memberIds.includes(id));
+                selectionEdited();
+            }
+            expanded = open ? expanded.concat(key) : expanded.filter(id => id !== key);
+            list.currentIndex = index;
+        }
+        list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+        list.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    function toggleConversation(index) {
+        const group = rows[index];
+        if (!canSelect || !group?.opened || group.partial)
+            return;
+        const remaining = selection.filter(id => !group.memberIds.includes(id));
+        const selected = group.memberIds.every(id => selection.includes(id));
+        if (!selected && remaining.length + group.memberIds.length > 100)
+            return;
+        selection = selected ? remaining : remaining.concat(group.memberIds);
+        selecting = true;
+        selectionEdited();
+        list.currentIndex = index;
+        list.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    function reveal(ids) {
+        const hidden = rows.filter(row => row.history && !row.opened && row.memberIds.some(id => ids.includes(id)));
+        if (hidden.length)
+            expanded = expanded.concat(hidden.map(row => row.conversationId));
+    }
+
     function clearSelection() {
         selecting = false;
         selection = [];
@@ -139,9 +234,17 @@ ShellSectionBackground {
     }
 
     function toggle(index) {
-        if (!canSelect || index < 0 || index >= visibleIds.length)
+        if (!canSelect || index < 0 || index >= rows.length)
             return;
-        const id = visibleIds[index];
+        const row = rows[index];
+        if (row.history) {
+            if (row.opened)
+                toggleConversation(index);
+            else
+                disclose(row.conversationId, true);
+            return;
+        }
+        const id = row.messageId;
         if (selection.includes(id))
             selection = selection.filter(value => value !== id);
         else if (selection.length < 100)
@@ -153,20 +256,21 @@ ShellSectionBackground {
     }
 
     function selectPage() {
-        if (!canSelect || visibleIds.length > 100)
+        if (!canSelect || !pageIds.length || pageIds.length > 100)
             return;
         selecting = true;
-        selection = visibleIds.slice();
+        selection = pageIds.slice();
         selectionEdited();
     }
 
     function retainFailures(ids) {
         selecting = true;
+        reveal(ids);
         selection = ids;
         Qt.callLater(() => {
             if (selection !== ids)
                 return;
-            const index = visibleIds.indexOf(ids[0]);
+            const index = rows.findIndex(row => row.messageId === ids[0]);
             if (index >= 0) {
                 list.currentIndex = index;
                 list.positionViewAtIndex(index, ListView.Contain);
@@ -175,21 +279,29 @@ ShellSectionBackground {
     }
 
     function activate(index) {
-        if (root.selecting)
-            root.toggle(index);
-        else if (!root.lifecycleBlocked && !root.changingFlags)
-            root.messageSelected(visibleIds[index]);
+        const row = rows[index];
+        if (!row || lifecycleBlocked || changingFlags)
+            return;
+        if (row.history)
+            disclose(row.conversationId, !row.opened);
+        else if (selecting)
+            toggle(index);
+        else
+            messageSelected(row.messageId);
     }
 
     function restorePosition() {
-        const index = visibleMessages.findIndex(message => message.messageId === selectedMessageId);
-        list.currentIndex = Math.max(-1, index === -1 && visibleMessages.length ? 0 : index);
+        if (selectedMessageId)
+            reveal([selectedMessageId]);
+        const index = rows.findIndex(message => message.messageId === selectedMessageId);
+        list.currentIndex = index === -1 && rows.length ? 0 : index;
         if (index >= 0)
             list.positionViewAtIndex(index, ListView.Contain);
         else
             list.positionViewAtBeginning();
     }
     onPageKeyChanged: {
+        expanded = expanded.filter(key => visibleMessages.some(message => message.conversationId === key));
         clearSelection();
         Qt.callLater(restorePosition);
     }
@@ -220,11 +332,11 @@ ShellSectionBackground {
             ShellCheckBox {
                 objectName: "emailSelectPage"
                 visible: root.selecting
-                enabled: root.canSelect && root.visibleIds.length <= 100
+                enabled: root.canSelect && root.pageIds.length > 0 && root.pageIds.length <= 100
                 checkState: root.allSelected ? Qt.Checked : root.selection.length ? Qt.PartiallyChecked : Qt.Unchecked
                 nextCheckState: () => checkState
-                Accessible.name: root.allSelected ? qsTr("Clear selection") : qsTr("Select all visible messages")
-                Accessible.description: qsTr("Ctrl+A selects this page")
+                Accessible.name: root.allSelected ? qsTr("Clear selection") : qsTr("Select visible messages on this page")
+                Accessible.description: qsTr("Ctrl+A excludes collapsed messages and replies from outside this page.")
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
                 onClicked: {
@@ -250,7 +362,7 @@ ShellSectionBackground {
             }
             Label {
                 visible: !root.selecting && !root.searching
-                readonly property double count: root.visibleMessages.length
+                readonly property double count: root.visibleMessages.filter(message => !message.conversationContext).length
                 text: count === 1 ? qsTr("1 message") : qsTr("%1 messages").arg(count)
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 12
@@ -414,7 +526,7 @@ ShellSectionBackground {
             keyNavigationEnabled: !root.lifecycleBlocked
             clip: true
             spacing: ControlMetrics.precise ? 1 : 3
-            model: root.visibleMessages
+            model: root.rows
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ShellScrollBar { id: scroll }
             Accessible.role: Accessible.List
@@ -422,7 +534,12 @@ ShellSectionBackground {
             Keys.onPressed: event => {
                 if (root.lifecycleBlocked || root.changingFlags || currentIndex < 0 || currentIndex >= count)
                     return;
-                if (event.matches(StandardKey.SelectAll) && root.canSelect)
+                const entry = root.rows[currentIndex];
+                if (entry?.history && event.key === Qt.Key_Right)
+                    root.disclose(entry.conversationId, true);
+                else if (entry?.conversationId && event.key === Qt.Key_Left)
+                    root.disclose(entry.conversationId, false);
+                else if (event.matches(StandardKey.SelectAll) && root.canSelect)
                     root.selectPage();
                 else if (event.key === Qt.Key_Escape && root.selecting)
                     root.clearSelection();
@@ -444,19 +561,34 @@ ShellSectionBackground {
                 required property var modelData
                 required property int index
                 objectName: "emailMessageRow-" + index
-                readonly property bool selected: root.selecting ? root.selection.includes(modelData.messageId)
-                    : root.selectedMessageId === modelData.messageId
+                readonly property bool summary: !!modelData.history
+                readonly property bool childMessage: !summary && !!modelData.conversationId
+                readonly property bool wholeSelected: summary && modelData.memberIds.every(id => root.selection.includes(id))
+                readonly property bool selected: summary
+                    ? (!modelData.opened && !root.selecting && modelData.memberIds.includes(root.selectedMessageId))
+                    : root.selecting ? root.selection.includes(modelData.messageId) : root.selectedMessageId === modelData.messageId
+                readonly property bool sent: !root.results && !summary
+                    && (childMessage ? modelData.conversationSent === true : root.role === "sent")
                 readonly property bool hasAttachment: modelData.hasAttachment === true || modelData.hasAttachments === true
                     || root.attachmentMessageId === modelData.messageId
-                readonly property string snippet: root.results ? modelData.searchSnippet || "" : ""
+                readonly property string snippet: root.results ? modelData.searchSnippet || ""
+                    : summary && !modelData.opened && !modelData.partial && root.density !== "compact" ? modelData.preview : ""
                 readonly property bool addressHit: root.results && [root.criteria.text, root.criteria.sender]
                     .some(term => term && modelData.senderAddress?.toLowerCase().includes(term.toLowerCase()))
                 readonly property string sender: addressHit ? modelData.senderAddress
-                    : !root.results && root.role === "sent" && modelData.recipients
+                    : sent && modelData.recipients
                     ? qsTr("To %1").arg(modelData.recipients)
                     : modelData.senderName || modelData.senderAddress || qsTr("Unknown sender")
-                readonly property string context: [modelData.accountName, modelData.folderName,
-                    !root.results && root.role === "sent" ? modelData.senderAddress : modelData.recipients].filter(Boolean).join(" · ")
+                readonly property string context: {
+                    if (summary)
+                        return [modelData.partial ? qsTr("Partial · %1 shown").arg(modelData.memberIds.length)
+                            : qsTr("%1 messages").arg(modelData.memberIds.length),
+                            modelData.unreadCount ? qsTr("%1 unread").arg(modelData.unreadCount) : "",
+                            modelData.accountName].filter(Boolean).join(" · ");
+                    const origin = childMessage ? [modelData.folderName, modelData.accountName]
+                                                : [modelData.accountName, modelData.folderName];
+                    return origin.concat(sent ? modelData.senderAddress : modelData.recipients).filter(Boolean).join(" · ");
+                }
                 readonly property string subject: modelData.subject || qsTr("No subject")
                 readonly property string received: {
                     if (!modelData.receivedAtUtcMs)
@@ -473,9 +605,13 @@ ShellSectionBackground {
                 activeFocusOnTab: false
                 horizontalPadding: ControlMetrics.precise ? 8 : 10
                 verticalPadding: root.density === "compact" ? 5 : ControlMetrics.precise ? 7 : ControlMetrics.fluid ? 11 : 9
-                Accessible.name: [modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received,
+                Accessible.name: [summary ? (modelData.opened ? qsTr("Collapse conversation") : qsTr("Expand conversation"))
+                    : modelData.unread ? qsTr("Unread") : "", context, sender, subject, snippet, received,
                     hasAttachment ? qsTr("Has attachment") : "", modelData.flagged ? qsTr("Starred") : ""].filter(Boolean).join(" · ")
                 Accessible.selected: selected
+                Accessible.description: summary ? modelData.partial
+                    ? qsTr("Choose individual messages in this conversation.")
+                    : qsTr("Right expands, Left collapses. Ctrl+Space selects the expanded conversation.") : ""
                 Keys.onSpacePressed: event => {
                     if ((event.modifiers & Qt.ControlModifier) && root.canSelect)
                         root.toggle(index);
@@ -502,9 +638,42 @@ ShellSectionBackground {
                 contentItem: RowLayout {
                     id: details
                     spacing: 4
+                    Item {
+                        visible: row.summary || row.childMessage
+                        implicitWidth: 14
+                        Layout.fillHeight: true
+                        Rectangle {
+                            visible: row.childMessage
+                            width: 2
+                            height: parent.height
+                            radius: 1
+                            anchors.centerIn: parent
+                            color: row.selected || ControlMetrics.highContrast ? ShellTheme.accentText : ShellTheme.outline
+                        }
+                        Item {
+                            visible: row.summary
+                            width: 12
+                            height: 8
+                            anchors.centerIn: parent
+                            rotation: row.modelData.opened ? 0 : row.mirrored ? 90 : -90
+                            Repeater {
+                                model: 2
+                                Rectangle {
+                                    required property int index
+                                    width: 7
+                                    height: 2
+                                    radius: 1
+                                    x: index * 4.5
+                                    y: 3
+                                    rotation: index === 0 ? 45 : -45
+                                    color: ShellTheme.accentText
+                                }
+                            }
+                        }
+                    }
                     ShellCheckBox {
                         objectName: "emailMessageCheck-" + row.index
-                        visible: root.selecting
+                        visible: root.selecting && !row.summary
                         focusPolicy: Qt.NoFocus
                         checked: row.selected
                         Accessible.name: qsTr("Select %1").arg(row.subject)
@@ -587,12 +756,44 @@ ShellSectionBackground {
                         Label {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            visible: !!text && (row.modelData.metadataOnly || root.density !== "compact")
-                            text: root.emphasized(row.modelData.metadataOnly ? row.context : row.modelData.preview || "", root.criteria.recipient)
+                            visible: !!text && (row.summary || row.childMessage || row.modelData.metadataOnly || root.density !== "compact")
+                            text: root.emphasized(row.summary || row.childMessage || row.modelData.metadataOnly
+                                ? row.context : row.modelData.preview || "", root.criteria.recipient)
                             textFormat: Text.StyledText
                             elide: Text.ElideRight
-                            color: row.detailColor
+                            color: row.summary && row.modelData.unread ? ShellTheme.accentText : row.detailColor
                             font.pixelSize: 12
+                        }
+                        RowLayout {
+                            visible: row.summary && !!row.modelData.opened && root.canManage
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: row.modelData.partial ? qsTr("Select individual messages")
+                                    : row.summary ? Array.from(new Set(row.modelData.history.map(item => item.folderName)))
+                                        .filter(Boolean).join(" · ") : ""
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: row.detailColor
+                                font.pixelSize: 12
+                            }
+                            EmailButton {
+                                objectName: "emailSelectConversation-" + row.index
+                                visible: row.summary && !row.modelData.partial
+                                enabled: root.canSelect && row.summary && (row.wholeSelected ||
+                                    new Set(root.selection.concat(row.modelData.memberIds)).size <= 100)
+                                text: !row.summary ? "" : row.wholeSelected ? qsTr("Deselect %1").arg(row.modelData.memberIds.length)
+                                    : qsTr("Select all %1").arg(row.modelData.memberIds.length)
+                                Accessible.name: row.wholeSelected ? qsTr("Deselect conversation")
+                                    : qsTr("Select conversation across folders")
+                                Accessible.description: qsTr("Ctrl+Space")
+                                focusPolicy: Qt.NoFocus
+                                horizontalPadding: 10
+                                implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding
+                                implicitHeight: 30
+                                onClicked: root.toggleConversation(row.index)
+                            }
                         }
                     }
                 }

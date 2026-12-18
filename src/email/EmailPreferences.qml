@@ -18,12 +18,16 @@ ShellAppDialog {
     property string draftReadingPane: "right"
     property bool awaitingSave: false
     property var senderChanges: ({})
+    property var conversationChanges: ({})
+    readonly property var conversationAccounts: Array.from(mail.profiles || []).filter(row =>
+        row.syncEligible && !row.unified && row.draftScope && typeof row.conversationView === "boolean")
     property string savingSyncScope: ""
     property string savingScope: ""
     property string senderError: ""
     readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
         && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
     readonly property bool layoutChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
+        || Object.keys(conversationChanges).length > 0
     readonly property bool dirty: visible && (layoutChanged || syncPanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
@@ -66,6 +70,7 @@ ShellAppDialog {
         originalReadingPane = preferences.readingPane || "right";
         draftReadingPane = originalReadingPane;
         senderChanges = {};
+        conversationChanges = {};
         syncPanel.reset(preferredProfileId);
         tabs.currentIndex = 0;
         senderError = "";
@@ -82,6 +87,16 @@ ShellAppDialog {
             discardDialog.open();
         else
             close();
+    }
+
+    function groupMessages(profile, checked) {
+        const changes = Object.assign({}, conversationChanges);
+        if (profile.conversationView === checked)
+            delete changes[profile.draftScope];
+        else
+            changes[profile.draftScope] = checked;
+        conversationChanges = changes;
+        senderError = "";
     }
 
     function chooseDefault(profile, id) {
@@ -127,7 +142,14 @@ ShellAppDialog {
             mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery,
                 edit.notificationsEnabled, edit.notificationPreview);
         } else if (layoutChanged) {
-            preferences.save(draftDensity, draftReadingPane);
+            const scopes = Object.keys(conversationChanges);
+            if (scopes.some(key => !conversationAccounts.some(profile => profile.draftScope === key))) {
+                awaitingSave = false;
+                tabs.currentIndex = 0;
+                senderError = qsTr("An account changed. Reopen Preferences to review your conversation settings.");
+                return;
+            }
+            preferences.save(draftDensity, draftReadingPane, conversationChanges);
         } else {
             awaitingSave = false;
             close();
@@ -212,6 +234,49 @@ ShellAppDialog {
                 visible: tabs.currentIndex === 1
                 editable: root.editable
                 mail: root.mail
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 0 && root.conversationAccounts.length > 0
+                spacing: 5
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Group messages by conversation")
+                    font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Show related messages together, including synced replies from Sent. Search still lists individual matches.")
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 13
+                }
+                Repeater {
+                    model: root.conversationAccounts
+                    delegate: RowLayout {
+                        id: account
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: account.modelData.accountName
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                            color: ShellTheme.onSurface
+                        }
+                        ShellSwitch {
+                            objectName: "emailConversation-" + account.index
+                            Accessible.name: qsTr("Group conversations for %1").arg(account.modelData.accountName)
+                            enabled: root.editable
+                            checked: root.conversationChanges[account.modelData.draftScope] ?? account.modelData.conversationView
+                            onClicked: root.groupMessages(account.modelData, checked)
+                        }
+                    }
+                }
             }
 
             Label {

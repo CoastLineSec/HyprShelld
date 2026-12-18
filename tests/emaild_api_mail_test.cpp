@@ -74,6 +74,8 @@ struct Fixture {
   bool bodyProjection = false;
   bool unlabeled = false;
   bool inJunk = false;
+  QJsonValue thread = u"Topic_9-a"_s;
+  QJsonValue listedThread = QJsonValue::Undefined;
   QString gmailReply =
       "=?UTF-8?Q?Smith=2C_Jo?= <jo@example.test>, help@example.test";
   QString gmailReferences = "<parent@example.test>";
@@ -193,7 +195,7 @@ struct Fixture {
     if (path == u"/gmail/v1/users/me/messages") {
       const auto next = QUrlQuery(url).queryItemValue("pageToken");
       if (next.isEmpty() || loop)
-        return json({{"messages", QJsonArray{QJsonObject{{"id", "abc"}}}},
+        return json({{"messages", QJsonArray{QJsonObject{{"id", "abc"}, {"threadId", listedThread}}}},
                      {"nextPageToken", "abc+/="}});
       return json({{"resultSizeEstimate", 0}});
     }
@@ -201,6 +203,7 @@ struct Fixture {
       const QUrlQuery query(url);
       if (query.queryItemValue("format") != "metadata" ||
           query.queryItemValue("fields").contains("body") ||
+          !query.queryItemValue("fields").split(u',').contains("threadId") ||
           query.allQueryItemValues("metadataHeaders") !=
               QStringList({"From", "To", "Cc", "Subject", "Message-ID", "Date",
                            "Reply-To", "References", "In-Reply-To"}))
@@ -218,6 +221,7 @@ struct Fixture {
           QJsonObject{{"name", "Bcc"}, {"value", "private@example.test"}},
           QJsonObject{{"name", "Message-ID"}, {"value", "<id@example.test>"}}};
       return json({{"id", wrongAccount ? "def" : "abc"},
+                   {"threadId", thread},
                    {"labelIds", unlabeled ? QJsonValue::Undefined :
                        QJsonValue(QJsonArray{"INBOX", "Label_7", "STARRED", "UNREAD",
                                             inJunk ? "SPAM" : "TRASH"})},
@@ -345,13 +349,14 @@ struct Fixture {
       result["total"] = 2;
     } else if (method == u"Email/get") {
       const auto properties = call.at(1)[u"properties"].toArray();
-      if (!properties.contains("replyTo") ||
+      if (!properties.contains("replyTo") || !properties.contains("threadId") ||
           !properties.contains("references") ||
           !properties.contains("inReplyTo") || properties.contains("bcc") ||
           properties.contains("headers"))
         validRequests = false;
       result["list"] = QJsonArray{QJsonObject{
           {"id", call.at(1)[u"ids"][0]},
+          {"threadId", thread},
           {"mailboxIds", QJsonObject{{"alias", true}, {inJunk ? "junk-folder" : "primary", true}}},
           {"subject", "A message"},
           {"messageId", QJsonArray{"id@example.test"}},
@@ -419,6 +424,7 @@ struct Fixture {
         query.queryItemValue("$select").contains("body") ||
         query.queryItemValue("$select").contains("bcc", Qt::CaseInsensitive) ||
         query.queryItemValue("$select").contains("internetMessageHeaders") ||
+        (!query.hasQueryItem("$skip") && !query.queryItemValue("$select").split(u',').contains("conversationId")) ||
         !query.queryItemValue("$select").split(u',').contains("replyTo"))
       validRequests = false;
     if (query.hasQueryItem("$skip"))
@@ -440,6 +446,7 @@ struct Fixture {
               {"receivedDateTime", "2026-12-05T08:00:01Z"},
               {"from", recipient},
               {"internetMessageId", "<graph@example.test>"},
+              {"conversationId", thread},
               {"toRecipients", QJsonArray{recipient}},
               {"ccRecipients", QJsonArray{recipient}},
               {"replyTo", QJsonArray{QJsonObject{
@@ -867,6 +874,7 @@ struct FastmailFixture {
       result["state"] = "mail-state";
       result["list"] = QJsonArray{QJsonObject{
           {"id", emailId},
+          {"threadId", "submission-topic"},
           {"messageId", QJsonArray{fault == u"mismatch" ? u"other@example.test"_s
               : message.messageId.mid(1, message.messageId.size() - 2)}},
           {"subject", "Confirmed"},
@@ -1991,6 +1999,7 @@ private:
     const auto stored = storage.readMessage(scope, item.sourceFolderId, item.messageId);
     QVERIFY(stored.ok());
     QCOMPARE(stored.source.nativeId, microsoft ? "immutable==" : "remote");
+    QCOMPARE(item.threadId, microsoft ? "topic" : "discussion");
   }
 
 private slots:
@@ -2160,6 +2169,7 @@ private slots:
       const auto stored = storage.readMessage(scope, item.sourceFolderId, item.messageId);
       QVERIFY(stored.ok());
       QCOMPARE(stored.source.nativeId, fixture.emailId);
+      QCOMPARE(item.threadId, "submission-topic");
       QVERIFY(!sent.messages.first().recipients.contains(draft.bcc));
     }
     if (fault == u"offline")
@@ -2652,6 +2662,7 @@ private slots:
     QCOMPARE(result.selectedFolder->serverIdentity, "INBOX");
     const auto message = result.messages.first();
     QCOMPARE(message.nativeId, "abc");
+    QCOMPARE(message.threadId, fixture.thread.toString());
     QCOMPARE(message.sender, "Team <news@example.test>");
     QCOMPARE(message.to, QStringList{"work@example.test"});
     QCOMPARE(message.cc, QStringList{"friend@example.test"});
@@ -2701,6 +2712,7 @@ private slots:
     QCOMPARE(first.messages.size(), 1);
     QCOMPARE(first.messages.first().sender, "Person <person@example.test>");
     QCOMPARE(first.messages.first().nativeId, "mail1");
+    QCOMPARE(first.messages.first().threadId, fixture.thread.toString());
     QCOMPARE(first.messages.first().to, QStringList{"work@example.test"});
     QCOMPARE(first.messages.first().cc, QStringList{"friend@example.test"});
     QCOMPARE(
@@ -2985,6 +2997,7 @@ private slots:
 
   void graphLocalizedSpecialRolesAndPaging() {
     Fixture fixture;
+    fixture.thread = u"AAQk0X+/6yQ="_s;
     const auto adapter = fixture.adapter("graph.microsoft.com");
     ImapPageRequest request;
     request.role = "sent";
@@ -2997,6 +3010,7 @@ private slots:
     QVERIFY(first.selectedFolder);
     QCOMPARE(first.selectedFolder->displayName, "Gesendet");
     QCOMPARE(first.messages.first().nativeId, "one");
+    QCOMPARE(first.messages.first().threadId, fixture.thread.toString());
     QCOMPARE(first.messages.first().to, QStringList{"alias@example.test"});
     QCOMPARE(first.messages.first().cc, QStringList{"alias@example.test"});
     QCOMPARE(first.messages.first().replyTo,
@@ -3015,7 +3029,50 @@ private slots:
     QVERIFY(second.pageComplete);
     QVERIFY(fixture.urls.last().toEncoded().contains("$skip=1"));
     QVERIFY(fixture.nested);
+    // Resume a cursor saved before conversation IDs were requested. Only
+    // that exact metadata projection is accepted in addition to the new one.
+    request.pageToken.remove(u",conversationId"_s);
+    QVERIFY(request.pageToken != first.nextPageToken);
+    QCOMPARE(adapter.sync(graph, token, request).status, Status::Ready);
+    request.pageToken.replace(u",flag"_s, u",flag,body"_s);
+    QCOMPARE(adapter.sync(graph, token, request).status, Status::MalformedResponse);
     QVERIFY(fixture.validRequests);
+  }
+
+  void optionalConversationIds() {
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      Fixture fixture;
+      const auto adapter = fixture.adapter(kind == gmail ? "gmail.googleapis.com"
+                                        : kind == graph ? "graph.microsoft.com" : "api.fastmail.com");
+      ImapPageRequest request;
+      request.role = "inbox";
+      const auto check = [&](QJsonValue id, const QString &expected = {}) {
+        fixture.thread = id;
+        const auto result = adapter.sync(kind, token, request, nullptr, account);
+        QCOMPARE(result.status, Status::Ready);
+        QCOMPARE(result.messages.size(), 1);
+        const auto &item = result.messages.first();
+        QCOMPARE(item.threadId, expected);
+        QVERIFY(!item.rfcMessageId.isEmpty());
+        if (kind != graph)
+          QVERIFY(!item.references.isEmpty());
+      };
+      const int limit = kind == graph ? 1024 : 255;
+      check(QJsonValue::Undefined);
+      check(QJsonValue::Null);
+      check(14);
+      check(u" Topic"_s);
+      check(u"topic\n"_s);
+      check(u"<id@example.test>"_s);
+      check(QString(limit + 1, u'x'));
+      check(QString(limit, u'x'), QString(limit, u'x'));
+      if (kind == gmail) {
+        fixture.listedThread = u"Topic"_s;
+        check(u"topic"_s);
+        check(u"Topic"_s, u"Topic"_s);
+      }
+      QVERIFY(fixture.validRequests);
+    }
   }
 
   void replyHeadersAreBoundedAndDoNotExpandStructuredAddresses() {

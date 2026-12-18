@@ -162,6 +162,7 @@ private slots:
   void searchesBoundedLocalMailAcrossAccounts();
   void rejectsLateSearchAfterPeerLoss();
   void windowSearchesAndPagesThroughTheEngine();
+  void conversationsKeepRealFoldersAndPageCursors();
   void unifiedMailboxesPreserveAliasesAcrossProviders();
   void organizationRequiresBoundOneUseUndo();
   void organizationPreservesOfflineCopiesAndLabels();
@@ -454,6 +455,115 @@ void EmaildMailboxServiceTest::searchesBoundedLocalMailAcrossAccounts() {
   QVERIFY(search({{"text", "Fixture"}, {"profileId", work.profileId}}).contains("error"));
   service.setAuthorityAvailable(false);
   QVERIFY(search(query).contains("error"));
+}
+
+void EmaildMailboxServiceTest::conversationsKeepRealFoldersAndPageCursors() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  const auto home = binding(u"Home"_s);
+  const auto work = binding(u"Work"_s);
+  const auto folder = id();
+  QVector<ImapMessageEnvelope> mail;
+  for (int i = 1; i <= 101; ++i)
+    mail.append(envelope(id(), i, i + 100));
+  for (auto &item : mail)
+    item.modSequence = 42;
+  const auto anchor = mail.last();
+  seed(storage, home, folder, mail);
+  auto sent = inbox(id(), 1, 0);
+  sent.serverIdentity = u"Sent"_s;
+  sent.specialUse = u"sent"_s;
+  auto reply = envelope(id(), 1, 9000, true);
+  reply.rfcMessageId = u"<reply@example.test>"_s;
+  reply.replyHeaders = ReplyHeaders{.to = reply.recipients, .references = {anchor.rfcMessageId}};
+  const auto write = storage.applyImapSync(home.profileId, home.bindingReceipt, 7,
+      {inbox(folder, 101), sent}, {.folderId = sent.folderId, .uidValidity = 41,
+        .uidNext = 2, .highestModSequence = 100, .cursor = u"2"_s, .messages = {reply},
+        .firstUid = 1, .endUid = 2});
+  QVERIFY2(write.ok(), qPrintable(write.detail));
+  const ProfileScope homeScope{home.profileId, home.bindingReceipt, home.bindingGeneration};
+  const auto child = storage.readMessage(homeScope, sent.folderId, reply.messageId);
+  QVERIFY(child.ok());
+  QVERIFY(storage.cacheMessageText(homeScope, child.source, u"Sent response\n  Quick update.").ok());
+  // Same Message-ID and subject in another account cannot join this thread.
+  auto other = envelope(id(), 1, 202);
+  other.rfcMessageId = anchor.rfcMessageId;
+  other.subject = anchor.subject;
+  seed(storage, work, id(), {other});
+
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return owner == app.baseService();
+  });
+  QMap<QString, QStringList> flags;
+  service.setSyncRuntime([&](auto account, MailboxTarget target, auto done) {
+    if (account.profileId != home.profileId)
+      return false;
+    if (!target.flags)
+      return false;
+    flags[target.id] += target.flags->ids;
+    EmailSyncOutcome changed{u"complete"_s, {}};
+    changed.confirmedMessages = target.flags->ids;
+    done(changed);
+    return true;
+  }, {});
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  QVERIFY(!call("GetUnifiedInbox", {100u}).contains("conversations"));
+  const auto page = call("GetUnifiedPage", {u"inbox"_s, 0LL, QString{}, 100u});
+  QCOMPARE(page.value("messages").toList().size(), 100);
+  QVERIFY(page.contains("conversations"));
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 101);
+  const auto first = client.messages();
+  QVERIFY(!first.first().toMap().contains("conversationId"));
+  QCOMPARE(first.at(1).toMap().value("conversationId"), anchor.messageId);
+  QCOMPARE(first.at(1).toMap().value("conversationPreview"), u"Sent response Quick update."_s);
+  const auto related = first.last().toMap();
+  QCOMPARE(related.value("messageId"), reply.messageId);
+  QCOMPARE(related.value("conversationId"), anchor.messageId);
+  QCOMPARE(related.value("folderName"), sent.serverIdentity);
+  QVERIFY(related.value("conversationContext").toBool() && related.value("conversationSent").toBool());
+  QVERIFY(!related.contains("threadId") && !related.contains("references"));
+  client.olderMessages();
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 2);
+  QCOMPARE(client.messages().first().toMap().value("messageId"), mail[1].messageId);
+  client.newerMessages();
+  QTRY_VERIFY(!client.busy() && client.messages() == first);
+  client.selectMessage(reply.messageId);
+  QTRY_COMPARE(client.reading().value("state").toString(), u"cached"_s);
+  QSignalSpy completed(&client, &HyprShelld::EmailClient::messageFlagsFinished);
+  client.setMessageFlag({anchor.messageId, reply.messageId}, u"star"_s);
+  QTRY_COMPARE(completed.size(), 1);
+  QCOMPARE(flags.size(), 2);
+  QCOMPARE(flags.value(folder), QStringList{anchor.messageId});
+  QCOMPARE(flags.value(sent.folderId), QStringList{reply.messageId});
+
+  client.selectProfile(home.profileId);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 101);
+  QCOMPARE(client.messages().last().toMap().value("folderId"), folder);
+  QString scope;
+  for (const auto &item : client.profiles())
+    if (item.toMap().value("profileId") == home.profileId)
+      scope = item.toMap().value("draftScope").toString();
+  QVERIFY(!scope.isEmpty());
+  QSignalSpy saved(&client, &HyprShelld::EmailClient::saved);
+  client.save(client.density(), client.readingPane(), {{scope, false}});
+  QTRY_COMPARE(saved.size(), 1);
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 100);
+  QVERIFY(!client.messages().first().toMap().contains("conversationId"));
+  QVERIFY(storage.snapshot().profiles.last().conversationView);
+  client.save(u"compact"_s, client.readingPane(), {{scope, true}});
+  QTRY_VERIFY(!client.busy() && client.messages().size() == 101);
+  QVERIFY(client.messages().first().toMap().value("conversationPreview").toString().isEmpty());
+  client.searchMessages({{"text", "fixture"}});
+  QTRY_VERIFY(!client.searching() && !client.messages().isEmpty());
+  for (const auto &item : client.messages())
+    QVERIFY(!item.toMap().contains("conversationId"));
 }
 
 void EmaildMailboxServiceTest::windowSearchesAndPagesThroughTheEngine() {

@@ -1093,7 +1093,7 @@ EmailSyncOutcome ImapSyncCoordinator::savePage(
         .internalDateUtcMs = source.internalDateUtcMs,
         .rfcSize = source.rfcSize,
         .rfcMessageId = source.rfcMessageId,
-        .threadId = {},
+        .threadId = native ? source.threadId : QString{},
         .sender = source.sender,
         .recipients = source.recipients,
         .subject = source.subject,

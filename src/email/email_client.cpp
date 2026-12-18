@@ -179,7 +179,13 @@ bool validProfile(const QVariantMap &profile)
         QStringLiteral("storageHealth"), QStringLiteral("dirtyDraftCount"),
         QStringLiteral("queuedOutboxCount"), QStringLiteral("unknownSubmissionCount"),
         QStringLiteral("pendingMutationCount")};
-    if (!hasExactKeys(profile, keys)
+    auto fields = keys;
+    if (profile.contains(u"conversationView"_s)) {
+        if (!boolean(profile.value(u"conversationView"_s)))
+            return false;
+        fields.insert(u"conversationView"_s);
+    }
+    if (!hasExactKeys(profile, fields)
         || !validUuid(profile.value(QStringLiteral("profileId")))
         || !validUuid(profile.value(QStringLiteral("accountId")))
         || !validUuid(profile.value(QStringLiteral("serviceConnectionId")))
@@ -996,6 +1002,7 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
             {QStringLiteral("profileId"), profileId},
             {QStringLiteral("draftScope"), scope},
             {u"sendingProvider"_s, sendingProvider},
+            {u"conversationView"_s, profile.value(u"conversationView"_s, preferences.value(u"conversationView"_s))},
             {u"junkMethod"_s, adapter == u"gmail-api" ? u"gmail"_s
                 : adapter == u"fastmail-jmap-mail" ? u"fastmail"_s
                 : adapter == u"microsoft-graph-mail" ? u"microsoft"_s : u"move"_s},
@@ -1700,9 +1707,23 @@ void EmailClient::cancelUnavailableDraft()
     }
 }
 
-void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane)
+void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane,
+                       const QVariantMap &conversationChanges)
 {
-    if (!available() || busy()
+    // Draft scopes identify the exact binding the user saw when editing.
+    // Only the engine's local profile IDs belong in the revisioned update.
+    QVariantMap edits;
+    for (auto it = conversationChanges.cbegin(); it != conversationChanges.cend(); ++it) {
+        const auto profile = mailboxScopes_.key(it.key());
+        if (profile.isEmpty() || !boolean(it.value())) {
+            error_ = tr("The account changed. Reopen Preferences to review conversation settings.");
+            emit changed();
+            emit saveFailed();
+            return;
+        }
+        edits.insert(profile, it.value());
+    }
+    if (!available() || busy() || (!edits.isEmpty() && !verifyOwner())
         || !QStringList{QStringLiteral("comfortable"), QStringLiteral("compact")}.contains(nextDensity)
         || !QStringList{QStringLiteral("right"), QStringLiteral("hidden")}.contains(nextReadingPane)) {
         error_ = tr("Preferences cannot be saved right now. Your choices have been kept.");
@@ -1721,8 +1742,11 @@ void EmailClient::save(const QString &nextDensity, const QString &nextReadingPan
     auto call = QDBusMessage::createMethodCall(QString::fromLatin1(service),
         QString::fromLatin1(path), QString::fromLatin1(interface),
         QStringLiteral("SetPreferences"));
+    auto update = requested;
+    if (!edits.isEmpty())
+        update.insert(u"conversationChanges"_s, edits);
     call.setArguments({QUuid::createUuid().toString(QUuid::WithoutBraces),
-        QVariant::fromValue<qulonglong>(revision_), requested});
+        QVariant::fromValue<qulonglong>(revision_), update});
     call.setAutoStartService(false);
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
@@ -2606,10 +2630,13 @@ void EmailClient::cancelAttachment()
 
 EmailClient::PageKey EmailClient::lastPageKey() const
 {
-    if (messages_.isEmpty())
-        return {};
-    const auto message = messages_.last().toMap();
-    return {message.value(u"receivedAtUtcMs"_s).toLongLong(), message.value(u"messageId"_s).toString()};
+    // Related headers can be outside the page, even newer than its first row.
+    for (auto it = messages_.crbegin(); it != messages_.crend(); ++it) {
+        const auto message = it->toMap();
+        if (!message.value(u"conversationContext"_s).toBool())
+            return {message.value(u"receivedAtUtcMs"_s).toLongLong(), message.value(u"messageId"_s).toString()};
+    }
+    return {};
 }
 
 void EmailClient::newerMessages()
@@ -2729,6 +2756,93 @@ void EmailClient::loadMailbox(QString folderId)
         });
 }
 
+bool EmailClient::appendConversations(const QVariant &groups, const QString &selected,
+                                      const QHash<QString, QVariantList> &filing, QVariantList &headers,
+                                      QHash<QString, MessageSource> &sources) const
+{
+    const auto rows = variantList(groups);
+    if (!rows || rows->size() > headers.size())
+        return false;
+    if (rows->isEmpty())
+        return true;
+
+    QHash<QString, qsizetype> anchors;
+    for (qsizetype i = 0; i < headers.size(); ++i)
+        anchors.insert(headers.at(i).toMap().value(u"messageId"_s).toString(), i);
+
+    // Related messages can appear in the current view only. Reads, replies
+    // and writes always resolve against their own account and real folder.
+    const auto pageSize = headers.size();
+    for (const auto &entry : *rows) {
+        const auto group = normalizedMap(variantMap(entry));
+        const auto members = group.value(u"anchors"_s);
+        const auto history = variantList(group.value(u"history"_s));
+        const auto partial = group.value(u"truncated"_s);
+        const auto preview = group.value(u"preview"_s);
+        if (group.size() != 4 || !draftText(preview, 240) || !boundedOpaqueIdList(members)
+            || !history || !boolean(partial)
+            || history->size() + headers.size() - pageSize > mailboxPageSize)
+            return false;
+        const auto ids = members.toStringList();
+        if (ids.isEmpty() || ids.size() + history->size() < 2 ||
+            (ids.size() + history->size() > mailboxPageSize && !partial.toBool()))
+            return false;
+        const auto profile = sources.value(ids.first()).profile;
+        const auto account = std::ranges::find_if(profiles_, [&](const auto &item) {
+            return item.toMap().value(u"profileId"_s) == profile;
+        });
+        if (account == profiles_.end() || !account->toMap().value(u"conversationView"_s).toBool())
+            return false;
+        const auto folders = filing.value(profile);
+        const auto annotate = [&](QVariantMap &row, const QString &folder, bool context) {
+            const auto match = std::ranges::find_if(folders, [&](const auto &box) {
+                return box.toMap().value(u"folderId"_s) == folder;
+            });
+            if (match == folders.end())
+                return false;
+            const auto box = match->toMap();
+            const auto role = box.value(u"role"_s).toString();
+            static const QSet<QString> eligible{u"inbox"_s, u"sent"_s, u"archive"_s, u"folder"_s,
+                                               u"label"_s, u"gmailSent"_s, u"gmailArchive"_s};
+            if (!eligible.contains(role))
+                return false;
+            row.insert(u"conversationId"_s, ids.first());
+            if (row.value(u"messageId"_s) == ids.first())
+                row.insert(u"conversationPreview"_s, preview);
+            row.insert(u"conversationContext"_s, context);
+            row.insert(u"conversationTruncated"_s, partial);
+            row.insert(u"conversationSent"_s, role == u"sent" || role == u"gmailSent");
+            row.insert(u"folderName"_s, box.value(u"name"_s));
+            row.insert(u"accountName"_s, account->toMap().value(u"accountName"_s));
+            return true;
+        };
+        for (const auto &id : ids) {
+            const auto source = sources.value(id);
+            if (source.profile != profile || !anchors.contains(id))
+                return false;
+            const auto index = anchors.take(id);
+            auto row = headers.at(index).toMap();
+            if (!annotate(row, source.folder, false))
+                return false;
+            headers[index] = std::move(row);
+        }
+        for (const auto &extra : *history) {
+            auto message = normalizedMap(variantMap(extra));
+            const auto id = message.value(u"messageId"_s).toString();
+            const auto folder = message.value(u"folderId"_s).toString();
+            if (!validMessage(message, false, profile, {}) || sources.contains(id))
+                return false;
+            auto row = projectMessage(std::move(message), selectedProfileId_);
+            if (!annotate(row, folder, true))
+                return false;
+            row.insert(u"folderId"_s, selected);
+            headers.append(std::move(row));
+            sources.insert(id, {profile, folder});
+        }
+    }
+    return true;
+}
+
 bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &requestedFolder)
 {
     const bool search = searchActive();
@@ -2746,6 +2860,8 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
     static const QSet<QString> results{u"version"_s, u"state"_s, u"errorCode"_s,
         u"messages"_s, u"hasMore"_s, u"filingFolders"_s};
     auto expected = search ? results : hasCounts ? withCounts : unified ? combined : specific;
+    if (!search && mailbox.contains(u"conversations"_s))
+        expected.insert(u"conversations"_s);
     QHash<QString, QVariantList> filing;
     if (mailbox.contains(u"filingFolders"_s)) {
         expected.insert(u"filingFolders"_s);
@@ -2880,6 +2996,10 @@ bool EmailClient::applyMailbox(const QVariantMap &mailbox, const QString &reques
         }
         headers.append(std::move(header));
     }
+
+    if (!search && mailbox.contains(u"conversations"_s) &&
+        !appendConversations(mailbox.value(u"conversations"_s), selected, filing, headers, sources))
+        return false;
 
     const auto openId = reading_.value(u"messageId"_s).toString();
     if (!openId.isEmpty() && sources.value(openId) != messageSources_.value(openId))

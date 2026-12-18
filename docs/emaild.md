@@ -165,6 +165,38 @@ messages you have yet to load.
 If a refresh fails, the last saved page for the folder stays available.
 Check the Email connection in Online Accounts and try the sync again.
 
+## Read conversations
+
+In **Preferences → General → Group messages by conversation**, turn grouping
+on or off for each account and choose **Save**. New accounts start with
+grouping on. This works with manual sync as well as scheduled checks.
+
+A conversation shows the participants, latest subject, message count and
+unread count. Comfortable density also shows a short preview when the newest
+message's plain text is already saved on this device. Expanding a conversation
+doesn't download bodies or mark messages read.
+
+- Click the summary or press **Right** to expand it. Press **Right** again to
+  enter the list. Choose a message with **Up** or **Down** and press **Enter**
+  to open it. **Left** collapses the conversation.
+- Messages appear newest first, with the folder beside each entry. To include
+  replies you sent, sync **All Sent** or the account's Sent folder. A reply
+  from Sent remains in Sent when you open it from Inbox.
+- Use the reader controls for one message. To act on a conversation, expand it
+  and choose **Select all** beside its count, or press **Ctrl+Space** on its
+  expanded summary. Check the selection and choose an action from the toolbar.
+  The selection can include messages from several folders. Collapsing the
+  conversation clears its messages from the selection.
+- Only synced messages are available. When Emaild labels a group **Partial**,
+  select messages individually. A page can include up to 100 related headers
+  in addition to its ordinary rows. The selection limit is 100 messages.
+
+Emaild keeps accounts separate, even in **All Inboxes**. It uses provider
+conversation identifiers or links between message headers. A matching subject
+alone never joins messages. Missing or ambiguous links can leave replies
+separate. Refresh older cached headers to pick up newly available identifiers.
+Junk, Trash and Drafts stay separate. Search always lists individual matches.
+
 ## Search synced mail
 
 Press **Ctrl+F** in a mailbox, type a word or phrase and press **Enter**.
@@ -261,15 +293,16 @@ remove the flag. You can also change several messages without opening them.
 1. Open an account folder or a combined mailbox such as **All Inboxes**.
    Search first if you want to narrow the list.
 2. Choose **Select** and check the messages you want. The checkbox beside
-   the selection count selects or clears all matching messages on this page,
-   including rows below the window. The limit is 100 messages per page.
+   the selection count selects or clears the page's displayed message rows,
+   including rows below the window. It excludes collapsed messages and extra
+   replies shown from outside the page.
 3. Choose **Read**, **Unread**, **Star** or **Unstar**. Each account handles
    its own messages. **Cancel** leaves selection mode without applying an
    action. Changing the search, page, folder or account clears the selection.
 
 With the message list focused, use **Ctrl+click** or **Ctrl+Space** to start
 selecting. Move with **Up** and **Down**, press **Space** to toggle a row,
-or use **Ctrl+A** to select the whole filtered page. Press **Esc** to cancel.
+or use **Ctrl+A** to select the displayed page rows. Press **Esc** to cancel.
 
 ### Check an update
 
@@ -885,7 +918,8 @@ Emaild follows the [desktop control style](appearance.md#choose-a-control-style)
 for account selections, panels, dialogs and buttons. Change it in
 **Settings → Appearance**. The choice applies while Emaild is open.
 
-Choose **Preferences** to change list spacing and the reading layout.
+Choose **Preferences** to change [conversation grouping](#read-conversations),
+list spacing and the reading layout.
 
 - **Message list density** — Compact reduces spacing in Local drafts. For
   messages, Comfortable includes previews and Compact hides them.

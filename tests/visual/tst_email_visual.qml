@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "search", "filters", "history", "background", "permission", "notifications"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -154,6 +154,7 @@ TestCase {
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
         const searching = ["search", "filters", "history"].includes(data.state);
+        const conversation = ["conversation", "expanded"].includes(data.state);
         const junkReview = ["junk", "not-junk"].includes(data.state);
         const junkFolder = ["not-junk", "all-junk"].includes(data.state);
         const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
@@ -166,7 +167,22 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["background", "permission", "notifications"].includes(data.state)) {
+        if (data.state === "grouping") {
+            window.mail.profiles = profiles().map((row, i) => Object.assign({}, row, {
+                draftScope: row.profileId, syncEligible: true, conversationView: i === 0
+            }));
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            const first = findChild(dialog.contentItem, "emailConversation-0");
+            const second = findChild(dialog.contentItem, "emailConversation-1");
+            verify(first.checked && !second.checked);
+            second.forceActiveFocus(Qt.TabFocusReason);
+            wait(ControlMetrics.popupDuration);
+        } else if (["background", "permission", "notifications"].includes(data.state)) {
             const allowed = data.state !== "permission";
             const notifying = data.state === "notifications";
             window.mail.profiles = profiles().map(row => Object.assign({}, senderProfile(row), {
@@ -274,10 +290,10 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
+            const unified = conversation || searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
             const role = junkFolder ? "junk" : sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -318,7 +334,37 @@ TestCase {
             if (alias)
                 window.view.selectFolder(profileId, folderId);
             tryCompare(window.view, "selectedFolderId", folderId);
-            if (searching) {
+            if (conversation) {
+                const [latest, ...others] = window.mail.messages;
+                const arrival = new Date().setHours(10, 42, 0, 0);
+                const incoming = Object.assign({}, latest, {conversationId: "design", conversationTruncated: false,
+                    conversationSent: false, conversationContext: false, receivedAtUtcMs: arrival, folderName: "Inbox",
+                    subject: "Saturday print workshop", conversationPreview: "The studio is booked for Saturday. Can you bring the new paper samples?"});
+                const sentReply = Object.assign({}, incoming, {messageId: "answer", folderName: "Sent",
+                    conversationSent: true, conversationContext: true, unread: false, flagged: false,
+                    senderName: "Alex", senderAddress: "art@coastline.test", recipients: "avery@example.test",
+                    receivedAtUtcMs: arrival - 45 * 60000});
+                const first = Object.assign({}, incoming, {messageId: "first", flagged: false, unread: false,
+                    receivedAtUtcMs: arrival - 90 * 60000});
+                window.mail.messages = [incoming, first, ...others, sentReply];
+                const list = findChild(window, "emailMessageList");
+                tryCompare(list, "count", 4);
+                tryVerify(() => !!list.itemAtIndex(0)?.summary);
+                if (data.state === "expanded") {
+                    list.itemAtIndex(0).click();
+                    tryCompare(list, "count", 7);
+                    tryVerify(() => !!list.itemAtIndex(0)?.modelData.opened);
+                    const button = findChild(list.itemAtIndex(0), "emailSelectConversation-0");
+                    tryVerify(() => button.visible && button.enabled);
+                    const p = button.mapToItem(list, 0, 0);
+                    verify(p.x >= 0 && p.x + button.width <= list.width + 0.5);
+                    if (!window.view.compact) {
+                        window.view.selectMessage("design");
+                        window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
+                            replyReady: true, plainText: "Hi Alex,\n\nThe studio is booked for Saturday. Can you bring the new paper samples? I’ll take care of the prints and the sign-up sheet.\n\nThanks,\nAvery"};
+                    }
+                }
+            } else if (searching) {
                 const field = findChild(window, "emailMessageSearch");
                 tryVerify(() => field.visible && field.enabled);
                 field.text = "workshop";
