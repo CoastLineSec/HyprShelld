@@ -1063,6 +1063,20 @@ void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {
   QCOMPARE(qdbus_cast<QVariantMap>(entries.first()).value("address").toString(), sender->address);
   const auto chosen = call("SetDefaultIdentity", args + QVariantList{sender->id});
   QCOMPARE(chosen.value("defaultId").toString(), sender->id);
+  const auto signatureText = QStringLiteral("Private sign-off\n☕ Work");
+  QVariantMap signature{{"text", signatureText}, {"newMessages", true},
+                        {"replies", false}, {"placement", QStringLiteral("afterQuote")}};
+  QVERIFY(call("SetSignature", stale + QVariantList{sender->id, signature}).contains("error"));
+  QVERIFY(call("SetSignature", args + QVariantList{id(), signature}).contains("error"));
+  auto invalid = signature;
+  invalid["newMessages"] = 1;
+  QVERIFY(call("SetSignature", args + QVariantList{sender->id, invalid}).contains("error"));
+  const auto saved = call("SetSignature", args + QVariantList{sender->id, signature});
+  QCOMPARE(saved.value("defaultId"), sender->id);
+  const auto signatures = qdbus_cast<QVariantList>(saved.value("identities"));
+  QCOMPARE(signatures.size(), 1);
+  const auto row = qdbus_cast<QVariantMap>(signatures.first());
+  QCOMPARE(qdbus_cast<QVariantMap>(row.value("signature")), signature);
   const auto draft = args + QVariantList{id()};
   QVariantMap fields{{"to", QString{}}, {"cc", QString{}}, {"bcc", QString{}},
                      {"subject", QStringLiteral("Meeting")}, {"plainBody", QStringLiteral("Original")},
@@ -1072,16 +1086,27 @@ void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {
   fields["identityAddress"] = QStringLiteral("forged@example.test");
   QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
   fields.remove("identityAddress");
+  fields["signatureRange"] = QStringLiteral("not a map");
+  QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
+  fields["signatureRange"] = QVariantMap{{"start", 0}, {"length", 7}, {"quote", -1}};
+  QVERIFY(call("SaveDraft", draft + QVariantList{0ULL, fields}).contains("error"));
+  fields.remove("signatureRange");
   QCOMPARE(call("SaveDraft", draft + QVariantList{0ULL, fields}).value("revision").toULongLong(), 1ULL);
   const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
   const auto summaries = qdbus_cast<QVariantList>(
       call("ListDrafts", args + QVariantList{0u}).value("items"));
   QCOMPARE(summaries.size(), 1);
   const auto summary = qdbus_cast<QVariantMap>(summaries.first());
-  for (const auto &token : {sender->address, sender->name, sender->id}) {
+  for (const auto &token : {sender->address, sender->name, sender->id, QStringLiteral("Private sign-off"),
+                            QStringLiteral("signatureRange")}) {
     QVERIFY(!snapshot.contains(token.toUtf8()));
     QVERIFY(!QJsonDocument::fromVariant(summary).toJson().contains(token.toUtf8()));
   }
+  signature["text"] = QString{};
+  const auto cleared = call("SetSignature", args + QVariantList{sender->id, signature});
+  const auto refreshed = qdbus_cast<QVariantList>(cleared.value("identities"));
+  QCOMPARE(refreshed.size(), 1);
+  QVERIFY(!qdbus_cast<QVariantMap>(refreshed.first()).contains("signature"));
   QVERIFY(storage.replaceIdentities(scope, {}, true).ok());
   QVERIFY(call("GetIdentities", args).value("defaultId").toString().isEmpty());
   fields["plainBody"] = QStringLiteral("After withdrawal");

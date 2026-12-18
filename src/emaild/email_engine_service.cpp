@@ -154,9 +154,11 @@ namespace {
   };
   const auto interrupted = fields.value(QStringLiteral("interrupted"));
   const auto files = fields.constFind(QStringLiteral("attachments"));
+  const auto range = fields.constFind(QStringLiteral("signatureRange"));
   const bool threaded = fields.contains(QStringLiteral("inReplyTo"));
   draft.identitySpecified = fields.contains(QStringLiteral("identityId"));
   if (fields.size() != (files == fields.cend() ? 6 : 7) + (threaded ? 2 : 0) +
+                           (range == fields.cend() ? 0 : 1) +
                            (draft.identitySpecified ? 1 : 0) ||
       (draft.identitySpecified && (!text(QStringLiteral("identityId"), draft.identityId) ||
           (!draft.identityId.isEmpty() && !EmailStorage::validOpaqueId(draft.identityId)))) ||
@@ -170,6 +172,16 @@ namespace {
       !text(QStringLiteral("plainBody"), draft.plainBody))
     return false;
   draft.interrupted = interrupted.toBool();
+  if (range != fields.cend()) {
+    if (draft.identityId.isEmpty() ||
+        (range->metaType().id() != QMetaType::QVariantMap &&
+         (range->metaType() != QMetaType::fromType<QDBusArgument>() ||
+          range->value<QDBusArgument>().currentSignature() != u"a{sv}")))
+      return false;
+    draft.signatureRange = qdbus_cast<QVariantMap>(*range);
+    if (draft.signatureRange.isEmpty())
+      return false;
+  }
   return files == fields.cend() ||
          parseDraftAttachments(*files, draft.attachments.emplace());
 }
@@ -1218,10 +1230,14 @@ QVariantMap EmailEngineService::GetIdentities(const QString &profileId,
   }
   QVariantList identities;
   for (const auto &entry : result.identities) {
-    identities.append(QVariantMap{{QStringLiteral("id"), entry.id},
-                                  {QStringLiteral("address"), entry.address},
-                                  {QStringLiteral("name"), entry.name},
-                                  {QStringLiteral("preferred"), entry.preferred}});
+    QVariantMap row{{QStringLiteral("id"), entry.id},
+                    {QStringLiteral("address"), entry.address},
+                    {QStringLiteral("name"), entry.name},
+                    {QStringLiteral("preferred"), entry.preferred}};
+    const auto signature = result.signatures.constFind(entry.id);
+    if (signature != result.signatures.cend())
+      row.insert(QStringLiteral("signature"), *signature);
+    identities.append(std::move(row));
   }
   return {{QStringLiteral("version"), 1u}, {QStringLiteral("profileId"), profileId},
           {QStringLiteral("available"), result.available},
@@ -1239,6 +1255,21 @@ QVariantMap EmailEngineService::SetDefaultIdentity(const QString &profileId,
       {profileId, bindingReceipt, bindingGeneration}, identityId);
   if (!result.ok()) {
     fail(errorName(result.error), QStringLiteral("The selected sending identity is unavailable."));
+    return {};
+  }
+  return GetIdentities(profileId, bindingReceipt, bindingGeneration);
+}
+
+QVariantMap EmailEngineService::SetSignature(
+    const QString &profileId, const QString &bindingReceipt,
+    qulonglong bindingGeneration, const QString &identityId,
+    const QVariantMap &signature) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.setSignature(
+      {profileId, bindingReceipt, bindingGeneration}, identityId, signature);
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("Cannot save the signature for this address."));
     return {};
   }
   return GetIdentities(profileId, bindingReceipt, bindingGeneration);
@@ -1898,6 +1929,8 @@ QVariantMap EmailEngineService::GetDraft(const QString &profileId,
   if (!result.draft.identityId.isEmpty()) {
     fields.insert(QStringLiteral("identityId"), result.draft.identityId);
     fields.insert(QStringLiteral("identityAddress"), result.draft.identityAddress);
+    if (!result.draft.signatureRange.isEmpty())
+      fields.insert(QStringLiteral("signatureRange"), result.draft.signatureRange);
   }
   if (!result.draft.inReplyTo.isEmpty()) {
     fields.insert(QStringLiteral("inReplyTo"), result.draft.inReplyTo);

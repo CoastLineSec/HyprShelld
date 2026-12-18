@@ -278,11 +278,20 @@ login over implicit TLS or mandatory STARTTLS. Only a full email address
 authenticated as that login enters the directory. Incoming credentials
 alone cannot establish a sender.
 The account registry's reserved sendingIdentityIds field stays empty.
-GetIdentities and SetDefaultIdentity require the verified Emaild window and
+GetIdentities, SetDefaultIdentity and SetSignature require the verified Emaild window and
 the exact active profile, receipt and generation. SaveDraft accepts a sender
 ID and resolves the address locally. Incoming recipients and folder aliases
 never register new sending identities. Reply metadata excludes
 Bcc and is available only through a private message read.
+
+SetSignature accepts a verified sender ID and a plain-text signature of up
+to 4,096 UTF-16 units, separate new-message and reply/forward flags and a
+placement relative to the quote. Empty text clears it. Only the private
+sender directory includes the optional signature. A failed lookup hides it
+until verification succeeds. Removal of the sender or replacement of the
+grant retires the setting. Saved draft bodies keep their text. The optional
+signatureRange belongs to the draft revision and stays out of summaries,
+outbound MIME and provider settings.
 
 ReviewDraft, QueueDraft, ListOutbox, RetryOutbox and CancelOutbox use the same
 verified window and exact active binding. Review and queue validate the saved

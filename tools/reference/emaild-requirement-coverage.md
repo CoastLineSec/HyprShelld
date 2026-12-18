@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 6 plus isolated profile schema version 19 |
+| Local storage | Catalog schema version 7 plus isolated profile schema version 20 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -102,6 +102,15 @@ the opaque identity ID and the address resolved by the engine. Recovery can
 display a withdrawn address without making it selectable for new drafts.
 Only the private editor methods expose those addresses. Local MIME exports
 continue to omit From and Bcc.
+
+[Signature preferences](../../src/email/EmailSignaturePreferences.qml) apply
+to one verified address and active binding. Automatic insertion runs in the
+new composer or before the first reply or forward checkpoint. Draft text
+includes the signature, so recovery, export and submission never append one.
+An optional [range](../../src/email_signature.h) tracks the untouched block
+for sender changes. The editor drops tracking on a manual edit. Run
+`emaild-storage`, `emaild-mailbox-service`, `email-drafts` and `qml-email-basic`
+to cover migration, private writes, recovery and editing.
 
 The [composer](../../src/email/EmailSpelling.qml) sends only subject and body
 text to the editor's local [Enchant worker](../../src/email/email_spelling.cpp).

@@ -85,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -102,6 +102,48 @@ TestCase {
             }
         }
         return rows;
+    }
+
+    function exerciseSignatures(window, state) {
+        const mail = window.mail;
+        const accounts = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
+        const alias = accounts[0].identities[1];
+        alias.signature = {text: "Alex Rivera\nCoastLine Print Studio\n" + alias.address,
+            newMessages: true, replies: true, placement: "beforeQuote"};
+        mail.profiles = accounts;
+        mail.folders = folders();
+        tryCompare(window.view, "selectedProfileId", "coastline");
+        let control;
+        if (state === "signatures") {
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            waitForRendering(window.view);
+            mouseClick(findChild(dialog.contentItem, "emailSignaturesTab"));
+            findChild(dialog.contentItem, "emailSignatureIdentity").activated(1);
+            control = findChild(dialog.contentItem, "emailSignatureText");
+            tryCompare(control, "text", alias.signature.text);
+            verify(findChild(dialog.contentItem, "emailSignaturePreview").text.includes(alias.signature.text));
+            wait(ControlMetrics.popupDuration);
+        } else {
+            mail.spelling = createTemporaryObject(spellingFixture, window);
+            window.view.editCreatedDraft("coastline", Object.assign({}, mail.workshopDraft, {
+                revision: "0", cc: "", bcc: "", plainBody: ""
+            }));
+            const body = findChild(window, "emailDraftBody");
+            tryCompare(body, "text", "\n\n-- \n" + alias.signature.text);
+            body.insert(0, "Hi Avery,\n\nI’ll bring the new paper samples on Saturday. See you at the studio!");
+            body.forceActiveFocus();
+            keyClick(Qt.Key_S, Qt.ControlModifier);
+            tryVerify(() => !window.view.unsavedChanges);
+            control = findChild(window, "emailDraftSignature");
+        }
+        verify(control.visible && control.enabled);
+        window.update();
+        verify(waitForRendering(window.view));
+        const point = control.mapToItem(window.captureRoot, 0, 0);
+        verify(point.x >= -0.5 && point.x + control.width <= window.width + 0.5);
+        verify(point.y >= -0.5 && point.y + control.height <= window.height + 0.5);
     }
 
     function exerciseSpelling(window, state) {
@@ -211,7 +253,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["spelling", "suggestions", "dictionary"].includes(data.state)) {
+        if (["signatures", "signed"].includes(data.state)) {
+            exerciseSignatures(window, data.state);
+        } else if (["spelling", "suggestions", "dictionary"].includes(data.state)) {
             exerciseSpelling(window, data.state);
         } else if (data.state === "grouping") {
             window.mail.profiles = profiles().map((row, i) => Object.assign({}, row, {

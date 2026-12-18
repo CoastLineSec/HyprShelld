@@ -8,6 +8,7 @@
 #include "email_search.h"
 #include "email_organization.h"
 #include "email_identity.h"
+#include "email_signature.h"
 #include "email_recipients.h"
 
 #include <QCryptographicHash>
@@ -354,14 +355,19 @@ bool validMessage(const QVariantMap &message, const bool unified,
             && boundedText(message.value(u"folderName"_s), 1024, false));
 }
 
-QString identityAddress(const QVariantMap &directory, const QString &id)
+QVariantMap identityRow(const QVariantMap &directory, const QString &id)
 {
     for (const auto &entry : directory.value(u"identities"_s).toList()) {
         const auto item = entry.toMap();
         if (item.value(u"id"_s) == id)
-            return item.value(u"address"_s).toString();
+            return item;
     }
     return {};
+}
+
+QString identityAddress(const QVariantMap &directory, const QString &id)
+{
+    return identityRow(directory, id).value(u"address"_s).toString();
 }
 
 QVariantMap identityDirectory(const QVariant &value, const QString &profile)
@@ -379,8 +385,15 @@ QVariantMap identityDirectory(const QVariant &value, const QString &profile)
     QVariantList rows;
     QString suggested;
     for (const auto &entry : *entries) {
-        const auto item = normalizedMap(variantMap(entry));
-        if (item.size() != 4 || !validUuid(item.value(u"id"_s))
+        auto item = normalizedMap(variantMap(entry));
+        const bool signedAddress = item.contains(u"signature"_s);
+        if (signedAddress) {
+            const auto signature = normalizedMap(variantMap(item.value(u"signature"_s)));
+            if (!EmailSignature::valid(signature) || signature.value(u"text"_s).toString().isEmpty())
+                return {};
+            item.insert(u"signature"_s, signature);
+        }
+        if (item.size() != (signedAddress ? 5 : 4) || !validUuid(item.value(u"id"_s))
             || !boundedText(item.value(u"address"_s), 254, false)
             || !boundedText(item.value(u"name"_s), 256) || !boolean(item.value(u"preferred"_s)))
             return {};
@@ -741,6 +754,23 @@ std::optional<QVariantMap> selectedRevisions(const QVariant &selection)
     return revisions;
 }
 
+// QML represents offsets as JavaScript numbers. Use exact integers on the wire.
+bool normalizeSignatureRange(QVariantMap &fields)
+{
+    if (!fields.contains(u"signatureRange"_s))
+        return true;
+    auto range = variantMap(fields.value(u"signatureRange"_s));
+    for (auto &value : range) {
+        if (value.typeId() == QMetaType::Double && value.toDouble() == value.toInt())
+            value = value.toInt();
+    }
+    if (!validUuid(fields.value(u"identityId"_s))
+        || !EmailSignature::validRange(range, fields.value(u"plainBody"_s).toString()))
+        return false;
+    fields.insert(u"signatureRange"_s, range);
+    return true;
+}
+
 std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QString &scope,
                                      const QString &draftId, const QVariant &reply)
 {
@@ -754,6 +784,11 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
         thread.insert(u"inReplyTo"_s, draft.take(u"inReplyTo"_s));
         thread.insert(u"references"_s, draft.take(u"references"_s));
     }
+    const auto marker = draft.take(u"signatureRange"_s);
+    const auto range = normalizedMap(variantMap(marker));
+    if (marker.isValid() && (!validUuid(draft.value(u"identityId"_s))
+        || !EmailSignature::validRange(range, draft.value(u"plainBody"_s).toString())))
+        return std::nullopt;
     const auto identity = draft.take(u"identityId"_s);
     const auto address = draft.take(u"identityAddress"_s);
     if ((identity.isValid() || address.isValid()) &&
@@ -776,6 +811,8 @@ std::optional<QVariantMap> openDraft(EmailAttachments &attachments, const QStrin
         draft.insert(u"identityId"_s, identity);
         draft.insert(u"identityAddress"_s, address);
     }
+    if (marker.isValid())
+        draft.insert(u"signatureRange"_s, range);
     draft.remove(u"updatedUtcMs"_s);
     draft[u"revision"_s] = QString::number(draft.value(u"revision"_s).toULongLong());
     return draft;
@@ -1395,6 +1432,8 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const bool importing = operation == u"import" && values.isEmpty();
     const bool responding = isResponse(operation);
     const bool choosingDefault = operation == u"defaultIdentity";
+    const bool settingSignature = operation == u"signature";
+    const auto signature = values.value(u"signature"_s).toMap();
     const bool explicitSender = values.contains(u"identityId"_s);
     const auto selected = values.value(u"identityId"_s);
     const auto directory = directories_.value(scope);
@@ -1410,7 +1449,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     if ((explicitSender && (!validUuid(selected) && !(choosingDefault && boundedText(selected, 0))))
         || (!sender.isEmpty() && address.isEmpty() && !updating)
         || (choosingDefault && (!explicitSender || values.size() != 1 || !directories_.contains(scope)))
-        || (explicitSender && !choosingDefault && !responding && !duplicating && operation != u"save")) {
+        || (explicitSender && !choosingDefault && !settingSignature && !responding && !duplicating && operation != u"save")) {
         emit draftFinished(operation, scope, {}, tr("Choose an available From address for this account."));
         return;
     }
@@ -1420,7 +1459,14 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
     QString method;
-    if (choosingDefault) {
+    if (settingSignature) {
+        if (!explicitSender || address.isEmpty() || values.size() != 2 || !EmailSignature::valid(signature)) {
+            emit draftFinished(operation, scope, {}, tr("Check the signature and choose a verified From address."));
+            return;
+        }
+        method = u"SetSignature"_s;
+        arguments << sender << signature;
+    } else if (choosingDefault) {
         method = u"SetDefaultIdentity"_s;
         arguments.append(sender);
     } else if (sendingEnabled && validUuid(outboxId) && values.size() == 1
@@ -1474,6 +1520,18 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
             if (response.fields.isEmpty())
                 return; // Waiting for selected files, or already cancelled.
             draft = std::move(response.fields);
+            // Persist the visible signature with the first recovery checkpoint.
+            // Imported messages and copies already contain their complete text.
+            const auto settings = identityRow(directory, sender).value(u"signature"_s).toMap();
+            if (settings.value(u"replies"_s).toBool()) {
+                auto body = draft->value(u"plainBody"_s).toString();
+                const int start = settings.value(u"placement"_s) == u"beforeQuote"_s ? 0 : int(body.size());
+                const auto block = EmailSignature::separator.toString() + settings.value(u"text"_s).toString();
+                body.insert(start, block);
+                draft->insert(u"plainBody"_s, body);
+                draft->insert(u"signatureRange"_s, QVariantMap{
+                    {u"start"_s, start}, {u"length"_s, int(block.size())}, {u"quote"_s, 0}});
+            }
             const auto parent = draft->take(u"inReplyTo"_s);
             const auto references = draft->take(u"references"_s);
             if (!parent.toString().isEmpty()) {
@@ -1508,7 +1566,8 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 method = operation == u"review" ? u"ReviewDraft"_s : u"QueueDraft"_s;
             } else if (operation == u"discard" && values.size() == 2 && expected > 0) {
                 method = u"DiscardDraft"_s;
-            } else if (values.size() == (withFiles ? 9 : 8) + (explicitSender ? 1 : 0) && draftFields(values, true)
+            } else if (values.size() == (withFiles ? 9 : 8) + (explicitSender ? 1 : 0)
+                                          + int(values.contains(u"signatureRange"_s)) && draftFields(values, true)
                        && ((operation == u"save" && expected < std::numeric_limits<qint64>::max())
                            || (duplicating && expected && withFiles && !values.value(u"interrupted"_s).toBool()))) {
                 method = u"SaveDraft"_s;
@@ -1517,6 +1576,10 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                 auto fields = values;
                 fields.remove(u"draftId"_s);
                 fields.remove(u"revision"_s);
+                if (!normalizeSignatureRange(fields)) {
+                    emit draftFinished(operation, scope, {}, tr("Review the signature before saving this draft."));
+                    return;
+                }
                 if (withFiles) {
                     submittedFiles = duplicating ? attachments_.forCopy(scope, draftId.toString())
                                                  : attachments_.forSave(scope, draftId.toString());
@@ -1565,7 +1628,7 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
     const auto deadline = submissionRequest(operation) ? submissionTimeout : timeout;
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, deadline), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
-        [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender,
+        [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender, signature,
          sendingEnabled, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
@@ -1606,12 +1669,18 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     : tr("This draft changed or was removed elsewhere."));
                 return;
             }
-            if (draftOperation_ == u"defaultIdentity") {
+            if (draftOperation_ == u"defaultIdentity" || draftOperation_ == u"signature") {
                 const auto profile = draftBindings_.value(draftScope_).value(0).toString();
                 const auto result = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
                     ? identityDirectory(reply.arguments().first(), profile) : QVariantMap{};
-                if (!result.isEmpty() && result.value(u"defaultIdentityId"_s) == sender
-                    && directories_.contains(draftScope_)) {
+                const auto row = identityRow(result, sender);
+                const bool savingSignature = draftOperation_ == u"signature";
+                const bool confirmed = savingSignature
+                    ? !row.isEmpty() && (signature.value(u"text"_s).toString().isEmpty()
+                        ? !row.contains(u"signature"_s) : row.value(u"signature"_s).toMap() == signature)
+                    : result.value(u"defaultIdentityId"_s) == sender;
+                if (!result.isEmpty() && confirmed && directories_.contains(draftScope_)) {
+                    identityCalls_.remove(draftScope_);
                     directories_.insert(draftScope_, result);
                     emit changed();
                     if (reading_.value(u"sourceScope"_s) == draftScope_)
@@ -1619,7 +1688,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
                     finishDraft({}, {});
                 } else {
                     loadIdentities(draftScope_);
-                    finishDraft({}, tr("Could not save the default From address. Review the available addresses."));
+                    finishDraft({}, savingSignature
+                        ? tr("Could not confirm the saved signature. Review the address and try again.")
+                        : tr("Could not save the default From address. Review the available addresses."));
                 }
                 return;
             }

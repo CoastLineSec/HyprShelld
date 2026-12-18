@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 19;
+inline constexpr quint32 emailStorageSchemaVersion = 20;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 
 inline constexpr qsizetype maximumImapFolders = 512;
@@ -154,6 +154,7 @@ struct IdentityResult final : StorageResult {
   QList<SendingIdentity> identities;
   QString defaultId;
   bool available = false;
+  QMap<QString, QVariantMap> signatures;
 };
 
 struct DraftQuery final {
@@ -199,6 +200,8 @@ struct LocalDraft final {
   QString identityId;
   QString identityAddress;
   bool identitySpecified = false;
+  // Offsets into the saved plain text. Only the editor interprets them.
+  QVariantMap signatureRange;
 };
 
 struct DraftListResult final : StorageResult {
@@ -501,6 +504,9 @@ public:
       bool available);
   [[nodiscard]] StorageResult setDefaultIdentity(const ProfileScope &scope,
                                                  const QString &id);
+  [[nodiscard]] StorageResult setSignature(const ProfileScope &scope,
+                                          const QString &id,
+                                          const QVariantMap &signature);
 
   // Summaries omit the body, Cc and Bcc. Saving a new draft requires revision
   // zero. Changes and discards must match the last committed revision.

@@ -57,6 +57,8 @@ ApplicationWindow {
                 plainBody: "Hello,\n\nIs there still room in the Saturday printmaking class?\n\nThanks,\nAlex"};
             if (operation === "list")
                 draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
+            else if (operation === "save")
+                draftFinished(operation, scope, {revision: String(Number(values.revision) + 1)}, "");
             else if (operation === "get")
                 draftFinished(operation, scope, draft, "");
             else if (operation === "review")
@@ -144,6 +146,7 @@ ApplicationWindow {
         property Files attachmentStore: Files {}
         component Files: QtObject {
             property var items: []
+            function begin(scope, draftId) { items = []; }
             readonly property int fileLimit: 10
             readonly property int byteLimit: 10485760
             readonly property int totalLimit: 26214400

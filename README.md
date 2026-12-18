@@ -143,7 +143,8 @@ saves a bounded offline copy. You can download selected attachments, preview
 images and PDFs, and save one file or a batch.
 
 Reply, Reply All and Forward create recoverable local drafts under the
-account you choose. [Check spelling offline](docs/emaild.md#check-spelling)
+account you choose. [Set a signature for each address](docs/emaild.md#set-a-signature-for-each-address)
+and [check spelling offline](docs/emaild.md#check-spelling)
 with an installed dictionary or turn checking off. Gmail and Fastmail JMAP let you
 choose a default From address for each account. Microsoft uses the verified
 primary address for Outlook.com and Microsoft 365. Replies can match a verified

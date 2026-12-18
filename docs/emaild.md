@@ -481,6 +481,30 @@ older pages use the saved sender list. Emaild checks up to 100 entries
 per account and ignores wildcard addresses. A failed address lookup can
 leave the sender list unavailable even while messages sync successfully.
 
+## Set a signature for each address
+
+Open **Preferences → Signatures**, select an account and choose a verified
+**From** address. Each alias can have its own plain-text signature on this
+device. If an address is missing, [sync the account](#choose-a-from-address).
+
+1. Enter up to 4,096 characters. Check the preview below the editor.
+2. Choose **New messages** and **Replies & forwards** independently.
+   A new signature starts with only **New messages** selected. Turn both
+   off to keep the signature available for manual insertion.
+3. For replies and forwards, choose **Before quoted text** or **After
+   quoted text**. Select **Save**. To delete a saved signature, choose
+   **Clear** and then **Save**.
+
+Use **Insert signature** or **Remove signature** beside **From** for one
+message. Switching addresses updates an automatically inserted signature.
+If you edit its text or remove it, Emaild leaves your changes alone when
+you switch addresses.
+
+The signature becomes part of the message. Reopening or duplicating a draft
+keeps its saved text, even after you change your preferences. Check the
+signature before sharing an exported draft because it can include your
+contact details.
+
 ## Reply or forward a message
 
 Open a message in an account or combined mailbox. Choose an action above

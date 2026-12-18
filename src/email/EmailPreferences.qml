@@ -23,12 +23,15 @@ ShellAppDialog {
         row.syncEligible && !row.unified && row.draftScope && typeof row.conversationView === "boolean")
     property string savingSyncScope: ""
     property string savingScope: ""
+    property var savingSignature: null
+    readonly property var inputMethod: Qt.inputMethod
     property string senderError: ""
     readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
         && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
     readonly property bool layoutChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
         || Object.keys(conversationChanges).length > 0
-    readonly property bool dirty: visible && (layoutChanged || syncPanel.dirty || Object.keys(senderChanges).length > 0)
+    readonly property bool dirty: visible && (layoutChanged || syncPanel.dirty
+        || signaturePanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
 
@@ -72,6 +75,7 @@ ShellAppDialog {
         senderChanges = {};
         conversationChanges = {};
         syncPanel.reset(preferredProfileId);
+        signaturePanel.reset(preferredProfileId);
         tabs.currentIndex = 0;
         senderError = "";
         awaitingSave = false;
@@ -122,6 +126,16 @@ ShellAppDialog {
             }
             savingScope = scope;
             mail.requestDraft("defaultIdentity", scope, {identityId});
+        } else if (signaturePanel.changes.length) {
+            if (!mail.available || signaturePanel.problem) {
+                awaitingSave = false;
+                tabs.currentIndex = 2;
+                senderError = signaturePanel.problem || qsTr("Check account access before saving signatures.");
+                return;
+            }
+            const edit = signaturePanel.changes[0];
+            savingSignature = edit;
+            mail.requestDraft("signature", edit.scope, {identityId: edit.identityId, signature: edit.signature});
         } else if (syncPanel.dirty) {
             const key = Object.keys(syncPanel.changes)[0];
             const profile = syncPanel.accounts.find(item => item.draftScope === key);
@@ -175,6 +189,21 @@ ShellAppDialog {
             root.awaitingSave = false;
         }
         function onDraftFinished(operation, scope, result, error) {
+            if (operation === "signature" && scope === root.savingSignature?.scope && root.awaitingSave) {
+                const edit = root.savingSignature;
+                root.savingSignature = null;
+                if (error) {
+                    tabs.currentIndex = 2;
+                    signaturePanel.selectedScope = edit.scope;
+                    signaturePanel.selectedIdentity = edit.identityId;
+                    root.senderError = error;
+                    root.awaitingSave = false;
+                    return;
+                }
+                signaturePanel.changes = signaturePanel.changes.slice(1);
+                root.saveNext();
+                return;
+            }
             if (operation !== "defaultIdentity" || scope !== root.savingScope || !root.awaitingSave)
                 return;
             root.savingScope = "";
@@ -193,12 +222,15 @@ ShellAppDialog {
     Connections {
         target: root.preferences
         function onSaved() {
-            if (root.awaitingSave && !root.savingScope && !root.savingSyncScope) {
+            if (root.awaitingSave && !root.savingScope && !root.savingSyncScope && !root.savingSignature) {
                 root.awaitingSave = false;
                 root.close();
             }
         }
-        function onSaveFailed() { if (!root.savingScope && !root.savingSyncScope) root.awaitingSave = false; }
+        function onSaveFailed() {
+            if (!root.savingScope && !root.savingSyncScope && !root.savingSignature)
+                root.awaitingSave = false;
+        }
     }
 
     contentItem: ShellScrollView {
@@ -226,6 +258,23 @@ ShellAppDialog {
                     objectName: "emailBackgroundTab"
                     text: qsTr("Background sync")
                 }
+                ShellTabButton {
+                    objectName: "emailSignaturesTab"
+                    text: qsTr("Signatures")
+                }
+                onCurrentIndexChanged: {
+                    const viewport = scroll.contentItem as Flickable;
+                    if (viewport) viewport.contentY = viewport.originY;
+                }
+            }
+
+            EmailSignaturePreferences {
+                id: signaturePanel
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 2
+                editable: root.editable
+                accounts: root.accounts
+                onEdited: root.senderError = ""
             }
 
             EmailSyncPreferences {
@@ -411,7 +460,7 @@ ShellAppDialog {
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             visible: text.length > 0
-            text: root.senderError || root.preferences.errorMessage || (!root.preferences.available
+            text: root.senderError || signaturePanel.problem || root.preferences.errorMessage || (!root.preferences.available
                 ? qsTr("Preferences are unavailable. Your choices have not been saved.")
                 : syncPanel.waiting && (tabs.currentIndex !== 1 || syncPanel.waiting !== syncPanel.profile)
                     ? qsTr("Retry loading %1 in Background sync before saving.").arg(syncPanel.waiting.accountName) : "")
@@ -436,8 +485,11 @@ ShellAppDialog {
                 objectName: "emailPreferencesSave"
                 text: root.awaitingSave ? qsTr("Saving…") : qsTr("Save")
                 highlighted: true
-                enabled: root.editable && root.dirty && !syncPanel.waiting
+                enabled: root.editable && root.dirty && !syncPanel.waiting && !signaturePanel.problem
                 onClicked: {
+                    root.inputMethod.commit();
+                    if (signaturePanel.problem)
+                        return;
                     root.awaitingSave = true;
                     root.senderError = "";
                     root.saveNext();
@@ -448,7 +500,7 @@ ShellAppDialog {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.visible && !root.lifecycleBlocked && !discardDialog.visible
+        enabled: root.visible && !root.lifecycleBlocked && !discardDialog.visible && !signaturePanel.popupOpen
         onActivated: root.requestClose()
     }
 

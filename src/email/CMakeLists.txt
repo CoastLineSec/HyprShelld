@@ -45,6 +45,9 @@ qt_add_qml_module(hyprshelld-email
         EmailMessagePreview.qml
         EmailDrafts.qml
         EmailComposer.qml
+        EmailSignatures.js
+        EmailDraftSignature.qml
+        EmailSignaturePreferences.qml
         EmailSpelling.qml
         EmailSpellingMarks.qml
         EmailSendReview.qml

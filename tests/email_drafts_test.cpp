@@ -323,8 +323,55 @@ void EmailDraftsTest::replyThroughReader()
     QCOMPARE(defaults.last()[3].toString(), "");
     QCOMPARE(account().value("suggestedIdentityId").toString(), work->id);
     QCOMPARE(storage.readIdentities(scope).defaultId, work->id);
+
+    // Save a multiline alias signature through the real Preferences UI and bus.
+    const QVariantMap signature{{"text", u"Workshop 🌿\nStudio"_s}, {"newMessages", false},
+                                {"replies", true}, {"placement", u"beforeQuote"_s}};
+    auto *preferences = view->findChild<QObject *>(u"emailPreferences"_s);
+    QVERIFY(preferences && QMetaObject::invokeMethod(preferences, "showPreferences"));
+    QTRY_VERIFY(preferences->property("opened").toBool());
+    const auto control = [&](QStringView name) { return visualChild(window.contentItem(), name); };
+    auto *tab = control(u"emailSignaturesTab");
+    QVERIFY(tab);
+    QTRY_VERIFY(tab->isVisible() && tab->isEnabled() && tab->width() > 0);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, tab->mapToScene(tab->boundingRect().center()).toPoint());
+    QTRY_VERIFY(tab->property("checked").toBool());
+    auto *identity = control(u"emailSignatureIdentity");
+    QVERIFY(identity && QMetaObject::invokeMethod(identity, "chosen", Q_ARG(QString, shop->id),
+                                                  Q_ARG(QString, shop->address)));
+    auto *editor = control(u"emailSignatureText");
+    QVERIFY(editor);
+    QTRY_VERIFY(editor->isVisible());
+    QVERIFY(editor->setProperty("text", signature.value("text")));
+    defaults.clear();
+    for (const auto name : {u"emailSignatureNew", u"emailSignatureReplies", u"emailPreferencesSave"}) {
+        auto *button = control(name);
+        QVERIFY2(button && button->isEnabled(), qPrintable(QString::fromUtf16(name)));
+        QVERIFY(QMetaObject::invokeMethod(button, "click"));
+    }
+    QTRY_COMPARE(defaults.size(), 1);
+    QCOMPARE(defaults.last()[3].toString(), "");
+    QCOMPARE(storage.readIdentities(scope).signatures.value(shop->id), signature);
+    QTRY_VERIFY(!preferences->property("visible").toBool());
+
+    auto workSignature = signature;
+    workSignature["text"] = u"Work signature"_s;
+    workSignature["placement"] = u"afterQuote"_s;
+    defaults.clear();
+    mail.requestDraft("signature", draftScope, {{"identityId", work->id}, {"signature", workSignature}});
+    QTRY_COMPARE(defaults.size(), 1);
+    QCOMPARE(defaults.last()[3].toString(), "");
     QVERIFY(QMetaObject::invokeMethod(view.get(), "selectMessage", Q_ARG(QVariant, QVariant(message.messageId))));
     QTRY_VERIFY(mail.reading().value("replyReady").toBool());
+    defaults.clear();
+    mail.requestDraft("forward", draftScope, {{"messageId", message.messageId}, {"fileIds", QVariantList{}}});
+    QTRY_COMPARE(defaults.size(), 1);
+    QCOMPARE(defaults.last()[3].toString(), "");
+    const auto copy = storage.readDraft(scope, defaults.last()[2].toMap().value("draftId").toString());
+    QVERIFY(copy.ok());
+    QCOMPARE(copy.draft.identityId, work->id);
+    QVERIFY(copy.draft.plainBody.endsWith(u"Saturday?\n\n-- \nWork signature"));
+    QCOMPARE(copy.draft.signatureRange.value("start").toInt(), copy.draft.plainBody.indexOf(u"\n\n-- \n"));
     auto *reader = view->findChild<QObject *>(u"emailWideReader"_s);
     QVERIFY(reader);
     auto *action = reader->findChild<QQuickItem *>(u"emailRespond-replyAll"_s);
@@ -345,6 +392,9 @@ void EmailDraftsTest::replyThroughReader()
     QVERIFY(saved.ok() && saved.draft.interrupted);
     QCOMPARE(saved.draft.identityId, shop->id);
     QCOMPARE(saved.draft.identityAddress, shop->address);
+    QVERIFY(saved.draft.plainBody.startsWith(u"\n\n-- \nWorkshop 🌿\nStudio\n\n"));
+    QCOMPARE(saved.draft.plainBody.count(u"Workshop 🌿"), 1);
+    QCOMPARE(saved.draft.signatureRange.value("start"), 0);
     QCOMPARE(saved.draft.to, message.sender);
     QCOMPARE(saved.draft.cc, "morgan@example.test");
     QVERIFY(saved.draft.bcc.isEmpty());
@@ -359,6 +409,8 @@ void EmailDraftsTest::replyThroughReader()
     QCOMPARE(edited.draft.plainBody, text);
     QCOMPARE(edited.draft.inReplyTo, message.rfcMessageId);
     QCOMPARE(edited.draft.identityId, shop->id);
+    QCOMPARE(edited.draft.signatureRange.value("start"), 4);
+    QCOMPARE(edited.draft.signatureRange.value("quote"), 4);
     QVERIFY(edited.draft.interrupted);
 
     // Revocation cannot silently substitute the account default on reopen.
@@ -375,6 +427,8 @@ void EmailDraftsTest::replyThroughReader()
     QCOMPARE(done.first().at(3).toString(), "");
     QCOMPARE(done.first()[2].toMap().value("identityAddress").toString(), shop->address);
     QCOMPARE(done.first()[2].toMap().value("identityId").toString(), shop->id);
+    QCOMPARE(done.first()[2].toMap().value("plainBody").toString(), text);
+    QCOMPARE(done.first()[2].toMap().value("signatureRange").toMap(), edited.draft.signatureRange);
     mail.requestDraft("defaultIdentity", draftScope, {{"identityId", QString{}}});
     QTRY_COMPARE(account().value("suggestedIdentityId").toString(), primary->id);
     QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
@@ -408,7 +462,11 @@ void EmailDraftsTest::outboxAcrossWindows()
         backend.unregisterService(QString::fromLatin1(emailBusName));
     });
 
-    const auto body = u"Meet at the studio at noon."_s;
+    const auto note = u"Meet at the studio at noon."_s;
+    const auto signature = u"\n\n-- \nPrint studio"_s;
+    const auto body = note + signature;
+    QVERIFY(storage.setSignature(scope, sender->id, {{"text", u"Print studio"_s},
+        {"newMessages", true}, {"replies", false}, {"placement", u"beforeQuote"_s}}).ok());
     const auto bcc = u"records@example.test"_s;
     const auto payload = QByteArray::fromHex("010002ff");
     QVariantMap selection;
@@ -458,6 +516,7 @@ void EmailDraftsTest::outboxAcrossWindows()
             QTRY_VERIFY(control(u"emailCompose") && control(u"emailCompose")->isEnabled());
             QVERIFY(click(u"emailCompose"));
             QVERIFY(control(u"emailDraftBody"));
+            QTRY_COMPARE(control(u"emailDraftBody")->property("text").toString(), signature);
             QVERIFY(control(u"emailDraftSubject")->setProperty("text", u"Print workshop"_s));
             QVERIFY(control(u"emailDraftTo")->setProperty("text", u"avery@example.test"_s));
             QVERIFY(click(u"emailDraftCopies"));
@@ -505,7 +564,8 @@ void EmailDraftsTest::outboxAcrossWindows()
         QCOMPARE(row.value("outboxId").toString(), outboxId);
         QCOMPARE(row.value("draftId"), selection.value("draftId"));
         QCOMPARE(row.value("state").toString(), reopening ? u"retryable"_s : u"queued"_s);
-        for (const auto key : {"bcc", "cc", "plainBody", "identityAddress", "attachments"})
+        for (const auto key : {"bcc", "cc", "plainBody", "identityAddress", "attachments",
+                               "signature", "signatureRange"})
             QVERIFY(!row.contains(key));
         const auto drafts = storage.listDrafts(scope, 0, 50);
         QVERIFY(drafts.ok() && drafts.drafts.isEmpty());
@@ -534,6 +594,8 @@ void EmailDraftsTest::outboxAcrossWindows()
         QVERIFY(saved.draft.revision > selection.value("revision").toULongLong());
         QCOMPARE(saved.draft.identityId, sender->id);
         QCOMPARE(saved.draft.plainBody, body);
+        QCOMPARE(saved.draft.signatureRange.value("start").toInt(), note.size());
+        QCOMPARE(saved.draft.signatureRange.value("length").toInt(), signature.size());
         QCOMPARE(saved.draft.bcc, bcc);
         QCOMPARE(saved.draft.cc, "morgan@example.test");
         QCOMPARE(saved.draft.attachmentCount, 1);

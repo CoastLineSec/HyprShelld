@@ -275,6 +275,8 @@ private slots:
   void migratesTextDraftsWithoutChangingRevision();
   void upgradesExistingLocalDrafts();
   void verifiedSendersFollowActiveBindings();
+  void signaturesFollowVerifiedIdentities();
+  void signatureRangesFollowDraftRevisions();
   void migratesDraftsWithoutGuessingSenders();
   void interruptedDraftRecovery();
   void draftOutboxQuiescenceRetention();
@@ -2261,6 +2263,142 @@ BEGIN SELECT RAISE(ABORT,'fixture'); END;
   const auto retired = storage.retireProfile(fresh.profileId, fresh.bindingReceipt, 4,
                                              QStringLiteral("remove-empty"));
   QVERIFY(retired.ok() && retired.removed);
+}
+
+void EmaildStorageTest::signaturesFollowVerifiedIdentities() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  const auto other = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope second{other.profileId, other.bindingReceipt, 1};
+  const auto primary = Identity::make(u"sender", u"me@example.test", {}, true).value();
+  const auto alias = Identity::make(u"sender", u"alias@example.test").value();
+  const auto database = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  QVERIFY(storage.replaceIdentities(scope, {primary, alias}, true).ok());
+  QVERIFY(storage.replaceIdentities(second, {alias}, true).ok());
+  QVERIFY(storage.setDefaultIdentity(scope, alias.id).ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+DROP TABLE identity_signatures;
+DROP TABLE draft_signature_ranges;
+INSERT INTO sending_identities VALUES('legacy','Work','alias@example.test','Legacy');
+PRAGMA user_version=19;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  const auto migrated = storage.readIdentities(scope);
+  QCOMPARE(userVersion(database), int(emailStorageSchemaVersion));
+  QCOMPARE(migrated.defaultId, alias.id);
+  QVERIFY(migrated.signatures.isEmpty());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM sending_identities WHERE signature='Legacy'"), 1);
+
+  QVariantMap signature{{"text", QStringLiteral("Alex ☕\nStudio\tEast")},
+                        {"newMessages", true}, {"replies", false},
+                        {"placement", QStringLiteral("beforeQuote")}};
+  QVERIFY(!storage.setSignature(scope, id(), signature).ok());
+  QVERIFY(storage.setSignature(scope, alias.id, signature).ok());
+  for (const auto &invalid : {QString(4097, u'a'), QString(1, QChar(0xd800)),
+                              QStringLiteral("\n\t"), QStringLiteral("x\ry")}) {
+    auto fields = signature;
+    fields["text"] = invalid;
+    QVERIFY(!storage.setSignature(scope, alias.id, fields).ok());
+  }
+  auto fields = signature;
+  fields["placement"] = QStringLiteral("unknown");
+  QVERIFY(!storage.setSignature(scope, alias.id, fields).ok());
+  fields = signature;
+  fields["address"] = primary.address;
+  QVERIFY(!storage.setSignature(scope, alias.id, fields).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto restored = storage.readIdentities(scope);
+  QCOMPARE(restored.signatures.size(), 1);
+  QCOMPARE(restored.signatures.value(alias.id), signature);
+  QVERIFY(storage.readIdentities(second).signatures.isEmpty());
+  QVERIFY(storage.replaceIdentities(scope, {}, false).ok());
+  QVERIFY(storage.readIdentities(scope).signatures.isEmpty());
+  QVERIFY(!storage.setSignature(scope, alias.id, signature).ok());
+  QVERIFY(storage.replaceIdentities(scope, {alias, primary}, true).ok());
+  QCOMPARE(storage.readIdentities(scope).signatures.value(alias.id), signature);
+
+  // A failed refresh must preserve both the address and its local signature.
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+CREATE TRIGGER reject_prune BEFORE DELETE ON identity_signatures
+BEGIN SELECT RAISE(ABORT,'fixture'); END;
+)SQL"));
+  QVERIFY(!storage.replaceIdentities(scope, {primary}, true).ok());
+  QCOMPARE(storage.readIdentities(scope).signatures.value(alias.id), signature);
+  QVERIFY(createLegacyDatabase(database, "DROP TRIGGER reject_prune"));
+  QVERIFY(storage.replaceIdentities(scope, {primary}, true).ok());
+  QVERIFY(storage.replaceIdentities(scope, {primary, alias}, true).ok());
+  QVERIFY(storage.readIdentities(scope).signatures.isEmpty());
+  QVERIFY(storage.setSignature(scope, primary.id, signature).ok());
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 3;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope fresh{profile.profileId, profile.bindingReceipt, 3};
+  QVERIFY(!storage.setSignature(scope, primary.id, signature).ok());
+  QVERIFY(!storage.setSignature(fresh, primary.id, signature).ok());
+  QVERIFY(storage.replaceIdentities(fresh, {primary}, true).ok());
+  QVERIFY(storage.readIdentities(fresh).signatures.isEmpty());
+
+  // User-written text alone prevents automatic removal of this other profile.
+  QVERIFY(storage.setSignature(second, alias.id, signature).ok());
+  QVERIFY(storage.prepareProfilePause(second.profileId, second.bindingReceipt, 2).ok());
+  const auto retired = storage.retireProfile(second.profileId, second.bindingReceipt, 2, u"remove-empty");
+  QVERIFY(retired.ok() && !retired.removed);
+  QCOMPARE(retired.storedItems, 1ULL);
+}
+
+void EmaildStorageTest::signatureRangesFollowDraftRevisions() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto database = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto sender = Identity::make(u"sender", u"me@example.test").value();
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  const QVariantMap range{{"start", 2}, {"length", 10}, {"quote", 2}};
+  LocalDraft draft{.draftId = id(), .plainBody = QStringLiteral("🌻\n\n-- \nAlex\n\n> Hello"),
+                   .interrupted = true, .signatureRange = range};
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  draft.identityId = sender.id;
+  draft.identitySpecified = true;
+  draft.signatureRange["length"] = 2000;
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  draft.signatureRange = range;
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 1ULL);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto saved = storage.readDraft(scope, draft.draftId);
+  QVERIFY(saved.ok() && saved.draft.interrupted);
+  QCOMPARE(saved.draft.signatureRange, range);
+  QCOMPARE(saved.draft.plainBody, draft.plainBody);
+  const auto list = storage.listDrafts(scope, 0, 50);
+  QCOMPARE(list.drafts.size(), 1);
+  QVERIFY(list.drafts.first().signatureRange.isEmpty());
+
+  draft.signatureRange.clear();
+  QVERIFY(!storage.saveDraft(scope, draft).ok());
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.signatureRange, range);
+  draft.revision = 1;
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 2ULL);
+  QVERIFY(storage.readDraft(scope, draft.draftId).draft.signatureRange.isEmpty());
+  draft.revision = 2;
+  draft.signatureRange = range;
+  QCOMPARE(storage.saveDraft(scope, draft).revision, 3ULL);
+  QVERIFY(createLegacyDatabase(database, "UPDATE draft_signature_ranges SET block_start=4"));
+  const auto recovered = storage.readDraft(scope, draft.draftId);
+  QVERIFY(recovered.ok() && recovered.draft.signatureRange.isEmpty());
+  QCOMPARE(recovered.draft.plainBody, draft.plainBody);
+  QVERIFY(storage.discardDraft(scope, draft.draftId, 3).ok());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM draft_signature_ranges"), 0);
 }
 
 void EmaildStorageTest::migratesDraftsWithoutGuessingSenders() {

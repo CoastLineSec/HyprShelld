@@ -158,6 +158,11 @@ public slots:
                                                 const QString &bindingReceipt,
                                                 qulonglong bindingGeneration,
                                                 const QString &identityId);
+  [[nodiscard]] QVariantMap SetSignature(const QString &profileId,
+                                          const QString &bindingReceipt,
+                                          qulonglong bindingGeneration,
+                                          const QString &identityId,
+                                          const QVariantMap &signature);
   [[nodiscard]] bool SetInboxFolder(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong bindingGeneration, const QString &folderId, bool included);

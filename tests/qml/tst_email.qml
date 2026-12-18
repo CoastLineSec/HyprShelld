@@ -271,7 +271,7 @@ TestCase {
 
                 function newDraftId() { return "draft-" + (++identifiers); }
                 function requestDraft(operation, scope, values) {
-                    if (["reply", "replyAll", "forward", "defaultIdentity", "review", "queue",
+                    if (["reply", "replyAll", "forward", "defaultIdentity", "signature", "review", "queue",
                             "outbox", "retryOutbox", "cancelOutbox", "reviewOutbox", "sendOutbox",
                             "checkSubmission"].includes(operation)) {
                         writes.push({scope, operation, values});
@@ -319,6 +319,20 @@ TestCase {
                     } else if (!delaySave) {
                         acknowledge();
                     }
+                }
+                function finishSignature(error = "") {
+                    const {scope, values} = writes[writes.length - 1];
+                    if (!error) {
+                        profiles = profiles.map(profile => {
+                            if (profile.draftScope !== scope)
+                                return profile;
+                            const identities = profile.identities.map(sender => sender.id === values.identityId
+                                ? Object.assign({}, sender, {signature: values.signature.text ? values.signature : undefined})
+                                : sender);
+                            return Object.assign({}, profile, {identities});
+                        });
+                    }
+                    draftFinished("signature", scope, {}, error);
                 }
                 function acknowledge() {
                     const {scope, values, operation} = writes[writes.length - 1];
@@ -2830,6 +2844,148 @@ TestCase {
         compare(mail.writes[0].values.identityId, "personal-primary");
     }
 
+    function signatureDraft(automatic = true, saved = null) {
+        const window = draftWindow({width: 480, height: 480});
+        const profile = withSenders(window.mail.profiles[0]);
+        profile.identities.forEach((sender, i) => {
+            sender.signature = {text: i ? "CoastLine\nProofs" : "Alex Rivera", newMessages: automatic,
+                replies: true, placement: i ? "afterQuote" : "beforeQuote"};
+        });
+        window.mail.profiles = [profile];
+        window.view.selectLocalDrafts();
+        if (saved) {
+            window.view.editCreatedDraft(profile.profileId, Object.assign({
+                draftId: "draft-1", identityId: "local-primary", revision: "1"
+            }, saved));
+        } else {
+            compose(window);
+        }
+        return {window, mail: window.mail, body: draftControl(window, "Body"),
+            identity: draftControl(window, "Identity"), toggle: draftControl(window, "Signature")};
+    }
+
+    function test_signatureUntouched() {
+        const {window, mail, body} = signatureDraft();
+        compare(body.text, "\n\n-- \nAlex Rivera");
+        compare(body.cursorPosition, 0);
+        verify(!window.view.unsavedChanges);
+        wait(750);
+        compare(mail.writes.length, 0);
+        draftControl(window, "Done").click();
+        tryVerify(() => !findChild(window, "emailDraftBody"));
+        compare(mail.drafts.length, 0);
+    }
+
+    function test_signatureSwitchAndRecovery() {
+        const {window, mail, body, identity} = signatureDraft();
+        const note = "🎨 Saturday workshop";
+        body.insert(0, note);
+        identity.activated(1);
+        const expected = note + "\n\n-- \nCoastLine\nProofs";
+        compare(body.text, expected);
+        tryVerify(() => mail.drafts.length === 1);
+        compare(mail.drafts[0].plainBody, expected);
+        compare(mail.drafts[0].identityId, "local-proofs");
+        compare(mail.drafts[0].signatureRange, {start: note.length, length: expected.length - note.length, quote: -1});
+        draftControl(window, "Done").click();
+        tryVerify(() => !findChild(window, "emailDraftBody"));
+        // A preferences change does not rewrite a saved signature.
+        const account = mail.profiles[0];
+        const senders = account.identities.map(row => Object.assign({}, row, {
+            signature: Object.assign({}, row.signature, row.id === "local-proofs" ? {text: "New default"} : {})
+        }));
+        mail.profiles = [Object.assign({}, account, {identities: senders})];
+        const list = draftControl(window, "List");
+        tryCompare(list, "count", 1);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        const reopened = draftControl(window, "Body");
+        compare(reopened.text, expected);
+        verify(!window.view.unsavedChanges);
+        const sender = draftControl(window, "Identity");
+        compare(sender.currentIndex, 1);
+        sender.activated(0);
+        compare(sender.currentIndex, 0);
+        compare(reopened.text, note + "\n\n-- \nAlex Rivera");
+    }
+
+    function test_signatureReplyPlacement() {
+        const block = "\n\n-- \nAlex Rivera";
+        const quote = "\n\nOn Friday, Avery wrote:\n> Are we meeting tomorrow?";
+        const {body, identity} = signatureDraft(false, {
+            fresh: "reply", plainBody: block + quote, to: "avery@example.test",
+            signatureRange: {start: 0, length: block.length, quote: 0}
+        });
+        compare(body.text, block + quote);
+        const answer = "Yes, at noon.";
+        body.insert(0, answer);
+        identity.activated(1);
+        compare(body.text, answer + quote + "\n\n-- \nCoastLine\nProofs");
+        body.insert(answer.length, " See you then!");
+        identity.activated(0);
+        compare(body.text, answer + " See you then!" + block + quote);
+    }
+
+    function test_signatureExtended() {
+        const {body, identity} = signatureDraft();
+        body.insert(body.length, "\nAdditional details");
+        const extended = body.text;
+        identity.activated(1);
+        compare(body.text, extended);
+    }
+
+    function test_signatureUnmarkedBody() {
+        const plainBody = "See you soon\n\n-- \nAlex Rivera";
+        const {window, body, identity, toggle} = signatureDraft(true, {plainBody});
+        compare(body.text, plainBody);
+        toggle.click();
+        compare(body.text, plainBody);
+        verify(draftControl(window, "Notice").text.includes("already"));
+        verify(!window.view.unsavedChanges);
+        identity.activated(1);
+        compare(body.text, plainBody);
+    }
+
+    function test_signatureManualControl() {
+        const {body, identity, toggle} = signatureDraft(false);
+        compare(body.text, "");
+        verify(toggle.visible && toggle.enabled);
+        body.insert(0, "See you soon");
+        waitForPolish(toggle);
+        mouseClick(toggle);
+        compare(body.text, "See you soon\n\n-- \nAlex Rivera");
+        toggle.click();
+        compare(body.text, "See you soon");
+        identity.activated(1);
+        compare(body.text, "See you soon");
+        toggle.click();
+        compare(body.text, "See you soon\n\n-- \nCoastLine\nProofs");
+    }
+
+    function test_signatureEdited_data() {
+        return [{tag: "custom", replacement: "Thanks,\nAlex"}, {tag: "deleted", replacement: ""}];
+    }
+
+    function test_signatureEdited(data) {
+        const {window, mail, body, identity} = signatureDraft();
+        const note = "See you soon";
+        body.insert(0, note);
+        if (data.replacement) {
+            body.remove(body.text.indexOf("Alex Rivera"), body.length);
+            body.insert(body.length, data.replacement);
+        } else {
+            body.remove(note.length, body.length);
+        }
+        const edited = body.text;
+        identity.activated(1);
+        compare(body.text, edited);
+        draftControl(window, "Done").click();
+        tryVerify(() => mail.drafts.length === 1);
+        compare(mail.drafts[0].plainBody, edited);
+        verify(!mail.drafts[0].signatureRange);
+    }
+
     function test_newDraftIdentitySurvivesAutosaveAndDuplication() {
         const window = draftWindow({width: 480, height: 480});
         const mail = window.mail;
@@ -3510,6 +3666,102 @@ TestCase {
         tryCompare(reader, "opened", true);
         compare(window.view.selectedMessage.bodyText, "The new layout is ready for a careful review.");
         reader.close();
+    }
+
+    function signaturePreferences(window) {
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        waitForRendering(window.view);
+        mouseClick(findChild(dialog.contentItem, "emailSignaturesTab"));
+        const control = name => findChild(dialog.contentItem, "emailSignature" + name);
+        tryVerify(() => control("Text").visible);
+        return {dialog, control, editor: control("Text"), save: findChild(dialog, "emailPreferencesSave")};
+    }
+
+    function test_signaturePreferences() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const studio = graphProfile({profileId: "two", accountName: "Studio", draftScope: "studio"}, true);
+        mail.profiles = [withSenders(mail.profiles[0]), studio];
+        const {dialog, control, editor, save} = signaturePreferences(window);
+        verify(!dialog.dirty && !save.enabled);
+        compare(control("Account").count, 2);
+        compare(control("Identity").count, 2);
+        control("Identity").activated(1);
+        const signature = "Alex <proofs@local.test>\n<b>Print studio</b>";
+        editor.text = signature;
+        verify(control("New").checked && !control("Replies").checked);
+        control("New").click();
+        control("Replies").click();
+        const preview = control("Preview");
+        compare(preview.textFormat, Text.PlainText);
+        verify(preview.text.includes(signature));
+        const before = preview.text;
+        control("Placement").activated(1);
+        verify(preview.text.indexOf(signature) > before.indexOf(signature));
+        control("Account").activated(1);
+        compare(editor.text, "");
+        editor.text = "Studio bookings";
+        control("Account").activated(0);
+        control("Identity").activated(1);
+        compare(editor.text, signature);
+        compare(control("Placement").currentIndex, 1);
+        verify(!control("New").checked && control("Replies").checked);
+        save.click();
+        verify(!save.enabled);
+        compare(mail.writes.length, 1);
+        compare(mail.writes[0], {scope: "local", operation: "signature", values: {
+            identityId: "local-proofs", signature: {text: signature, newMessages: false, replies: true, placement: "afterQuote"}}});
+        mail.finishSignature();
+        compare(mail.writes.length, 2);
+        compare(mail.writes[1].scope, "studio");
+        compare(mail.writes[1].values.identityId, "primary");
+        mail.finishSignature("Try again");
+        verify(dialog.dirty && save.enabled);
+        compare(dialog.senderError, "Try again");
+        compare(editor.text, "Studio bookings");
+        save.click();
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2], mail.writes[1]);
+        mail.finishSignature();
+        tryCompare(dialog, "visible", false);
+        verify(!mail.profiles[0].identities[0].signature);
+        compare(mail.profiles[0].identities[1].signature.text, signature);
+        compare(mail.profiles[1].identities[0].signature.text, "Studio bookings");
+
+        signaturePreferences(window);
+        control("Identity").activated(1);
+        compare(editor.text, signature);
+        control("Clear").click();
+        compare(editor.text, "");
+        save.click();
+        compare(mail.writes[3].values.signature.text, "");
+        mail.finishSignature();
+        tryCompare(dialog, "visible", false);
+        verify(!mail.profiles[0].identities[1].signature);
+        compare(mail.profiles[1].identities[0].signature.text, "Studio bookings");
+    }
+
+    function test_signatureValidation() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const profile = withSenders(mail.profiles[0]);
+        mail.profiles = [profile];
+        const {dialog, editor, save} = signaturePreferences(window);
+        editor.text = "A".repeat(4097);
+        verify(!save.enabled);
+        editor.text = "A".repeat(4096);
+        verify(save.enabled);
+        editor.text = "Print\u0007shop";
+        verify(!save.enabled);
+        editor.text = "Workshop 🌿\nStudio";
+        verify(save.enabled);
+        mail.profiles = [Object.assign({}, profile, {draftScope: "replacement"})];
+        verify(dialog.dirty && !save.enabled);
+        compare(mail.writes.length, 0);
+        dialog.requestClose();
+        tryCompare(dialog, "confirmingDiscard", true);
     }
 
     function test_preferenceDefaultsAreScopedAndRetryOnlyUnsavedChanges() {

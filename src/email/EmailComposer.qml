@@ -46,7 +46,7 @@ Item {
     readonly property var review: reviewAddresses()
     property int nextIssue: 0
     readonly property bool empty: !toField.length && !ccField.length && !bccField.length
-        && !subjectField.length && !message.length && !attachments.count
+        && !subjectField.length && (!message.length || signature.onlySignature) && !attachments.count
     readonly property bool leaveOnly: conflict || queueUnconfirmed || !available
     readonly property var inputMethod: Qt.inputMethod
     signal finished(bool closeWindow)
@@ -102,6 +102,7 @@ Item {
         // A later refresh must not silently reassign a recovered message.
         identityId = session.draft.identityId || (revision === "0" ? profile?.suggestedIdentityId || "" : "");
         identityAddress = session.draft.identityAddress || sender.selected?.address || "";
+        signature.initialize(session.draft);
         initialized = true;
         if (revision === "0" || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
@@ -116,6 +117,7 @@ Item {
         if (initialized && revision === "0" && !pending && !identityId && profile?.suggestedIdentityId) {
             identityId = profile.suggestedIdentityId;
             identityAddress = sender.selected?.address || "";
+            signature.selectSender(sender.selected?.signature);
         }
     }
 
@@ -142,6 +144,8 @@ Item {
             subject: subjectField.text, plainBody: message.text, interrupted, includeAttachments: true};
         if (identityId)
             values.identityId = identityId;
+        if (identityId && signature.range)
+            values.signatureRange = signature.range;
         return values;
     }
 
@@ -505,10 +509,22 @@ Item {
                     onChosen: (id, address) => {
                         if (id === root.identityId)
                             return;
+                        root.inputMethod.commit();
+                        const next = sender.identities.find(row => row.id === id && row.address === address);
+                        if (!next || !signature.selectSender(next.signature))
+                            return;
                         root.identityId = id;
                         root.identityAddress = address;
                         root.edited();
                     }
+                }
+                EmailDraftSignature {
+                    id: signature
+                    editor: message
+                    settings: sender.selected?.signature ?? null
+                    locked: root.locked
+                    implicitHeight: sender.implicitHeight
+                    onProblem: detail => root.actionError = detail
                 }
             }
             RowLayout {

@@ -190,6 +190,7 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
            {"GetIdentities", {profileId, receipt, 1ULL}},
            {"SetDefaultIdentity", {profileId, receipt, 1ULL, uuid()}},
+           {"SetSignature", {profileId, receipt, 1ULL, uuid(), QVariantMap{}}},
            {"SetInboxFolder", {profileId, receipt, 1ULL, uuid(), true}},
            {"RequestSync", {uuid(), profileId, receipt, 1ULL}}}) {
     reply = invoke(strangerConnection, query.first, query.second);
