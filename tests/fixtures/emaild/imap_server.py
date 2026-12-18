@@ -382,6 +382,11 @@ def handle_connection(raw: socket.socket, context: ssl.SSLContext,
     stored = ()
     if mode.startswith("move"):
         active_mailboxes = audit.folders
+        if mode == "move-spam" and connection_number == 1:
+            active_mailboxes = tuple(
+                replace(item, name="Spam", attributes=("\\HasNoChildren",)) if item.name == "Junk" else item
+                for item in active_mailboxes)
+            audit.folders = active_mailboxes
         if mode == "move-localized" and connection_number == 1:
             active_mailboxes = tuple(
                 replace(item, name="Archiv") if item.name == "Archive" else item
@@ -814,7 +819,7 @@ def main() -> None:
                  "flags", "flags-starttls", "flags-limited", "flags-readonly",
                  "flags-denied", "flags-stale", "flags-changed", "flags-partial",
                  "flags-duplicate", "flags-lost",
-                 "move", "move-tagged", "move-starttls", "move-disabled", "move-localized",
+                 "move", "move-tagged", "move-spam", "move-starttls", "move-disabled", "move-localized",
                  "move-no-uidplus", "move-readonly", "move-denied", "move-lost",
                  "move-absent", "move-wrong-validity", "move-foreign",
                  "move-duplicate", "move-overflow", "move-conflict"),

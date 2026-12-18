@@ -40,11 +40,11 @@ QString line(const QString &text, qsizetype limit) {
 }
 
 QDBusMessage notice(const QString &owner, uint replace, const QString &title,
-                    const QString &body, const QStringList &actions) {
+                    const QString &body, const QStringList &actions, int duration = lifetimeMs) {
   auto call = request(owner, u"Notify"_s);
   call << u"Emaild"_s << replace << u"mail-unread"_s << title << body << actions
        << QVariantMap{{u"transient"_s, true}, {u"category"_s, u"email.arrived"_s}}
-       << lifetimeMs;
+       << duration;
   return call;
 }
 } // namespace
@@ -174,6 +174,47 @@ void MailNotifications::post(const ProfileScope &scope, const QStringList &ids,
   const auto result = storage_.notificationMessages(scope, selection);
   if (!result.ok() || result.messages.isEmpty())
     return;
+  recent.append(fresh);
+  if (recent.size() > 4096)
+    recent.remove(0, recent.size() - 4096);
+  present(scope, result, QDeadlineTimer(lifetimeMs), excerptId, excerpt);
+}
+
+void MailNotifications::refresh(const ProfileScope &scope, const QStringList &exclude) {
+  const auto &profile = scope.profileId;
+  if (!available() || !permitted(scope) || !groups_.contains(profile))
+    return;
+  const auto previous = groups_.value(profile);
+  auto ids = previous.ids;
+  if (!exclude.isEmpty())
+    ids.removeIf([&](const auto &id) { return exclude.contains(id); });
+  if (ids.isEmpty() || previous.expiry.hasExpired()) {
+    withdraw(profile);
+    return;
+  }
+  // Re-read aliases as well. The copy moved by the user may have a
+  // different local ID than the copy that supplied the preview.
+  const auto result = storage_.notificationMessages(scope, ids);
+  if (!result.ok() || result.messages.isEmpty()) {
+    withdraw(profile);
+  } else if (result.messages.size() != previous.ids.size()) {
+    // Never start another alert or extend the original privacy deadline.
+    if (previous.id)
+      present(scope, result, previous.expiry);
+    else
+      withdraw(profile);
+  }
+}
+
+void MailNotifications::present(const ProfileScope &scope, const NotificationMessages &result,
+                                QDeadlineTimer expiry, const QString &excerptId, const QString &excerpt) {
+  const auto &profile = scope.profileId;
+  const auto previous = groups_.value(profile);
+  const auto remaining = static_cast<int>(expiry.remainingTime());
+  if (remaining <= 0) {
+    withdraw(profile);
+    return;
+  }
   const auto &messages = result.messages;
   const auto &latest = messages.first();
   const auto count = messages.size();
@@ -192,7 +233,7 @@ void MailNotifications::post(const ProfileScope &scope, const QStringList &ids,
   for (const auto &item : messages)
     group.ids << item.messageId;
   group.serial = ++serial_;
-  group.expiry = QDeadlineTimer(lifetimeMs);
+  group.expiry = expiry;
   QStringList actions;
   const auto add = [&](Action action, const QString &label) {
     const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -205,14 +246,11 @@ void MailNotifications::post(const ProfileScope &scope, const QStringList &ids,
     if (std::ranges::all_of(messages, &NotificationMessage::canArchive))
       add(Action::Archive, count == 1 ? tr("Archive") : tr("Archive all"));
   }
-  recent.append(fresh);
-  if (recent.size() > 4096)
-    recent.remove(0, recent.size() - 4096);
   groups_.insert(profile, group);
   auto *watch = new QDBusPendingCallWatcher(bus_.asyncCall(
-      notice(owner_, previous.id, title, lines.join(u" · "_s), actions), 3000), this);
+      notice(owner_, previous.id, title, lines.join(u" · "_s), actions, remaining), 3000), this);
   connect(watch, &QDBusPendingCallWatcher::finished, this,
-          [this, watch, profile, serial = group.serial, owner = owner_] {
+          [this, watch, profile, serial = group.serial, owner = owner_, replace = previous.id] {
     watch->deleteLater();
     const QDBusPendingReply<uint> reply = *watch;
     auto current = groups_.find(profile);
@@ -225,6 +263,7 @@ void MailNotifications::post(const ProfileScope &scope, const QStringList &ids,
       return;
     }
     if (!reply.isValid() || !reply.value()) {
+      close(replace);
       groups_.erase(current);
       return;
     }

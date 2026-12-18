@@ -82,6 +82,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   read formatted or plain-text mail online or offline,
   [mark messages and manage stars](emaild.md#mark-messages-and-manage-stars),
   [archive, move and restore messages](emaild.md#organize-messages),
+  [manage junk mail](emaild.md#manage-junk-mail),
   download attachments, choose a From address, save replies and forwards as drafts,
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message)
   and send with [Gmail, Microsoft or Fastmail JMAP](emaild.md#send-a-message)

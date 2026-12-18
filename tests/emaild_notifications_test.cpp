@@ -3,6 +3,7 @@
 #include "notificationd/banner_protocol.h"
 
 #include <QDBusConnectionInterface>
+#include <QDBusPendingCallWatcher>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -189,6 +190,89 @@ private slots:
     delivery.reconcile({}, false);
     QTRY_VERIFY(!invoke(items.last(), 0));
     QCOMPARE(actions, 0);
+  }
+
+  void junkRetractsVisiblePreviewWithoutReplayingOtherMail() {
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(storage.open().ok());
+    Inbox inbox;
+    inbox.seed(storage, u"Subject"_s, u"message"_s);
+    const auto &ids = inbox.arrivals;
+    MailNotifications delivery(storage, engine, Protocol::shellServer, verified);
+    delivery.reconcile({{inbox.scope.profileId,
+        {inbox.profile, {5, false, false, true, u"message"_s}}}}, true);
+    delivery.post(inbox.scope, ids, ids.last(), u"Remove this"_s);
+    QTRY_COMPARE(items.size(), 1);
+    const auto first = items.first();
+    QVERIFY(first.text.contains(u"Remove this"));
+    delivery.refresh(inbox.scope, {ids.last()});
+    QTRY_COMPARE(items.size(), 2);
+    QCOMPARE(items.last().number, first.number);
+    QCOMPARE(items.last().title, u"1 new message"_s);
+    QVERIFY(!items.last().text.contains(u"Remove this"));
+    QVERIFY(!invoke(first, 1));
+
+    // A sync can independently classify the other message as junk.
+    ImapMessageEnvelope spam{.messageId = ids.first(), .uid = 2,
+        .internalDateUtcMs = 1'700'000'000'002LL, .rfcSize = 100,
+        .rfcMessageId = u"<2@example.test>"_s, .sender = u"Sender"_s,
+        .recipients = {u"reader@example.test"_s}, .subject = u"Subject"_s,
+        .systemFlags = imapMessageFlagJunk};
+    ImapEnvelopeBatch batch{.folderId = inbox.folder, .uidValidity = 41, .uidNext = 10,
+                            .cursor = u"cursor"_s, .messages = {spam}};
+    const auto update = storage.applyImapEnvelopeBatch(inbox.scope.profileId,
+        inbox.scope.bindingReceipt, 1, batch);
+    QVERIFY(update.ok() && update.newMessageIds.isEmpty());
+    const int closed = senderClosures;
+    delivery.refresh(inbox.scope);
+    QTRY_COMPARE(senderClosures, closed + 1);
+    QVERIFY(!invoke(items.last(), 0));
+    delivery.post(inbox.scope, ids);
+    QTest::qWait(60);
+    QCOMPARE(items.size(), 2);
+  }
+
+  void interruptedReportWithdrawsAfterWindowCloses() {
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(storage.open().ok());
+    Inbox inbox;
+    inbox.seed(storage, u"Private subject"_s, u"subject"_s);
+    EmailEngineService service(storage, nullptr, [&](const auto &peer) {
+      return peer == app.baseService();
+    });
+    service.setNotificationRuntime(engine, Protocol::shellServer, verified, [] { return false; });
+    EmailEngineService::SyncCompletion pending;
+    service.setSyncRuntime([&](auto, MailboxTarget target, auto finish) {
+      if (target.background) {
+        EmailSyncOutcome response{u"metadata-ready"_s, {}};
+        response.newMessageIds = inbox.arrivals;
+        finish(response);
+      } else if (target.organization && target.organization->action == u"junk") {
+        pending = std::move(finish);
+      } else {
+        return false;
+      }
+      return true;
+    }, [](auto) {});
+    QVERIFY(engine.registerObject(emailObjectPath, &service, QDBusConnection::ExportAllSlots));
+    service.setSyncConditions({.online = true, .meteringKnown = true});
+    QTRY_COMPARE_WITH_TIMEOUT(items.size(), 1, 10000);
+    const auto before = senderClosures;
+    auto request = QDBusMessage::createMethodCall(emailBusName, emailObjectPath, emailBusName,
+                                                  u"OrganizeMessages"_s);
+    request << inbox.scope.profileId << inbox.scope.bindingReceipt << qulonglong(1)
+            << inbox.folder << inbox.arrivals << u"junk"_s << QString{} << QString{};
+    QDBusPendingCallWatcher watcher(app.asyncCall(request));
+    QTRY_VERIFY(pending);
+    QVERIFY(app.unregisterService(u"org.hyprshelld.EmailApp1"_s));
+    pending({u"uncertain"_s, {}});
+    QTRY_VERIFY(watcher.isFinished());
+    QVERIFY(app.registerService(u"org.hyprshelld.EmailApp1"_s));
+    QVERIFY(watcher.isError());
+    QTRY_COMPARE(senderClosures, before + 1);
+    QVERIFY(!invoke(items.last(), 0));
   }
 
   void scheduledActions() {

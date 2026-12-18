@@ -299,7 +299,8 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
     QVERIFY(storage.reconcileProfile(profile).ok());
     QVector<ImapFolderInventoryEntry> inventory{
         fixed(inbox(id()), "inbox", "Inbox"), fixed(inbox(id()), "sent", "Sent"),
-        fixed(inbox(id()), "trash", "Trash"), fixed(inbox(id()), "archive", "Archive")};
+        fixed(inbox(id()), "trash", "Trash"), fixed(inbox(id()), "archive", "Archive"),
+        fixed(inbox(id()), "junk", "Junk")};
     if (profile.profileId == fastmail.profileId)
       inventory.append(fixed(inbox(aliasId), "none", "Orders/shop@example.test"));
     for (const auto &folder : inventory) {
@@ -329,7 +330,7 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   const auto unified = [&](const QString &role) {
     return call("GetUnifiedPage", {role, 0LL, QString{}, 50u}).value("messages").toList();
   };
-  for (const auto &role : {"inbox", "sent", "trash"}) {
+  for (const auto &role : {"inbox", "sent", "trash", "junk"}) {
     const auto messages = unified(role);
     QCOMPARE(messages.size(), 3);
     QSet<QString> names;
@@ -380,6 +381,7 @@ void EmaildMailboxServiceTest::unifiedMailboxesPreserveAliasesAcrossProviders() 
   QCOMPARE(unified("inbox").size(), 3);
   QCOMPARE(unified("sent").size(), 3);
   QCOMPARE(unified("trash").size(), 3);
+  QCOMPARE(unified("junk").size(), 3);
   QVERIFY(call("GetUnifiedPage", {QStringLiteral("archive"), 0LL, QString{}, 10u})
               .contains("error"));
 }
@@ -568,11 +570,14 @@ void EmaildMailboxServiceTest::organizationRequiresBoundOneUseUndo() {
         generation, folder, selection, action, dest, token});
   };
   QVERIFY(send("archive").contains("error"));
+  QVERIFY(send("junk").contains("error"));
   trusted = true;
   QVERIFY(send("delete").contains("error"));
   QVERIFY(send("move").contains("error"));
   QVERIFY(send("move", folder).contains("error"));
   QVERIFY(send("trash", destination).contains("error"));
+  QVERIFY(send("junk", destination).contains("error"));
+  QVERIFY(send("not-junk", {}, id()).contains("error"));
   QVERIFY(send("archive", {}, id()).contains("error"));
   QVERIFY(send("trash", {}, {}, {original, original}).contains("error"));
   QVERIFY(send("trash", {}, {}, {original}, 8).contains("error"));
@@ -608,6 +613,13 @@ void EmaildMailboxServiceTest::organizationRequiresBoundOneUseUndo() {
   service.setAuthorityAvailable(true);
   QVERIFY(send("undo", {}, another).contains("error"));
   QCOMPARE(requests, 4);
+  for (const auto &action : {QStringLiteral("junk"), QStringLiteral("not-junk")}) {
+    const auto report = send(action);
+    QCOMPARE(report.value("state").toString(), QStringLiteral("complete"));
+    QCOMPARE(report.value("confirmed").toStringList(), QStringList{original});
+    QVERIFY(report.value("undoToken").toString().isEmpty());
+    QCOMPARE(observed.organization->action, action);
+  }
 }
 
 void EmaildMailboxServiceTest::organizationPreservesOfflineCopiesAndLabels() {

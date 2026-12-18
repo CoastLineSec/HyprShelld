@@ -737,6 +737,9 @@ ImapSpecialUse specialUse(CamelFolderInfoFlags flags,
     return ImapSpecialUse::Inbox;
   if (name == u"sent" || name == u"sent items" || name == u"sent messages")
     return ImapSpecialUse::Sent;
+  if (name == u"junk" || name == u"junk email" || name == u"junk e-mail" ||
+      name == u"spam" || name == u"junk mail")
+    return ImapSpecialUse::Junk;
   if (name == u"archive")
     return ImapSpecialUse::Archive;
   if (name == u"trash" || name == u"deleted items" || name == u"deleted messages")

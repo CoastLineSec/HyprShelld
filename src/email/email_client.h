@@ -115,6 +115,7 @@ public:
     Q_INVOKABLE void selectProfile(const QString &profileId);
     Q_INVOKABLE void selectFolder(const QString &profileId, const QString &folderId);
     Q_INVOKABLE QVariantList moveDestinations(const QStringList &ids) const;
+    Q_INVOKABLE QStringList junkMethods(const QStringList &ids) const;
     Q_INVOKABLE QStringList organizationActions(const QStringList &ids) const;
     Q_INVOKABLE void organizeMessages(const QStringList &ids, const QString &action, const QString &destinationId);
     Q_INVOKABLE void undoOrganization();

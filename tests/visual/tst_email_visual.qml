@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history", "background", "permission", "notifications"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "search", "filters", "history", "background", "permission", "notifications"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -154,7 +154,9 @@ TestCase {
                 appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
         }
         const searching = ["search", "filters", "history"].includes(data.state);
-        const managing = ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
+        const junkReview = ["junk", "not-junk"].includes(data.state);
+        const junkFolder = ["not-junk", "all-junk"].includes(data.state);
+        const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
         const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
@@ -272,11 +274,11 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (searching || managing || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
+        } else if (searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = searching || managing || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
-            const role = sent ? "sent" : "inbox";
+            const unified = searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
+            const role = junkFolder ? "junk" : sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
             const rows = profiles().map(profile => ({
@@ -285,12 +287,12 @@ TestCase {
                 profileId: profile.profileId, unread: profile.profileId === "studio" ? 1 : 2,
                 statusText: "Headers available", draftScope: profile.profileId, syncEligible: true
             }));
-            rows.unshift(...["inbox", "sent", "trash"].map((kind, index) => ({
-                profileId: "unified-" + kind, accountName: ["All Inboxes", "All Sent", "All Trash"][index],
+            rows.unshift(...["inbox", "sent", "trash", "junk"].map((kind, index) => ({
+                profileId: "unified-" + kind, accountName: ["All Inboxes", "All Sent", "All Trash", "All Junk"][index],
                 unified: true, role: kind, syncEligible: true
             })));
             window.mail.profiles = data.state === "sender" ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
-            window.mail.folders = unified ? [{profileId, folderId, name: sent ? "All Sent" : "All Inboxes", role}]
+            window.mail.folders = unified ? [{profileId, folderId, name: rows.find(row => row.profileId === profileId).accountName, role}]
                 : folders().filter(folder => folder.profileId === profileId)
                     .map(folder => Object.assign({}, folder, {unread: folder.role === "inbox" ? 2 : 0}))
                     .concat([{profileId, folderId: "trash", name: "Trash", role: "trash"},
@@ -304,7 +306,7 @@ TestCase {
                     senderName: sent ? "Me" : message.senderName,
                     senderAddress: sent ? message.profileId === "studio" ? "hello@studio.test" : "art@coastline.test" : message.senderAddress,
                     unread: !sent && message.unread,
-                    folderName: unified ? sent ? "Sent" : message.messageId === "design" ? "Creative" : "Inbox" : "",
+                    folderName: junkFolder ? message.profileId === "studio" ? "Junk Email" : "Spam" : unified ? sent ? "Sent" : message.messageId === "design" ? "Creative" : "Inbox" : "",
                     recipients: data.state === "sender" && message.messageId === "design" ? "workshop@coastline.test, morgan@example.test"
                         : data.state === "reply" && message.messageId === "design" ? "alex@coastline.test, morgan@example.test"
                         : sent ? message.senderAddress : message.profileId === "studio" ? "hello@studio.test"
@@ -359,7 +361,7 @@ TestCase {
                     verify(point.x >= -0.5 && point.x + action.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + action.height <= window.height + 0.5);
                 }
-            } else if (!managing || !window.view.compact) {
+            } else if ((!managing || !window.view.compact) && data.state !== "all-junk") {
                 window.view.selectMessage("design");
                 verify(findChild(window, "emailReaderMetadataCopy").visible);
             }
@@ -378,12 +380,21 @@ TestCase {
                     compare(panel.selection.length, 1);
                 }
                 tryVerify(() => findChild(panel, "emailBulk-star").visible);
-                if (["organize", "move", "undo"].includes(data.state)) {
+                if (junkReview || ["organize", "move", "undo"].includes(data.state)) {
                     findChild(panel, "emailOrganizeSelection").click();
                     const dialog = findChild(window, "emailOrganization");
                     tryCompare(dialog, "opened", true);
                     const options = findChild(dialog, "emailOrganizationOptions");
-                    if (data.state !== "organize") {
+                    if (junkReview) {
+                        const index = options.model.findIndex(row => row.action === data.state);
+                        verify(index >= 0);
+                        tryVerify(() => !!options.itemAtIndex(index));
+                        options.itemAtIndex(index).click();
+                        const confirm = findChild(dialog, "emailJunkConfirm");
+                        tryVerify(() => confirm.visible && confirm.enabled);
+                        verify(findChild(dialog, "emailJunkDisclosure").text.includes("Microsoft"));
+                        verify(dialog.height <= window.height && dialog.width <= window.width);
+                    } else if (data.state !== "organize") {
                         const index = data.state === "move" ? 1 : 0;
                         tryVerify(() => !!options.itemAtIndex(index));
                         options.itemAtIndex(index).click();

@@ -646,11 +646,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
         QCOMPARE(client.density(), QStringLiteral("comfortable"));
         QCOMPARE(client.readingPane(), QStringLiteral("right"));
-        QCOMPARE(client.profiles().size(), 4);
+        QCOMPARE(client.profiles().size(), 5);
         QVERIFY(client.folders().isEmpty());
         QVERIFY(client.messages().isEmpty());
         const auto projected = client.profiles().first().toMap();
-        QCOMPARE(projected.size(), 11);
+        QCOMPARE(projected.size(), 12);
         QVERIFY(projected.value("backgroundEnabled").toBool());
         QVERIFY(!projected.contains("syncInterval"));
         QCOMPARE(projected.value("sendingProvider").toString(), QStringLiteral("Fastmail"));
@@ -1493,7 +1493,7 @@ private slots:
         value["profiles"] = QVariantList{value.value("profiles").toList().first()};
         value["revision"] = QVariant::fromValue(8ULL);
         runtime.replaceSnapshot(value);
-        QTRY_VERIFY(client.profiles().size() == 4 && !client.busy());
+        QTRY_VERIFY(client.profiles().size() == 5 && !client.busy());
         QCOMPARE(runtime.folderRequests.last(), archiveId);
         QVERIFY(client.profiles().first().toMap().value("syncing").toBool());
         client.synchronize(profileId);
@@ -1520,8 +1520,8 @@ private slots:
         client.start();
         QTRY_COMPARE(client.messages().size(), 1);
         const auto projected = client.profiles();
-        QCOMPARE(projected.size(), 8);
-        const QStringList providers{"", "", "", "SMTP", "Proton Mail Bridge", "Fastmail", "Gmail", "Microsoft"};
+        QCOMPARE(projected.size(), 9);
+        const QStringList providers{"", "", "", "", "SMTP", "Proton Mail Bridge", "Fastmail", "Gmail", "Microsoft"};
         for (int index = 0; index < providers.size(); ++index)
             QCOMPARE(projected.at(index).toMap().value("sendingProvider").toString(), providers.at(index));
         QCOMPARE(runtime.roles.last(), QStringLiteral("inbox"));
@@ -1541,6 +1541,18 @@ private slots:
         QCOMPARE(client.messages().first().toMap().value("folderName").toString(), QStringLiteral("trash"));
         client.synchronize("unified-trash");
         QTRY_COMPARE(runtime.targets.count("trash"), 4);
+        for (int i = 5; i < 10; ++i) {
+            QTRY_VERIFY(runtime.syncRequests.size() > i);
+            emit runtime.MailboxChanged(runtime.syncRequests.at(i), "metadata-ready", {});
+        }
+        QTRY_VERIFY(!client.profiles().first().toMap().value("syncing").toBool() && !client.busy());
+        client.selectProfile("unified-junk");
+        QTRY_COMPARE(client.activeFolder(), QStringLiteral("unified-junk"));
+        QCOMPARE(client.messages().first().toMap().value("folderName").toString(), QStringLiteral("junk"));
+        client.synchronize("unified-junk");
+        QTRY_COMPARE(runtime.targets.count("junk"), 4);
+        emit runtime.MailboxChanged(runtime.syncRequests.at(10), "metadata-ready", {});
+        QTRY_COMPARE(runtime.targets.count("junk"), 5);
     }
 
     void customInboxesKeepSelectionAndHonorPermissions()
@@ -1590,14 +1602,14 @@ private slots:
         client.start();
         QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
         const auto reads = runtime.unifiedReads;
-        QCOMPARE(client.profiles().at(3).toMap().value("unread").toULongLong(), 204ULL);
+        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 204ULL);
         runtime.inboxUnread[profileId] = 155ULL;
         client.setMessageFlag(ids, "read");
         client.setMessageFlag(ids, "unread");
         QTRY_VERIFY(finished.size() == 1 && !client.busy());
         QCOMPARE(runtime.unifiedReads, reads + 1);
-        QCOMPARE(client.profiles().at(3).toMap().value("unread").toULongLong(), 155ULL);
-        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 19ULL);
+        QCOMPARE(client.profiles().at(4).toMap().value("unread").toULongLong(), 155ULL);
+        QCOMPARE(client.profiles().at(5).toMap().value("unread").toULongLong(), 19ULL);
         QCOMPARE(runtime.flagRequests, (QList<QVariantList>{
             {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(0, 50), "read"},
             {profileId, bindingReceipt, 4ULL, inboxId, ids.mid(50, 1), "read"},
@@ -1614,6 +1626,77 @@ private slots:
         QCOMPARE(runtime.flagRequests.last(), (QVariantList{profileId, bindingReceipt, 4ULL, inboxId, retry, "read"}));
         QVERIFY(finished.last().at(1).toStringList().isEmpty());
         QVERIFY(finished.last().at(2).toString().isEmpty());
+    }
+
+    void combinedJunkUsesPerAccountPolicyAndNeverReplaysUncertainReports()
+    {
+        auto snapshot = imapSnapshot(2);
+        auto profiles = snapshot.value("profiles").toList();
+        auto first = profiles.first().toMap();
+        auto second = profiles.last().toMap();
+        first["adapterKind"] = "gmail-api";
+        second["adapterKind"] = "microsoft-graph-mail";
+        snapshot["profiles"] = QVariantList{first, second};
+        const auto other = second.value("profileId").toString();
+        FakeEmailRuntime runtime(snapshot);
+        const auto ids = runtime.populateCombinedPage(second);
+        const auto junkId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        auto boxes = filingChoices();
+        boxes.append(QVariantMap{{"folderId", junkId}, {"name", "Spam"}, {"role", "junk"}});
+        runtime.filingFolders = {{profileId, boxes}, {other, boxes}};
+        const QList<QStringList> groups{ids.mid(0, 50), ids.mid(50, 1), ids.mid(51, 1), ids.mid(52)};
+        for (const auto &group : groups) {
+            const bool lost = group == groups.last();
+            runtime.moveReplies.append(QVariantMap{{"state", lost ? "uncertain" : "complete"},
+                {"confirmed", lost ? group.mid(0, 1) : group}, {"undoToken", QString{}}});
+        }
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::organizationFinished);
+        client.start();
+        QTRY_VERIFY(client.messages().size() == 100 && !client.busy());
+        QCOMPARE(client.junkMethods(ids), QStringList({"gmail", "microsoft"}));
+        QVERIFY(client.junkMethods({ids.first(), ids.first()}).isEmpty());
+        QVERIFY(client.organizationActions(ids).contains("junk"));
+        QVERIFY(!client.organizationActions(ids).contains("not-junk"));
+        const auto before = runtime.combinedMessages;
+        runtime.combinedMessages = before.mid(53);
+        client.organizeMessages(ids, "junk", {});
+        client.organizeMessages(ids, "junk", {});
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().at(1).toStringList(), ids.mid(53));
+        QCOMPARE(done.first().at(4).toInt(), 53);
+        QVERIFY(done.first().at(2).toString().contains("uncertain"));
+        QVERIFY(!done.first().at(3).toBool());
+        QVERIFY(!client.canUndoOrganization());
+        QCOMPARE(runtime.moves.size(), 4);
+        for (int i = 0; i < groups.size(); ++i) {
+            const auto &sent = runtime.moves.at(i);
+            QCOMPARE(sent.at(0).toString(), i == 3 ? other : profileId);
+            QCOMPARE(sent.at(4).toStringList(), groups.at(i));
+            QCOMPARE(sent.at(5).toString(), "junk");
+            QVERIFY(sent.at(6).toString().isEmpty() && sent.at(7).toString().isEmpty());
+        }
+
+        auto entry = before.first().toMap();
+        entry["folderId"] = junkId;
+        entry["folderName"] = "Spam";
+        runtime.combinedMessages = {entry};
+        client.selectProfile("unified-junk");
+        QTRY_VERIFY(client.activeFolder() == "unified-junk" && !client.busy());
+        const QStringList restore{ids.first()};
+        QCOMPARE(client.organizationActions(restore), QStringList{"not-junk"});
+        client.organizeMessages(restore, "move", inboxId);
+        QCOMPARE(runtime.moves.size(), 4);
+        runtime.moveReplies.append(QVariantMap{{"state", "complete"},
+            {"confirmed", restore}, {"undoToken", QString{}}});
+        client.organizeMessages(restore, "not-junk", {});
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(runtime.moves.size(), 5);
+        QCOMPARE(runtime.moves.last().at(3).toString(), junkId);
+        QCOMPARE(runtime.moves.last().at(5).toString(), "not-junk");
+        QCOMPARE(done.last().at(4).toInt(), 1);
+        QVERIFY(!client.canUndoOrganization());
     }
 
     void combinedMoveUndoUsesOnlyConfirmedRowsAndTheirOwnTokens()
@@ -3086,7 +3169,7 @@ private slots:
         QVERIFY(replacement.start());
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
         QCOMPARE(client.density(), QStringLiteral("compact"));
-        QCOMPARE(client.profiles().size(), 4);
+        QCOMPARE(client.profiles().size(), 5);
     }
 
     void missingServiceDoesNotInventAvailability()

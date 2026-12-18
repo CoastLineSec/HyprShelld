@@ -27,9 +27,10 @@ TestCase {
         verify(window !== null);
         const mail = window.mail;
         window.view.htmlAvailable = true;
-        mail.profiles = ["All Inboxes", "All Sent", "All Trash", "CoastLine", "Studio"].map((accountName, index) =>
-            ({profileId: "account" + index, accountName, unified: index < 3, role: ["inbox","sent","trash"][index] || "",
-              syncEligible: true, unread: index === 3 ? 2 : index === 4 ? 1 : 0, statusText: "Headers available"}));
+        const roles = ["inbox", "sent", "trash", "junk"];
+        mail.profiles = ["All Inboxes", "All Sent", "All Trash", "All Junk", "CoastLine", "Studio"].map((accountName, index) =>
+            ({profileId: "account" + index, accountName, unified: index < roles.length, role: roles[index] || "",
+              syncEligible: true, unread: index === roles.length ? 2 : index === roles.length + 1 ? 1 : 0, statusText: "Headers available"}));
         mail.folders = [{profileId: "account0", folderId: "inboxes", name: "All Inboxes", role: "inbox"}];
         mail.messages = [
             ["Avery Stone", "Your print workshop reservation", "10:42", "Studio", "Workshops"],

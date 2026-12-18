@@ -114,8 +114,13 @@ ApplicationWindow {
         property bool canUndoOrganization: false
         property bool organizing: false
         signal organizationFinished(string action, var failedIds, string error, bool retryable, int completed)
+        function junkMethods(ids) {
+            return ids.includes("studio-one") ? ["gmail", "microsoft"] : ["gmail"];
+        }
         function organizationActions(ids) {
-            return ids.includes("studio-one") ? ["archive", "trash"] : ["archive", "move", "trash"];
+            if (folders[0]?.role === "junk")
+                return ["not-junk"];
+            return ids.includes("studio-one") ? ["archive", "junk", "trash"] : ["archive", "move", "junk", "trash"];
         }
         function moveDestinations(ids) {
             return ["Contracts", "Creative", "Print workshops", "Receipts", "Travel"].map((name, index) =>
@@ -123,7 +128,7 @@ ApplicationWindow {
         }
         function organizeMessages(ids, action, destination) {
             messages = messages.filter(message => !ids.includes(message.messageId));
-            canUndoOrganization = true;
+            canUndoOrganization = action !== "junk" && action !== "not-junk";
             organizationFinished(action, [], "", false, ids.length);
         }
         property bool changingFlags: false

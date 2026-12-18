@@ -208,7 +208,10 @@ known per-account Inbox counts in `inboxUnread`, independent of search,
 pagination and additional alias folders. GetMailbox and GetUnifiedInbox
 remain available for existing clients. SetInboxFolder changes only a local
 preference for a selectable custom folder. All Inboxes includes these folders
-alongside actual Inboxes. All Sent and All Trash use server folder roles.
+alongside actual Inboxes. All Sent, All Trash and All Junk use server
+folder roles. Junk is excluded from inbox alerts and matching API label
+copies are hidden in All Inboxes. IMAP follows physical folder membership
+even if the server retains a junk flag on a restored message.
 A successful activation alone says nothing about synchronization health.
 ListSearchFolders checks the selected account receipt and generation before
 returning selectable local folder IDs and names. SearchMessages accepts
@@ -233,8 +236,11 @@ a message never requests a read-status change. Recheck the folder after an
 interruption. Retrying a change requires another explicit request.
 OrganizeMessages uses the same peer, binding and group bounds. Both page
 methods project `filingFolders` with account-local opaque folder IDs, names
-and filing roles. The engine resolves unambiguous Archive, Trash and Inbox
-destinations. A caller-selected folder must belong to the same profile.
+and filing roles. The engine resolves unambiguous Archive, Trash, Junk and
+Inbox destinations. A caller-selected folder must belong to the same profile.
+Only explicit `junk` and `not-junk` actions can enter and leave Junk.
+These require user confirmation and always return an empty undoToken.
+A separate `not-junk` request restores to that account's Inbox.
 The response contains a state, confirmed local IDs and an opaque undoToken.
 Undo requires the exact original account, folder and confirmed selection,
 including after partial success. A fresh receipt may cover refused rows.

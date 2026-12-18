@@ -26,6 +26,7 @@ public:
   void reconcile(const QMap<QString, SyncSchedule> &schedules, bool enabled);
   void post(const ProfileScope &scope, const QStringList &ids,
             const QString &excerptId = {}, const QString &excerpt = {});
+  void refresh(const ProfileScope &scope, const QStringList &exclude = {});
   void withdraw(const QString &profileId);
   void reportFailure(const ProfileScope &scope);
   [[nodiscard]] bool available() const { return !owner_.isEmpty(); }
@@ -49,6 +50,8 @@ private:
     QDeadlineTimer expiry;
   };
 
+  void present(const ProfileScope &scope, const NotificationMessages &result,
+               QDeadlineTimer expiry, const QString &excerptId = {}, const QString &excerpt = {});
   void resolve();
   void setOwner(const QString &owner);
   void close(uint id);

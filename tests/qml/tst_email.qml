@@ -45,12 +45,22 @@ TestCase {
                     {folderId: "work", name: "Work", role: "folder"}
                 ]
                 property var undoRows: []
+                property var classification: ({})
+                property bool canClassify: true
+                function junkMethods(ids) {
+                    return Array.from(new Set(ids.map(id => classification[id]).filter(Boolean)));
+                }
                 signal organizationFinished(string action, var failedIds, string error, bool retryable, int completed)
                 function organizationActions(ids) {
                     if (ids.includes("trashed"))
                         return ["restore"];
-                    return ids.includes("message-1") && ids.includes("message-2")
+                    if (ids.includes("junked"))
+                        return canClassify ? ["not-junk"] : [];
+                    const actions = ids.includes("message-1") && ids.includes("message-2")
                         ? ["archive", "trash"] : ["archive", "move", "trash"];
+                    if (canClassify && ids.every(id => classification[id]))
+                        actions.push("junk");
+                    return actions;
                 }
                 function moveDestinations(ids) { return destinations; }
                 function organizeMessages(ids, action, destination) {
@@ -68,7 +78,8 @@ TestCase {
                         messages = messages.concat(undoRows.filter(row => accepted.includes(row.messageId)));
                         undoRows = undoRows.filter(row => !accepted.includes(row.messageId));
                     } else if (accepted.length) {
-                        undoRows = messages.filter(row => accepted.includes(row.messageId));
+                        undoRows = ["junk", "not-junk"].includes(action) ? []
+                            : messages.filter(row => accepted.includes(row.messageId));
                         messages = messages.filter(row => !accepted.includes(row.messageId));
                     }
                     canUndoOrganization = !!undoRows.length;
@@ -1867,6 +1878,126 @@ TestCase {
         verify(!undo.visible);
     }
 
+    function chooseJunk(options) {
+        const index = options.model.findIndex(row => row.action === "junk");
+        verify(index >= 0);
+        tryVerify(() => !!options.itemAtIndex(index));
+        options.itemAtIndex(index).click();
+    }
+
+    function test_junkReviewBulkAndRetry() {
+        const window = managementWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.classification = {"message-1": "gmail", "message-2": "microsoft"};
+        const panel = findChild(window, "emailCompactMessages");
+        panel.selectPage();
+        const button = findChild(panel, "emailOrganizeSelection");
+        const options = openOrganization(window, button);
+        const dialog = findChild(window, "emailOrganization");
+        const confirm = findChild(dialog, "emailJunkConfirm");
+        const disclosure = findChild(dialog, "emailJunkDisclosure");
+        const cancel = findChild(dialog, "emailOrganizeCancel");
+        compare(options.count, 3);
+        options.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        tryCompare(cancel, "activeFocus", true);
+        verify(dialog.title.includes("2 messages") && confirm.visible && disclosure.visible);
+        verify(disclosure.text.includes("Gmail") && disclosure.text.includes("junk to Microsoft"));
+        verify(!disclosure.text.includes("Fastmail"));
+        compare(mail.moveRequests.length, 0);
+        verify(dialog.height <= 480 && dialog.width <= 480);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        compare(mail.moveRequests.length, 0);
+        compare(panel.selection.length, 2);
+
+        chooseJunk(openOrganization(window, button));
+        tryCompare(cancel, "activeFocus", true);
+        keyClick(Qt.Key_Tab);
+        tryCompare(confirm, "activeFocus", true);
+        keyClick(Qt.Key_Space);
+        tryCompare(dialog, "opened", false);
+        compare(mail.moveRequests[0], {action: "junk", ids: ["message-1", "message-2"], destination: ""});
+        mail.finishMove(["message-2"], "Could not connect.", true);
+        compare(panel.selection, ["message-2"]);
+        verify(!findChild(window, "emailUndoOrganization").visible);
+        const retry = findChild(window, "emailRetryOrganization");
+        tryVerify(() => retry.visible && retry.enabled);
+        retry.click();
+        tryCompare(dialog, "opened", true);
+        verify(confirm.visible && disclosure.text.includes("Microsoft") && !disclosure.text.includes("Gmail"));
+        compare(mail.moveRequests.length, 1);
+        confirm.click();
+        compare(mail.moveRequests[1].ids, ["message-2"]);
+        mail.finishMove();
+        verify(!panel.selecting && !retry.visible);
+        verify(!findChild(window, "emailUndoOrganization").visible);
+        verify(findChild(window, "emailMailboxNotice").text.includes("moved to Junk"));
+    }
+
+    function test_junkReaderRestoresToInbox() {
+        const window = managementWindow();
+        const mail = window.mail;
+        mail.folders = [{profileId: "all", folderId: "all", role: "junk", name: "All Junk"}];
+        mail.messages = [Object.assign({}, mail.messages[0], {messageId: "junked"})];
+        mail.classification = {junked: "fastmail"};
+        window.view.selectMessage("junked");
+        mail.reading = {messageId: "junked", state: "loaded", sourceScope: "profile-1"};
+        const reader = findChild(window, "emailWideReader");
+        const button = findChild(reader, "emailOrganizeMessage");
+        tryVerify(() => button.enabled);
+        const options = openOrganization(window, button);
+        const dialog = findChild(window, "emailOrganization");
+        verify(options.itemAtIndex(0).text.includes("Not junk"));
+        options.itemAtIndex(0).click();
+        const confirm = findChild(dialog, "emailJunkConfirm");
+        verify(confirm.visible && confirm.text.includes("Inbox"));
+        const text = findChild(dialog, "emailJunkDisclosure").text;
+        verify(text.includes("Fastmail") && text.includes("not junk") && text.includes("Inbox"));
+        confirm.click();
+        compare(mail.moveRequests[0].action, "not-junk");
+        mail.finishMove();
+        tryCompare(window.view, "selectedMessageId", "");
+        verify(!findChild(window, "emailUndoOrganization").visible);
+        verify(findChild(window, "emailMailboxNotice").text.includes("restored to Inbox"));
+    }
+
+    function test_junkReviewStaleAndUncertain() {
+        const window = managementWindow();
+        const mail = window.mail;
+        mail.classification = {"message-1": "move"};
+        const panel = findChild(window, "emailWideMessages");
+        const button = findChild(panel, "emailOrganizeSelection");
+        const dialog = findChild(window, "emailOrganization");
+        const confirm = findChild(dialog, "emailJunkConfirm");
+        panel.toggle(0);
+        chooseJunk(openOrganization(window, button));
+        const text = findChild(dialog, "emailJunkDisclosure").text;
+        verify(text.includes("IMAP") && !text.includes("report"));
+        mail.classification = {"message-1": "microsoft"};
+        confirm.click();
+        compare(mail.moveRequests.length, 0);
+        verify(findChild(window, "emailMailboxNotice").text.includes("changed"));
+        mail.canClassify = false;
+        const options = openOrganization(window, button);
+        verify(!options.model.some(row => row.action === "junk"));
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "opened", false);
+        mail.canClassify = true;
+        chooseJunk(openOrganization(window, button));
+        mail.canClassify = false;
+        confirm.click();
+        compare(mail.moveRequests.length, 0);
+        mail.canClassify = true;
+        chooseJunk(openOrganization(window, button));
+        confirm.click();
+        mail.finishMove(["message-1"], "Sync before trying again.");
+        compare(mail.moveRequests.length, 1);
+        verify(!findChild(window, "emailRetryOrganization").visible);
+        verify(!findChild(window, "emailUndoOrganization").visible);
+    }
+
     function test_organizationUnknownOutcomeAndRestore() {
         const window = managementWindow();
         const mail = window.mail;
@@ -3030,15 +3161,15 @@ TestCase {
         compare(mail.syncRequests.length, 0);
     }
 
-    function test_allSentAndTrashInCompactView() {
+    function test_allSentTrashAndJunkInCompactView() {
         const window = openWindow({width: 480, height: 480}, false);
-        const rows = ["inbox", "sent", "trash"].map(role => ({
+        const rows = ["inbox", "sent", "trash", "junk"].map(role => ({
             profileId: "unified-" + role, accountName: "All " + role, unified: true, syncEligible: true, role
         }));
         window.mail.profiles = rows.concat(sampleProfiles());
         window.mail.folders = rows.map(row => Object.assign({}, row, {folderId: row.profileId, name: row.accountName}));
         tryCompare(window.view, "selectedFolderId", "unified-inbox");
-        for (const role of ["sent", "trash"]) {
+        for (const role of ["sent", "trash", "junk"]) {
             const id = "unified-" + role;
             const sidebar = findChild(window, "emailCompactSidebar");
             tryVerify(() => !!findChild(sidebar, "emailProfile-" + id));
@@ -3049,7 +3180,7 @@ TestCase {
             findChild(window, "emailRefresh").click();
             findChild(window, "emailCompactBack").click();
         }
-        compare(window.mail.syncRequests, ["unified-sent", "unified-trash"]);
+        compare(window.mail.syncRequests, ["unified-sent", "unified-trash", "unified-junk"]);
     }
 
     function test_compactConnectedProfileKeepsOnlineAccountsRoute() {

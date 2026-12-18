@@ -20,6 +20,11 @@ ShellAppDialog {
     property var destinations: []
     property bool choosingFolder: false
     property string context: ""
+    property string classification: ""
+    property var methods: []
+    readonly property bool confirming: classification !== ""
+    readonly property bool marking: classification === "junk"
+    readonly property bool showingResult: resultTimer.running
     property var request: null
     property var failed: null
     property string notice: ""
@@ -41,9 +46,48 @@ ShellAppDialog {
         implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding + contentItem.implicitHeight)
     focus: true
     modal: true
-    title: choosingFolder ? qsTr("Move to folder")
+    title: marking ? (targets.length === 1 ? qsTr("Move message to Junk?") : qsTr("Move %1 messages to Junk?").arg(targets.length))
+        : confirming ? (targets.length === 1 ? qsTr("Restore message to Inbox?") : qsTr("Restore %1 messages to Inbox?").arg(targets.length))
+        : choosingFolder ? qsTr("Move to folder")
         : targets.length === 1 ? qsTr("Organize message") : qsTr("Organize %1 messages").arg(targets.length)
-    standardButtons: Dialog.Cancel
+    Timer {
+        id: resultTimer
+        interval: 8000
+        onTriggered: root.notice = ""
+    }
+
+    function review(action, ids, reader) {
+        const providers = Array.from(mail.junkMethods(ids)).sort();
+        if (!providers.length || !providers.every(key => ["gmail", "fastmail", "microsoft", "move"].includes(key))) {
+            close();
+            failed = {error: qsTr("The account changed. Sync the mailbox and try again.")};
+            return;
+        }
+        targets = ids.slice();
+        fromReader = reader;
+        classification = action;
+        methods = providers;
+        if (!visible)
+            open();
+        cancel.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function describeMethods() {
+        const lines = [];
+        if (methods.includes("gmail"))
+            lines.push(marking ? qsTr("Gmail applies the Spam label and removes the Inbox label.")
+                : qsTr("Gmail removes the Spam label and applies the Inbox label."));
+        if (methods.includes("fastmail"))
+            lines.push(marking ? qsTr("Fastmail marks the mail as junk and moves it to Spam.")
+                : qsTr("Fastmail marks the mail as not junk and returns it to Inbox."));
+        if (methods.includes("microsoft"))
+            lines.push(marking ? qsTr("Emaild reports the mail as junk to Microsoft and requests a move to Junk.")
+                : qsTr("Emaild reports the mail as not junk to Microsoft and requests a move to Inbox."));
+        if (methods.includes("move"))
+            lines.push(marking ? qsTr("IMAP accounts only move the mail to Junk.")
+                : qsTr("IMAP accounts only move the mail to Inbox."));
+        return lines.join("\n\n");
+    }
 
     function show(ids, reader, description) {
         if (!ready || visible || pending || !ids.length || !ids.every(id => visibleIds.includes(id)))
@@ -57,6 +101,8 @@ ShellAppDialog {
             {action: "archive", role: "archive", name: qsTr("Archive")},
             {action: "restore", role: "inbox", name: qsTr("Restore to Inbox")},
             {action: "move", role: "folder", name: qsTr("Move to folder…")},
+            {action: "junk", role: "junk", name: qsTr("Mark as junk…")},
+            {action: "not-junk", role: "inbox", name: qsTr("Not junk — restore to Inbox…")},
             {action: "trash", role: "trash", name: qsTr("Move to Trash")}
         ].filter(row => actions.includes(row.action));
         open();
@@ -65,6 +111,10 @@ ShellAppDialog {
     function choose(row) {
         if (!visible || !ready || !row)
             return;
+        if (row.action === "junk" || row.action === "not-junk") {
+            review(row.action, targets, fromReader);
+            return;
+        }
         if (row.action === "move") {
             destinations = Array.from(mail.moveDestinations(targets));
             search.clear();
@@ -79,17 +129,20 @@ ShellAppDialog {
         submit(ids, row.action || "move", row.folderId || "", reader);
     }
 
-    function submit(ids, action, destination, reader) {
+    function submit(ids, action, destination, reader, reviewed = []) {
         // A refresh can change membership, rights or the destination list
         // while the dialog is open. Never substitute another folder.
         if (!ready || pending || !ids.length || !ids.every(id => visibleIds.includes(id))
                 || !Array.from(mail.organizationActions(ids)).includes(action)
+                || ((action === "junk" || action === "not-junk") && (!reviewed.length
+                    || reviewed.join() !== Array.from(mail.junkMethods(ids)).sort().join()))
                 || (action === "move" && !Array.from(mail.moveDestinations(ids)).some(row => row.folderId === destination))) {
             failed = {error: qsTr("The selection or folder changed. Sync the mailbox and try again.")};
             return;
         }
         failed = null;
         notice = "";
+        resultTimer.stop();
         request = {ids, action, destination, reader, scope};
         mail.organizeMessages(ids, action, destination);
     }
@@ -108,6 +161,8 @@ ShellAppDialog {
             return;
         if (failed.action === "undo")
             undo();
+        else if (failed.action === "junk" || failed.action === "not-junk")
+            review(failed.action, failed.ids, failed.reader);
         else
             submit(failed.ids, failed.action, failed.destination, failed.reader);
     }
@@ -118,15 +173,29 @@ ShellAppDialog {
         failed = null;
     }
 
-    onScopeChanged: resetSelection()
+    onScopeChanged: {
+        resetSelection();
+        if (showingResult) {
+            resultTimer.stop();
+            notice = "";
+        }
+    }
     onAvailableChanged: if (!available) {
         resetSelection();
         notice = "";
     }
-    onCanUndoChanged: if (!canUndo) notice = ""
+    onCanUndoChanged: if (!canUndo && !showingResult) notice = ""
     onVisibleIdsChanged: if (visible && !targets.every(id => visibleIds.includes(id))) close()
-    onOpened: options.forceActiveFocus(Qt.TabFocusReason)
+    onOpened: {
+        if (confirming)
+            cancel.forceActiveFocus(Qt.TabFocusReason);
+        else
+            options.forceActiveFocus(Qt.TabFocusReason);
+    }
     onClosed: {
+        choosingFolder = false;
+        classification = "";
+        methods = [];
         targets = [];
         choices = [];
         destinations = [];
@@ -146,7 +215,13 @@ ShellAppDialog {
                 return;
             const remaining = job.ids.filter(id => failedIds.includes(id) && root.visibleIds.includes(id));
             root.settled(remaining, job.reader, completed);
-            if (completed && action !== "undo")
+            if (completed && (action === "junk" || action === "not-junk")) {
+                root.notice = action === "junk"
+                    ? (completed === 1 ? qsTr("1 message moved to Junk.") : qsTr("%1 messages moved to Junk.").arg(completed))
+                    : (completed === 1 ? qsTr("1 message restored to Inbox.") : qsTr("%1 messages restored to Inbox.").arg(completed));
+                if (!error && !failedIds.length)
+                    resultTimer.restart();
+            } else if (completed && action !== "undo")
                 root.notice = action === "archive"
                     ? (completed === 1 ? qsTr("1 message archived.") : qsTr("%1 messages archived.").arg(completed))
                     : action === "trash"
@@ -157,6 +232,36 @@ ShellAppDialog {
             if (error || failedIds.length)
                 root.failed = {action, ids: remaining, reader: job.reader, destination: job.destination,
                     retryable, error: error || qsTr("Some changes are unconfirmed. Sync the mailbox.")};
+        }
+    }
+
+    footer: RowLayout {
+        spacing: ControlMetrics.panelGap
+        Item { Layout.fillWidth: true }
+        EmailButton {
+            id: cancel
+            objectName: "emailOrganizeCancel"
+            Layout.topMargin: root.padding
+            Layout.bottomMargin: root.padding
+            Layout.rightMargin: root.confirming ? 0 : root.padding
+            text: qsTr("Cancel")
+            onClicked: root.reject()
+        }
+        EmailButton {
+            objectName: "emailJunkConfirm"
+            Layout.topMargin: root.padding
+            Layout.bottomMargin: root.padding
+            Layout.rightMargin: root.padding
+            visible: root.confirming
+            enabled: root.ready && root.confirming && !root.pending
+            text: root.marking ? qsTr("Move to Junk") : qsTr("Restore to Inbox")
+            highlighted: true
+            Accessible.description: disclosure.text
+            onClicked: {
+                const {targets, classification, fromReader, methods} = root;
+                root.close();
+                root.submit(targets, classification, "", fromReader, methods);
+            }
         }
     }
 
@@ -171,6 +276,26 @@ ShellAppDialog {
             textFormat: Text.PlainText
             color: ShellTheme.onSurfaceMuted
         }
+        ShellScrollView {
+            id: details
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: disclosure.implicitHeight
+            visible: root.confirming
+            clip: true
+            stableGutter: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            Label {
+                id: disclosure
+                objectName: "emailJunkDisclosure"
+                width: details.availableWidth
+                text: root.describeMethods()
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+        }
         ShellSearchField {
             id: search
             objectName: "emailDestinationSearch"
@@ -183,7 +308,7 @@ ShellAppDialog {
         }
         Label {
             Layout.fillWidth: true
-            visible: !options.count
+            visible: !root.confirming && !options.count
             text: root.choosingFolder ? qsTr("No matching folders.")
                 : qsTr("No actions are available for this selection. Try one account or folder at a time.")
             color: ShellTheme.onSurfaceMuted
@@ -192,7 +317,7 @@ ShellAppDialog {
         ListView {
             id: options
             objectName: "emailOrganizationOptions"
-            visible: count > 0
+            visible: !root.confirming && count > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: Math.min(6, count) * 46
@@ -222,7 +347,7 @@ ShellAppDialog {
                     spacing: 12
                     EmailIcon {
                         name: entry.modelData.role
-                        color: name === "trash" ? ShellTheme.error : ShellTheme.accentText
+                        color: name === "trash" || name === "junk" ? ShellTheme.error : ShellTheme.accentText
                     }
                     Label {
                         Layout.fillWidth: true

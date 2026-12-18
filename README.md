@@ -121,7 +121,8 @@ event, message or file consumer. A connected Email account stays off until you
 separately enable its non-secret profile for Emaild. Emaild creates a private
 profile without requesting folders or messages. On request, it reads folders
 and message headers from IMAP, Proton Mail Bridge, Gmail, Microsoft Graph and
-Fastmail JMAP. All Inboxes, All Sent and All Trash combine enabled accounts.
+Fastmail JMAP. All Inboxes, All Sent, All Trash and All Junk combine
+enabled accounts.
 Custom delivery folders can join All Inboxes. Optionally
 [schedule inbox checks](docs/emaild.md#schedule-inbox-checks) per account
 with network and battery controls. Choose [grouped new mail alerts](docs/emaild.md#new-mail-notifications)
@@ -132,7 +133,9 @@ on demand and leaves its read status unchanged. You can
 [mark messages as read or unread and manage stars](docs/emaild.md#mark-messages-and-manage-stars)
 one at a time or in batches. [Organize messages](docs/emaild.md#organize-messages)
 to archive them, move them between folders or restore them from Trash.
-You can undo the last move in the same session.
+You can undo the last move in the same session. Separately, you can
+[mark junk or restore it to Inbox](docs/emaild.md#manage-junk-mail)
+after reviewing what each provider will do.
 Emaild shows filtered HTML or plain text and
 saves a bounded offline copy. You can download selected attachments, preview
 images and PDFs, and save one file or a batch.

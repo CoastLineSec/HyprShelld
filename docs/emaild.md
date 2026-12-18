@@ -122,8 +122,8 @@ actions require an unlocked desktop.
 ## Check your inbox
 
 Choose **All Inboxes** and **Sync all** to discover each enabled account's
-folders and load its Inbox headers. **All Sent** and **All Trash** have their
-own **Sync all** action. Each combined list shows the account and folder
+folders and load its Inbox headers. **All Sent**, **All Trash** and **All Junk**
+each have a **Sync all** action. Each combined list shows the account and folder
 alongside the message. Switching lists reads the saved headers on this device.
 
 To check one account, choose **Sync inbox**. Choose a folder under that
@@ -321,12 +321,48 @@ common. You can archive or trash mail across accounts in one selection.
 For a specific destination, select messages from just one account. If the
 expected folder is missing, sync that account to refresh its folder list.
 
+### Manage junk mail
+
+Open a message in Inbox, Archive or a delivery folder and choose
+**Organize… → Mark as junk…**. To handle several messages at once, choose
+**Select** and check up to 100 on the same page, even across accounts.
+Review how each account handles the selection before choosing **Move to Junk**.
+
+- **Gmail** applies the Spam label and removes Inbox. Restoring reverses
+  those changes and preserves your other labels.
+- **Outlook.com and Microsoft 365** receive a junk or not-junk report
+  with a request to move the message.
+- **Fastmail JMAP** changes the junk keywords and folder together.
+- **IMAP**, including iCloud, Fastmail with an app password and Proton Mail
+  Bridge, moves mail between folders. Emaild sends no separate report.
+  A server may retain a junk flag after a move back to Inbox. The message
+  stays visible in All Inboxes and won't trigger an alert.
+
+Each provider decides how to train its filter.
+
+To recover legitimate mail, open **All Junk** and choose **Sync all**.
+Select the messages and choose **Organize… → Not junk — restore to Inbox…**.
+Confirm **Restore to Inbox** to return each message to its own account's
+Inbox. This also works from the account's Junk or Spam folder. Both
+directions require confirmation. A report has no **Undo** button.
+
+Emaild excludes known junk from new mail alerts and removes it from
+active alerts when the change reaches Emaild. Restoring a message locally
+doesn't announce it as new mail.
+
+If an action is unavailable, sync the account and check that it has a
+single matching destination folder and allows changes. If a batch stops
+partway through, review the remaining selection. **Retry** asks for
+confirmation again. If the provider's reply was lost, sync both folders
+before deciding whether to report any messages again.
+
 ### Undo a move or recover after an interruption
 
-The banner above the mailbox offers **Undo** for the last confirmed move in
-this session. You can switch folders before using it. Each message goes back
-to its original folder when the provider confirms the reversal. If another
-app has moved the message again or the account connection has changed,
+After you archive, move, trash or restore mail from Trash, the banner
+offers **Undo** for the last confirmed action in this session. You can
+switch folders before using it. Each message goes back to its original
+folder when the provider confirms the reversal. If another app has moved
+the message again or the account connection has changed,
 sync both folders to check its current location. If only some reversals
 succeed, **Undo** can retry the remaining messages when the server confirms
 that they did not move. Closing the app clears Undo.

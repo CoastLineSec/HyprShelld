@@ -240,6 +240,10 @@ private slots:
   void arrivalBaselineOnUpgradeAndRestart();
   void imapArrivalsCommitOnce();
   void apiArrivalAliasesAndBackgroundPaging();
+  void junkAndRestore_data();
+  void junkAndRestore();
+  void restoredMailDoesNotAnnounceDelivery();
+  void serverJunkSuppressesStaleNativeCopies();
   void draftPersistenceAndPagination();
   void draftSearchFiltersBeforePagination();
   void draftCreatedOrderSurvivesMigrationAndEdits();
@@ -3408,6 +3412,223 @@ void EmaildStorageTest::imapArrivalsCommitOnce() {
   page.endUid = 50;
   page.messages = {imapMessage(41, u"After reset")};
   QCOMPARE(save(page).newMessageIds, QStringList{page.messages.first().messageId});
+}
+
+void EmaildStorageTest::junkAndRestore_data() {
+  QTest::addColumn<QString>("adapter");
+  for (const auto &name : {"imap-smtp", "gmail-api", "fastmail-jmap-mail", "microsoft-graph-mail"})
+    QTest::newRow(name) << QString::fromLatin1(name);
+}
+
+void EmaildStorageTest::junkAndRestore() {
+  QFETCH(QString, adapter);
+  const bool native = !Identity::usesSmtp(adapter);
+  const bool gmail = adapter == u"gmail-api";
+  const bool jmap = adapter == u"fastmail-jmap-mail";
+  const bool labels = gmail || jmap;
+  QTemporaryDir temporary;
+  bool reject = false;
+  EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
+    return reject && point == u"moves-before-commit";
+  });
+  auto profile = binding();
+  profile.adapterKind = adapter;
+  ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, {5, false, false, true}).ok());
+
+  auto inbox = imapFolder();
+  auto junk = imapFolder(gmail ? u"SPAM" : u"Courrier indésirable");
+  auto alias = imapFolder(u"Label_1");
+  auto retained = imapFolder(u"Label_2");
+  junk.specialUse = QStringLiteral("junk");
+  junk.totalMessages = junk.unreadMessages = 0;
+  inbox.totalMessages = inbox.unreadMessages = 1;
+  QVector<ImapFolderInventoryEntry> inventory{inbox, junk};
+  if (labels)
+    inventory << alias << retained;
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, inventory).ok());
+  auto message = imapMessage(3, u"Misclassified");
+  message.systemFlags = imapMessageFlagFlagged | imapMessageFlagNotJunk;
+  message.keywords << QStringLiteral("$notjunk");
+  if (native)
+    message.nativeId = QStringLiteral("provider-id");
+  QStringList originals;
+  for (const auto &folder : inventory) {
+    if (folder.specialUse == u"junk")
+      continue;
+    if (folder.specialUse == u"none")
+      QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, folder.folderId, true).ok());
+    message.messageId = EmailStorage::messageIdFor(scope.profileId, folder.folderId, 41, message.uid);
+    originals.append(message.messageId);
+    QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                           imapBatch(folder.folderId, {message})).ok());
+  }
+  auto unified = [&](QStringView role) {
+    return storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 10, 0, {}, role, native);
+  };
+  QCOMPARE(unified(u"inbox").messages.size(), 1);
+  QCOMPARE(storage.notificationMessages(scope, originals).messages.size(), originals.size());
+  const auto &source = labels ? alias : inbox;
+  auto original = storage.readMessage(scope, source.folderId, originals.at(labels ? 1 : 0));
+  QVERIFY(original.ok());
+  QVERIFY(storage.cacheMessageText(scope, original.source, u"Read offline").ok());
+
+  const auto target = [&](const auto &box, quint64 uid) {
+    return MessageSource{{}, box.folderId, box.serverIdentity, 41,
+                         native ? message.uid : uid, message.rfcSize, message.nativeId};
+  };
+  QVector<MovedMessage> moves{{original.source, target(junk, 101), {}, {}}};
+  if (labels) {
+    // The Inbox copy has already disappeared on the provider.
+    moves.first().before = {alias.serverIdentity, retained.serverIdentity};
+    moves.first().after = {retained.serverIdentity, junk.serverIdentity};
+    if (gmail)
+      moves.first().after.append(alias.serverIdentity);
+  }
+  reject = true;
+  QCOMPARE(storage.applyMoves(scope, moves).error, StorageError::StorageFailure);
+  QCOMPARE(unified(u"inbox").messages.size(), 1);
+  QVERIFY(unified(u"junk").messages.isEmpty());
+  reject = false;
+  QVERIFY(storage.applyMoves(scope, moves).ok());
+  QVERIFY(!storage.applyMoves(scope, moves).ok());
+  const auto page = unified(u"junk");
+  QVERIFY2(page.ok(), qPrintable(page.detail));
+  QCOMPARE(page.messages.size(), 1);
+  const auto &filed = page.messages.first();
+  QCOMPARE(filed.sourceFolderId, junk.folderId);
+  QCOMPARE(filed.systemFlags, imapMessageFlagFlagged | imapMessageFlagJunk);
+  QVERIFY(filed.keywords.contains(QStringLiteral("$Junk")));
+  QVERIFY(!filed.keywords.contains(QStringLiteral("$notjunk")));
+  QVERIFY(unified(u"inbox").messages.isEmpty());
+  QVERIFY(!storage.readMessage(scope, inbox.folderId, originals.first()).ok());
+  if (labels)
+    QCOMPARE(storage.readMessage(scope, retained.folderId, originals.last()).ok(), jmap);
+  QVERIFY(storage.notificationMessages(scope, originals + QStringList{filed.messageId}).messages.isEmpty());
+  auto cached = storage.readMessage(scope, junk.folderId, filed.messageId);
+  QVERIFY(cached.ok());
+  QCOMPARE(cached.cachedText.value_or(QString{}), QStringLiteral("Read offline"));
+
+  QVector<MovedMessage> restore{{cached.source, target(inbox, 111), moves.first().after, {}}};
+  if (labels) {
+    restore.first().after = {inbox.serverIdentity, retained.serverIdentity};
+    if (gmail)
+      restore.first().after.append(alias.serverIdentity);
+  }
+  QVERIFY(storage.applyMoves(scope, restore).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QVERIFY(unified(u"junk").messages.isEmpty());
+  const auto restored = unified(u"inbox");
+  QCOMPARE(restored.messages.size(), 1);
+  const auto &mail = restored.messages.first();
+  QCOMPARE(mail.sourceFolderId, inbox.folderId);
+  QCOMPARE(mail.systemFlags, imapMessageFlagFlagged | imapMessageFlagNotJunk);
+  QVERIFY(mail.keywords.contains(QStringLiteral("$NotJunk")));
+  QVERIFY(!mail.keywords.contains(QStringLiteral("$Junk")));
+  if (labels) {
+    const auto copies = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1,
+                                                  retained.folderId, 10);
+    QCOMPARE(copies.messages.size(), 1);
+    QCOMPARE(copies.messages.first().systemFlags, mail.systemFlags);
+  }
+  const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, 1);
+  QVERIFY(folders.ok());
+  for (const auto &row : folders.folders) {
+    if (row.folder.specialUse == u"none")
+      continue;
+    const quint64 expected = row.folder.specialUse == u"inbox" ? 1 : 0;
+    QCOMPARE(row.folder.totalMessages.value_or(99), expected);
+    QCOMPARE(row.folder.unreadMessages.value_or(99), expected);
+  }
+}
+
+void EmaildStorageTest::serverJunkSuppressesStaleNativeCopies() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto inbox = imapFolder();
+  auto junk = imapFolder(u"SPAM");
+  junk.specialUse = QStringLiteral("junk");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, {5, false, false, true}).ok());
+  auto stale = imapMessage(3, u"Already moved");
+  auto other = imapMessage(5, u"Unrelated");
+  stale.nativeId = QStringLiteral("native-one");
+  other.nativeId = QStringLiteral("native-two");
+  other.rfcMessageId = stale.rfcMessageId;
+  auto sync = [&](const auto &folder, const QVector<ImapMessageEnvelope> &rows) {
+    auto page = imapBatch(folder.folderId, rows);
+    page.apiPage = ImapEnvelopeBatch::ApiPage::First;
+    return storage.applyImapSync(scope.profileId, scope.bindingReceipt, 1, {inbox, junk}, page);
+  };
+  QVERIFY(sync(inbox, {stale, other}).ok());
+  auto classified = stale;
+  classified.messageId = id();
+  classified.systemFlags = imapMessageFlagJunk;
+  QVERIFY(sync(junk, {classified}).ok());
+  const auto remaining = storage.notificationMessages(scope, {stale.messageId, other.messageId});
+  QVERIFY(remaining.ok());
+  QCOMPARE(remaining.messages.size(), 1);
+  QCOMPARE(remaining.messages.first().messageId, other.messageId);
+  auto page = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1, {}, 10, 0, {}, u"inbox", true);
+  QCOMPARE(page.messages.size(), 1);
+  QCOMPARE(page.messages.first().messageId, other.messageId);
+}
+
+void EmaildStorageTest::restoredMailDoesNotAnnounceDelivery() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto inbox = imapFolder();
+  auto junk = imapFolder(u"Spam");
+  junk.specialUse = QStringLiteral("junk");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox, junk}).ok());
+  const auto apply = [&](const auto &box, const QVector<ImapMessageEnvelope> &rows) {
+    return storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                          imapBatch(box.folderId, rows));
+  };
+  QVERIFY(apply(inbox, {imapMessage(3, u"Baseline")}).ok());
+  auto spam = imapMessage(5, u"Old mail");
+  QVERIFY(apply(junk, {spam}).newMessageIds.isEmpty());
+  const auto source = storage.readMessage(scope, junk.folderId, spam.messageId);
+  QVERIFY(source.ok());
+  // Model mail whose original arrival fingerprint aged out before restoration.
+  const auto path = storage.rootPath() + "/profiles/" + profile.profileId + "/mail.sqlite";
+  QVERIFY(createLegacyDatabase(path, "DELETE FROM recent_arrivals;"));
+  MessageSource target{{}, inbox.folderId, inbox.serverIdentity, 41, 15, spam.rfcSize, {}};
+  QVector<MovedMessage> restore{{source.source, target, {}, {}}};
+  QVERIFY(storage.applyMoves(scope, restore).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  // A plain IMAP MOVE can carry $Junk back to Inbox. The flag still
+  // blocks an alert, but the confirmed Inbox membership must remain visible.
+  auto restored = spam;
+  restored.uid = 15;
+  restored.systemFlags = imapMessageFlagJunk;
+  restored.messageId = restore.first().to.messageId;
+  auto copy = spam;
+  copy.uid = 17;
+  copy.messageId = id();
+  auto genuine = imapMessage(11, u"Genuine new mail");
+  const auto result = apply(inbox, {genuine, restored, copy});
+  QVERIFY2(result.ok(), qPrintable(result.detail));
+  QCOMPARE(result.newMessageIds, QStringList{genuine.messageId});
+  QVERIFY(apply(inbox, {genuine, restored, copy}).newMessageIds.isEmpty());
+  const auto combined = storage.queryImapMessages(scope.profileId, scope.bindingReceipt, 1,
+                                                 {}, 10, 0, {}, u"inbox", false);
+  QVERIFY(combined.ok());
+  QVERIFY(std::ranges::any_of(combined.messages, [&](const auto &row) {
+    return row.messageId == restored.messageId;
+  }));
 }
 
 void EmaildStorageTest::apiArrivalAliasesAndBackgroundPaging() {
