@@ -236,7 +236,7 @@ bool updateWakeHint(const QString &root, bool needed) {
 }
 
 bool unifiedRole(QStringView role) {
-  return role == u"inbox" || role == u"sent" || role == u"trash";
+  return role == u"inbox" || role == u"sent" || role == u"trash" || role == u"junk";
 }
 
 bool validPage(qint64 beforeUtcMs, QStringView beforeId, uint limit) {
@@ -1328,10 +1328,21 @@ QVariantMap EmailEngineService::requestChange(const ProfileScope &scope, Mailbox
     guard->dispatchRead(id);
     guard->scheduleNext();
     const auto current = guard->profileBinding(id, true);
-    if (!guard->authorityAvailable_ || !current ||
-        current->bindingReceipt != binding.bindingReceipt ||
-        current->bindingGeneration != binding.bindingGeneration ||
-        !guard->verifiedApplication(bus, call.service())) {
+    const bool active = guard->authorityAvailable_ && current &&
+        current->bindingReceipt == binding.bindingReceipt &&
+        current->bindingGeneration == binding.bindingGeneration;
+    // A report may reach the server even if the requesting window closes.
+    // Withdraw its preview independently of permission to return private IDs.
+    if (active && target.organization && target.organization->action == u"junk") {
+      const bool uncertain = result.state == u"uncertain" || result.state == u"cancelled";
+      const auto &hidden = uncertain ? target.organization->ids : result.confirmedMessages;
+      if (guard->openRequest_ && guard->openRequest_->scope.profileId == id &&
+          hidden.contains(guard->openRequest_->message))
+        guard->openRequest_.reset();
+      if (guard->notifications_)
+        guard->notifications_->refresh({id, binding.bindingReceipt, binding.bindingGeneration}, hidden);
+    }
+    if (!active || !guard->verifiedApplication(bus, call.service())) {
       bus.send(call.createErrorReply(emailError(u"ProfileUnavailable"),
                                      QStringLiteral("Mail access changed. Sync the folder again.")));
       return;
@@ -1351,7 +1362,8 @@ QVariantMap EmailEngineService::requestChange(const ProfileScope &scope, Mailbox
       }
       const ProfileScope scope{id, binding.bindingReceipt, binding.bindingGeneration};
       reply.insert(QStringLiteral("undoToken"),
-                   guard->rememberMoves(call.service(), scope, result.moves));
+                   Organization::classification(target.organization->action)
+                       ? QString{} : guard->rememberMoves(call.service(), scope, result.moves));
     }
     bus.send(call.createReply(QVariant(reply)));
   };
@@ -2563,6 +2575,8 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
                              outcome.newMessageIds, outcome.previewMessageId, outcome.previewText);
     }
   }
+  if (notifications_ && outcome.state != u"cancelled")
+    notifications_->refresh({binding.profileId, binding.bindingReceipt, binding.bindingGeneration});
   if (outcome.state == QStringLiteral("degraded"))
     syncErrors_.insert(binding.profileId, outcome.errorCode);
   else

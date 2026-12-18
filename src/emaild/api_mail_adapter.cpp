@@ -782,6 +782,8 @@ bool Operation::gmail() {
       message.systemFlags |= ImapMessageFlagged;
     if (tags.contains("DRAFT"))
       message.systemFlags |= ImapMessageDraft;
+    if (tags.contains("SPAM"))
+      message.systemFlags |= ImapMessageJunk;
     HeaderParsing::MimeHeaders parsed{message, {}};
     for (const auto &header : headers.toArray()) {
       const auto name = header[u"name"].toString().toLower();
@@ -1273,6 +1275,8 @@ bool Operation::graph() {
       message.systemFlags |= ImapMessageSeen;
     if (item[u"isDraft"].toBool())
       message.systemFlags |= ImapMessageDraft;
+    if (result_.selectedFolder->specialUse == Role::Junk)
+      message.systemFlags |= ImapMessageJunk;
     if (item[u"flag"][u"flagStatus"].toString() == u"flagged")
       message.systemFlags |= ImapMessageFlagged;
     if (!appendMessage(item[u"id"].toString(), std::move(message)))
@@ -1494,8 +1498,15 @@ bool Operation::fastmail(const QString &account) {
       message.systemFlags |= ImapMessageSeen;
     if (keywords[u"$draft"].toBool())
       message.systemFlags |= ImapMessageDraft;
-    if (keywords[u"$junk"].toBool())
+    // A message may also belong to a user folder included in All Inboxes.
+    const auto owners = item[u"mailboxIds"].toObject();
+    const bool inJunk = std::ranges::any_of(owners.keys(), [&](const auto &box) {
+      return owners[box].toBool() && byId.value(box)[u"role"] == u"junk"_s;
+    });
+    if (inJunk || keywords[u"$junk"].toBool())
       message.systemFlags |= ImapMessageJunk;
+    else if (keywords[u"$notjunk"].toBool())
+      message.systemFlags |= ImapMessageNotJunk;
     if (!appendMessage(id, std::move(message)))
       return false;
   }
@@ -2406,6 +2417,8 @@ bool Operation::gmailMoves() {
   const auto &to = move.destination;
   const auto inbox = u"INBOX"_s;
   const auto trash = u"TRASH"_s;
+  const auto spam = u"SPAM"_s;
+  const bool classify = Organization::classification(move.action);
   const auto role = [](const QString &id) {
     return Organization::role(u"gmail-api", id, {});
   };
@@ -2441,8 +2454,8 @@ bool Operation::gmailMoves() {
       failure_ = Status::FolderUnavailable;
       continue;
     }
-    if (before->contains(u"DRAFT"_s) || before->contains(u"SPAM"_s) ||
-        (to == gmailArchive && before->contains(u"SENT"_s))) {
+    if (before->contains(u"DRAFT"_s) || (before->contains(spam) && from != spam) ||
+        ((to == gmailArchive || move.action == u"junk") && before->contains(u"SENT"_s))) {
       result_.move.unsupported = true;
       continue;
     }
@@ -2450,9 +2463,10 @@ bool Operation::gmailMoves() {
     QStringList desired = *before;
     if (undo)
       desired = retainFlags(target.restoreMembership, *before);
-    else if (to == trash) {
+    else if (to == trash || move.action == u"junk") {
+      // Keep the user's labels. Gmail hides spam from normal label queries.
       desired.removeOne(inbox);
-      desired << trash;
+      desired << to;
     } else {
       desired.removeOne(from);
       if (!desired.contains(to))
@@ -2478,7 +2492,7 @@ bool Operation::gmailMoves() {
     const auto add = difference(desired, *before);
     const auto remove = difference(*before, desired);
     const auto mutableLabel = [&](const QString &label) {
-      return label == inbox || label == trash ||
+      return label == inbox || label == trash || (classify && label == spam) ||
              (role(label) == u"label" && (label == from || label == to));
     };
     if (!std::ranges::all_of(add, mutableLabel) || !std::ranges::all_of(remove, mutableLabel)) {
@@ -2509,6 +2523,7 @@ bool Operation::gmailMoves() {
 bool Operation::updateGraph(const QVector<MoveTarget> &targets) {
   const auto &move = request_.move;
   const auto &flags = request_.flags;
+  const bool report = move && Organization::classification(move->action);
   const auto path = u"/me/mailFolders/"_s +
       QString::fromLatin1(QUrl::toPercentEncoding(request_.folderServerIdentity)) +
       u"/messages/";
@@ -2516,7 +2531,27 @@ bool Operation::updateGraph(const QVector<MoveTarget> &targets) {
                             {"Prefer", "IdType=\"ImmutableId\""}};
   QJsonObject body;
   QString fields;
-  if (move) {
+  if (report) {
+    const bool junk = move->action == u"junk";
+    const auto wellKnown = [](QStringView name) {
+      return QUrl(QString::fromLatin1(graphBase) + u'/' + name.toString() + u"?$select=id");
+    };
+    const auto folder = fetch(wellKnown(u"junkemail"));
+    if (folder.isEmpty())
+      return false;
+    if (folder[u"id"] != (junk ? move->destination : request_.folderServerIdentity))
+      return staleMessage();
+    if (!junk) {
+      const auto inbox = fetch(wellKnown(u"inbox"));
+      if (inbox.isEmpty())
+        return false;
+      if (inbox[u"id"] != move->destination)
+        return staleMessage();
+    }
+    body = QJsonObject{{"IsMessageMoveRequested", true},
+                       {"ReportAction", junk ? u"junk"_s : u"notJunk"_s}};
+    fields = u"/reportMessage?$select=id,parentFolderId"_s;
+  } else if (move) {
     body = QJsonObject{{"destinationId", move->destination}};
     fields = u"/move?$select=id,parentFolderId"_s;
   } else if (flags->seen) {
@@ -2530,21 +2565,49 @@ bool Operation::updateGraph(const QVector<MoveTarget> &targets) {
   // Graph limits a JSON batch to 20 requests. Responses can be returned in
   // any order and a 200 for the batch says nothing about individual writes.
   for (qsizetype start = 0; start < targets.size(); start += 20) {
-    QJsonArray requests;
+    QJsonArray requests, checks;
     QHash<QString, FlagTarget> pending;
     const auto end = std::min<qsizetype>(start + 20, targets.size());
     for (auto i = start; i < end; ++i) {
       const auto &target = targets.at(i);
       const auto id = QString::number(i + 1);
-      const auto url = path + QString::fromLatin1(QUrl::toPercentEncoding(target.nativeId)) + fields;
+      const auto encodedId = QString::fromLatin1(QUrl::toPercentEncoding(target.nativeId));
+      const auto url = (report ? u"/me/messages/"_s : path) + encodedId + fields;
+      if (report) {
+        checks.append(QJsonObject{{"id", id}, {"method", "GET"}, {"headers", headers},
+            {"url", path + encodedId + u"?$select=id,parentFolderId,isDraft"}});
+      }
       requests.append(QJsonObject{{"id", id}, {"method", move ? "POST" : "PATCH"},
                                   {"url", url}, {"headers", headers}, {"body", body}});
       pending.insert(id, {target.uid, target.nativeId});
     }
+    const QUrl endpoint(u"https://graph.microsoft.com/v1.0/$batch"_s);
+    if (report) {
+      // reportMessage is mailbox-wide. Check source membership first so a
+      // stale folder view cannot report a message that has since moved.
+      const auto lookup = QJsonDocument(QJsonObject{{"requests", checks}})
+                              .toJson(QJsonDocument::Compact);
+      const auto rows = fetch(endpoint, lookup)[u"responses"].toArray();
+      if (rows.size() != pending.size())
+        return false;
+      auto unverified = pending;
+      for (const auto &row : rows) {
+        const auto target = unverified.take(row[u"id"].toString());
+        const auto status = row[u"status"].toInt();
+        const auto item = row[u"body"].toObject();
+        if (status == 401 || status == 403) {
+          failure_ = Status::AuthenticationRejected;
+          return false;
+        }
+        if (!target.uid || status != 200 || item[u"id"] != target.nativeId ||
+            item[u"parentFolderId"] != request_.folderServerIdentity ||
+            item[u"isDraft"] != QJsonValue(false))
+          return staleMessage();
+      }
+    }
     const auto payload = QJsonDocument(QJsonObject{{"requests", requests}})
                              .toJson(QJsonDocument::Compact);
-    const auto batch = fetch(QUrl(u"https://graph.microsoft.com/v1.0/$batch"_s),
-                             payload, nullptr, false, Payload::Mutation);
+    const auto batch = fetch(endpoint, payload, nullptr, false, Payload::Mutation);
     const auto replies = batch[u"responses"].toArray();
     if (replies.size() != pending.size())
       return false;
@@ -2567,7 +2630,7 @@ bool Operation::updateGraph(const QVector<MoveTarget> &targets) {
         failure_ = Status::FolderUnavailable;
       const auto item = reply[u"body"].toObject();
       if (move) {
-        if (code == 201 && item[u"id"] == target.nativeId &&
+        if (code == (report ? 200 : 201) && item[u"id"] == target.nativeId &&
             item[u"parentFolderId"] == move->destination)
           confirmed.insert(target.uid);
         else if (code < 400 || code >= 500 || code == 408)
@@ -2598,6 +2661,7 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
   const auto &flags = request_.flags;
   const auto &move = request_.move;
   const auto &source = request_.folderServerIdentity;
+  const bool classify = move && Organization::classification(move->action);
   auto &denied = move ? result_.move.permissionDenied : result_.flags.permissionDenied;
   QJsonObject session;
   QUrl url;
@@ -2690,6 +2754,13 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
         continue;
       }
 
+      if (role(source) != u"junk" && std::ranges::any_of(before, [&](const auto &box) {
+            return roles.value(box) == u"junk";
+          })) {
+        // A retained alias is not authority to release a message from Junk.
+        failure_ = Status::FolderUnavailable;
+        continue;
+      }
       // Move only the selected membership. Trash removes all existing
       // memberships, so its inverse must restore the full original set.
       QStringList after = before;
@@ -2704,12 +2775,31 @@ bool Operation::updateFastmail(const QString &account, const QVector<MoveTarget>
           after.clear();
         else
           after.removeOne(source);
+        if (move->action == u"junk") {
+          if (std::ranges::any_of(before, [&](const auto &box) {
+                const auto &name = roles.value(box);
+                return name == u"sent" || name == u"drafts" || name == u"trash";
+              })) {
+            failure_ = Status::FolderUnavailable;
+            continue;
+          }
+          after.removeIf([&](const auto &box) { return roles.value(box) == u"inbox"; });
+        }
         if (!after.contains(move->destination))
           after.append(move->destination);
         after.sort();
       }
       QJsonObject patch;
       bool writable = true;
+      if (classify) {
+        // Include the paired keyword update in the same state-guarded write.
+        // A stale or refused report must not silently become a folder move.
+        const auto mayMark = [&](const auto &box) { return allowed(box, u"maySetKeywords"); };
+        writable = std::ranges::all_of(before, mayMark) && mayMark(move->destination);
+        const bool junk = move->action == u"junk";
+        patch.insert(u"keywords/$junk"_s, junk ? QJsonValue(true) : QJsonValue::Null);
+        patch.insert(u"keywords/$notjunk"_s, junk ? QJsonValue::Null : QJsonValue(true));
+      }
       for (const auto &box : before) {
         if (after.contains(box))
           continue;

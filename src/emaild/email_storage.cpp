@@ -4099,20 +4099,79 @@ StorageResult writeImapInventory(
 // folder-local, so use Message-ID for cross-folder matches when available.
 // Keep the fingerprint only, even after the original cache row disappears.
 [[nodiscard]] std::optional<bool> rememberArrival(
-    sqlite3 *db, quint64 generation, const ImapMessageEnvelope &message) {
-  if (message.nativeId.isEmpty() && message.rfcMessageId.isEmpty())
+    sqlite3 *db, quint64 generation, const QString &nativeId, const QString &rfcMessageId,
+    bool renew = false) {
+  if (nativeId.isEmpty() && rfcMessageId.isEmpty())
     return true;
-  const auto key = message.nativeId.isEmpty() ? "rfc:" + message.rfcMessageId.toUtf8()
-                                             : "api:" + message.nativeId.toUtf8();
+  const auto key = nativeId.isEmpty() ? "rfc:" + rfcMessageId.toUtf8()
+                                      : "api:" + nativeId.toUtf8();
   const auto digest = QCryptographicHash::hash(key, QCryptographicHash::Sha256);
   Statement remember;
-  if (!remember.prepare(db, "INSERT INTO recent_arrivals(digest,binding_generation) "
-                            "VALUES(?,?) ON CONFLICT(digest) DO NOTHING") ||
+  // Reinsert a confirmed move at the recent end even if the original delivery
+  // predates the current window. Do not skip unrelated, lower IMAP UIDs.
+  const auto *sql = renew
+      ? "INSERT OR REPLACE INTO recent_arrivals(digest,binding_generation) VALUES(?,?)"
+      : "INSERT INTO recent_arrivals(digest,binding_generation) VALUES(?,?) ON CONFLICT(digest) DO NOTHING";
+  if (!remember.prepare(db, sql) ||
       !bindData(remember.get(), 1, digest) ||
       !bindUnsigned(remember.get(), 2, generation) ||
       sqlite3_step(remember.get()) != SQLITE_DONE)
     return std::nullopt;
   return sqlite3_changes(db) == 1;
+}
+
+bool trimArrivals(sqlite3 *db) {
+  return execute(db, "DELETE FROM recent_arrivals WHERE rowid IN "
+                     "(SELECT rowid FROM recent_arrivals ORDER BY rowid DESC LIMIT -1 OFFSET 4096)");
+}
+
+// Confirmed classification follows a provider message across its labels.
+// Preserve unrelated flags and keywords, even at the keyword limit.
+bool setJunkState(sqlite3 *db, const QString &messageId, bool junk) {
+  Statement update;
+  if (!update.prepare(db, "UPDATE messages SET flags=(flags & ~?1) | ?2 WHERE message_id=?3") ||
+      !bindUnsigned(update.get(), 1, imapMessageFlagJunk | imapMessageFlagNotJunk) ||
+      !bindUnsigned(update.get(), 2, junk ? imapMessageFlagJunk : imapMessageFlagNotJunk) ||
+      !bindText(update.get(), 3, messageId) ||
+      sqlite3_step(update.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
+    return false;
+  Statement clear, add;
+  return clear.prepare(db, "DELETE FROM message_keywords WHERE message_id=? "
+                           "AND lower(keyword) IN ('$junk','$notjunk')") &&
+         bindText(clear.get(), 1, messageId) && sqlite3_step(clear.get()) == SQLITE_DONE &&
+         add.prepare(db, "INSERT INTO message_keywords(message_id,keyword) SELECT ?1,?2 WHERE "
+                         "(SELECT count(*) FROM message_keywords WHERE message_id=?1)<?3") &&
+         bindText(add.get(), 1, messageId) &&
+         bindText(add.get(), 2, junk ? QStringLiteral("$Junk") : QStringLiteral("$NotJunk")) &&
+         bindUnsigned(add.get(), 3, maximumImapKeywordsPerMessage) &&
+         sqlite3_step(add.get()) == SQLITE_DONE;
+}
+
+// A sync can discover server-side classification in a different mailbox
+// before a cached Inbox copy is refreshed. Match provider IDs only.
+// A sender-supplied Message-ID cannot authorize changes to other mail.
+bool suppressJunkCopies(sqlite3 *db, quint64 generation, const QStringList &nativeIds) {
+  if (nativeIds.isEmpty())
+    return true;
+  QByteArray sql = "SELECT message_id FROM messages WHERE binding_generation=? "
+                   "AND (flags & ?)=0 AND native_id IN (?";
+  sql += QByteArray(",?").repeated(nativeIds.size() - 1);
+  sql += ')';
+  Statement rows;
+  if (!rows.prepare(db, sql.constData()) || !bindUnsigned(rows.get(), 1, generation) ||
+      !bindUnsigned(rows.get(), 2, imapMessageFlagJunk))
+    return false;
+  int index = 3;
+  for (const auto &id : nativeIds)
+    if (!bindText(rows.get(), index++, id))
+      return false;
+  QStringList copies;
+  int step;
+  while ((step = sqlite3_step(rows.get())) == SQLITE_ROW)
+    copies.append(readTextColumn(rows.get(), 0));
+  return step == SQLITE_DONE && std::ranges::all_of(copies, [&](const auto &id) {
+    return setJunkState(db, id, true);
+  });
 }
 
 ImapEnvelopeBatchResult writeImapEnvelopes(
@@ -4224,6 +4283,7 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
   const bool partialRefresh = native && batch.background && forward &&
                               batch.cursor.startsWith(u"api:") && batch.cursor.size() > 4;
   bool overlaps = false;
+  QStringList junkIds;
   if (!result.uidValidityReset &&
       ((batch.uidNext != 0 && storedUidNext != 0 &&
         batch.uidNext < storedUidNext) ||
@@ -4311,11 +4371,15 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
       if (conflictStep != SQLITE_DONE)
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
     }
+    if (native && !message.nativeId.isEmpty() &&
+        (role == u"junk" || (message.systemFlags & imapMessageFlagJunk)))
+      junkIds.append(message.nativeId);
     overlaps |= !storedMessageId.isEmpty();
     if (forward && native)
       nextMark = std::max(nextMark, message.internalDateUtcMs);
     if (storedMessageId.isEmpty() || (forward && previousMark < 0)) {
-      const auto fresh = rememberArrival(database.get(), bindingGeneration, message);
+      const auto fresh = rememberArrival(database.get(), bindingGeneration,
+                                         message.nativeId, message.rfcMessageId);
       if (!fresh)
         return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
       constexpr auto excluded = imapMessageFlagSeen | imapMessageFlagDeleted |
@@ -4418,10 +4482,8 @@ ImapEnvelopeBatchResult writeImapEnvelopes(
                            ? batch.highestModSequence : storedHighestModSequence;
   const bool paged = completeRange || !messages.isEmpty() ||
                      batch.apiPage != ImapEnvelopeBatch::ApiPage::None;
-  if (!messages.isEmpty() &&
-      !execute(database.get(), "DELETE FROM recent_arrivals WHERE rowid IN "
-                               "(SELECT rowid FROM recent_arrivals ORDER BY rowid DESC "
-                               "LIMIT -1 OFFSET 4096)"))
+  if (!suppressJunkCopies(database.get(), bindingGeneration, junkIds) ||
+      (!messages.isEmpty() && !trimArrivals(database.get())))
     return fail(StorageError::StorageFailure, sqliteDetail(database.get()));
   // Retain the continuation reached by Load Older when the new page
   // overlaps the cache. After a burst with no overlap, fill the gap first.
@@ -4817,8 +4879,9 @@ StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedM
     return changed;
 
   QHash<QString, MessageSource> folders;
+  QHash<QString, QString> roles;
   Statement list;
-  if (!list.prepare(db, "SELECT folder_id,server_name,uid_validity FROM folders "
+  if (!list.prepare(db, "SELECT folder_id,server_name,uid_validity,special_use FROM folders "
                         "WHERE selectable=1 AND binding_generation=?") ||
       !bindUnsigned(list.get(), 1, scope.generation))
     return failed;
@@ -4826,9 +4889,36 @@ StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedM
   while ((step = sqlite3_step(list.get())) == SQLITE_ROW) {
     const auto name = readTextColumn(list.get(), 1);
     folders.insert(name, {{}, readTextColumn(list.get(), 0), name, readUnsignedColumn(list.get(), 2)});
+    roles.insert(name, readTextColumn(list.get(), 3));
   }
   if (step != SQLITE_DONE)
     return failed;
+
+  // One operation has a single destination. A complete provider membership
+  // receipt can also invalidate stale cached labels omitted from its "before".
+  const auto destination = moves.first().to.serverIdentity;
+  const bool junk = roles.value(destination) == u"junk";
+  const bool classification = junk || (roles.value(moves.first().from.serverIdentity) == u"junk" &&
+                                        roles.value(destination) == u"inbox");
+  QHash<QString, QStringList> cached;
+  if (native && classification) {
+    QByteArray sql = "SELECT m.native_id,f.server_name FROM messages m "
+                     "JOIN folders f ON f.folder_id=m.folder_id "
+                     "WHERE m.binding_generation=? AND m.native_id IN (?";
+    sql += QByteArray(",?").repeated(moves.size() - 1);
+    sql += ')';
+    Statement copies;
+    if (!copies.prepare(db, sql.constData()) || !bindUnsigned(copies.get(), 1, scope.generation))
+      return failed;
+    int parameter = 2;
+    for (const auto &move : moves)
+      if (!bindText(copies.get(), parameter++, move.from.nativeId))
+        return failed;
+    while ((step = sqlite3_step(copies.get())) == SQLITE_ROW)
+      cached[readTextColumn(copies.get(), 0)].append(readTextColumn(copies.get(), 1));
+    if (step != SQLITE_DONE)
+      return failed;
+  }
 
   for (qsizetype i = 0; i < moves.size(); ++i) {
     auto &move = moves[i];
@@ -4836,37 +4926,53 @@ StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedM
     const auto &to = move.to;
     const auto folder = folders.value(to.serverIdentity);
     if (current.messages.at(i) != from || to.folderId != folder.folderId ||
+        to.serverIdentity != destination || (native && to.nativeId != from.nativeId) ||
         from.folderId == to.folderId || !to.uid || !to.uidValidity ||
         (folder.uidValidity && folder.uidValidity != to.uidValidity) ||
         native == to.nativeId.isEmpty() || to.rfcSize != from.rfcSize)
       return changed;
 
-    // Gmail hides a trashed message from normal label listings, even when
-    // those labels remain on the server. The inverse restores visible copies.
+    // Gmail hides spam and trashed messages from ordinary label listings,
+    // even when those labels remain on the server.
     auto visible = [&](const QStringList &membership, const QString &fallback) {
       if (membership.isEmpty())
         return QStringList{fallback};
       if (gmail && membership.contains(QStringLiteral("TRASH")))
         return QStringList{QStringLiteral("TRASH")};
+      if (gmail && membership.contains(QStringLiteral("SPAM")))
+        return QStringList{QStringLiteral("SPAM")};
       return membership;
     };
-    const auto before = visible(move.before, from.serverIdentity);
+    auto before = visible(move.before, from.serverIdentity);
     const auto after = visible(move.after, to.serverIdentity);
     if (!before.contains(from.serverIdentity) || !after.contains(to.serverIdentity))
       return changed;
 
+    const auto known = cached.value(from.nativeId);
+    for (const auto &name : known)
+      if (!before.contains(name))
+        before.append(name);
     for (const auto &name : after) {
-      if (!folders.contains(name) || (before.contains(name) && name != to.serverIdentity))
+      if (!folders.contains(name) || (before.contains(name) && name != to.serverIdentity &&
+                                      !known.contains(name)))
         continue;
       auto copy = to;
       copy.folderId = folders.value(name).folderId;
       copy.serverIdentity = name;
       bool inserted = false;
       if (!fileMessage(db, scope, from, copy, inserted) ||
+          (classification && !setJunkState(db, copy.messageId, junk)) ||
           (inserted && !before.contains(name) && !adjustFolder(db, copy, 1, native)))
         return failed;
       if (name == to.serverIdentity)
         move.to.messageId = copy.messageId;
+    }
+    if (classification) {
+      Statement identity;
+      if (!identity.prepare(db, "SELECT rfc_message_id FROM messages WHERE message_id=?") ||
+          !bindText(identity.get(), 1, from.messageId) || sqlite3_step(identity.get()) != SQLITE_ROW ||
+          !rememberArrival(db, scope.generation, from.nativeId, readTextColumn(identity.get(), 0), true))
+        return failed;
     }
     for (const auto &name : before) {
       if (after.contains(name) || !folders.contains(name))
@@ -4893,7 +4999,8 @@ StorageResult EmailStorage::applyMoves(const ProfileScope &scope, QVector<MovedM
         return failed;
     }
   }
-  if (impl_->injectFailure(u"moves-before-commit") || !commit(db))
+  if ((classification && !trimArrivals(db)) ||
+      impl_->injectFailure(u"moves-before-commit") || !commit(db))
     return failed;
   return {};
 }
@@ -5303,7 +5410,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       bindingGeneration > std::numeric_limits<quint32>::max() ||
       (unifiedRole.isEmpty() ? !validUuid(folderId)
                              : (!folderId.isEmpty() || (unifiedRole != u"inbox" &&
-                                unifiedRole != u"sent" && unifiedRole != u"trash"))) ||
+                                unifiedRole != u"sent" && unifiedRole != u"trash" &&
+                                unifiedRole != u"junk"))) ||
       beforeUtcMs < 0 || (beforeMessageId.isEmpty() ? beforeUtcMs != 0
                                                     : !validUuid(beforeMessageId)) ||
       limit <= 0 ||
@@ -5351,7 +5459,11 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     }
   }
   // Filter memberships before seeking. A native message may have several
-  // labels in one account. IMAP UIDs, by contrast, are scoped to one folder.
+  // labels in one account. Keep classified copies out of combined inboxes.
+  // IMAP uses physical folder membership. A server can retain $Junk on a
+  // MOVE back to Inbox. That flag still suppresses alerts, but must not
+  // make the restored message disappear from both combined mailboxes.
+  const auto excludedInboxFlags = nativeIds ? imapMessageFlagJunk : 0;
   QByteArray sql =
       "SELECT message_id,imap_uid,mod_sequence,internal_date_utc_ms,"
       "rfc_size,rfc_message_id,thread_id,sender,recipients,subject,flags,folder_id FROM ";
@@ -5365,7 +5477,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
     sql += " FROM messages m JOIN folders f ON f.folder_id=m.folder_id AND "
            "f.binding_generation=m.binding_generation WHERE f.selectable=1 "
            "AND m.binding_generation=?2 AND (f.special_use=?1 OR (?1='inbox' AND "
-           "f.special_use='none' AND f.included_in_inbox=1))) WHERE ";
+           "f.special_use='none' AND f.included_in_inbox=1)) "
+           "AND (?1<>'inbox' OR (m.flags & ?6)=0)) WHERE ";
     sql += nativeIds ? "occurrence=1 " : "1 ";
   }
   sql += "AND (?3='' OR internal_date_utc_ms<?4 OR "
@@ -5377,7 +5490,8 @@ ImapMessageQueryResult EmailStorage::queryImapMessages(
       !bindUnsigned(messages.get(), 2, bindingGeneration) ||
       !bindText(messages.get(), 3, beforeMessageId) ||
       sqlite3_bind_int64(messages.get(), 4, beforeUtcMs) != SQLITE_OK ||
-      sqlite3_bind_int64(messages.get(), 5, limit) != SQLITE_OK) {
+      sqlite3_bind_int64(messages.get(), 5, limit) != SQLITE_OK ||
+      (!unifiedRole.isEmpty() && !bindUnsigned(messages.get(), 6, excludedInboxFlags))) {
     result.error = StorageError::StorageFailure;
     result.detail = sqliteDetail(database.get());
     return result;

@@ -73,6 +73,7 @@ struct Fixture {
   bool nested = false;
   bool bodyProjection = false;
   bool unlabeled = false;
+  bool inJunk = false;
   QString gmailReply =
       "=?UTF-8?Q?Smith=2C_Jo?= <jo@example.test>, help@example.test";
   QString gmailReferences = "<parent@example.test>";
@@ -185,7 +186,8 @@ struct Fixture {
           {{"labels",
             QJsonArray{QJsonObject{{"id", "INBOX"}, {"name", "Inbox"}},
                        QJsonObject{{"id", "SENT"}, {"name", "Sent"}},
-                       QJsonObject{{"id", "TRASH"}, {"name", "Trash"}},
+                       QJsonObject{{"id", inJunk ? "SPAM" : "TRASH"},
+                                   {"name", inJunk ? "Localized" : "Trash"}},
                        QJsonObject{{"id", "Label_7"},
                                    {"name", "Aliases/work@example.test"}}}}});
     if (path == u"/gmail/v1/users/me/messages") {
@@ -217,7 +219,8 @@ struct Fixture {
           QJsonObject{{"name", "Message-ID"}, {"value", "<id@example.test>"}}};
       return json({{"id", wrongAccount ? "def" : "abc"},
                    {"labelIds", unlabeled ? QJsonValue::Undefined :
-                       QJsonValue(QJsonArray{"INBOX", "Label_7", "STARRED", "UNREAD", "TRASH"})},
+                       QJsonValue(QJsonArray{"INBOX", "Label_7", "STARRED", "UNREAD",
+                                            inJunk ? "SPAM" : "TRASH"})},
                    {"sizeEstimate", 456},
                    {"internalDate", "1700000000000"},
                    {"payload", QJsonObject{{"headers", headers}}}});
@@ -321,9 +324,9 @@ struct Fixture {
                       {"name", "Outgoing"},
                       {"role", "sent"},
                       {"myRights", read}},
-          QJsonObject{{"id", "trash-folder"},
-                      {"name", "Deleted"},
-                      {"role", "trash"},
+          QJsonObject{{"id", inJunk ? "junk-folder" : "trash-folder"},
+                      {"name", inJunk ? "Localized" : "Deleted"},
+                      {"role", inJunk ? "junk" : "trash"},
                       {"myRights", read}}};
       if (!missing)
         boxes.append(QJsonObject{{"id", "alias"},
@@ -349,7 +352,7 @@ struct Fixture {
         validRequests = false;
       result["list"] = QJsonArray{QJsonObject{
           {"id", call.at(1)[u"ids"][0]},
-          {"mailboxIds", QJsonObject{{"alias", true}, {"primary", true}}},
+          {"mailboxIds", QJsonObject{{"alias", true}, {inJunk ? "junk-folder" : "primary", true}}},
           {"subject", "A message"},
           {"messageId", QJsonArray{"id@example.test"}},
           {"replyTo", jmapReply},
@@ -402,7 +405,7 @@ struct Fixture {
                                 QJsonObject{{"id", "sentitems-id"},
                                             {"displayName", "Gesendet"},
                                             {"childFolderCount", 0}},
-                                QJsonObject{{"id", "deleteditems-id"},
+                                QJsonObject{{"id", inJunk ? "junkemail-id" : "deleteditems-id"},
                                             {"displayName", "Gelöscht"},
                                             {"childFolderCount", 0}}}}});
     if (path == u"/v1.0/me/mailFolders/inbox-id/childFolders") {
@@ -1099,6 +1102,7 @@ struct MoveFixture {
   QString fault;
   ImapPageRequest page;
   QHash<QString, QStringList> memberships;
+  QHash<QString, QString> keywords;
   QStringList writes;
   int calls = 0;
   bool valid = true;
@@ -1109,16 +1113,21 @@ struct MoveFixture {
     const auto inbox = google ? u"INBOX"_s : u"inbox"_s;
     const auto trash = google ? u"TRASH"_s : u"trash"_s;
     page.expectedUidValidity = 1;
-    page.folderServerIdentity = action == u"restore" ? trash : inbox;
+    const auto junk = google ? u"SPAM"_s : u"junk"_s;
+    page.folderServerIdentity = action == u"restore" ? trash
+                               : action == u"not-junk" ? junk : inbox;
     const auto destination = action == u"archive" ? (google ? archiveLabel : u"archive"_s)
                            : action == u"trash" ? trash
-                           : action == u"restore" ? inbox : u"Label_2"_s;
+                           : action == u"junk" ? junk
+                           : action == u"restore" || action == u"not-junk" ? inbox : u"Label_2"_s;
     page.move = MoveRequest{destination, 1, action, {}};
     for (int i = 1; i <= count; ++i) {
       const auto target = flagTarget(u"m"_s + QString::number(i));
       page.move->targets.append(MoveTarget{target.uid, target.nativeId});
       auto &labels = memberships[target.nativeId];
       labels << page.folderServerIdentity;
+      if (kind == fastmail && (action == u"junk" || action == u"not-junk"))
+        keywords.insert(target.nativeId, action == u"junk" ? u"$notjunk"_s : u"$junk"_s);
       if (kind != graph && action != u"restore")
         labels << u"Label_9"_s;
       if (google)
@@ -1142,7 +1151,8 @@ struct MoveFixture {
                !url.toEncoded().contains("hyprshelld_archive");
       const auto input = QJsonDocument::fromJson(body).object();
       const bool mutation = kind == fastmail
-          ? input[u"methodCalls"][0][0] == u"Email/set"_s : !body.isEmpty();
+          ? input[u"methodCalls"][0][0] == u"Email/set"_s
+          : !body.isEmpty() && input[u"requests"][0][u"method"] != u"GET"_s;
       if (mutation)
         valid &= request.attribute(QNetworkRequest::DoNotBufferUploadDataAttribute).toBool();
       const auto reply = kind == gmail ? google(url, input) :
@@ -1195,21 +1205,40 @@ struct MoveFixture {
   }
 
   Reply microsoft(const QUrl &url, const QJsonObject &input) {
+    if (url.path().startsWith(u"/v1.0/me/mailFolders/")) {
+      const auto folder = url.path().section('/', -1);
+      valid &= input.isEmpty() && QUrlQuery(url).queryItemValue("$select") == u"id" &&
+               (folder == u"inbox" || folder == u"junkemail");
+      return json({{"id", folder == u"inbox" ? u"inbox"_s : u"junk"_s}});
+    }
+    const bool report = page.move->action == u"junk" || page.move->action == u"not-junk";
     const auto requests = input[u"requests"].toArray();
     valid &= url.path() == u"/v1.0/$batch" && !requests.isEmpty() && requests.size() <= 20;
     QJsonArray responses;
     for (const auto &item : requests) {
       const QUrl path(item[u"url"].toString());
+      const auto source = u"/me/mailFolders/"_s + page.folderServerIdentity + u"/messages/";
+      valid &= item[u"headers"][u"Prefer"] == u"IdType=\"ImmutableId\""_s;
+      if (item[u"method"] == u"GET"_s) {
+        const auto id = path.path().section('/', -1);
+        valid &= report && path.path() == source + id && item[u"body"].isUndefined() &&
+                 QUrlQuery(path).queryItemValue("$select") == u"id,parentFolderId,isDraft";
+        const QJsonObject message{{"id", id}, {"isDraft", fault == u"draft"},
+                                  {"parentFolderId", memberships.value(id).value(0)}};
+        responses.prepend(QJsonObject{{"id", item[u"id"]}, {"status", 200}, {"body", message}});
+        continue;
+      }
       const auto id = path.path().section('/', -2, -2);
       const auto &to = page.move->destination;
-      valid &= item[u"method"] == u"POST"_s &&
-               item[u"body"] == QJsonObject{{"destinationId", to}} &&
-               item[u"headers"][u"Prefer"] == u"IdType=\"ImmutableId\""_s &&
-               path.path() == u"/me/mailFolders/"_s + page.folderServerIdentity +
-                              u"/messages/" + id + u"/move" &&
-               QUrlQuery(path).queryItemValue("$select") == u"id,parentFolderId";
+      const auto expected = report
+          ? QJsonObject{{"IsMessageMoveRequested", true},
+                        {"ReportAction", page.move->action == u"junk" ? u"junk"_s : u"notJunk"_s}}
+          : QJsonObject{{"destinationId", to}};
+      const auto route = report ? u"/me/messages/"_s + id + u"/reportMessage" : source + id + u"/move";
+      valid &= item[u"method"] == u"POST"_s && item[u"body"] == expected &&
+               path.path() == route && QUrlQuery(path).queryItemValue("$select") == u"id,parentFolderId";
       writes.append(id);
-      int code = 201;
+      int code = report ? 200 : 201;
       if (fault == u"partial" && id == u"m2")
         code = 403;
       else if (!memberships.value(id).contains(page.folderServerIdentity))
@@ -1237,8 +1266,9 @@ struct MoveFixture {
     QJsonObject output{{"accountId", account}};
     if (method == u"Mailbox/get") {
       QJsonArray boxes;
-      for (const auto &id : QStringList{"inbox", "archive", "trash", "Label_2", "Label_9"}) {
+      for (const auto &id : QStringList{"inbox", "archive", "trash", "junk", "Label_2", "Label_9"}) {
         const QJsonObject rights{{"mayReadItems", true},
+                                 {"maySetKeywords", !(fault == u"keywords" && id == u"Label_9")},
                                  {"mayRemoveItems", !(fault == u"remove" && id == u"Label_9")},
                                  {"mayAddItems", !(fault == u"add" && id == u"trash")}};
         boxes.append(QJsonObject{{"id", id}, {"role", id}, {"myRights", rights}});
@@ -1271,7 +1301,13 @@ struct MoveFixture {
           continue;
         }
         auto &ids = memberships[id];
-        const auto patch = changes.value(id).toObject();
+        auto patch = changes.value(id).toObject();
+        if (keywords.contains(id)) {
+          const auto key = page.move->action == u"junk" ? u"$junk"_s : u"$notjunk"_s;
+          valid &= patch.take(u"keywords/"_s + key) == true;
+          valid &= patch.take(u"keywords/"_s + keywords.value(id)).isNull();
+          keywords[id] = key;
+        }
         for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
           valid &= it.key().startsWith(u"mailboxIds/");
           const auto box = it.key().section('/', -1);
@@ -1340,6 +1376,121 @@ private slots:
     QCOMPARE(undo.move.confirmed.size(), 50);
     QCOMPARE(fixture.memberships, initial);
     QCOMPARE(fixture.writes.size(), 100);
+  }
+
+  void classifyMessages_data() {
+    QTest::addColumn<QString>("kind");
+    QTest::addColumn<QString>("action");
+    for (const auto &kind : {gmail, graph, fastmail})
+      for (const auto &action : QStringList{"junk", "not-junk"})
+        QTest::newRow(qPrintable(kind + u'-' + action)) << kind << action;
+  }
+
+  void classifyMessages() {
+    QFETCH(QString, kind);
+    QFETCH(QString, action);
+    MoveFixture fixture(kind, action, 50);
+    const auto result = fixture.run();
+    QVERIFY(fixture.valid);
+    QCOMPARE(result.status, Status::Ready);
+    QCOMPARE(result.move.confirmed.size(), 50);
+    QCOMPARE(fixture.writes.size(), 50);
+    QVERIFY(!result.move.uncertain && !result.move.permissionDenied);
+    for (const auto &receipt : result.move.confirmed) {
+      const auto &current = fixture.memberships.value(receipt.nativeId);
+      QVERIFY(current.contains(fixture.page.move->destination));
+      QVERIFY(!current.contains(fixture.page.folderServerIdentity));
+      QCOMPARE(current.contains("Label_9"), kind != graph);
+      if (kind == gmail)
+        QVERIFY(current.contains("UNREAD") && current.contains("STARRED"));
+      if (kind == fastmail)
+        QCOMPARE(fixture.keywords.value(receipt.nativeId), action == u"junk" ? "$junk" : "$notjunk");
+    }
+
+    MoveFixture partial(kind, action, 3);
+    partial.fault = "partial";
+    const auto denied = partial.run();
+    QVERIFY(partial.valid && denied.move.permissionDenied && !denied.move.uncertain);
+    QCOMPARE(denied.move.confirmed.size(), kind == gmail ? 1 : 2);
+    QVERIFY(partial.memberships.value("m2").contains(partial.page.folderServerIdentity));
+    for (const auto &fault : QStringList{"lost", "invalid"}) {
+      MoveFixture interrupted(kind, action);
+      interrupted.fault = fault;
+      const auto unknown = interrupted.run();
+      QVERIFY(interrupted.valid && unknown.move.uncertain && unknown.move.confirmed.isEmpty());
+      QCOMPARE(interrupted.writes.size(), 1);
+    }
+  }
+
+  void refuseStaleOrUnwritableReports() {
+    MoveFixture restricted(fastmail, "junk");
+    restricted.fault = "keywords";
+    QVERIFY(restricted.run().move.permissionDenied);
+    QVERIFY(restricted.valid && restricted.writes.isEmpty());
+    MoveFixture draft(graph, "junk");
+    draft.fault = "draft";
+    QVERIFY(draft.run().move.confirmed.isEmpty());
+    QVERIFY(draft.valid && draft.writes.isEmpty());
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      MoveFixture stale(kind, "not-junk");
+      stale.memberships["m1"] = QStringList{"Label_2"};
+      const auto result = stale.run();
+      QVERIFY(stale.valid && stale.writes.isEmpty());
+      QVERIFY(result.move.confirmed.isEmpty() && !result.move.uncertain);
+      MoveFixture wrongFolder(kind, "junk");
+      wrongFolder.page.move->destination = "Label_2";
+      QVERIFY(wrongFolder.run().move.confirmed.isEmpty());
+      QVERIFY(wrongFolder.valid && wrongFolder.writes.isEmpty());
+    }
+  }
+
+  void junkHeadersIncludeAliasCopies() {
+    for (const auto &kind : {gmail, graph, fastmail}) {
+      Fixture fixture;
+      fixture.inJunk = true;
+      const auto adapter = fixture.adapter(kind == gmail ? "gmail.googleapis.com"
+                                          : kind == graph ? "graph.microsoft.com" : "api.fastmail.com");
+      ImapPageRequest page;
+      page.role = "junk";
+      const auto junk = adapter.sync(kind, token, page, nullptr, account);
+      QCOMPARE(junk.status, Status::Ready);
+      QVERIFY(junk.selectedFolder && junk.selectedFolder->specialUse == Role::Junk);
+      QCOMPARE(junk.messages.size(), 1);
+      QVERIFY(junk.messages.first().systemFlags & ImapMessageJunk);
+      if (kind == gmail)
+        QCOMPARE(QUrlQuery(fixture.urls.at(fixture.urls.size() - 2))
+                     .queryItemValue("includeSpamTrash"), "true");
+      if (kind != graph) {
+        page.role.clear();
+        page.folderServerIdentity = kind == gmail ? "Label_7" : "alias";
+        const auto alias = adapter.sync(kind, token, page, nullptr, account);
+        QCOMPARE(alias.status, Status::Ready);
+        QCOMPARE(alias.messages.size(), 1);
+        QVERIFY(alias.messages.first().systemFlags & ImapMessageJunk);
+        MoveFixture stale(kind, "trash");
+        stale.memberships["m1"].append(kind == gmail ? "SPAM" : "junk");
+        QVERIFY(stale.run().move.confirmed.isEmpty());
+        QVERIFY(stale.valid && stale.writes.isEmpty());
+      }
+      QVERIFY(fixture.validRequests);
+    }
+  }
+
+  void junkFromAnAliasClearsInbox() {
+    for (const auto &kind : {gmail, fastmail}) {
+      MoveFixture alias(kind, "junk");
+      const auto inbox = alias.page.folderServerIdentity;
+      alias.page.folderServerIdentity = "Label_2";
+      alias.memberships["m1"].append("Label_2");
+      const auto result = alias.run();
+      QVERIFY(alias.valid);
+      QCOMPARE(result.status, Status::Ready);
+      const auto labels = alias.memberships.value("m1");
+      QVERIFY(labels.contains(alias.page.move->destination));
+      QVERIFY(!labels.contains(inbox));
+      QVERIFY(labels.contains("Label_9"));
+      QCOMPARE(labels.contains("Label_2"), kind == gmail);
+    }
   }
 
   void moveFailuresAndRecovery() {

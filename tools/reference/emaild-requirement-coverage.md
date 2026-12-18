@@ -296,7 +296,7 @@ mutation rejection, and exact request binding for denial replies.
 | Opt-in per-account notifications group new unread mail, limit preview content, honor lock privacy and offer one-use Open, Mark read and Archive actions. | **Implemented** | [Synthetic scheduled mail](../../tests/emaild_notifications_test.cpp), [service and lock policy](../../tests/notification_dbus_test.cpp), [presentation](../../tests/qml/tst_notification_center.qml) and [coordinator](../../tests/emaild_sync_coordinator_test.cpp) tests. |
 | Per-account background checks require a current grant and an explicit schedule. One account checks at a time. Power, sleep and network changes can suspend a check. | **Implemented** | [Scheduling and recovery](../../tests/emaild_background_sync_test.cpp), [system conditions](../../tests/emaild_sync_conditions_test.cpp), [login activation](../../tests/emaild_disable_lifecycle_test.cpp) and [Preferences](../../tests/qml/tst_email.qml) cover isolated services and synthetic accounts. |
 | Inbox arrival detection establishes a silent baseline, ignores backfill and suppresses repeated messages. | **Implemented** | [Storage tests](../../tests/emaild_storage_test.cpp) cover upgrade, restart, cancellation, alias copies, UID validity and API paging. [Coordinator tests](../../tests/emaild_sync_coordinator_test.cpp) verify that automatic checks do not request outgoing credentials. |
-| Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent and All Trash. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
+| Manual folder refresh, per-account pages, All Inboxes with optional alias folders, All Sent, All Trash and All Junk. | **Implemented** | [Email1](../../src/emaild/org.hyprshelld.Email1.xml) restricts mailbox access to the verified window. [Client](../../src/email/email_client.cpp) and [view](../../src/email/EmailView.qml) keep local drafts separate from server folders. |
 | Explicit message reads preserve server flags, use a private bounded cache and ignore stale replies. | **Implemented** | [Email1](../../src/emaild/email_engine_service.cpp), [storage](../../src/emaild/email_storage.cpp), `emaild-mailbox-service`, `emaild-storage`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
 | Filtered HTML, isolated rendering, style changes and plain-text fallback. | **Implemented** | `emaild-html`, `email-renderer`, `email-message-import` and `qml-email-basic` |
 | Download received files on demand, cancel and retry, preview and save one or all with conflict handling. | **Implemented** | [Received files](../../src/email/EmailReceivedAttachments.qml), [part metadata](../../src/received_part.h), `emaild-mailbox-service`, `email-client`, `emaild-imap-sync`, `emaild-api-mail` and `qml-email-basic` |
@@ -309,7 +309,8 @@ mutation rejection, and exact request binding for denial replies.
 | Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |
 | Mark selected messages read, unread, starred or unstarred. Recover partial results without toggling confirmed items. | **Implemented prototype** | [API tests](../../tests/emaild_api_mail_test.cpp), [IMAP tests](../../tests/emaild_imap_sync_test.cpp), `emaild-mailbox-service`, `emaild-sync-coordinator`, `email-client`, `qml-email-basic` and the visual matrix. Live provider and shared mailbox checks remain pending. |
 | Archive, file, trash, restore to Inbox and undo the last move, including combined selection and partial authorization. | **Implemented prototype** | [Folder picker](../../src/email/EmailOrganization.qml), [private admission and cache](../../tests/emaild_mailbox_service_test.cpp), `emaild-sync-coordinator`, `emaild-api-mail`, `emaild-imap-sync`, `email-client`, `qml-email-basic` and visual coverage. Live provider and desktop checks remain open. |
-| Remote content, general draft synchronization, spam actions, provider-side search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
+| Report junk and restore to Inbox, including mixed selections, withdrawn previews and interrupted requests. | **Implemented prototype** | [Client](../../tests/email_client_test.cpp), [API adapters](../../tests/emaild_api_mail_test.cpp), [IMAP](../../tests/emaild_imap_sync_test.cpp), [notifications](../../tests/emaild_notifications_test.cpp) and [storage](../../tests/emaild_storage_test.cpp) use synthetic mail. Live provider behavior remains to be checked. |
+| Remote content, general draft synchronization, provider-side search and calendar handoff. | **Deferred** | The reader blocks remote resources and scripts. |
 
 ## Adapter operation matrix
 
@@ -337,6 +338,14 @@ and destination validity. No copy, delete or expunge fallback is permitted.
 The encrypted loopback test follows archive, undo, refusal and cache reopen
 through the real client and engine. It also exercises the Camel command and
 status layouts used to read COPYUID.
+
+For junk classification, Gmail changes SPAM and INBOX together. Graph
+checks source membership before requesting [reportMessage](https://learn.microsoft.com/en-us/graph/api/message-reportmessage?view=graph-rest-1.0)
+with a move. Confirmation requires the same immutable ID in the expected
+folder. Fastmail JMAP checks keyword and filing rights and updates
+`$junk` and `$notjunk` with mailbox membership in a conditional write.
+IMAP and Bridge use the verified MOVE path without a separate spam report.
+Classification has no general undo receipt or automatic retry.
 
 Gmail can include inline MIME data in a message response. Only an unnamed
 inline body can trigger an additional part request during reading. Graph

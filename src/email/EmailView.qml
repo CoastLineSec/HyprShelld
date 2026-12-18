@@ -478,7 +478,8 @@ Item {
                         height: Math.max(implicitHeight, statusScroll.availableHeight)
                         verticalAlignment: Text.AlignVCenter
                         text: banner.retry ? root.failedFlags?.error || ""
-                            : organization.failed?.error || root.mail.searchError || root.mail.errorMessage || root.mail.notice
+                            : organization.failed?.error || root.mail.searchError || root.mail.errorMessage
+                            || (organization.showingResult ? organization.notice : "") || root.mail.notice
                             || (banner.undo ? organization.notice || qsTr("Last move saved.") : "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap

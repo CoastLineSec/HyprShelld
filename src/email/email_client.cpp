@@ -46,6 +46,8 @@ QString unifiedRole(const QString &id)
         return u"inbox"_s;
     if (id == u"unified-sent")
         return u"sent"_s;
+    if (id == u"unified-junk")
+        return u"junk"_s;
     if (id == u"unified-trash")
         return u"trash"_s;
     return {};
@@ -994,6 +996,9 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
             {QStringLiteral("profileId"), profileId},
             {QStringLiteral("draftScope"), scope},
             {u"sendingProvider"_s, sendingProvider},
+            {u"junkMethod"_s, adapter == u"gmail-api" ? u"gmail"_s
+                : adapter == u"fastmail-jmap-mail" ? u"fastmail"_s
+                : adapter == u"microsoft-graph-mail" ? u"microsoft"_s : u"move"_s},
             {u"backgroundEnabled"_s, syncEligible && profile.value(u"backgroundEnabled"_s).toBool()},
             {QStringLiteral("accountName"), profile.value(QStringLiteral("displayName"))},
             {QStringLiteral("statusText"), status},
@@ -1008,7 +1013,8 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
                 {u"syncEligible"_s, true}, {u"syncing"_s, false}, {u"unread"_s, 0}};
         };
         const QVariantList combined{master(u"inbox"_s, tr("All Inboxes")),
-            master(u"sent"_s, tr("All Sent")), master(u"trash"_s, tr("All Trash"))};
+            master(u"sent"_s, tr("All Sent")), master(u"trash"_s, tr("All Trash")),
+            master(u"junk"_s, tr("All Junk"))};
         // A single account still opens directly, including its local drafts.
         if (mailboxScopes.size() == 1)
             projectedProfiles.append(combined);
@@ -2084,11 +2090,34 @@ QVariantList EmailClient::moveDestinations(const QStringList &ids) const
     return choices;
 }
 
+QStringList EmailClient::junkMethods(const QStringList &ids) const
+{
+    if (ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
+        return {};
+    QSet<QString> accounts;
+    for (const auto &id : ids) {
+        const auto profile = messageSources_.value(id).profile;
+        if (!mailboxScopes_.contains(profile))
+            return {};
+        accounts.insert(profile);
+    }
+    QStringList methods;
+    for (const auto &entry : profiles_) {
+        const auto row = entry.toMap();
+        if (accounts.remove(row.value(u"profileId"_s).toString())) {
+            const auto method = row.value(u"junkMethod"_s).toString();
+            if (!methods.contains(method))
+                methods.append(method);
+        }
+    }
+    return accounts.isEmpty() ? methods : QStringList{};
+}
+
 QStringList EmailClient::organizationActions(const QStringList &ids) const
 {
     if (!available() || ids.isEmpty() || ids.size() > mailboxPageSize || !boundedOpaqueIdList(ids))
         return {};
-    QStringList actions{u"archive"_s, u"trash"_s, u"restore"_s};
+    QStringList actions{u"archive"_s, u"trash"_s, u"restore"_s, u"junk"_s, u"not-junk"_s};
     if (!moveDestinations(ids).isEmpty())
         actions.append(u"move"_s);
     QSet<QString> visited;
@@ -2255,7 +2284,8 @@ void EmailClient::dispatchChange()
         const bool undo = batch.action == u"undo";
         const bool canRepeatUndo = undo && confirmed.size() < group.ids.size()
             && (state == u"permission"_s || state == u"access"_s || state == u"unconfirmed"_s);
-        const bool needsToken = canRepeatUndo || (!undo && !confirmed.isEmpty());
+        const bool classification = Organization::classification(batch.action);
+        const bool needsToken = canRepeatUndo || (!undo && !classification && !confirmed.isEmpty());
         const bool valid = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
             && result.size() == (batch.organization ? 3 : 2)
             && (!batch.organization || (needsToken ? validUuid(token)
@@ -2271,6 +2301,8 @@ void EmailClient::dispatchChange()
         } else {
             if (state != u"complete"_s)
                 batch.issues.insert(state.toString());
+            if (classification && !confirmed.isEmpty())
+                undoGroups_.clear();
             if (batch.organization && needsToken) {
                 if (!undo && !batch.completed)
                     undoGroups_.clear();
@@ -2303,7 +2335,9 @@ void EmailClient::finishChange(bool interrupted)
         if (batch.issues.contains(u"uncertain"_s) || batch.issues.contains(u"cancelled"_s))
             error = tr("The result is uncertain. Sync the source and destination folders before trying again.");
         else if (batch.issues.contains(u"unsupported"_s))
-            error = tr("The server or folder does not support this move.");
+            error = Organization::classification(batch.action)
+                ? tr("The provider or folder does not support this junk action.")
+                : tr("The server or folder does not support this move.");
         else if (batch.issues.contains(u"needs-sync"_s))
             error = tr("Some messages changed. Sync the folder before retrying.");
         else if (batch.issues.contains(u"permission"_s))

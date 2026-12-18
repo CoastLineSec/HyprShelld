@@ -430,6 +430,10 @@ private slots:
                              << QStringLiteral("Archive") << 780ULL << 1ULL;
     QTest::newRow("localized") << QStringLiteral("move-localized") << QStringLiteral("archive")
                                << QStringLiteral("Archiv") << 780ULL << 1ULL;
+    QTest::newRow("junk") << QStringLiteral("move") << QStringLiteral("junk")
+                          << QStringLiteral("Junk") << 781ULL << 1ULL;
+    QTest::newRow("spam-name") << QStringLiteral("move-spam") << QStringLiteral("junk")
+                               << QStringLiteral("Spam") << 781ULL << 1ULL;
     QTest::newRow("trash") << QStringLiteral("move-tagged") << QStringLiteral("trash")
                            << QStringLiteral("Trash") << 782ULL << 1ULL;
     QTest::newRow("nested") << QStringLiteral("move-starttls") << QStringLiteral("move")
@@ -483,7 +487,8 @@ private slots:
     ImapPageRequest reverse;
     reverse.folderServerIdentity = destination;
     reverse.expectedUidValidity = validity;
-    reverse.move = MoveRequest{"INBOX", 777, action == u"trash" ? "restore" : "undo",
+    reverse.move = MoveRequest{"INBOX", 777, action == u"trash" ? "restore"
+                                        : action == u"junk" ? "not-junk" : "undo",
                                {{firstUid}, {firstUid + 1}}};
     const auto restored = adapter.sync(endpoint, QByteArray(password), reverse);
     QVERIFY2(restored.status == ImapSyncStatus::Ready,
@@ -782,7 +787,7 @@ private slots:
   }
 
   void selectedServerFoldersUseTheirOwnRoleAndHeaders() {
-    for (const auto &role : {QStringLiteral("sent"), QStringLiteral("trash")}) {
+    for (const auto &role : {QStringLiteral("sent"), QStringLiteral("trash"), QStringLiteral("junk")}) {
       ImapServerFixture fixture(QStringLiteral("implicit"));
       QVERIFY2(fixture.ready(), qPrintable(fixture.diagnostic()));
       ImapPageRequest request;

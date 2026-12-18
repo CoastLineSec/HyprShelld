@@ -794,6 +794,9 @@ void EmaildSyncCoordinatorTest::organizeMessages_data() {
                             << QString::fromLatin1(state) << leases << writes;
   };
   row("undo", "complete");
+  row("junk", "complete");
+  row("partial-junk", "permission");
+  row("ambiguous-junk", "needs-sync", 0, 0);
   row("stale-undo", "complete");
   row("partial", "permission");
   row("partial-uncertain", "uncertain");
@@ -821,6 +824,8 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
   QFETCH(int, leases);
   QFETCH(int, writes);
   QTemporaryDir temporary;
+  const bool classify = scenario.endsWith(u"junk");
+  const auto destination = classify ? QStringLiteral("Spam") : QStringLiteral("Archive");
   bool injected = false;
   EmailStorage storage(temporary.filePath("emaild"), [&](QStringView point) {
     if (scenario != u"rollback" || point != u"moves-before-commit")
@@ -851,13 +856,13 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
           initial.firstFetchedUid = 14;
           initial.messages.prepend(message(14));
           auto archive = inbox(1);
-          archive.serverIdentity = archive.displayName = QStringLiteral("Archive");
-          archive.specialUse = ImapSpecialUse::Archive;
+          archive.serverIdentity = archive.displayName = destination;
+          archive.specialUse = classify ? ImapSpecialUse::Junk : ImapSpecialUse::Archive;
           archive.uidValidity = 999;
           archive.unreadMessages = 0;
           if (scenario != u"missing")
             initial.folders.append(archive);
-          if (scenario == u"ambiguous") {
+          if (scenario.startsWith(u"ambiguous")) {
             archive.serverIdentity = archive.displayName = QStringLiteral("Older");
             initial.folders.append(archive);
           }
@@ -867,7 +872,7 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
         ImapSyncResult result;
         result.status = ImapSyncStatus::Ready;
         auto &move = result.move;
-        if (request.move->action == u"undo") {
+        if (request.move->action == u"undo" || request.move->action == u"not-junk") {
           move.destinationValidity = 777;
           move.confirmed = {{51, 16}, {52, 17}};
           return result;
@@ -908,7 +913,7 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
   for (const auto &row : folders()) {
     if (row.folder.serverIdentity == u"INBOX")
       from = row.folder.folderId;
-    if (row.folder.serverIdentity == u"Archive")
+    if (row.folder.serverIdentity == destination)
       to = row.folder.folderId;
   }
   const auto messages = [&](const QString &folder) {
@@ -919,7 +924,7 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
   QCOMPARE(initial.size(), 2);
   const QStringList ids{initial.first().messageId, initial.last().messageId};
   MailboxTarget action{scenario == u"wrong-folder" ? id() : from};
-  action.organization = OrganizationOperation{QStringLiteral("archive"), ids};
+  action.organization = OrganizationOperation{classify ? QStringLiteral("junk") : QStringLiteral("archive"), ids};
   if (scenario == u"wrong-message")
     action.organization->ids.last() = id();
   auto caller = profile;
@@ -936,7 +941,7 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
     const auto &sent = requests.first();
     QCOMPARE(sent.folderServerIdentity, QStringLiteral("INBOX"));
     QCOMPARE(sent.expectedUidValidity, 777ULL);
-    QCOMPARE(sent.move->destination, QStringLiteral("Archive"));
+    QCOMPARE(sent.move->destination, destination);
     QCOMPARE(sent.move->destinationValidity, 999ULL);
     QCOMPARE(sent.move->targets.size(), 2);
     QCOMPARE(sent.move->targets.first().uid, 15ULL);
@@ -945,12 +950,39 @@ void EmaildSyncCoordinatorTest::organizeMessages() {
 
   const int count = state == u"complete" ? 2 : scenario.startsWith(u"partial") ? 1 : 0;
   QCOMPARE(result->confirmedMessages, ids.mid(0, count));
-  QCOMPARE(result->moves.size(), count);
+  QCOMPARE(result->moves.size(), classify ? 0 : count);
   QVERIFY(messages(from) == initial.mid(count));
   if (to.isEmpty())
     return;
   const auto filed = messages(to);
   QCOMPARE(filed.size(), count);
+  if (classify) {
+    QStringList release;
+    for (const auto &item : filed) {
+      QVERIFY(item.systemFlags & imapMessageFlagJunk);
+      release.append(item.messageId);
+    }
+    if (count != 2)
+      return;
+    MailboxTarget restore{to};
+    restore.organization = OrganizationOperation{QStringLiteral("not-junk"), release};
+    result.reset();
+    QVERIFY(worker.request(profile, done, restore));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, QStringLiteral("complete"));
+    QCOMPARE(result->confirmedMessages, release);
+    QVERIFY(result->moves.isEmpty());
+    QCOMPARE(requests.size(), 2);
+    QCOMPARE(requests.last().move->destination, QStringLiteral("INBOX"));
+    QVERIFY(messages(to).isEmpty());
+    const auto restored = messages(from);
+    QCOMPARE(restored.size(), 2);
+    for (const auto &item : restored) {
+      QVERIFY(item.systemFlags & imapMessageFlagNotJunk);
+      QVERIFY(!(item.systemFlags & imapMessageFlagJunk));
+    }
+    return;
+  }
   for (int i = 0; i < count; ++i) {
     QCOMPARE(filed.at(i).uid, quint64(51 + i));
     QCOMPARE(filed.at(i).messageId, result->moves.at(i).to.messageId);

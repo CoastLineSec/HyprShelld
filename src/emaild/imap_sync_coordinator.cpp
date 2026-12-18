@@ -190,7 +190,7 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
       binding.activationState != QStringLiteral("active") ||
       (!native && binding.adapterKind != QStringLiteral("imap-smtp") &&
        binding.adapterKind != QStringLiteral("proton-mail-bridge")) ||
-      (target.id != u"inbox" && target.id != u"sent" && target.id != u"trash" &&
+      (target.id != u"inbox" && target.id != u"sent" && target.id != u"trash" && target.id != u"junk" &&
        !EmailStorage::validOpaqueId(target.id)) ||
       (target.read && (target.older || target.id != target.read->folderId ||
                        !EmailStorage::validOpaqueId(target.read->messageId))) ||
@@ -699,7 +699,9 @@ EmailSyncOutcome ImapSyncCoordinator::runOrganization(
   }
   if (!outcome.moves.isEmpty() && !storage_.applyMoves(scope, outcome.moves).ok())
     return unknown;
-  if (undo)
+  // A report can affect the provider's classifier. Reversing it requires
+  // a separate, explicit Not junk request, never a generic move receipt.
+  if (undo || Organization::classification(operation.action))
     outcome.moves.clear();
   if (outcome.confirmedMessages.size() == ids.size())
     outcome.state = QStringLiteral("complete");
