@@ -37,7 +37,7 @@ namespace {
 constexpr auto catalogFileName = "catalog.sqlite";
 constexpr auto profilesDirectoryName = "profiles";
 constexpr auto profileDatabaseName = "mail.sqlite";
-constexpr auto currentCatalogSchema = 5;
+constexpr auto currentCatalogSchema = 6;
 constexpr int currentProfileSchema = emailStorageSchemaVersion;
 constexpr auto maximumStoredText = 1024 * 1024;
 constexpr auto maximumImapFolderIdentity = 1024;
@@ -780,6 +780,23 @@ PRAGMA user_version=5;
     }
     version = 5;
   }
+  if (version == 5) {
+    // An existing refresh schedule never implies consent to desktop previews.
+    constexpr auto notifications = R"SQL(
+ALTER TABLE sync_settings ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 0
+  CHECK(notifications_enabled IN (0,1));
+ALTER TABLE sync_settings ADD COLUMN preview TEXT NOT NULL DEFAULT 'count'
+  CHECK(preview IN ('count','sender','subject','message'));
+PRAGMA user_version=6;
+)SQL";
+    if (!begin(database))
+      return false;
+    if (!execute(database, notifications) || !commit(database)) {
+      rollback(database);
+      return false;
+    }
+    version = 6;
+  }
   return version == currentCatalogSchema;
 }
 
@@ -787,9 +804,9 @@ PRAGMA user_version=5;
   return minutes == 0 || minutes == 5 || minutes == 15 || minutes == 30 || minutes == 60;
 }
 
-[[nodiscard]] SyncSettings readSyncSettings(sqlite3_stmt *row, int index) {
-  return {sqlite3_column_int(row, index), sqlite3_column_int(row, index + 1) != 0,
-          sqlite3_column_int(row, index + 2) != 0};
+[[nodiscard]] bool validPreview(QStringView preview) {
+  return preview == u"count" || preview == u"sender" ||
+         preview == u"subject" || preview == u"message";
 }
 
 [[nodiscard]] bool createProfileSchema(sqlite3 *database) {
@@ -1549,6 +1566,17 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
   return kinds.contains(kind.toString());
 }
 
+[[nodiscard]] SyncSettings readSyncSettings(sqlite3_stmt *row, int index) {
+  if (sqlite3_column_type(row, index) == SQLITE_NULL)
+    return {};
+  const auto preview = readTextColumn(row, index + 4);
+  if (!validPreview(preview) || !validSyncInterval(sqlite3_column_int64(row, index)))
+    return {};
+  return {sqlite3_column_int(row, index), sqlite3_column_int(row, index + 1) == 1,
+          sqlite3_column_int(row, index + 2) == 1, sqlite3_column_int(row, index + 3) == 1,
+          preview};
+}
+
 [[nodiscard]] std::optional<EmailPreferences> readPreferences(sqlite3 *database) {
   EmailPreferences result;
   Statement statement;
@@ -1620,7 +1648,8 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                    QStringLiteral("sending_identity_ids")}) ||
       !hasColumns(database, u"sync_settings",
                   {QStringLiteral("profile_id"), QStringLiteral("interval_minutes"),
-                   QStringLiteral("allow_metered"), QStringLiteral("pause_on_battery")}) ||
+                   QStringLiteral("allow_metered"), QStringLiteral("pause_on_battery"),
+                   QStringLiteral("notifications_enabled"), QStringLiteral("preview")}) ||
       !hasColumns(database, u"profile_retirements",
                   {QStringLiteral("profile_id"),
                    QStringLiteral("account_id"),
@@ -2265,7 +2294,7 @@ public:
             "SELECT p.profile_id,account_id,connection_id,provider_id,display_name,"
             "adapter_kind,binding_receipt,binding_generation,activation_state,"
             "background_enabled,allowed_resource_ids,sending_identity_ids,"
-            "interval_minutes,allow_metered,pause_on_battery "
+            "interval_minutes,allow_metered,pause_on_battery,notifications_enabled,preview "
             "FROM profiles p LEFT JOIN sync_settings USING(profile_id) ORDER BY p.rowid"))
       return std::nullopt;
     while (true) {
@@ -2291,8 +2320,7 @@ public:
           !decodeOpaqueIdList(readTextColumn(statement.get(), 11),
                               binding.sendingIdentityIds))
         return std::nullopt;
-      if (settings && binding.backgroundEnabled && binding.activationState == u"active" &&
-          validSyncInterval(sqlite3_column_int64(statement.get(), 12)))
+      if (settings && binding.backgroundEnabled && binding.activationState == u"active")
         settings->insert(binding.profileId, readSyncSettings(statement.get(), 12));
       result.push_back(std::move(binding));
       if (injectFailure(u"read-bindings-after-row"))
@@ -2454,7 +2482,8 @@ RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
   const auto current = impl_->revision();
   if (!validUuid(scope.profileId) || !validUuid(scope.bindingReceipt) ||
       !scope.generation || !validSqliteUnsigned(scope.generation) ||
-      !validSyncInterval(settings.intervalMinutes))
+      !validSyncInterval(settings.intervalMinutes) || !validPreview(settings.preview) ||
+      (settings.notificationsEnabled && !settings.intervalMinutes))
     return {{StorageError::InvalidValue, QStringLiteral("invalid-sync-settings")}, current};
   auto *db = impl_->catalog.get();
   if (!begin(db))
@@ -2466,7 +2495,8 @@ RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
   };
   Statement granted;
   if (!granted.prepare(db,
-          "SELECT interval_minutes,allow_metered,pause_on_battery FROM profiles "
+          "SELECT interval_minutes,allow_metered,pause_on_battery,notifications_enabled,preview "
+          "FROM profiles "
           "LEFT JOIN sync_settings USING(profile_id) WHERE profile_id=? AND "
           "binding_receipt=? AND binding_generation=? AND activation_state='active' "
           "AND background_enabled=1") ||
@@ -2492,11 +2522,13 @@ RevisionResult EmailStorage::setSyncSettings(const ProfileScope &scope,
   quint64 next = 0;
   if (!update.prepare(db,
           "INSERT OR REPLACE INTO sync_settings(profile_id,interval_minutes,"
-          "allow_metered,pause_on_battery) VALUES(?,?,?,?)") ||
+          "allow_metered,pause_on_battery,notifications_enabled,preview) VALUES(?,?,?,?,?,?)") ||
       !bindText(update.get(), 1, scope.profileId) ||
       sqlite3_bind_int(update.get(), 2, settings.intervalMinutes) != SQLITE_OK ||
       sqlite3_bind_int(update.get(), 3, settings.allowMetered) != SQLITE_OK ||
       sqlite3_bind_int(update.get(), 4, settings.pauseOnBattery) != SQLITE_OK ||
+      sqlite3_bind_int(update.get(), 5, settings.notificationsEnabled) != SQLITE_OK ||
+      !bindText(update.get(), 6, settings.preview) ||
       sqlite3_step(update.get()) != SQLITE_DONE || !impl_->advanceRevision(next) || !commit(db))
     return fail();
   return {{}, next};
@@ -4930,6 +4962,106 @@ StorageResult EmailStorage::applyMessageFlags(
   if (impl_->injectFailure(u"flags-before-commit") || !commit(db))
     return failed;
   return {};
+}
+
+NotificationMessages EmailStorage::notificationMessages(
+    const ProfileScope &scope, const QStringList &ids) const {
+  QMutexLocker lock(&impl_->mutex);
+  if (ids.isEmpty() || ids.size() > maximumImapFolders * 50 ||
+      !std::ranges::all_of(ids, [](const QString &id) { return validUuid(id); }))
+    return {{StorageError::InvalidValue, QStringLiteral("invalid-notification-selection")}};
+
+  Database database;
+  QString adapter;
+  if (auto opened = impl_->openBoundProfile(scope, database, &adapter, true); !opened.ok())
+    return {opened};
+  Statement policy;
+  if (!policy.prepare(impl_->catalog.get(),
+          "SELECT s.preview FROM sync_settings s JOIN profiles p USING(profile_id) "
+          "JOIN app_preferences a ON a.singleton=1 WHERE p.profile_id=? AND "
+          "p.background_enabled=1 AND a.background_enabled=1 AND s.notifications_enabled=1 "
+          "AND s.interval_minutes IN (5,15,30,60)") ||
+      !bindText(policy.get(), 1, scope.profileId))
+    return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())}};
+  const auto step = sqlite3_step(policy.get());
+  if (step != SQLITE_ROW && step != SQLITE_DONE)
+    return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())}};
+  const auto preview = step == SQLITE_ROW ? readTextColumn(policy.get(), 0) : QString{};
+  if (!validPreview(preview))
+    return {{StorageError::Conflict, QStringLiteral("notifications-not-granted")}};
+
+  // As for manual filing, an ambiguous destination disables Archive.
+  auto *db = database.get();
+  Statement folders;
+  if (!folders.prepare(db, "SELECT server_name,special_use FROM folders "
+                           "WHERE selectable=1 AND binding_generation=?") ||
+      !bindUnsigned(folders.get(), 1, scope.generation))
+    return {{StorageError::StorageFailure, sqliteDetail(db)}};
+  QString archive;
+  int folderStep = SQLITE_ROW;
+  while ((folderStep = sqlite3_step(folders.get())) == SQLITE_ROW) {
+    const auto role = Organization::role(adapter, readTextColumn(folders.get(), 0),
+                                        readTextColumn(folders.get(), 1));
+    if (!Organization::allows(u"archive", u"inbox", role))
+      continue;
+    if (!archive.isEmpty()) {
+      archive.clear();
+      break;
+    }
+    archive = role;
+  }
+  if (folderStep != SQLITE_ROW && folderStep != SQLITE_DONE)
+    return {{StorageError::StorageFailure, sqliteDetail(db)}};
+
+  // CASE keeps private fields out of the result and avoids a body lookup
+  // unless the user explicitly requested a cached-text preview.
+  constexpr auto excluded = imapMessageFlagSeen | imapMessageFlagDeleted |
+                            imapMessageFlagJunk | imapMessageFlagDraft;
+  Statement row;
+  if (!row.prepare(db,
+          "SELECT m.folder_id,m.internal_date_utc_ms,f.server_name,f.special_use,"
+          "CASE WHEN ?3<>'count' THEN substr(m.sender,1,256) END,"
+          "CASE WHEN ?3 IN ('subject','message') THEN substr(m.subject,1,256) END,"
+          "CASE WHEN ?3='message' THEN (SELECT substr(plain_text,1,160) FROM message_text "
+          "WHERE message_id=m.message_id) END "
+          "FROM messages m JOIN folders f ON f.folder_id=m.folder_id "
+          "AND m.binding_generation=f.binding_generation "
+          "WHERE m.binding_generation=?1 AND (m.flags & ?2)=0 AND m.message_id=?4 "
+          "AND f.selectable=1 AND f.uid_validity>0 AND m.imap_uid>0 "
+          "AND (f.special_use='inbox' OR (f.special_use='none' AND f.included_in_inbox=1))") ||
+      !bindUnsigned(row.get(), 1, scope.generation) ||
+      !bindUnsigned(row.get(), 2, excluded) || !bindText(row.get(), 3, preview))
+    return {{StorageError::StorageFailure, sqliteDetail(db)}};
+
+  NotificationMessages result;
+  result.textPreview = preview == u"message";
+  QSet<QString> visited;
+  for (const auto &id : ids) {
+    if (visited.contains(id))
+      continue;
+    visited.insert(id);
+    if (sqlite3_reset(row.get()) != SQLITE_OK || !bindText(row.get(), 4, id))
+      return {{StorageError::StorageFailure, sqliteDetail(db)}};
+    const auto found = sqlite3_step(row.get());
+    if (found == SQLITE_DONE)
+      continue;
+    if (found != SQLITE_ROW)
+      return {{StorageError::StorageFailure, sqliteDetail(db)}};
+    const auto folderId = readTextColumn(row.get(), 0);
+    if (!validUuid(folderId))
+      return {{StorageError::StorageFailure, QStringLiteral("invalid-notification-folder")}};
+    const auto from = Organization::role(adapter, readTextColumn(row.get(), 2),
+                                        readTextColumn(row.get(), 3));
+    result.messages.append({id, folderId, readTextColumn(row.get(), 4),
+                            readTextColumn(row.get(), 5), readTextColumn(row.get(), 6).simplified(),
+                            sqlite3_column_int64(row.get(), 1),
+                            Organization::allows(u"archive", from, archive)});
+  }
+  std::ranges::sort(result.messages, [](const auto &a, const auto &b) {
+    return a.receivedUtcMs == b.receivedUtcMs ? a.messageId < b.messageId
+                                              : a.receivedUtcMs > b.receivedUtcMs;
+  });
+  return result;
 }
 
 MessageReadResult EmailStorage::readMessage(

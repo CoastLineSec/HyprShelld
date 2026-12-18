@@ -12,14 +12,16 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("hyprshelld-notificationd"));
     const auto args = app.arguments();
-    if ((args.size() != 3 && args.size() != 5)
+    const bool shellOnly = args.size() == 2 && args.at(1) == QStringLiteral("--shell-only");
+    if (!shellOnly && ((args.size() != 3 && args.size() != 5)
         || args.at(1) != QStringLiteral("--bus-address") || args.at(2).isEmpty()
-        || (args.size() == 5 && (args.at(3) != QStringLiteral("--config-bus-address") || args.at(4).isEmpty()))) {
-        QTextStream(stderr) << "Usage: hyprshelld-notificationd --bus-address ADDRESS [--config-bus-address ADDRESS]\n";
+        || (args.size() == 5 && (args.at(3) != QStringLiteral("--config-bus-address") || args.at(4).isEmpty())))) {
+        QTextStream(stderr) << "Usage: hyprshelld-notificationd --shell-only | --bus-address ADDRESS [--config-bus-address ADDRESS]\n";
         return 2;
     }
 
-    auto bus = QDBusConnection::connectToBus(args.at(2), app.applicationName());
+    auto bus = shellOnly ? QDBusConnection::sessionBus()
+                         : QDBusConnection::connectToBus(args.at(2), app.applicationName());
     if (!bus.isConnected()) {
         QTextStream(stderr) << "Cannot connect to the supplied D-Bus address.\n";
         return 1;
@@ -29,9 +31,9 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot observe the supplied bus.\n";
         return 1;
     }
-    const auto configBus = args.size() == 3 || args.at(4) == args.at(2)
+    const auto configBus = shellOnly || args.size() == 3 || args.at(4) == args.at(2)
         ? bus : QDBusConnection::connectToBus(args.at(4), QStringLiteral("notification-config"));
-    HyprShelld::NotificationService service(bus, configBus);
+    HyprShelld::NotificationService service(bus, configBus, shellOnly);
     HyprShelld::NotificationCenterControl controls(service);
     if (!bus.registerObject(HyprShelld::BannerProtocol::controlPath, &controls, QDBusConnection::ExportScriptableSlots)) {
         QTextStream(stderr) << "Cannot publish the notification renderer controls.\n";
@@ -42,7 +44,8 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Cannot publish the notifications interface.\n";
         return 1;
     }
-    const auto result = bus.interface()->registerService(QStringLiteral("org.freedesktop.Notifications"),
+    const auto name = shellOnly ? HyprShelld::BannerProtocol::shellServer : HyprShelld::BannerProtocol::server;
+    const auto result = bus.interface()->registerService(name,
         QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
     if (!result.isValid() || result.value() != QDBusConnectionInterface::ServiceRegistered) {
         QTextStream(stderr) << "Cannot own the notification service on the supplied bus.\n";

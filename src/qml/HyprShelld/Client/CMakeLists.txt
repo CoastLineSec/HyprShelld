@@ -227,6 +227,7 @@ file(RELATIVE_PATH builtin_wallpaper_relative_directory
 target_compile_definitions(
     hyprshelld-client
     PRIVATE
+        HYPRSHELLD_NOTIFICATIOND_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-notificationd"
         HYPRSHELLD_AUTH_AGENT="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-auth-agent"
         HYPRSHELLD_NETWORK_SHARING="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-network-sharing"
         HYPRSHELLD_IWD_ENROLL="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-iwd-enroll"
@@ -263,6 +264,7 @@ target_link_libraries(
         hyprshelld-lock-notify-protocol
         hyprshelld-idle-runtime
         hyprshelld-calendar-app-preference
+        hyprshelld-application-gate
         hyprshelld-time-zones
         Qt6::Concurrent
         Qt6::Network

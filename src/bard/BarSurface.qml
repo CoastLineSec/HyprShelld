@@ -398,6 +398,7 @@ PanelWindow { // qmllint disable uncreatable-type
             historyEntries: NotificationBannerClient.historyEntries
             onClearHistoryRequested: NotificationBannerClient.clearHistory()
             onDismissRequested: key => NotificationBannerClient.dismissNotification(key)
+            onActionRequested: (token, index) => NotificationBannerClient.invokeAction(token, index)
             onCloseRequested: root.popoutDismissRequested()
         }
     }

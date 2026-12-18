@@ -235,6 +235,8 @@ private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
   void syncSettingsFollowBackgroundGrant();
+  void notificationOptInAfterUpgrade();
+  void notificationMessagesRespectScopeAndPreview();
   void arrivalBaselineOnUpgradeAndRestart();
   void imapArrivalsCommitOnce();
   void apiArrivalAliasesAndBackgroundPaging();
@@ -323,7 +325,7 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
   QCOMPARE(reconciled.revision, quint64(2));
   requirePrivateTree(root, profile.profileId);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 5);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 6);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
            int(emailStorageSchemaVersion));
@@ -335,7 +337,7 @@ void EmaildStorageTest::syncSettingsFollowBackgroundGrant() {
   auto profile = binding();
   const auto other = binding();
   ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
-  const SyncSettings settings{15, true, true};
+  const SyncSettings settings{15, true, true, true, QStringLiteral("message")};
   {
     EmailStorage storage(root);
     QVERIFY(storage.open().ok());
@@ -365,6 +367,7 @@ void EmaildStorageTest::syncSettingsFollowBackgroundGrant() {
     QVERIFY(storage.setSyncSettings(scope, {interval}).ok());
     QCOMPARE(current().intervalMinutes, interval);
   }
+  QVERIFY(storage.setSyncSettings(scope, settings).ok());
   profile.backgroundEnabled = false;
   QVERIFY(storage.reconcileProfile(profile).ok());
   QCOMPARE(current(), SyncSettings{});
@@ -384,6 +387,149 @@ void EmaildStorageTest::syncSettingsFollowBackgroundGrant() {
   QCOMPARE(current(), SyncSettings{});
   QCOMPARE(storage.setSyncSettings(scope, settings).error, StorageError::Conflict);
   QCOMPARE(scalar(root + "/catalog.sqlite", "SELECT count(*) FROM sync_settings"), qint64(0));
+}
+
+void EmaildStorageTest::notificationOptInAfterUpgrade() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const SyncSettings schedule{30, true, true};
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.setSyncSettings(scope, schedule).ok());
+  const auto revision = storage.snapshot().revision;
+  storage.close();
+  const auto catalog = root + "/catalog.sqlite";
+  QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE sync_settings DROP COLUMN notifications_enabled;"
+      "ALTER TABLE sync_settings DROP COLUMN preview; PRAGMA user_version=5;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(userVersion(catalog), 6);
+  const auto upgraded = storage.snapshot();
+  QCOMPARE(upgraded.revision, revision);
+  QCOMPARE(upgraded.profiles.first().syncSettings, schedule);
+  QCOMPARE(upgraded.profiles.first().syncSettings.preview, u"count");
+  QVERIFY(!upgraded.profiles.first().syncSettings.notificationsEnabled);
+  QCOMPARE(storage.setSyncSettings(scope, {30, true, true, true, QStringLiteral("unsafe")}).error,
+           StorageError::InvalidValue);
+  QCOMPARE(storage.setSyncSettings(scope, {0, false, false, true}).error, StorageError::InvalidValue);
+  QCOMPARE(storage.snapshot().revision, revision);
+  const SyncSettings enabled{30, true, true, true, QStringLiteral("sender")};
+  const auto saved = storage.setSyncSettings(scope, enabled);
+  QVERIFY(saved.ok());
+  QCOMPARE(saved.revision, revision + 1);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QCOMPARE(storage.snapshot().profiles.first().syncSettings, enabled);
+}
+
+void EmaildStorageTest::notificationMessagesRespectScopeAndPreview() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const auto second = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope other{second.profileId, second.bindingReceipt, 1};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(second).ok());
+  auto inbox = imapFolder();
+  auto alias = imapFolder(u"Receipts");
+  auto archive = imapFolder(u"Archive");
+  archive.specialUse = QStringLiteral("archive");
+  QVector<ImapFolderInventoryEntry> folders{inbox, alias, archive};
+  auto saveInventory = [&] {
+    return storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, folders);
+  };
+  auto save = [&](const auto &folder, const QVector<ImapMessageEnvelope> &messages) {
+    return storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                          imapBatch(folder.folderId, messages));
+  };
+  QVERIFY(saveInventory().ok());
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, alias.folderId, true).ok());
+  QVERIFY(save(inbox, {imapMessage(1, u"Baseline")}).ok());
+  QVERIFY(save(alias, {imapMessage(3, u"Other baseline")}).ok());
+  auto incoming = imapMessage(5, u"Project status", 1'700'000'000'001LL);
+  auto receipt = imapMessage(7, u"Receipt");
+  auto seen = imapMessage(8, u"Read");
+  auto deleted = imapMessage(9, u"Deleted");
+  deleted.systemFlags = imapMessageFlagDeleted;
+  auto junk = imapMessage(11, u"Junk");
+  junk.systemFlags = imapMessageFlagJunk;
+  auto draft = imapMessage(13, u"Draft");
+  draft.systemFlags = imapMessageFlagDraft;
+  auto archived = imapMessage(15, u"Archived");
+  const auto inboxResult = save(inbox, {incoming, seen, deleted, junk, draft});
+  const auto aliasResult = save(alias, {receipt});
+  QCOMPARE(inboxResult.newMessageIds, QStringList{incoming.messageId});
+  QCOMPARE(aliasResult.newMessageIds, QStringList{receipt.messageId});
+  QVERIFY(save(archive, {archived}).ok());
+  const QStringList ids{receipt.messageId, incoming.messageId, seen.messageId,
+                        draft.messageId, deleted.messageId, junk.messageId,
+                        archived.messageId, incoming.messageId, id()};
+  const auto current = [&] { return storage.notificationMessages(scope, ids); };
+  const auto read = storage.readMessage(scope, inbox.folderId, incoming.messageId);
+  QVERIFY(read.ok());
+  QVERIFY(storage.cacheMessageText(scope, read.source, u"Cached\n  plain text",
+                                   u"<b>HTML must not appear</b>").ok());
+  QCOMPARE(current().error, StorageError::Conflict);
+  QVERIFY(storage.setSyncSettings(scope, {5}).ok());
+  QCOMPARE(current().error, StorageError::Conflict);
+  for (const auto &preview : {QStringLiteral("count"), QStringLiteral("sender"),
+                              QStringLiteral("subject"), QStringLiteral("message")}) {
+    QVERIFY(storage.setSyncSettings(scope, {5, false, false, true, preview}).ok());
+    const auto result = current();
+    QVERIFY2(result.ok(), qPrintable(result.detail));
+    QCOMPARE(result.messages.size(), 2);
+    const auto &first = result.messages.first();
+    QCOMPARE(first.messageId, incoming.messageId);
+    QCOMPARE(first.folderId, inbox.folderId);
+    QCOMPARE(first.receivedUtcMs, incoming.internalDateUtcMs);
+    QCOMPARE(first.sender, preview == u"count" ? QString{} : incoming.sender);
+    QCOMPARE(first.subject, preview == u"subject" || preview == u"message" ? incoming.subject : QString{});
+    QCOMPARE(first.excerpt, preview == u"message" ? QStringLiteral("Cached plain text") : QString{});
+    QVERIFY(first.canArchive);
+    QCOMPARE(result.messages.last().messageId, receipt.messageId);
+    QVERIFY(result.messages.last().excerpt.isEmpty());
+    QVERIFY(result.messages.last().canArchive);
+  }
+
+  QCOMPARE(storage.notificationMessages({scope.profileId, id(), 1}, ids).error, StorageError::Conflict);
+  QCOMPARE(storage.notificationMessages({scope.profileId, scope.bindingReceipt, 2}, ids).error,
+           StorageError::Conflict);
+  QCOMPARE(storage.notificationMessages(scope, {QStringLiteral("invalid")}).error,
+           StorageError::InvalidValue);
+  QVERIFY(storage.setSyncSettings(other, {5, false, false, true}).ok());
+  const auto unrelated = storage.notificationMessages(other, ids);
+  QVERIFY(unrelated.ok() && unrelated.messages.isEmpty());
+  auto extra = imapFolder(u"Other archive");
+  extra.specialUse = archive.specialUse;
+  folders.append(extra);
+  QVERIFY(saveInventory().ok());
+  const auto ambiguous = current();
+  QCOMPARE(ambiguous.messages.size(), 2);
+  QVERIFY(!ambiguous.messages.first().canArchive);
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, 1, alias.folderId, false).ok());
+  QCOMPARE(current().messages.size(), 1);
+  QVERIFY(storage.applyMessageFlags(scope, {read.source}, {true, true}).ok());
+  const auto readBack = current();
+  QVERIFY(readBack.ok() && readBack.messages.isEmpty());
+  QVERIFY(storage.applyMessageFlags(scope, {read.source}, {true, false}).ok());
+  QCOMPARE(current().messages.size(), 1);
+  auto settings = storage.snapshot();
+  settings.preferences.backgroundEnabled = false;
+  QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
+  QCOMPARE(current().error, StorageError::Conflict);
+  settings.preferences.backgroundEnabled = true;
+  QVERIFY(storage.setPreferences(storage.snapshot().revision, settings.preferences).ok());
+  QCOMPARE(current().messages.size(), 1);
+  QVERIFY(storage.setSyncSettings(scope, {5}).ok());
+  QCOMPARE(current().error, StorageError::Conflict);
+  QVERIFY(storage.setSyncSettings(scope, {5, false, false, true}).ok());
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 9).ok());
+  QCOMPARE(current().error, StorageError::Conflict);
 }
 
 void EmaildStorageTest::revisionedPreferences() {
@@ -2394,7 +2540,7 @@ PRAGMA user_version=1;
   QCOMPARE(snapshot.preferences.messageListDensity,
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 5);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 6);
   QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), int(emailStorageSchemaVersion));
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "

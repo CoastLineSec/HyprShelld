@@ -17,6 +17,7 @@ qt_add_library(hyprshelld-emaild-core STATIC
     smtp_adapter.cpp smtp_adapter.h
     graph_submission.cpp graph_submission.h
     camel_imap_adapter.cpp camel_imap_adapter.h
+    mail_notifications.cpp mail_notifications.h
     sync_schedule.cpp sync_schedule.h
     sync_conditions.cpp sync_conditions.h
     imap_sync_coordinator.cpp imap_sync_coordinator.h
@@ -39,6 +40,8 @@ qt_add_dbus_adaptor(email1_adaptor_sources
 qt_add_executable(hyprshelld-emaild main.cpp ${email1_adaptor_sources})
 target_include_directories(hyprshelld-emaild PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hyprshelld-emaild PRIVATE
+    HYPRSHELLD_NOTIFICATIOND_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-notificationd")
 target_link_libraries(hyprshelld-emaild PRIVATE
     hyprshelld-emaild-core hyprshelld-application-gate)
 install(TARGETS hyprshelld-emaild RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

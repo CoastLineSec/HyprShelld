@@ -294,7 +294,8 @@ ShellRoot {
             return;
         }
         frameNotice = { output: bannerOutput, side: bannerSide,
-            appName: NotificationBannerClient.appName, summary: NotificationBannerClient.summary, body: NotificationBannerClient.body };
+            appName: NotificationBannerClient.appName, summary: NotificationBannerClient.summary, body: NotificationBannerClient.body,
+            token: NotificationBannerClient.actionToken, actions: NotificationBannerClient.actionLabels };
     }
 
     Connections {

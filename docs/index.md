@@ -77,6 +77,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   preferences, with optional enablement and shared desktop appearance.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
   folders, [schedule inbox checks](emaild.md#schedule-inbox-checks),
+  [customize new mail alerts](emaild.md#new-mail-notifications),
   [search synced mail](emaild.md#search-synced-mail) across accounts,
   read formatted or plain-text mail online or offline,
   [mark messages and manage stars](emaild.md#mark-messages-and-manage-stars),

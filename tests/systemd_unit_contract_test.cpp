@@ -159,6 +159,25 @@ private slots:
         QCOMPARE(unit.words("Service", "ExecStart").value(1), QStringLiteral("--run-service"));
     }
 
+    void notificationsRequireTheRunningShell()
+    {
+        const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
+                           + QStringLiteral("/hyprshelld-notificationd.service"));
+        QVERIFY2(unit.error().isEmpty(), qPrintable(unit.error()));
+        QCOMPARE(unit.words("Unit", "PartOf"), QStringList({"hyprshelld.target", "graphical-session.target"}));
+        QCOMPARE(unit.words("Unit", "Requisite"), QStringList({"hyprshelld.service", "graphical-session.target"}));
+        QCOMPARE(unit.words("Unit", "After"), unit.words("Unit", "Requisite"));
+        QVERIFY(unit.words("Unit", "Requires").isEmpty());
+        QVERIFY(unit.words("Unit", "Wants").isEmpty());
+        QVERIFY(!unit.hasSection("Install"));
+        QCOMPARE(unit.words("Service", "Slice"), QStringList{"session-hyprshelld.slice"});
+        QCOMPARE(unit.words("Service", "Type"), QStringList{"dbus"});
+        QCOMPARE(unit.words("Service", "BusName"), QStringList{"org.hyprshelld.Notifications1"});
+        QCOMPARE(unit.words("Service", "Restart"), QStringList{"on-failure"});
+        QVERIFY(unit.words("Service", "ExecStart").value(0).endsWith("/hyprshelld-notificationd"));
+        QCOMPARE(unit.words("Service", "ExecStart").value(1), QStringLiteral("--shell-only"));
+    }
+
     void accountsRemainsIndependentOfShellLifetime()
     {
         const IniFile unit(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)

@@ -256,6 +256,8 @@ create a generation-bound profile. This explicit second action does not read
 folders or messages. **Allow Emaild to run in the background** permits
 checks with the window closed. Refresh stays manual until you
 [schedule inbox checks](emaild.md#schedule-inbox-checks) in Emaild.
+[New mail notifications](emaild.md#new-mail-notifications) require separate
+opt-in for each scheduled account.
 See [Give an account access](emaild.md#give-an-account-access).
 
 For [SMTP sending](emaild.md#send-with-smtp), the outgoing login must be a

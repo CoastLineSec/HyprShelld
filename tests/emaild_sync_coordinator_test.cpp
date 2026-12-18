@@ -134,6 +134,8 @@ private slots:
   void persistsBoundedNewestMetadataWithoutCredentialMaterial();
   void resumesFromThePersistedNumericCursor();
   void backgroundChecksAreIncomingOnly();
+  void backgroundPreviewUsesCurrentConsent();
+  void backgroundArrivalsSurviveLaterFolderFailure();
   void olderPagesDoNotRewindTheForwardCursor();
   void nativeAliasFoldersRefreshTogetherAndSurviveRestart();
   void messageFlagChanges_data();
@@ -254,6 +256,133 @@ void EmaildSyncCoordinatorTest::backgroundChecksAreIncomingOnly() {
   }
   QCOMPARE(roles, QStringList({QStringLiteral("incoming"), QStringLiteral("incoming")}));
   QCOMPARE(requests.last().firstUid, 16ULL);
+}
+
+void EmaildSyncCoordinatorTest::backgroundPreviewUsesCurrentConsent() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  const SyncSettings preview{15, false, false, true, QStringLiteral("message")};
+  QVERIFY(storage.setSyncSettings(scope, preview).ok());
+
+  QList<BodyRequest> bodies;
+  bool cancelPreview = false;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](const auto &request, int) { return leaseFor(request); },
+    .sync = [&](const MailEndpoint &, QByteArray, const ImapPageRequest &request,
+                GCancellable *cancel) {
+      if (request.body) {
+        bodies.append(*request.body);
+        if (cancelPreview)
+          g_cancellable_cancel(cancel);
+        ImapSyncResult reply;
+        reply.status = ImapSyncStatus::Ready;
+        reply.body = {BodyState::PlainText, QStringLiteral("New\n   arrival")};
+        return reply;
+      }
+      auto result = page(request.firstUid, request.firstUid + 6);
+      result.messages.append(message(request.firstUid + 2));
+      auto spam = message(request.firstUid + 4);
+      spam.systemFlags |= ImapMessageJunk;
+      result.messages.append(spam);
+      return result;
+    },
+  }, {});
+  MailboxTarget target;
+  target.background = true;
+  target.previewNewest = true;
+  std::optional<EmailSyncOutcome> result;
+  const auto check = [&] {
+    result.reset();
+    QVERIFY(worker.request(profile, [&](auto value) { result = std::move(value); }, target));
+    QTRY_VERIFY(result.has_value());
+    QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  };
+  check();
+  QVERIFY(bodies.isEmpty());
+
+  // The request was scheduled with previews on but consent has since changed.
+  QVERIFY(storage.setSyncSettings(scope, {15, false, false, true, QStringLiteral("count")}).ok());
+  check();
+  QCOMPARE(result->newMessageIds.size(), 2);
+  QVERIFY(bodies.isEmpty());
+  QVERIFY(result->previewText.isEmpty());
+
+  QVERIFY(storage.setSyncSettings(scope, preview).ok());
+  check();
+  QCOMPARE(bodies.size(), 1);
+  QCOMPARE(bodies.first().uid, 15ULL);
+  QVERIFY(bodies.first().attachmentId.isEmpty());
+  QCOMPARE(result->previewText, QStringLiteral("New arrival"));
+  const auto rows = storage.notificationMessages(scope, result->newMessageIds);
+  QVERIFY(rows.ok() && rows.textPreview);
+  QCOMPARE(rows.messages.size(), 2);
+  QCOMPARE(result->previewMessageId, rows.messages.first().messageId);
+  QVERIFY(rows.messages.first().excerpt.isEmpty());
+
+  cancelPreview = true;
+  result.reset();
+  QVERIFY(worker.request(profile, [&](auto value) { result = std::move(value); }, target));
+  QTRY_VERIFY(result.has_value());
+  QCOMPARE(bodies.size(), 2);
+  QCOMPARE(result->state, QStringLiteral("cancelled"));
+  QVERIFY(result->newMessageIds.isEmpty());
+  QVERIFY(result->previewText.isEmpty());
+}
+
+void EmaildSyncCoordinatorTest::backgroundArrivalsSurviveLaterFolderFailure() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath(QStringLiteral("emaild")));
+  QVERIFY(storage.open().ok());
+  const auto profile = binding();
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, profile.bindingGeneration};
+  QVERIFY(storage.setSyncSettings(scope, {15, false, false, true}).ok());
+
+  auto alias = inbox();
+  alias.serverIdentity = alias.displayName = QStringLiteral("Z-Orders");
+  alias.specialUse = ImapSpecialUse::None;
+  auto failure = ImapSyncStatus::TimedOut;
+  ImapSyncCoordinator worker(storage, {
+    .acquireLease = [](const auto &request, int) { return leaseFor(request); },
+    .sync = [&](const MailEndpoint &, QByteArray, const ImapPageRequest &request, GCancellable *) {
+      if (request.folderServerIdentity == alias.serverIdentity) {
+        ImapSyncResult unavailable;
+        unavailable.status = failure;
+        return unavailable;
+      }
+      auto result = page(request.firstUid, request.firstUid + 2);
+      result.folders.append(alias);
+      return result;
+    },
+  }, {});
+  MailboxTarget target;
+  target.background = true;
+  std::optional<EmailSyncOutcome> result;
+  const auto check = [&] {
+    result.reset();
+    QVERIFY(worker.request(profile, [&](auto value) { result = std::move(value); }, target));
+    QTRY_VERIFY(result.has_value());
+  };
+  check();
+  QCOMPARE(result->state, QStringLiteral("metadata-ready"));
+  const auto folders = storage.queryImapFolders(scope.profileId, scope.bindingReceipt, scope.generation);
+  QCOMPARE(folders.folders.size(), 2);
+  QVERIFY(storage.setInboxFolder(scope.profileId, scope.bindingReceipt, scope.generation,
+      folders.folders.last().folder.folderId, true).ok());
+
+  check();
+  QCOMPARE(result->state, QStringLiteral("degraded"));
+  QCOMPARE(result->newMessageIds.size(), 1);
+  QCOMPARE(storage.notificationMessages(scope, result->newMessageIds).messages.size(), 1);
+
+  failure = ImapSyncStatus::Cancelled;
+  check();
+  QCOMPARE(result->state, QStringLiteral("cancelled"));
+  QVERIFY(result->newMessageIds.isEmpty());
 }
 
 void EmaildSyncCoordinatorTest::olderPagesDoNotRewindTheForwardCursor() {

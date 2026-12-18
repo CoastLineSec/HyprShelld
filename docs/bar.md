@@ -896,10 +896,20 @@ When the focused display uses the standalone layout,
 incoming notifications appear in the center without opening a banner on another
 display. Moving the frame to another monitor withdraws its visible banner.
 
-Delivery currently uses a private D-Bus broker. Bard reads the address from
-`HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`, and the notification service takes the
-same address through `--bus-address`. The center shows **Notifications unavailable**
-until the provider connects. A connected provider with an empty list shows
+Emaild alerts can offer **Open**, **Mark read** and **Archive** in the center
+and on connected-frame banners. Group labels indicate when an action applies
+to all messages in that alert. Press the arrow keys in the center to choose an
+item, then Tab to its actions and Enter to activate one. Press Delete or click
+× to dismiss the alert without changing the messages. On very narrow banners,
+use the center for actions. Actions are unavailable on the lock screen and
+in history. Emaild alerts never enter session history.
+
+HyprShelld starts its own notification service on demand as
+`org.hyprshelld.Notifications1` and leaves the desktop notification provider
+in place. For a dedicated D-Bus broker, set `HYPRSHELLD_NOTIFICATION_BUS_ADDRESS`
+for the shell and use the same address with the notification service’s
+`--bus-address` option. The center shows **Notifications unavailable** until the
+provider connects. A connected provider with an empty list shows
 **No active notifications**.
 
 Locking closes the desktop center and withdraws the bar and frame notification

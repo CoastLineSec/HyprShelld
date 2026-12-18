@@ -23,6 +23,7 @@ FocusScope {
 
     signal clearHistoryRequested()
     signal dismissRequested(string key)
+    signal actionRequested(string token, int index)
     signal closeRequested()
 
     implicitWidth: FrameGeometry.notificationCenterWidth
@@ -138,7 +139,7 @@ FocusScope {
         Accessible.name: root.showingHistory ? qsTr("Notification history") : qsTr("Active notifications")
         Accessible.description: root.showingHistory ? qsTr("Use the arrow keys to read notification history.")
             : qsTr("Use the arrow keys to select a notification and Delete to dismiss it.")
-        KeyNavigation.tab: closeButton
+        KeyNavigation.tab: (currentItem as NoticeRow)?.firstAction ?? closeButton
         KeyNavigation.backtab: clearButton.enabled && clearButton.visible ? clearButton
             : historyButton.visible ? historyButton : closeButton
 
@@ -192,6 +193,8 @@ FocusScope {
         id: row
 
         required property int index
+        required property var model
+        readonly property Item firstAction: choices.visible ? choices.firstButton : null
         required property string entryKey
         required property string entryAppName
         required property string entrySummary
@@ -245,6 +248,20 @@ FocusScope {
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
                 visible: text.length > 0
+            }
+            NotificationActions {
+                id: choices
+
+                token: root.showingHistory ? "" : (row.model?.entryActionToken ?? "")
+                labels: root.showingHistory ? [] : (row.model?.entryActionLabels ?? [])
+                width: parent.width
+                previousFocus: list
+                nextFocus: closeButton
+                onInvoked: (token, index) => {
+                    list.currentIndex = row.index;
+                    list.forceActiveFocus();
+                    root.actionRequested(token, index);
+                }
             }
         }
         ActionButton {

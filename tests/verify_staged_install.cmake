@@ -263,6 +263,7 @@ set(required_files
     "${systemd_root}/hyprshelld-calendard.service"
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-emaild.service"
+    "${systemd_root}/hyprshelld-notificationd.service"
     "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-launcherd.service"
     "${systemd_root}/hyprshelld-dockd.service"
@@ -411,6 +412,7 @@ set(required_files
     "${qml_root}/HyprShelld/UI/TrayButton.qml"
     "${qml_root}/HyprShelld/UI/TrayActions.qml"
     "${qml_root}/HyprShelld/UI/TrayPanel.qml"
+    "${qml_root}/HyprShelld/UI/NotificationActions.qml"
     "${qml_root}/HyprShelld/UI/NotificationCenter.qml"
     "${qml_root}/HyprShelld/UI/TimeWidget.qml"
     "${qml_root}/HyprShelld/UI/BarWidgetFace.qml"
@@ -572,7 +574,7 @@ verify_retired_directory_symlink(surfaced BarSurface.qml)
 verify_retired_directory_symlink(surfaced/components BarComponentHost.qml)
 
 # This bus loads only staged service files, with no activation via host systemd.
-list(APPEND shell_bus_names org.hyprshelld.Audio1 org.hyprshelld.Tray1 org.hyprshelld.TrayRenderer1 org.kde.StatusNotifierWatcher)
+list(APPEND shell_bus_names org.hyprshelld.Notifications1 org.hyprshelld.Audio1 org.hyprshelld.Tray1 org.hyprshelld.TrayRenderer1 org.kde.StatusNotifierWatcher)
 set(staged_services "${data_root}/dbus-1/services")
 string(REPLACE "&" "&amp;" staged_services "${staged_services}")
 string(REPLACE "<" "&lt;" staged_services "${staged_services}")

@@ -1,5 +1,6 @@
 #include "notification_service.h"
 #include "banner_protocol.h"
+#include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusError>
@@ -12,8 +13,6 @@
 #include <QUuid>
 #include <algorithm>
 #include <utility>
-#include <cstdlib>
-#include <systemd/sd-login.h>
 
 namespace HyprShelld {
 namespace {
@@ -21,6 +20,65 @@ constexpr qsizetype maxActive = 256;
 constexpr qsizetype maxHistory = 50;
 constexpr qsizetype maxTextUnits = 32 * 1024;
 constexpr int defaultTimeoutMs = 5000;
+
+bool validActions(const QStringList &values)
+{
+    if (values.size() > 6 || values.size() % 2 != 0)
+        return false;
+    for (qsizetype i = 0; i < values.size(); ++i) {
+        const auto &value = values.at(i);
+        if (value.size() > (i % 2 ? 64 : 128) || value.trimmed().isEmpty()
+            || std::ranges::any_of(value, [](QChar c) {
+                return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format
+                    || c.category() == QChar::Separator_Line || c.category() == QChar::Separator_Paragraph;
+            }))
+            return false;
+        if (i % 2 == 0) {
+            for (qsizetype k = 0; k < i; k += 2) {
+                if (values.at(k) == value)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+}
+
+NotificationService::NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus, bool shellOnly)
+    : bus_(bus), configBus_(configBus), shellOnly_(shellOnly)
+{
+    actionSenders_.setConnection(bus_);
+    actionSenders_.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
+    connect(&actionSenders_, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &sender) {
+        const auto ids = creationOrder_;
+        for (const auto id : ids) {
+            const auto entry = active_.constFind(id);
+            if (entry != active_.cend() && entry->sender == sender && !entry->actions.isEmpty())
+                close(id, CloseReason::ClosedByRequest);
+        }
+    });
+}
+
+void NotificationService::watchActionSenders()
+{
+    QStringList senders;
+    for (const auto &record : std::as_const(active_)) {
+        if (!record.actions.isEmpty())
+            senders.append(record.sender);
+    }
+    senders.removeDuplicates();
+    actionSenders_.setWatchedServices(senders);
+}
+
+bool NotificationService::isRenderer(const QString &sender) const
+{
+    return !sender.isEmpty() && sender == bus_.interface()->serviceOwner(BannerProtocol::renderer).value()
+        && isSessionBusPeer(bus_, sender, "hyprshelld-bard.service", HYPRSHELLD_BARD_EXECUTABLE);
+}
+
+void NotificationService::setRenderer(const QString &owner)
+{
+    rendererOwner_ = isRenderer(owner) ? owner : QString{};
 }
 
 void NotificationService::watchRenderer()
@@ -28,8 +86,8 @@ void NotificationService::watchRenderer()
     auto *watcher = new QDBusServiceWatcher(BannerProtocol::renderer, bus_,
                                             QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
-            [this](const QString &, const QString &, const QString &owner) { rendererOwner_ = owner; });
-    rendererOwner_ = bus_.interface()->serviceOwner(BannerProtocol::renderer).value();
+            [this](const QString &, const QString &, const QString &owner) { setRenderer(owner); });
+    setRenderer(bus_.interface()->serviceOwner(BannerProtocol::renderer).value());
 }
 
 void NotificationService::sendSnapshot(const QString &subscription, const QString &renderer)
@@ -37,8 +95,12 @@ void NotificationService::sendSnapshot(const QString &subscription, const QStrin
     rendererOwner_ = renderer;
     // The ordered snapshot restores center entries. Only a subsequent Notify can present a banner.
     sendToRenderer(BannerProtocol::snapshotStarted, {subscription});
-    for (const auto id : std::as_const(creationOrder_))
+    for (const auto id : std::as_const(creationOrder_)) {
+        auto &record = active_[id];
+        if (!record.actions.isEmpty())
+            record.token = QUuid::createUuid().toString(QUuid::WithoutBraces);
         sendItem(BannerProtocol::itemChanged, id);
+    }
     sendToRenderer(BannerProtocol::historyPolicy, {historyEnabled_});
     for (const auto &item : std::as_const(history_))
         sendHistoryItem(item);
@@ -49,8 +111,8 @@ void NotificationService::sendToRenderer(const QString &member, const QVariantLi
 {
     if (rendererOwner_.isEmpty())
         return;
-    // Address the role so a renderer that has released it cannot receive notification text.
-    auto update = QDBusMessage::createTargetedSignal(BannerProtocol::renderer, BannerProtocol::path,
+    // Never allow a role handoff to redirect a pending preview.
+    auto update = QDBusMessage::createTargetedSignal(rendererOwner_, BannerProtocol::path,
                                                      BannerProtocol::renderer, member);
     update.setAutoStartService(false);
     update.setArguments(arguments);
@@ -64,15 +126,20 @@ void NotificationService::sendItem(const QString &member, quint32 id) const
     const auto item = active_.constFind(id);
     if (item == active_.cend())
         sendToRenderer(member, {0U, QString(), QString(), QString()});
-    else
+    else if (member == BannerProtocol::itemChanged && !item->actions.isEmpty()) {
+        QStringList labels;
+        for (qsizetype i = 1; i < item->actions.size(); i += 2)
+            labels.append(item->actions.at(i));
+        sendToRenderer(BannerProtocol::actionableItem, {id, item->text.appName, item->text.summary,
+            item->text.body, item->token, labels});
+    } else
         sendToRenderer(member, {id, item->text.appName, item->text.summary, item->text.body});
 }
 
 bool NotificationCenterControl::authorizedRenderer()
 {
     // Check the sender against the broker at call time, including a renderer handoff still in our event queue.
-    const auto renderer = connection().interface()->serviceOwner(BannerProtocol::renderer);
-    if (!renderer.isValid() || renderer.value() != message().service()) {
+    if (!service_.isRenderer(message().service())) {
         sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the active renderer can manage notifications."));
         return false;
     }
@@ -102,12 +169,8 @@ QStringList NotificationService::lockPreview() const
 
 QStringList NotificationCenterControl::GetLockPreview()
 {
-    const auto sender = connection().interface()->servicePid(message().service());
-    char *unit = nullptr;
-    const bool locker = sender.isValid() && sender.value() > 0
-        && sd_pid_get_user_unit(sender.value(), &unit) >= 0 && qstrcmp(unit, "hyprshelld-lock.service") == 0;
-    std::free(unit);
-    if (!locker) {
+    if (!isSessionBusPeer(connection(), message().service(), "hyprshelld-lock.service",
+                          HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE)) {
         sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Only the managed lock screen may read a preview."));
         return {};
     }
@@ -125,7 +188,8 @@ void NotificationService::answerLockQuery(const QDBusMessage &call, LockQuery qu
     // Read current consent for each refresh, including when the locker uses a cached layout.
     const auto config = QStringLiteral("org.hyprshelld.Config1");
     const auto owner = configBus_.interface()->serviceOwner(config).value();
-    if (owner.isEmpty()) {
+    if (owner.isEmpty() || (shellOnly_ && !isSessionBusPeer(configBus_, owner,
+            "hyprshelld-configd.service", HYPRSHELLD_CONFIGD_EXECUTABLE))) {
         bus_.send(call.createReply(QVariant::fromValue(QStringList{})));
         return;
     }
@@ -151,6 +215,27 @@ void NotificationCenterControl::ClearHistory()
 {
     if (authorizedRenderer())
         service_.clearHistory();
+}
+
+void NotificationCenterControl::InvokeAction(quint32 id, const QString &token, quint32 index)
+{
+    if (!authorizedRenderer())
+        return;
+    if (!service_.invokeAction(id, token, index))
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("This action is no longer available."));
+}
+
+bool NotificationService::invokeAction(quint32 id, const QString &token, quint32 index)
+{
+    const auto item = active_.constFind(id);
+    if (item == active_.cend() || token.isEmpty() || item->token != token
+        || index >= quint32(item->actions.size() / 2))
+        return false;
+    auto invocation = QDBusMessage::createTargetedSignal(item->sender,
+        QStringLiteral("/org/freedesktop/Notifications"), BannerProtocol::server, QStringLiteral("ActionInvoked"));
+    invocation.setAutoStartService(false);
+    invocation << id << item->actions.at(index * 2);
+    return bus_.send(invocation) && close(id, CloseReason::Dismissed);
 }
 
 void NotificationCenterControl::Dismiss(quint32 id)
@@ -204,7 +289,7 @@ void NotificationService::retainExpired(quint32 id, const Text &text)
 QStringList NotificationService::GetCapabilities()
 {
     if (!rendererOwner_.isEmpty())
-        return {QStringLiteral("body")};
+        return {QStringLiteral("body"), QStringLiteral("actions")};
     setDelayedReply(true);
     answerLockQuery(message(), LockQuery::Capabilities);
     return {};
@@ -220,7 +305,7 @@ void NotificationService::GetServerInformation(QString &name, QString &vendor, Q
 }
 
 quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id, const QString &,
-                                    const QString &summary, const QString &body, const QStringList &,
+                                    const QString &summary, const QString &body, const QStringList &actions,
                                     const QVariantMap &hints, int expire_timeout)
 {
     if (expire_timeout < -1) {
@@ -232,6 +317,16 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         return 0;
     }
 
+    const auto sender = message().service();
+    if (!validActions(actions)) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Expected up to three notification actions."));
+        return 0;
+    }
+    if (shellOnly_
+        && !isSessionBusPeer(bus_, sender, "hyprshelld-emaild.service", HYPRSHELLD_EMAILD_EXECUTABLE)) {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Untrusted notification sender."));
+        return 0;
+    }
     quint32 id = replaces_id;
     auto record = active_.find(id);
     if (id == 0) {
@@ -254,6 +349,19 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
         return 0;
     }
 
+    // Explicit private brokers allow notify-send replacements from another
+    // invocation for plain notices. Actionable deliveries always bind to a peer.
+    if (!record->sender.isEmpty() && record->sender != sender
+        && (shellOnly_ || !record->actions.isEmpty() || !actions.isEmpty())) {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Wrong notification owner."));
+        return 0;
+    }
+    const bool watchChanged = record->actions.isEmpty() != actions.isEmpty();
+    record->sender = sender;
+    record->actions = actions;
+    record->token = actions.isEmpty() ? QString{} : QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (watchChanged)
+        watchActionSenders();
     record->text = {app_name, summary, body};
     record->delivery = ++delivery_;
     const auto transient = hints.constFind(QStringLiteral("transient"));
@@ -272,6 +380,11 @@ quint32 NotificationService::Notify(const QString &app_name, quint32 replaces_id
 
 void NotificationService::CloseNotification(quint32 id)
 {
+    const auto item = active_.constFind(id);
+    if (item != active_.cend() && (shellOnly_ || !item->actions.isEmpty()) && item->sender != message().service()) {
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("Wrong notification owner."));
+        return;
+    }
     if (!close(id, CloseReason::ClosedByRequest))
         sendErrorReply(QDBusError::InvalidArgs, {});
 }
@@ -285,14 +398,26 @@ bool NotificationService::close(quint32 id, CloseReason reason)
     record->timer->deleteLater();
     if (reason == CloseReason::Expired && record->eligibleForHistory)
         retainExpired(id, record->text);
+    const auto sender = record->sender;
+    const bool watched = !record->actions.isEmpty();
     active_.erase(record);
+    if (watched)
+        watchActionSenders();
     creationOrder_.removeOne(id);
     sendToRenderer(BannerProtocol::itemRemoved, {id});
     if (bannerId_ == id) {
         bannerId_ = 0;
         sendItem(BannerProtocol::changed, 0);
     }
-    Q_EMIT NotificationClosed(id, static_cast<quint32>(reason));
+    if (shellOnly_) {
+        auto closed = QDBusMessage::createTargetedSignal(sender,
+            QStringLiteral("/org/freedesktop/Notifications"), BannerProtocol::server, QStringLiteral("NotificationClosed"));
+        closed.setAutoStartService(false);
+        closed << id << static_cast<quint32>(reason);
+        bus_.send(closed);
+    } else {
+        Q_EMIT NotificationClosed(id, static_cast<quint32>(reason));
+    }
     return true;
 }
 

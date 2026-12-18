@@ -1,4 +1,6 @@
 #include "notificationd/banner_protocol.h"
+#include "application/session_bus_peer.h"
+#include <QDBusConnectionInterface>
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -65,11 +67,16 @@ QString preview(const QStringList &args)
         return {};
 
     const auto address = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
-    if (address.isEmpty())
-        return {};
-    const auto bus = QDBusConnection::connectToBus(address, QStringLiteral("lock-notification"));
+    const auto bus = address.isEmpty() ? QDBusConnection::sessionBus()
+        : QDBusConnection::connectToBus(address, QStringLiteral("lock-notification"));
     using namespace HyprShelld::BannerProtocol;
-    auto request = QDBusMessage::createMethodCall(server, controlPath, control, lockPreview);
+    if (!bus.interface())
+        return {};
+    const auto owner = bus.interface()->serviceOwner(address.isEmpty() ? shellServer : server);
+    if (!owner.isValid() || (address.isEmpty() && !HyprShelld::isSessionBusPeer(
+            bus, owner.value(), "hyprshelld-notificationd.service", HYPRSHELLD_NOTIFICATIOND_PATH)))
+        return {};
+    auto request = QDBusMessage::createMethodCall(owner.value(), controlPath, control, lockPreview);
     request.setAutoStartService(false);
     const QDBusReply<QStringList> reply = bus.call(request, QDBus::Block, 400);
     if (!reply.isValid() || reply.value().size() != 4)

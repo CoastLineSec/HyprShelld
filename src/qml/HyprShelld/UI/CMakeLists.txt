@@ -158,6 +158,7 @@ qt_add_qml_module(
         TrayButton.qml
         TrayActions.qml
         TrayPanel.qml
+        NotificationActions.qml
         NotificationCenter.qml
         BarSampleButton.qml
         BarWidgetPopout.qml

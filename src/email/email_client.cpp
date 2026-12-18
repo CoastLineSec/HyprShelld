@@ -1094,7 +1094,7 @@ void EmailClient::loadSyncStatus()
         }) || verifiedOwner_.isEmpty())
         return;
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
-        QString::fromLatin1(interface), u"GetSyncStatus"_s);
+        QString::fromLatin1(interface), u"GetInboxPreferences"_s);
     call.setAutoStartService(false);
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     syncStatusCall_ = watcher;
@@ -1104,6 +1104,8 @@ void EmailClient::loadSyncStatus()
             return;
         syncStatusCall_ = nullptr;
         QHash<QString, QVariantMap> status;
+        QStringList open;
+        QString openProfile;
         const auto reply = watcher->reply();
         const auto rows = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
             ? variantMap(reply.arguments().first()) : QVariantMap{};
@@ -1113,21 +1115,36 @@ void EmailClient::loadSyncStatus()
             const auto binding = draftBindings_.value(scope);
             const auto receipt = row.take(u"bindingReceipt"_s);
             const auto generation = row.take(u"generation"_s);
+            const auto request = row.take(u"openRequest"_s);
             const auto interval = row.value(u"syncInterval"_s);
             if (scope.isEmpty() || binding.size() != 3 || binding.at(1) != receipt
                 || generation.typeId() != QMetaType::ULongLong || binding.at(2) != generation
-                || row.size() != 6 || interval.typeId() != QMetaType::UInt
+                || row.size() != 9 || interval.typeId() != QMetaType::UInt
                 || !QList<uint>{0, 5, 15, 30, 60}.contains(interval.toUInt())
                 || !boolean(row.value(u"allowMetered"_s)) || !boolean(row.value(u"pauseOnBattery"_s))
+                || !boolean(row.value(u"notificationsEnabled"_s))
+                || !boolean(row.value(u"notificationsAvailable"_s))
+                || !QStringList{u"count"_s, u"sender"_s, u"subject"_s, u"message"_s}
+                        .contains(row.value(u"notificationPreview"_s).toString())
                 || row.value(u"newMessages"_s).typeId() != QMetaType::UInt
                 || row.value(u"lastSyncUtcMs"_s).typeId() != QMetaType::LongLong
                 || !boundedText(row.value(u"backgroundState"_s), 32, false))
                 continue;
+            if (row.value(u"notificationsEnabled"_s).toBool() && boundedOpaqueIdList(request)
+                && request.toStringList().size() == 3) {
+                open = request.toStringList();
+                openProfile = it.key();
+            }
             status.insert(scope, row);
         }
         if (status != syncStatus_) {
             syncStatus_ = std::move(status);
             emit changed();
+        }
+        if (!open.isEmpty() && open.first() != handledNotification_) {
+            handledNotification_ = open.first();
+            emit notificationRequested(openProfile, mailboxScopes_.value(openProfile),
+                                       open.at(1), open.at(2));
         }
     });
 }
@@ -1140,27 +1157,32 @@ void EmailClient::failSyncSettings()
 }
 
 void EmailClient::saveSyncSettings(const QString &profileId, int interval,
-                                   bool allowMetered, bool pauseOnBattery)
+                                   bool allowMetered, bool pauseOnBattery,
+                                   bool notificationsEnabled, const QString &notificationPreview)
 {
     const auto scope = mailboxScopes_.value(profileId);
     const auto binding = draftBindings_.value(scope);
     if (!available() || !authorityAvailable_ || syncSave_ || refreshing_ || saving_
+        || (notificationsEnabled && !interval)
+        || !QStringList{u"count"_s, u"sender"_s, u"subject"_s, u"message"_s}.contains(notificationPreview)
         || !syncStatus_.contains(scope) || !QList<int>{0, 5, 15, 30, 60}.contains(interval)
         || binding.size() != 3 || !verifyOwner()) {
         failSyncSettings();
         return;
     }
     auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
-        QString::fromLatin1(interface), u"SetSyncSettings"_s);
+        QString::fromLatin1(interface), u"SetInboxPreferences"_s);
     call.setAutoStartService(false);
-    call.setArguments(binding + QVariantList{uint(interval), allowMetered, pauseOnBattery});
+    call.setArguments(binding + QVariantList{uint(interval), allowMetered, pauseOnBattery,
+                                            notificationsEnabled, notificationPreview});
     syncStatusCall_ = nullptr;
     syncSettingsError_.clear();
     auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
     syncSave_ = watcher;
     emit changed();
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, watcher, scope, binding, interval, allowMetered, pauseOnBattery] {
+            [this, watcher, scope, binding, interval, allowMetered, pauseOnBattery,
+             notificationsEnabled, notificationPreview] {
         watcher->deleteLater();
         if (syncSave_ != watcher)
             return;
@@ -1177,6 +1199,8 @@ void EmailClient::saveSyncSettings(const QString &profileId, int interval,
             status.insert(u"syncInterval"_s, uint(interval));
             status.insert(u"allowMetered"_s, allowMetered);
             status.insert(u"pauseOnBattery"_s, pauseOnBattery);
+            status.insert(u"notificationsEnabled"_s, notificationsEnabled);
+            status.insert(u"notificationPreview"_s, notificationPreview);
             emit changed();
             emit syncSettingsSaved();
         }

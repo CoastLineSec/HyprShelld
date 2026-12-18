@@ -78,7 +78,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history", "background", "permission"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "search", "filters", "history", "background", "permission", "notifications"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -164,10 +164,13 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["background", "permission"].includes(data.state)) {
-            const allowed = data.state === "background";
+        if (["background", "permission", "notifications"].includes(data.state)) {
+            const allowed = data.state !== "permission";
+            const notifying = data.state === "notifications";
             window.mail.profiles = profiles().map(row => Object.assign({}, senderProfile(row), {
                 backgroundEnabled: allowed, syncInterval: allowed ? 15 : 0, allowMetered: false,
+                notificationsEnabled: notifying, notificationPreview: !notifying ? "count"
+                    : data.layout === "wide" ? "message" : "subject",
                 pauseOnBattery: true, lastSyncUtcMs: allowed ? 1797526800000 : 0, newMessages: 3,
                 backgroundState: data.layout === "wide" ? "scheduled" : "metered"
             }));
@@ -180,7 +183,12 @@ TestCase {
             waitForRendering(window.view);
             mouseClick(findChild(dialog.contentItem, "emailBackgroundTab"));
             wait(ControlMetrics.popupDuration);
-            const control = findChild(dialog.contentItem, allowed ? "emailSyncBattery" : "emailSyncOnlineAccounts");
+            const control = findChild(dialog.contentItem, notifying ? "emailNotificationPreview"
+                : allowed ? "emailSyncBattery" : "emailSyncOnlineAccounts");
+            if (notifying) {
+                verify(findChild(dialog.contentItem, "emailSyncNotifications").checked);
+                compare(control.currentIndex, data.layout === "wide" ? 3 : 2);
+            }
             verify(control.visible && control.enabled);
             compare(findChild(dialog.contentItem, "emailSyncLastCheck").visible, allowed);
             const point = control.mapToItem(window.captureRoot, 0, 0);

@@ -11,7 +11,9 @@ install(TARGETS hyprshelld-lock-clock RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEX
 pkg_check_modules(LockPango REQUIRED IMPORTED_TARGET pangocairo)
 qt_add_executable(hyprshelld-lock-notification notification_main.cpp)
 target_include_directories(hyprshelld-lock-notification PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(hyprshelld-lock-notification PRIVATE Qt6::DBus PkgConfig::LockPango)
+target_link_libraries(hyprshelld-lock-notification PRIVATE Qt6::DBus PkgConfig::LockPango hyprshelld-application-gate)
+target_compile_definitions(hyprshelld-lock-notification PRIVATE
+    HYPRSHELLD_NOTIFICATIOND_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-notificationd")
 install(TARGETS hyprshelld-lock-notification RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/hyprshelld")
 
 pkg_check_modules(LockFontconfig REQUIRED IMPORTED_TARGET fontconfig)

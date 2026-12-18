@@ -1,5 +1,6 @@
 #include "notification_banner_client.h"
 #include "notificationd/banner_protocol.h"
+#include "application/session_bus_peer.h"
 
 #include <QDBusConnectionInterface>
 #include <QDBusPendingCall>
@@ -17,46 +18,57 @@ NotificationBannerClient::NotificationBannerClient(QObject *parent) : Notificati
     connect(&history_, &QAbstractItemModel::rowsRemoved, this, &NotificationBannerClient::historyCountChanged);
     connect(&history_, &QAbstractItemModel::modelReset, this, &NotificationBannerClient::historyCountChanged);
     const auto address = qEnvironmentVariable("HYPRSHELLD_NOTIFICATION_BUS_ADDRESS");
-    if (address.isEmpty())
-        return;
-    bus_ = QDBusConnection::connectToBus(address, QUuid::createUuid().toString());
+    shellOnly_ = address.isEmpty();
+    const auto server = shellOnly_ ? BannerProtocol::shellServer : BannerProtocol::server;
+    const auto connection = QUuid::createUuid().toString();
+    bus_ = shellOnly_ ? QDBusConnection::connectToBus(QDBusConnection::SessionBus, connection)
+                      : QDBusConnection::connectToBus(address, connection);
     if (!bus_.isConnected())
         return;
 
-    auto *watcher = new QDBusServiceWatcher(BannerProtocol::server, bus_,
+    auto *watcher = new QDBusServiceWatcher(server, bus_,
                                             QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
                 if (owner_ != owner) {
-                    owner_ = owner;
+                    setOwner(owner);
                     clear();
                     requestSnapshot();
                 }
             });
-    owner_ = bus_.interface()->serviceOwner(BannerProtocol::server).value();
+    setOwner(bus_.interface()->serviceOwner(server).value());
 
     // Subscribe before acquiring the renderer name so its first snapshot cannot be missed.
-    subscribed_ = bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+    subscribed_ = bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                       BannerProtocol::changed, this, SLOT(receive(uint,QString,QString,QString,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::itemChanged, this, SLOT(receiveItem(uint,QString,QString,QString,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
+                        BannerProtocol::actionableItem, this,
+                        SLOT(receiveActions(uint,QString,QString,QString,QString,QStringList,QDBusMessage)))
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::itemRemoved, this, SLOT(removeItem(uint,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::snapshotStarted, this, SLOT(startSnapshot(QString,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::snapshotReady, this, SLOT(finishSnapshot(QString,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::historyPolicy, this, SLOT(receiveHistoryPolicy(bool,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::historyAdded, this, SLOT(receiveHistoryItem(uint,QString,QString,QString,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::historyRemoved, this, SLOT(removeHistoryItem(uint,QDBusMessage)))
-        && bus_.connect(BannerProtocol::server, BannerProtocol::path, BannerProtocol::renderer,
+        && bus_.connect(server, BannerProtocol::path, BannerProtocol::renderer,
                         BannerProtocol::historyCleared, this, SLOT(receiveHistoryClear(QDBusMessage)))
         && bus_.connect({}, QStringLiteral("/org/freedesktop/DBus/Local"),
                          QStringLiteral("org.freedesktop.DBus.Local"), QStringLiteral("Disconnected"),
                          this, SLOT(clear()));
+}
+
+void NotificationBannerClient::setOwner(const QString &owner)
+{
+    owner_ = !shellOnly_ || isSessionBusPeer(bus_, owner, "hyprshelld-notificationd.service", HYPRSHELLD_NOTIFICATIOND_PATH)
+        ? owner : QString{};
 }
 
 void NotificationBannerClient::setEnabled(bool enabled)
@@ -65,9 +77,8 @@ void NotificationBannerClient::setEnabled(bool enabled)
         return;
     enabled_ = enabled;
     if (enabled && subscribed_ && bus_.isConnected()) {
-        const auto reply = bus_.interface()->registerService(BannerProtocol::renderer,
-            QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
-        ownsRenderer_ = reply.isValid() && reply.value() == QDBusConnectionInterface::ServiceRegistered;
+        if (shellOnly_ && owner_.isEmpty())
+            bus_.asyncCall(BannerProtocol::startShellService());
         requestSnapshot();
     } else if (!enabled) {
         const bool release = ownsRenderer_;
@@ -96,8 +107,15 @@ void NotificationBannerClient::receive(quint32 id, const QString &app, const QSt
 
 void NotificationBannerClient::requestSnapshot()
 {
-    if (!ownsRenderer_ || owner_.isEmpty())
+    if (!enabled_ || !subscribed_ || owner_.isEmpty())
         return;
+    if (!ownsRenderer_) {
+        const auto reply = bus_.interface()->registerService(BannerProtocol::renderer,
+            QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
+        ownsRenderer_ = reply.isValid() && reply.value() == QDBusConnectionInterface::ServiceRegistered;
+        if (!ownsRenderer_)
+            return;
+    }
     // On the same bus connection, signals may still be queued from before lock.
     // The daemon sends this subscription's snapshot before its subsequent live updates.
     subscription_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -134,6 +152,8 @@ QVariant NotificationItemModel::data(const QModelIndex &index, int role) const
     case EntryAppName: return entry.app;
     case EntrySummary: return entry.summary;
     case EntryBody: return entry.body;
+    case EntryActionToken: return entry.token;
+    case EntryActionLabels: return entry.labels;
     default: return {};
     }
 }
@@ -141,7 +161,8 @@ QVariant NotificationItemModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> NotificationItemModel::roleNames() const
 {
     return {{EntryId, "entryId"}, {EntryKey, "entryKey"}, {EntryAppName, "entryAppName"},
-            {EntrySummary, "entrySummary"}, {EntryBody, "entryBody"}};
+            {EntrySummary, "entrySummary"}, {EntryBody, "entryBody"},
+            {EntryActionToken, "entryActionToken"}, {EntryActionLabels, "entryActionLabels"}};
 }
 
 int NotificationItemModel::rowForId(quint32 id) const
@@ -156,6 +177,12 @@ int NotificationItemModel::rowForId(quint32 id) const
 QString NotificationBannerClient::keyForId(quint32 id) const
 {
     return owner_ + QLatin1Char('/') + QString::number(id);
+}
+
+void NotificationBannerClient::dismissBanner(const QString &token)
+{
+    if (!token.isEmpty() && actionToken_ == token)
+        dismissNotification(keyForId(id_));
 }
 
 void NotificationBannerClient::dismissNotification(const QString &entryKey)
@@ -173,6 +200,43 @@ void NotificationBannerClient::dismissNotification(const QString &entryKey)
     bus_.asyncCall(request);
 }
 
+const NotificationItemModel::Entry *NotificationItemModel::entry(quint32 id) const
+{
+    const int row = rowForId(id);
+    return row < 0 ? nullptr : &entries_.at(row);
+}
+
+quint32 NotificationItemModel::actionId(const QString &token, int index) const
+{
+    if (!token.isEmpty() && index >= 0) {
+        for (const auto &item : entries_) {
+            if (item.token == token && index < item.labels.size())
+                return item.id;
+        }
+    }
+    return 0;
+}
+
+void NotificationBannerClient::invokeAction(const QString &token, int index)
+{
+    const auto id = actionId(token, index);
+    if (!available_ || !ownsRenderer_ || !id)
+        return;
+    auto request = QDBusMessage::createMethodCall(owner_, BannerProtocol::controlPath,
+                                                  BannerProtocol::control, BannerProtocol::invokeAction);
+    request.setAutoStartService(false);
+    request << id << token << quint32(index);
+    bus_.asyncCall(request);
+}
+
+void NotificationBannerClient::receiveActions(quint32 id, const QString &app, const QString &summary,
+                                               const QString &body, const QString &token,
+                                               const QStringList &labels, const QDBusMessage &message)
+{
+    if (accepts(message) && id && !QUuid::fromString(token).isNull() && !labels.isEmpty() && labels.size() <= 3)
+        upsert(id, keyForId(id), app, summary, body, token, labels);
+}
+
 void NotificationBannerClient::receiveItem(quint32 id, const QString &app, const QString &summary,
                                           const QString &body, const QDBusMessage &message)
 {
@@ -181,16 +245,18 @@ void NotificationBannerClient::receiveItem(quint32 id, const QString &app, const
 }
 
 void NotificationItemModel::upsert(quint32 id, const QString &key, const QString &app,
-                                   const QString &summary, const QString &body)
+                                   const QString &summary, const QString &body,
+                                   const QString &token, const QStringList &labels)
 {
     const int row = rowForId(id);
     if (row >= 0) {
-        entries_[row] = {id, key, app, summary, body};
-        emit dataChanged(index(row), index(row), {EntryAppName, EntrySummary, EntryBody});
+        entries_[row] = {id, key, app, summary, body, token, labels};
+        emit dataChanged(index(row), index(row), {EntryAppName, EntrySummary, EntryBody,
+                                                  EntryActionToken, EntryActionLabels});
         return;
     }
     beginInsertRows({}, 0, 0);
-    entries_.prepend({id, key, app, summary, body});
+    entries_.prepend({id, key, app, summary, body, token, labels});
     endInsertRows();
 }
 
@@ -301,8 +367,12 @@ void NotificationBannerClient::clear()
 
 void NotificationBannerClient::update(quint32 id, const QString &app, const QString &summary, const QString &body)
 {
-    if (id_ == id && app_ == app && summary_ == summary && body_ == body)
+    const auto *record = entry(id);
+    const auto token = record ? record->token : QString{};
+    if (id_ == id && app_ == app && summary_ == summary && body_ == body && actionToken_ == token)
         return;
+    actionToken_ = token;
+    actionLabels_ = record ? record->labels : QStringList{};
     id_ = id;
     app_ = app;
     summary_ = summary;

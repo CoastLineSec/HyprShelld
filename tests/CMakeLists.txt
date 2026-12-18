@@ -426,6 +426,7 @@ add_test(
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameGeometry.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameOutline.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/FrameNotificationBanner.qml"
+        "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationActions.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/NotificationButton.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/SystemTrayWidget.qml"
         "${QT_QML_OUTPUT_DIRECTORY}/HyprShelld/UI/VolumeIndicator.qml"
@@ -1869,16 +1870,29 @@ add_test(
     COMMAND hyprshelld-compositor-service-test
 )
 
-qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp
+qt_add_executable(hyprshelld-notification-fixture
+    ../src/notificationd/main.cpp
+    ../src/notificationd/notification_service.cpp ../src/notificationd/notification_service.h
+    ../src/notificationd/history_preference.cpp ../src/notificationd/history_preference.h
+    notification_peer_fixture.cpp)
+target_compile_definitions(hyprshelld-notification-fixture PRIVATE
+    HYPRSHELLD_LOCK_NOTIFICATION_EXECUTABLE="fixture"
+    HYPRSHELLD_CONFIGD_EXECUTABLE="fixture"
+    HYPRSHELLD_BARD_EXECUTABLE="fixture" HYPRSHELLD_EMAILD_EXECUTABLE="fixture")
+target_include_directories(hyprshelld-notification-fixture PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-notification-fixture PRIVATE Qt6::Core Qt6::DBus PkgConfig::Systemd)
+
+qt_add_executable(hyprshelld-notification-dbus-test notification_dbus_test.cpp notification_peer_fixture.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.cpp
     ../src/qml/HyprShelld/Client/notification_banner_client.h)
 target_include_directories(hyprshelld-notification-dbus-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-notification-dbus-test PRIVATE Qt6::DBus Qt6::Qml Qt6::Test)
-add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd hyprshelld-lock-notification)
+target_compile_definitions(hyprshelld-notification-dbus-test PRIVATE HYPRSHELLD_NOTIFICATIOND_PATH="fixture")
+add_dependencies(hyprshelld-notification-dbus-test hyprshelld-notificationd hyprshelld-notification-fixture hyprshelld-lock-notification)
 add_test(NAME notification-dbus COMMAND hyprshelld-notification-dbus-test)
 set_tests_properties(notification-dbus PROPERTIES
     TIMEOUT 30
-    ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_LOCK_PREVIEW=$<TARGET_FILE:hyprshelld-lock-notification>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    ENVIRONMENT "HYPRSHELLD_TEST_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notification-fixture>;HYPRSHELLD_INSTALLED_NOTIFICATIOND=$<TARGET_FILE:hyprshelld-notificationd>;HYPRSHELLD_TEST_LOCK_PREVIEW=$<TARGET_FILE:hyprshelld-lock-notification>;HYPRSHELLD_TEST_BUS_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
 )
 
 qt_add_executable(hyprshelld-lock-request-test lock_request_test.cpp)
@@ -3099,7 +3113,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email email_recipients calendar_views calendar_editor)
+foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email email_recipients calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -3119,6 +3133,8 @@ foreach(page IN ITEMS keyboard_layout_catalog keyboard_layout_preview keyboard_l
     set_tests_properties("qml-${test_page}-basic" PROPERTIES TIMEOUT 60)
 endforeach()
 
+# The Emaild suite exercises compose, search, inbox preferences and alert navigation.
+set_tests_properties(qml-email-basic PROPERTIES TIMEOUT 150)
 # The calendar view geometry suite covers both daylight-saving transitions.
 set_tests_properties("qml-calendar-views-basic" PROPERTIES ENVIRONMENT "TZ=America/New_York")
 # The Settings page suite exercises over 250 interactive cases in one process.

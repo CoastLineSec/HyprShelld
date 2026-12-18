@@ -2,6 +2,7 @@
 
 #include <QDBusConnection>
 #include <QDBusContext>
+#include <QDBusServiceWatcher>
 #include <QHash>
 #include <QObject>
 #include <QStringList>
@@ -16,7 +17,9 @@ class NotificationService final : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
 
 public:
-    NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus) : bus_(bus), configBus_(configBus) {}
+    NotificationService(const QDBusConnection &bus, const QDBusConnection &configBus, bool shellOnly);
+    bool isRenderer(const QString &sender) const;
+    bool invokeAction(quint32 id, const QString &token, quint32 index);
     enum class LockQuery { Capabilities, Preview };
     void answerLockQuery(const QDBusMessage &call, LockQuery query);
     void watchRenderer();
@@ -50,6 +53,9 @@ private:
         QTimer *timer;
         bool eligibleForHistory = false;
         quint64 delivery = 0;
+        QString sender;
+        QStringList actions;
+        QString token;
     };
     struct ExpiredNotification {
         quint32 id;
@@ -58,6 +64,8 @@ private:
     enum class CloseReason : quint32 { Expired = 1, Dismissed = 2, ClosedByRequest = 3 };
 
     QStringList lockPreview() const;
+    void setRenderer(const QString &owner);
+    void watchActionSenders();
     bool close(quint32 id, CloseReason reason);
     void sendToRenderer(const QString &member, const QVariantList &arguments) const;
     void sendItem(const QString &member, quint32 id) const;
@@ -65,6 +73,8 @@ private:
     void sendHistoryItem(const ExpiredNotification &item) const;
     QDBusConnection bus_;
     QDBusConnection configBus_;
+    bool shellOnly_;
+    QDBusServiceWatcher actionSenders_;
     QHash<quint32, Notification> active_;
     QList<quint32> creationOrder_;
     QList<ExpiredNotification> history_;
@@ -84,6 +94,7 @@ public:
 
 public Q_SLOTS:
     Q_SCRIPTABLE void Dismiss(quint32 id);
+    Q_SCRIPTABLE void InvokeAction(quint32 id, const QString &token, quint32 index);
     Q_SCRIPTABLE void ClearHistory();
     Q_SCRIPTABLE QStringList GetLockPreview();
     Q_SCRIPTABLE void RequestSnapshot(const QString &subscription);

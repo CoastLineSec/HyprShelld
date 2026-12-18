@@ -82,7 +82,7 @@ Scope {
         WlrLayershell.keyboardFocus: !root.sourceBar.popoutOpen ? WlrKeyboardFocus.None
             : panelFocus.needsFocus ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
         readonly property BarWidgetPopout popout: popoutLoader.item as BarWidgetPopout
-        // The lower banner stays pointer-transparent even while the two bodies are joined.
+        // Keep the text click-through while allowing clicks on an open action strip.
         mask: MappedRegion {
             id: hit
             readonly property var contour: outline.widgetContour
@@ -117,6 +117,15 @@ Scope {
                 intersection: Intersection.Intersect
                 logicalRect: Qt.rect(0, hit.logicalRect.y, outline.along,
                     root.sourceBar.popoutOpen ? hit.contour.clipHeight : 0)
+            }
+            Region {
+                readonly property rect panel: FrameGeometry.screenRect(root.barEdge,
+                    notificationBanner.panelRect, frame.width, frame.height)
+                readonly property rect actions: notificationBanner.actionRect
+                x: panel.x + actions.x
+                y: panel.y + actions.y
+                width: actions.width
+                height: actions.height
             }
         }
 
@@ -160,17 +169,24 @@ Scope {
             requestedOpen: root.notificationPresentationAllowed && root.notice !== null
             reducedMotion: !root.notificationPresentationAllowed || CompositorClient.appearanceValues["hyprland.animations.enabled"] === false
 
+            onActionRequested: (token, index) => NotificationBannerClient.invokeAction(token, index)
+            onDismissRequested: token => NotificationBannerClient.dismissBanner(token)
+
             // Retain the accepted text and corner until the last closing frame.
             function rememberNotice() {
                 if (root.notificationPresentationAllowed && root.notice) {
                     appName = root.notice.appName;
                     summary = root.notice.summary;
                     body = root.notice.body;
+                    actionToken = root.notice.token ?? "";
+                    actionLabels = root.notice.actions ?? [];
                     attachment = root.notice.side;
                 } else if (!root.notificationPresentationAllowed || progress === 0) {
                     appName = "";
                     summary = "";
                     body = "";
+                    actionToken = "";
+                    actionLabels = [];
                 }
             }
             Component.onCompleted: rememberNotice()
