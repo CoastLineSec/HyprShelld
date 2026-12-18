@@ -238,6 +238,7 @@ private slots:
   void defaultsAndPrivateLayout();
   void revisionedPreferences();
   void undoSendPreferences();
+  void attachmentReminderPreferences();
   void accountConversationPreferences();
   void syncSettingsFollowBackgroundGrant();
   void notificationOptInAfterUpgrade();
@@ -338,13 +339,14 @@ void EmaildStorageTest::defaultsAndPrivateLayout() {
   QVERIFY(!initial.quiesced);
   QCOMPARE(initial.preferences, EmailPreferences{});
   QCOMPARE(initial.preferences.undoSendSeconds, 10);
+  QVERIFY(initial.preferences.attachmentReminders);
 
   const auto profile = binding();
   const auto reconciled = storage.reconcileProfile(profile);
   QVERIFY2(reconciled.ok(), qPrintable(reconciled.detail));
   QCOMPARE(reconciled.revision, quint64(2));
   requirePrivateTree(root, profile.profileId);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 8);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 9);
   QCOMPARE(userVersion(root + QStringLiteral("/profiles/") + profile.profileId +
                        QStringLiteral("/mail.sqlite")),
            int(emailStorageSchemaVersion));
@@ -422,12 +424,13 @@ void EmaildStorageTest::notificationOptInAfterUpgrade() {
   storage.close();
   const auto catalog = root + "/catalog.sqlite";
   QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "ALTER TABLE sync_settings DROP COLUMN notifications_enabled;"
       "ALTER TABLE sync_settings DROP COLUMN preview; PRAGMA user_version=5;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 8);
+  QCOMPARE(userVersion(catalog), 9);
   const auto upgraded = storage.snapshot();
   QCOMPARE(upgraded.revision, revision);
   QCOMPARE(upgraded.profiles.first().syncSettings, schedule);
@@ -567,6 +570,7 @@ void EmaildStorageTest::accountConversationPreferences() {
   QVERIFY(storage.setPreferences(before.revision, before.preferences).ok());
   storage.close();
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view; PRAGMA user_version=6;"));
   QVERIFY(storage.open().ok());
@@ -629,9 +633,10 @@ void EmaildStorageTest::undoSendPreferences() {
   QVERIFY(saved.ok());
   storage.close();
   QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds; PRAGMA user_version=7;"));
   QVERIFY(storage.open().ok());
-  QCOMPARE(userVersion(catalog), 8);
+  QCOMPARE(userVersion(catalog), 9);
   QCOMPARE(storage.snapshot().revision, saved.revision);
   QCOMPARE(storage.snapshot().preferences, layout);
 
@@ -661,6 +666,48 @@ void EmaildStorageTest::undoSendPreferences() {
   storage.close();
   QVERIFY(createLegacyDatabase(catalog,
       "PRAGMA ignore_check_constraints=ON; UPDATE app_preferences SET undo_send_seconds=4294967296;"));
+  QCOMPARE(storage.open().error, StorageError::CorruptCatalog);
+}
+
+void EmaildStorageTest::attachmentReminderPreferences() {
+  QTemporaryDir temporary;
+  const auto root = temporary.filePath("emaild");
+  const auto catalog = root + "/catalog.sqlite";
+  EmailStorage storage(root);
+  QVERIFY(storage.open().ok());
+  auto preferences = storage.snapshot().preferences;
+  preferences.undoSendSeconds = 0;
+  preferences.readingPane = QStringLiteral("hidden");
+  const auto saved = storage.setPreferences(1, preferences);
+  QVERIFY(saved.ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(catalog,
+      "ALTER TABLE app_preferences DROP COLUMN attachment_reminders; PRAGMA user_version=8;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(userVersion(catalog), 9);
+  QCOMPARE(storage.snapshot().revision, saved.revision);
+  QCOMPARE(storage.snapshot().preferences, preferences);
+  QVERIFY(storage.snapshot().preferences.attachmentReminders);
+
+  auto revision = saved.revision;
+  for (const auto enabled : {false, true}) {
+    preferences.attachmentReminders = enabled;
+    const auto updated = storage.setPreferences(revision, preferences);
+    QVERIFY(updated.ok());
+    QCOMPARE(updated.revision, revision + 1);
+    QCOMPARE(storage.setPreferences(revision, preferences).revision, updated.revision);
+    auto stale = preferences;
+    stale.attachmentReminders = !enabled;
+    QCOMPARE(storage.setPreferences(revision, stale).error, StorageError::Conflict);
+    revision = updated.revision;
+    storage.close();
+    QVERIFY(storage.open().ok());
+    QCOMPARE(storage.snapshot().preferences, preferences);
+  }
+
+  storage.close();
+  QVERIFY(createLegacyDatabase(catalog,
+      "PRAGMA ignore_check_constraints=ON; UPDATE app_preferences SET attachment_reminders=4294967296;"));
   QCOMPARE(storage.open().error, StorageError::CorruptCatalog);
 }
 
@@ -2913,7 +2960,8 @@ PRAGMA user_version=1;
            QStringLiteral("comfortable"));
   QCOMPARE(snapshot.preferences.readingPane, QStringLiteral("right"));
   QCOMPARE(snapshot.preferences.undoSendSeconds, 10);
-  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 8);
+  QVERIFY(snapshot.preferences.attachmentReminders);
+  QCOMPARE(userVersion(root + QStringLiteral("/catalog.sqlite")), 9);
   QCOMPARE(userVersion(profileRoot + QStringLiteral("/mail.sqlite")), int(emailStorageSchemaVersion));
   QCOMPARE(scalar(profileRoot + QStringLiteral("/mail.sqlite"),
                   "SELECT count(*) FROM pragma_table_info('folders') WHERE "
@@ -3060,6 +3108,8 @@ void EmaildStorageTest::serviceSnapshotAndDisableContract() {
            QStringLiteral("right"));
   QCOMPARE(preferences.value(QStringLiteral("undoSendSeconds")).typeId(), QMetaType::Int);
   QCOMPARE(preferences.value(QStringLiteral("undoSendSeconds")).toInt(), 10);
+  QCOMPARE(preferences.value(QStringLiteral("attachmentReminders")).typeId(), QMetaType::Bool);
+  QVERIFY(preferences.value(QStringLiteral("attachmentReminders")).toBool());
 
   const auto request = id();
   const auto prepared = service.PrepareDisable(request, 73);
@@ -3696,6 +3746,7 @@ void EmaildStorageTest::arrivalBaselineOnUpgradeAndRestart() {
     QVERIFY(save(storage, 1).ok());
   }
   QVERIFY(createLegacyDatabase(root + "/catalog.sqlite",
+      "ALTER TABLE app_preferences DROP COLUMN attachment_reminders;"
       "ALTER TABLE app_preferences DROP COLUMN undo_send_seconds;"
       "ALTER TABLE profiles DROP COLUMN conversation_view;"
       "DROP TRIGGER reset_sync_settings; DROP TABLE sync_settings; PRAGMA user_version=4;"));

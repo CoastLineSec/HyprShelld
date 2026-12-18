@@ -150,8 +150,9 @@ and [check spelling offline](docs/emaild.md#check-spelling)
 with an installed dictionary or turn checking off. Gmail and Fastmail JMAP let you
 choose a default From address for each account. Microsoft uses the verified
 primary address for Outlook.com and Microsoft 365. Replies can match a verified
-alias in To or Cc. Forwarded attachments are opt-in. Review a saved message
-and its attachments, move it to the account’s [local Outbox](docs/emaild.md#review-and-queue-a-message)
+alias in To or Cc. Forwarded attachments are opt-in. During review, Emaild
+can [remind you about a missing attachment](docs/emaild.md#missing-attachment-reminders).
+Check the saved message and its files, move it to the account’s [local Outbox](docs/emaild.md#review-and-queue-a-message)
 or return it to drafts. For verified senders, Emaild prepares the message
 and attachments locally. [Send a reviewed message](docs/emaild.md#send-a-message)
 through Gmail, Microsoft Graph, Fastmail JMAP or encrypted SMTP and sync its

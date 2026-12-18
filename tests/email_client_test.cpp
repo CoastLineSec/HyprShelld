@@ -32,6 +32,7 @@ QVariantMap preferences()
         {QStringLiteral("readingPane"), QStringLiteral("right")},
         {QStringLiteral("conversationView"), true},
         {QStringLiteral("undoSendSeconds"), 10},
+        {QStringLiteral("attachmentReminders"), true},
     };
 }
 
@@ -2593,7 +2594,7 @@ private slots:
         const auto key = client.newDraftId();
         const auto token = client.newDraftId();
         const QVariantMap send{{"outboxId", key}, {"confirmation", token}};
-        client.save(client.density(), client.readingPane(), {}, 5);
+        client.save(client.density(), client.readingPane(), {}, 5, client.attachmentReminders());
         QTRY_VERIFY(!client.busy() && client.undoSendSeconds() == 5);
         QCOMPARE(runtime.lastPreferences.value("undoSendSeconds").toInt(), 5);
         runtime.draft = {{"outboxId", key}, {"state", "accepted"}};
@@ -3184,7 +3185,8 @@ private slots:
         QCOMPARE(runtime.saveCount, 1);
         QCOMPARE(runtime.lastExpectedRevision, 7);
         QCOMPARE(runtime.lastRequestId.size(), 36);
-        QCOMPARE(runtime.lastPreferences.size(), 7);
+        QCOMPARE(runtime.lastPreferences.size(), 8);
+        QCOMPARE(runtime.lastPreferences.value("attachmentReminders"), QVariant(true));
         QCOMPARE(runtime.lastPreferences.value("undoSendSeconds").toInt(), 10);
         QCOMPARE(runtime.lastPreferences.value(QStringLiteral("messageListDensity")).toString(),
             QStringLiteral("compact"));
@@ -3199,6 +3201,27 @@ private slots:
         QCOMPARE(client.readingPane(), QStringLiteral("hidden"));
     }
 
+    void attachmentReminderChoiceSurvivesLayoutChanges()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        QVERIFY(client.attachmentReminders());
+        client.save(client.density(), client.readingPane(), {}, 20, false);
+        QTRY_VERIFY(!client.busy() && !client.attachmentReminders());
+        QCOMPARE(runtime.lastPreferences.value("attachmentReminders"), QVariant(false));
+        client.save(QStringLiteral("compact"), QStringLiteral("hidden"));
+        QTRY_VERIFY(!client.busy() && client.readingPane() == QStringLiteral("hidden"));
+        QVERIFY(!client.attachmentReminders());
+        QCOMPARE(client.undoSendSeconds(), 20);
+        runtime.failSave = true;
+        client.save(client.density(), client.readingPane(), {}, client.undoSendSeconds(), true);
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(!client.attachmentReminders());
+    }
+
     void invalidPreferenceNeverCrossesTheBus()
     {
         FakeEmailRuntime runtime;
@@ -3207,7 +3230,7 @@ private slots:
         QSignalSpy failed(&client, &EmailClient::saveFailed);
         client.start();
         QTRY_VERIFY_WITH_TIMEOUT(client.ready(), 3000);
-        client.save(client.density(), client.readingPane(), {}, 15);
+        client.save(client.density(), client.readingPane(), {}, 15, client.attachmentReminders());
         QCOMPARE(failed.size(), 1);
         QCOMPARE(client.undoSendSeconds(), 10);
         failed.clear();
@@ -3287,6 +3310,10 @@ private slots:
         options["undoSendSeconds"] = QStringLiteral("0");
         value["preferences"] = options;
         QTest::newRow("non-integer send delay") << value;
+        options = preferences();
+        options["attachmentReminders"] = 0;
+        value["preferences"] = options;
+        QTest::newRow("non-boolean attachment reminders") << value;
         value = snapshot(8);
         value["quiesceGeneration"] = QVariant::fromValue<qulonglong>(9);
         QTest::newRow("ready with disable generation") << value;

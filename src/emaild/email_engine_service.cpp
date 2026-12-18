@@ -1829,12 +1829,18 @@ qulonglong EmailEngineService::SetPreferences(
   EmailPreferences parsed;
   QString validationError;
   auto layout = preferences;
-  const bool legacyLayout = !layout.contains(QStringLiteral("undoSendSeconds"));
-  if ((!legacyLayout || layout.contains(QStringLiteral("conversationChanges"))) &&
+  const auto format = layout.contains(QStringLiteral("attachmentReminders"))
+                          ? PreferenceLayout::Current
+                          : layout.contains(QStringLiteral("undoSendSeconds"))
+                                ? PreferenceLayout::UndoSend
+                                : PreferenceLayout::Original;
+  if ((format != PreferenceLayout::Original || layout.contains(QStringLiteral("conversationChanges"))) &&
       !admitApplicationAccess())
     return 0;
-  if (legacyLayout)
+  if (format == PreferenceLayout::Original)
     layout.insert(QStringLiteral("undoSendSeconds"), parsed.undoSendSeconds);
+  if (format != PreferenceLayout::Current)
+    layout.insert(QStringLiteral("attachmentReminders"), parsed.attachmentReminders);
   QMap<QString, bool> changes;
   if (layout.contains(QStringLiteral("conversationChanges"))) {
     const auto edits = layout.take(QStringLiteral("conversationChanges"));
@@ -1856,7 +1862,7 @@ qulonglong EmailEngineService::SetPreferences(
          QStringLiteral("The preference snapshot is invalid."));
     return 0;
   }
-  const auto result = storage_.setPreferences(expectedRevision, parsed, changes, legacyLayout);
+  const auto result = storage_.setPreferences(expectedRevision, parsed, changes, format);
   if (!result.ok()) {
     fail(errorName(result.error),
          result.error == StorageError::Conflict

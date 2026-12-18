@@ -31,6 +31,13 @@ Item {
     implicitHeight: row.implicitHeight
     Component.onCompleted: previousCount = count
 
+    function chooseFiles() {
+        if (attach.enabled) {
+            attach.forceActiveFocus(Qt.TabFocusReason);
+            picker.open();
+        }
+    }
+
     function addFiles(urls) {
         if (store && !locked && !importing)
             store.addFiles(urls);
@@ -103,7 +110,7 @@ Item {
             implicitHeight: root.compact ? 38 : 44
             implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
             Accessible.description: root.limits
-            onClicked: picker.open()
+            onClicked: root.chooseFiles()
             contentItem: RowLayout {
                 spacing: 7
                 EmailIcon {

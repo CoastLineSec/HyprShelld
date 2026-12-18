@@ -297,6 +297,7 @@ TestCase {
                 // Time advances explicitly so expiry and cancellation can be tested
                 // on either side of the handoff without depending on wall time.
                 readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
+                readonly property bool attachmentReminders: fakePreferences.attachmentReminders
                 property int sendCountdown: 0
                 property var pendingSend: null
                 property int sendConfirmations: 0
@@ -438,18 +439,21 @@ TestCase {
                 property string density: "comfortable"
                 property string readingPane: "right"
                 property int undoSendSeconds: 10
+                property bool attachmentReminders: true
                 property string lastDensity: ""
                 property string lastReadingPane: ""
                 property int lastUndoSendSeconds: -1
+                property var lastAttachmentReminders: null
                 signal saved()
                 signal saveFailed()
 
                 property var lastConversationChanges: ({})
-                function save(nextDensity, nextReadingPane, changes, nextUndoSendSeconds) {
+                function save(nextDensity, nextReadingPane, changes, nextUndoSendSeconds, nextAttachmentReminders) {
                     lastConversationChanges = changes;
                     lastDensity = nextDensity;
                     lastReadingPane = nextReadingPane;
                     lastUndoSendSeconds = nextUndoSendSeconds;
+                    lastAttachmentReminders = nextAttachmentReminders;
                     busy = true;
                 }
             }
@@ -1010,6 +1014,122 @@ TestCase {
         compare(search.text, "");
         mail.available = true;
         tryCompare(list, "count", 5);
+    }
+
+    function attachmentReview(window, files = []) {
+        const mail = window.mail;
+        const button = findChild(window, "emailReviewSend");
+        tryCompare(button, "enabled", true);
+        button.click();
+        compare(mail.writes[mail.writes.length - 1].operation, "review");
+        mail.draftFinished("review", "local", Object.assign({}, mail.drafts[0], {attachments: files}), "");
+        const dialog = findChild(window, "emailSendReview");
+        tryCompare(dialog, "opened", true);
+        return dialog;
+    }
+
+    function test_attachmentReminderReview() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        compose(window);
+        draftControl(window, "To").text = "alex@example.test";
+        draftControl(window, "Body").text = "Please see the attached report.";
+        const dialog = attachmentReview(window);
+        const banner = findChild(dialog, "emailMissingAttachment");
+        const attach = findChild(dialog, "emailReminderAttach");
+        const skip = findChild(dialog, "emailReminderContinue");
+        const queue = findChild(dialog, "emailQueueDraft");
+        verify(banner.visible);
+        tryVerify(() => attach.activeFocus);
+        tryVerify(() => attach.implicitWidth + skip.implicitWidth + 8 <= banner.width - 24
+            ? attach.x + attach.width <= skip.x : attach.y + attach.height <= skip.y);
+        for (const button of [attach, skip, queue]) {
+            const point = button.mapToItem(window.contentItem, 0, 0);
+            verify(point.x >= 0 && point.x + button.width <= window.width);
+            verify(point.y >= 0 && point.y + button.height <= window.height);
+        }
+        verify(!window.view.requestClose());
+        verify(!queue.enabled);
+        dialog.queueRequested();
+        compare(mail.writes.length, 2);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        verify(!draftControl(window, "Body").readOnly);
+        attachmentReview(window);
+        verify(banner.visible);
+        skip.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        tryCompare(banner, "visible", false);
+        verify(queue.enabled);
+        compare(findChild(dialog, "emailReviewSubject").text, "No subject");
+        compare(mail.writes.length, 3);
+        findChild(dialog, "emailReviewBack").click();
+        tryCompare(dialog, "visible", false);
+        attachmentReview(window);
+        verify(banner.visible);
+        skip.click();
+        queue.click();
+        compare(mail.writes.map(row => row.operation), ["save", "review", "review", "review", "queue"]);
+        compare(mail.writes[4].values, mail.writes[3].values);
+    }
+
+    function test_attachmentReminderPicker() {
+        const window = draftWindow();
+        const mail = window.mail;
+        compose(window);
+        draftControl(window, "To").text = "alex@example.test";
+        const body = draftControl(window, "Body");
+        const text = "I’ve attached the final proof.";
+        body.text = text;
+        const dialog = attachmentReview(window);
+        const picker = findChild(window, "emailAttachmentPicker");
+        findChild(dialog, "emailReminderAttach").click();
+        tryCompare(dialog, "visible", false);
+        tryCompare(picker, "visible", true);
+        verify(!window.view.requestClose());
+        picker.reject();
+        tryCompare(picker, "visible", false);
+        compare(body.text, text);
+        verify(!body.readOnly);
+        compare(mail.writes.length, 2);
+        const files = mail.attachmentStore;
+        files.items = [{id: "proof", name: "proof.pdf", size: 21}];
+        files.edited();
+        attachmentReview(window, [{name: "proof.pdf", size: 21}]);
+        verify(!dialog.missingAttachment);
+        verify(findChild(dialog, "emailQueueDraft").enabled);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        files.remove("proof");
+        attachmentReview(window);
+        verify(dialog.missingAttachment);
+        mail.available = false;
+        tryCompare(dialog, "visible", false);
+        verify(!picker.visible);
+        verify(!mail.writes.some(row => row.operation === "queue"));
+    }
+
+    function test_attachmentReminderOptOutAndQuotedText() {
+        const window = draftWindow();
+        compose(window);
+        draftControl(window, "To").text = "alex@example.test";
+        draftControl(window, "Subject").text = "Re: Invoice attached";
+        const body = draftControl(window, "Body");
+        body.text = "Thanks!\n\nAlex wrote:\n> Please see the attached report.";
+        const dialog = attachmentReview(window);
+        verify(!dialog.missingAttachment);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        window.preferences.attachmentReminders = false;
+        body.text = "Please see the attached report.";
+        attachmentReview(window);
+        verify(!dialog.missingAttachment);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        window.preferences.attachmentReminders = true;
+        attachmentReview(window);
+        verify(dialog.missingAttachment);
+        verify(!window.mail.writes.some(row => row.operation === "queue"));
     }
 
     function test_reviewWaitsForLatestAutosaveAndRequiresConfirmation() {
@@ -4794,6 +4914,7 @@ TestCase {
         compare(window.preferences.lastConversationChanges, {scope1: true});
         compare(window.preferences.lastDensity, "compact");
         compare(window.preferences.lastUndoSendSeconds, 10);
+        compare(window.preferences.lastAttachmentReminders, true);
         window.preferences.busy = false;
         window.preferences.saveFailed();
         verify(dialog.visible && dialog.dirty && toggle(0).checked);
@@ -4877,6 +4998,73 @@ TestCase {
         tryCompare(dialog, "opened", true);
         compare(delay.currentText, "5 seconds");
         verify(!dialog.dirty && !save.enabled);
+    }
+
+    function test_attachmentReminderPreferences() {
+        const window = openWindow({width: 480, height: 480});
+        const dialog = window.view.preferencesEditor;
+        const prefs = window.preferences;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const toggle = findChild(dialog.contentItem, "emailAttachmentReminders");
+        const save = findChild(dialog, "emailPreferencesSave");
+        verify(toggle.checked && toggle.enabled);
+        verify(!dialog.dirty && !save.enabled);
+        toggle.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(() => toggle.mapToItem(dialog.contentItem, 0, toggle.height).y <= dialog.contentItem.height + 1);
+        keyClick(Qt.Key_Space);
+        verify(!toggle.checked && save.enabled && dialog.dirty);
+        verify(window.mail.attachmentReminders);
+        keyClick(Qt.Key_Space);
+        verify(toggle.checked && !save.enabled && !dialog.dirty);
+        mouseClick(toggle);
+        verify(!toggle.checked && window.view.unsavedChanges);
+        save.click();
+        compare(prefs.lastAttachmentReminders, false);
+        compare(prefs.lastUndoSendSeconds, 10);
+        verify(dialog.awaitingSave && !toggle.enabled && !save.enabled);
+        prefs.attachmentReminders = false;
+        prefs.busy = false;
+        prefs.saved();
+        tryCompare(dialog, "visible", false);
+        verify(!window.mail.attachmentReminders);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        verify(!toggle.checked && !dialog.dirty);
+        toggle.click();
+        save.click();
+        compare(prefs.lastAttachmentReminders, true);
+    }
+
+    function test_attachmentReminderConflictAndDiscard() {
+        const window = openWindow();
+        const dialog = window.view.preferencesEditor;
+        const prefs = window.preferences;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        const toggle = findChild(dialog.contentItem, "emailAttachmentReminders");
+        const save = findChild(dialog, "emailPreferencesSave");
+        prefs.attachmentReminders = false;
+        tryCompare(toggle, "checked", false);
+        verify(!dialog.dirty);
+        toggle.click();
+        save.click();
+        compare(prefs.lastAttachmentReminders, true);
+        prefs.undoSendSeconds = 20;
+        prefs.errorMessage = "Preferences changed.";
+        prefs.busy = false;
+        prefs.saveFailed();
+        tryCompare(dialog, "draftUndoSendSeconds", 20);
+        verify(toggle.checked && dialog.dirty && save.enabled);
+        findChild(dialog, "emailPreferencesCancel").click();
+        const discard = findChild(window, "emailDiscardPreferences");
+        tryCompare(discard, "opened", true);
+        discard.standardButton(Dialog.Discard).click();
+        tryCompare(dialog, "visible", false);
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        verify(!toggle.checked && !dialog.dirty && !save.enabled);
+        compare(dialog.draftUndoSendSeconds, 20);
     }
 
     function test_preferencesAcknowledgeSaveBeforeClosing() {

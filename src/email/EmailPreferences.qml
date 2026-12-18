@@ -15,9 +15,11 @@ ShellAppDialog {
     property string originalDensity: "comfortable"
     property string originalReadingPane: "right"
     property int originalUndoSendSeconds: 10
+    property bool originalAttachmentReminders: true
     property string draftDensity: "comfortable"
     property string draftReadingPane: "right"
     property int draftUndoSendSeconds: 10
+    property bool draftAttachmentReminders: true
     property bool awaitingSave: false
     property var senderChanges: ({})
     property var conversationChanges: ({})
@@ -31,7 +33,8 @@ ShellAppDialog {
     readonly property var accounts: Array.from(mail.profiles || []).filter(profile => profile.syncEligible
         && profile.draftScope && !profile.unified && profile.identityState && profile.identityState !== "unsupported")
     readonly property bool generalChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
-        || draftUndoSendSeconds !== originalUndoSendSeconds || Object.keys(conversationChanges).length > 0
+        || draftUndoSendSeconds !== originalUndoSendSeconds || draftAttachmentReminders !== originalAttachmentReminders
+        || Object.keys(conversationChanges).length > 0
     readonly property bool dirty: visible && (generalChanged || syncPanel.dirty
         || signaturePanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
@@ -52,10 +55,12 @@ ShellAppDialog {
     readonly property string savedDensity: preferences.density
     readonly property string savedPane: preferences.readingPane
     readonly property int savedUndoSendSeconds: preferences.undoSendSeconds
+    readonly property bool savedAttachmentReminders: preferences.attachmentReminders
     onClosed: recipientDialog.close()
     onSavedDensityChanged: Qt.callLater(refreshChoices)
     onSavedPaneChanged: Qt.callLater(refreshChoices)
     onSavedUndoSendSecondsChanged: Qt.callLater(refreshChoices)
+    onSavedAttachmentRemindersChanged: Qt.callLater(refreshChoices)
     onEditableChanged: if (editable) Qt.callLater(refreshChoices)
 
     function refreshChoices() {
@@ -69,9 +74,12 @@ ShellAppDialog {
             draftReadingPane = preferences.readingPane;
         if (draftUndoSendSeconds === originalUndoSendSeconds)
             draftUndoSendSeconds = savedUndoSendSeconds;
+        if (draftAttachmentReminders === originalAttachmentReminders)
+            draftAttachmentReminders = savedAttachmentReminders;
         originalDensity = preferences.density;
         originalReadingPane = preferences.readingPane;
         originalUndoSendSeconds = savedUndoSendSeconds;
+        originalAttachmentReminders = savedAttachmentReminders;
     }
 
     function showPreferences() {
@@ -83,6 +91,8 @@ ShellAppDialog {
         draftReadingPane = originalReadingPane;
         originalUndoSendSeconds = savedUndoSendSeconds;
         draftUndoSendSeconds = originalUndoSendSeconds;
+        originalAttachmentReminders = savedAttachmentReminders;
+        draftAttachmentReminders = originalAttachmentReminders;
         senderChanges = {};
         conversationChanges = {};
         syncPanel.reset(preferredProfileId);
@@ -174,7 +184,8 @@ ShellAppDialog {
                 senderError = qsTr("An account changed. Reopen Preferences to review your conversation settings.");
                 return;
             }
-            preferences.save(draftDensity, draftReadingPane, conversationChanges, draftUndoSendSeconds);
+            preferences.save(draftDensity, draftReadingPane, conversationChanges, draftUndoSendSeconds,
+                draftAttachmentReminders);
         } else {
             awaitingSave = false;
             close();
@@ -501,6 +512,43 @@ ShellAppDialog {
                     text: root.draftUndoSendSeconds
                         ? qsTr("Emaild waits before sending to your provider. During the countdown, choose Undo to return the message to Local drafts.")
                         : qsTr("Emaild sends immediately after you confirm. Undo is unavailable.")
+                    wrapMode: Text.Wrap
+                    color: ShellTheme.onSurfaceMuted
+                    font.pixelSize: 13
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 0
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+                    Label {
+                        id: reminderLabel
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: qsTr("Missing attachment reminders")
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                        color: ShellTheme.onSurface
+                    }
+                    ShellSwitch {
+                        objectName: "emailAttachmentReminders"
+                        Accessible.name: reminderLabel.text
+                        Accessible.description: reminderHint.text
+                        enabled: root.editable
+                        checked: root.draftAttachmentReminders
+                        onClicked: root.draftAttachmentReminders = checked
+                    }
+                }
+                Label {
+                    id: reminderHint
+                    objectName: "emailAttachmentReminderHint"
+                    Layout.fillWidth: true
+                    text: qsTr("During review, Emaild checks locally for English phrases about attachments. It skips quoted messages and signatures.")
                     wrapMode: Text.Wrap
                     color: ShellTheme.onSurfaceMuted
                     font.pixelSize: 13

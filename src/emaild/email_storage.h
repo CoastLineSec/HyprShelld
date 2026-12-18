@@ -69,6 +69,8 @@ enum class NotificationPreview {
   SenderAndSubject,
 };
 
+enum class PreferenceLayout { Original, UndoSend, Current };
+
 struct EmailPreferences final {
   bool backgroundEnabled = true;
   bool remoteImagesDefault = false;
@@ -77,6 +79,7 @@ struct EmailPreferences final {
   QString readingPane = QStringLiteral("right");
   bool conversationView = true;
   int undoSendSeconds = 10;
+  bool attachmentReminders = true;
 
   friend bool operator==(const EmailPreferences &,
                          const EmailPreferences &) = default;
@@ -497,7 +500,7 @@ public:
   [[nodiscard]] RevisionResult setPreferences(
       quint64 expectedRevision, EmailPreferences preferences,
       const QMap<QString, bool> &conversationChanges = {},
-      bool preserveUndoSendSeconds = false);
+      PreferenceLayout layout = PreferenceLayout::Current);
 
   // Accountsd is the binding authority. This internal operation consumes one
   // already-validated, non-secret binding projection and never accepts a

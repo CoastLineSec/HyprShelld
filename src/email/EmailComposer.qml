@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
+import "EmailAttachmentReminder.js" as AttachmentReminder
 
 Item {
     id: root
@@ -329,7 +330,11 @@ Item {
                     return;
                 }
                 if (action === "review") {
-                    sendReview.show(result);
+                    // Inspect only the saved revision, once per review. The
+                    // attachment inventory belongs to that same revision.
+                    const remind = root.mail.attachmentReminders && !result.attachments?.length
+                        && AttachmentReminder.mentioned(result.subject, result.plainBody, signature.range);
+                    sendReview.show(result, remind);
                 } else {
                     sendReview.close();
                     root.outboxRequested();
@@ -806,8 +811,15 @@ Item {
             root.reviewing = false;
             reviewSendButton.forceActiveFocus(Qt.TabFocusReason);
         }
+        onAttachRequested: {
+            if (!root.reviewing)
+                return;
+            root.reviewing = false;
+            if (root.available && !root.lifecycleBlocked)
+                attachments.chooseFiles();
+        }
         onQueueRequested: {
-            if (!root.reviewing || !root.available || root.pending || root.dirty)
+            if (missingAttachment || !root.reviewing || !root.available || root.pending || root.dirty)
                 return;
             root.pending = "queue";
             root.mail.requestDraft("queue", root.session.scope, {draftId: root.draftId, revision: root.revision});

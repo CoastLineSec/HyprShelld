@@ -16,6 +16,9 @@ ShellAppDialog {
     property var draft: ({})
     readonly property string body: draft.plainBody || ""
     readonly property var files: Array.from(draft.attachments || [])
+    property bool missingAttachment: false
+    property bool pickingFiles: false
+    signal attachRequested()
     signal queueRequested()
     signal sendRequested()
 
@@ -28,11 +31,19 @@ ShellAppDialog {
     focus: true
     closePolicy: queuing ? Popup.NoAutoClose : Popup.CloseOnEscape
     title: finalSend ? qsTr("Send with %1?").arg(sendingProvider) : qsTr("Review message")
-    onOpened: back.forceActiveFocus(Qt.TabFocusReason)
-    onClosed: draft = ({})
+    onOpened: (missingAttachment ? attach : back).forceActiveFocus(Qt.TabFocusReason)
+    onClosed: {
+        draft = {};
+        missingAttachment = false;
+        if (pickingFiles) {
+            pickingFiles = false;
+            attachRequested();
+        }
+    }
 
-    function show(snapshot) {
+    function show(snapshot, remind = false) {
         draft = snapshot;
+        missingAttachment = !finalSend && remind;
         const viewport = scroll.contentItem as Flickable;
         if (viewport)
             viewport.contentY = 0;
@@ -69,7 +80,66 @@ ShellAppDialog {
 
     contentItem: ColumnLayout {
         spacing: 12
+        Rectangle {
+            objectName: "emailMissingAttachment"
+            visible: root.missingAttachment
+            Layout.fillWidth: true
+            implicitHeight: reminder.implicitHeight + 24
+            radius: ControlMetrics.fieldRadius
+            color: ShellTheme.infoContainer
+            border.color: ShellTheme.infoOutline
+
+            ColumnLayout {
+                id: reminder
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    EmailIcon {
+                        name: "attachment"
+                        color: ShellTheme.infoContainerForeground
+                    }
+                    Detail {
+                        id: prompt
+                        text: qsTr("Your message mentions an attachment. Add a file?")
+                        font.weight: Font.DemiBold
+                        color: ShellTheme.infoContainerForeground
+                    }
+                }
+                GridLayout {
+                    Layout.alignment: Qt.AlignLeft
+                    columns: reminder.width < attach.implicitWidth + skip.implicitWidth + columnSpacing ? 1 : 2
+                    columnSpacing: 8
+                    EmailButton {
+                        id: attach
+                        objectName: "emailReminderAttach"
+                        text: qsTr("Attach files")
+                        highlighted: true
+                        Accessible.description: prompt.text
+                        enabled: root.opened && root.missingAttachment && !root.queuing
+                        onClicked: {
+                            root.pickingFiles = true;
+                            root.close();
+                        }
+                    }
+                    EmailButton {
+                        id: skip
+                        objectName: "emailReminderContinue"
+                        text: qsTr("Continue without attachments")
+                        Accessible.description: qsTr("Dismiss this reminder for the current review.")
+                        enabled: root.opened && root.missingAttachment && !root.queuing
+                        onClicked: {
+                            root.missingAttachment = false;
+                            back.forceActiveFocus(Qt.TabFocusReason);
+                        }
+                    }
+                }
+            }
+        }
         Detail {
+            visible: !root.missingAttachment
             text: !root.finalSend ? qsTr("Moving this message to the Outbox saves it locally without sending.")
                 : root.undoSeconds ? qsTr("Check the sender and recipients. You’ll have %1 seconds to undo.").arg(root.undoSeconds)
                 : qsTr("Check the sender and all recipients before sending.")
@@ -190,7 +260,7 @@ ShellAppDialog {
                 objectName: root.finalSend ? "emailSendNow" : "emailQueueDraft"
                 highlighted: true
                 text: root.finalSend ? (root.undoSeconds ? qsTr("Send") : qsTr("Send now")) : root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
-                enabled: !root.queuing && (!root.finalSend || !!root.draft.confirmation)
+                enabled: !root.queuing && !root.missingAttachment && (!root.finalSend || !!root.draft.confirmation)
                 onClicked: root.finalSend ? root.sendRequested() : root.queueRequested()
             }
         }

@@ -58,6 +58,7 @@ qt_add_qml_module(hyprshelld-email
         EmailRecipientPreferences.qml
         EmailRecipients.js
         EmailAttachmentBar.qml
+        EmailAttachmentReminder.js
         EmailReceivedAttachments.qml
         EmailAttachmentSave.qml
         EmailAttachmentViewer.qml

@@ -170,10 +170,12 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
   const auto snapshot = storage.snapshot();
   auto preferences = preferencesToVariantMap(snapshot.preferences);
   preferences[QStringLiteral("undoSendSeconds")] = 0;
+  preferences[QStringLiteral("attachmentReminders")] = false;
   reply = invoke(strangerConnection, QStringLiteral("SetPreferences"),
                  {uuid(), snapshot.revision, preferences});
   QCOMPARE(reply.errorName(), QStringLiteral("org.hyprshelld.Email1.Error.NotAuthorized"));
   QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 10);
+  QVERIFY(storage.snapshot().preferences.attachmentReminders);
   reply = invoke(strangerConnection, QStringLiteral("ListDrafts"),
                  {profileId, receipt, 1ULL, 0U});
   QCOMPARE(reply.errorName(),
@@ -341,17 +343,37 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
     layout[undo] = bad;
     QCOMPARE(set(editor, before.revision).errorName(), invalid);
   }
+  layout[undo] = 20;
+  const auto reminders = QStringLiteral("attachmentReminders");
+  for (const auto &bad : QVariantList{0, 1u, 1.0, QStringLiteral("false")}) {
+    layout[reminders] = bad;
+    QCOMPARE(set(editor, before.revision).errorName(), invalid);
+  }
+  layout[reminders] = false;
+  layout.remove(undo);
+  QCOMPARE(set(other, before.revision).errorName(), denied);
+  QCOMPARE(set(editor, before.revision).errorName(), invalid);
   QCOMPARE(storage.snapshot().revision, before.revision);
+  QVERIFY(storage.snapshot().preferences.attachmentReminders);
   layout[undo] = 20;
   QCOMPARE(set(other, before.revision).errorName(), denied);
   QCOMPARE(set(editor, before.revision).type(), QDBusMessage::ReplyMessage);
   QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 20);
-  // A legacy layout update cannot disable, shorten or reset the chosen delay.
+  QVERIFY(!storage.snapshot().preferences.attachmentReminders);
+
+  // Earlier layout versions must preserve each setting they do not know.
+  layout.remove(reminders);
+  layout[undo] = 5;
+  QCOMPARE(set(other, before.revision + 1).errorName(), denied);
+  QCOMPARE(set(editor, before.revision + 1).type(), QDBusMessage::ReplyMessage);
+  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 5);
+  QVERIFY(!storage.snapshot().preferences.attachmentReminders);
   layout.remove(undo);
   layout[QStringLiteral("readingPane")] = QStringLiteral("hidden");
-  QCOMPARE(set(editor, before.revision + 1).type(), QDBusMessage::ReplyMessage);
+  QCOMPARE(set(editor, before.revision + 2).type(), QDBusMessage::ReplyMessage);
   QCOMPARE(storage.snapshot().preferences.readingPane, QStringLiteral("hidden"));
-  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 20);
+  QCOMPARE(storage.snapshot().preferences.undoSendSeconds, 5);
+  QVERIFY(!storage.snapshot().preferences.attachmentReminders);
   changed.clear();
 
   auto malformed = fields;

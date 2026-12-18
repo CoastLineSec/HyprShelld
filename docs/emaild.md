@@ -668,6 +668,23 @@ copy in Sent.
    again. A repeated request for that version keeps one entry. The draft
    leaves **Local drafts** and stays in this account’s **Outbox** after restart.
 
+### Missing attachment reminders
+
+When you review a draft with no files, Emaild checks the saved subject and
+message text on this device for English phrases such as “I’ve attached the
+report” or “See the attachment.” It skips reply and forward subject lines,
+quoted messages, Emaild signatures and signatures below a `--` separator.
+Unmarked pasted text can still trigger a reminder.
+
+- Choose **Attach files** to return to the draft and open the file picker.
+  After adding files, review the updated draft again.
+- Choose **Continue without attachments** to dismiss the reminder for this
+  review. You still choose **Move to Outbox** and confirm sending separately.
+
+Reminders are on by default for all accounts. To turn them off, open
+**Preferences → General**, turn off **Missing attachment reminders** and
+choose **Save**.
+
 ### What Emaild prepares
 
 For a verified sender, **Move to Outbox** builds a

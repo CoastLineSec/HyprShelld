@@ -92,6 +92,8 @@ TestCase {
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
                 rows.push({tag: "undo-send-" + style + "-" + layout, mode, state: "undo-send", style, layout, provider: "Fastmail"});
+                rows.push({tag: "reminder-" + style + "-" + layout, mode, state: "reminder", style, layout});
+                rows.push({tag: "reminder-prefs-" + style + "-" + layout, mode, state: "reminder-prefs", style, layout});
                 rows.push({tag: "undo-prefs-" + style + "-" + layout, mode, state: "undo-prefs", style, layout});
                 for (const state of ["outbox", "confirm"]) {
                     const tag = state + "-" + style + "-" + layout;
@@ -371,7 +373,7 @@ TestCase {
             const point = control.mapToItem(window.captureRoot, 0, 0);
             verify(point.y + control.height <= window.height);
             verify(point.x >= 0 && point.x + control.width <= window.width);
-        } else if (data.state === "undo-prefs") {
+        } else if (["undo-prefs", "reminder-prefs"].includes(data.state)) {
             window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
             window.mail.folders = folders();
             window.mail.messages = messages();
@@ -384,12 +386,16 @@ TestCase {
             viewport.contentY = Math.max(0, viewport.contentHeight - viewport.height);
             const combo = findChild(dialog.contentItem, "emailUndoSendSeconds");
             compare(combo.currentIndex, 2);
-            for (const control of [combo, findChild(dialog.contentItem, "emailUndoSendHint")]) {
+            const toggle = findChild(dialog.contentItem, "emailAttachmentReminders");
+            verify(toggle.checked);
+            const targets = data.state === "undo-prefs" ? [combo, findChild(dialog.contentItem, "emailUndoSendHint")]
+                : [toggle, findChild(dialog.contentItem, "emailAttachmentReminderHint")];
+            for (const control of targets) {
                 verify(control.visible);
                 const point = control.mapToItem(viewport, 0, 0);
                 verify(point.y >= -0.5 && point.y + control.height <= viewport.height + 0.5);
             }
-        } else if (["review", "outbox", "confirm", "undo-send"].includes(data.state)) {
+        } else if (["review", "reminder", "outbox", "confirm", "undo-send"].includes(data.state)) {
             const mail = window.mail;
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
                 sendingProvider: row.profileId === "coastline" ? data.provider || "Fastmail" : "",
@@ -397,8 +403,9 @@ TestCase {
             })));
             mail.folders = folders();
             tryCompare(window.view, "selectedProfileId", "coastline");
-            if (data.state === "review") {
-                mail.attachmentStore.items = mail.workshopFiles;
+            if (data.state === "review" || data.state === "reminder") {
+                const missing = data.state === "reminder";
+                mail.attachmentStore.items = missing ? [] : mail.workshopFiles;
                 window.view.editCreatedDraft("coastline", mail.workshopDraft);
                 const review = findChild(window, "emailReviewSend");
                 tryVerify(() => review.visible && review.enabled);
@@ -406,7 +413,11 @@ TestCase {
                 const dialog = findChild(window, "emailSendReview");
                 tryCompare(dialog, "opened", true);
                 wait(ControlMetrics.popupDuration);
-                for (const name of ["emailReviewBack", "emailQueueDraft"]) {
+                compare(dialog.missingAttachment, missing);
+                compare(findChild(dialog, "emailQueueDraft").enabled, !missing);
+                const controls = missing ? ["emailReminderAttach", "emailReminderContinue", "emailReviewBack"]
+                    : ["emailReviewBack", "emailQueueDraft"];
+                for (const name of controls) {
                     const button = findChild(dialog, name);
                     verify(button.visible && button.enabled);
                     const point = button.mapToItem(window.captureRoot, 0, 0);

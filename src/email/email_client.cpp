@@ -156,10 +156,12 @@ bool validPreferences(const QVariantMap &preferences)
     static const QSet<QString> keys{
         QStringLiteral("backgroundEnabled"), QStringLiteral("remoteImagesDefault"),
         QStringLiteral("notificationPreview"), QStringLiteral("messageListDensity"),
-        QStringLiteral("readingPane"), QStringLiteral("conversationView"), QStringLiteral("undoSendSeconds")};
+        QStringLiteral("readingPane"), QStringLiteral("conversationView"),
+        QStringLiteral("undoSendSeconds"), QStringLiteral("attachmentReminders")};
     const auto delay = preferences.value(u"undoSendSeconds"_s);
     if (!hasExactKeys(preferences, keys)
         || delay.typeId() != QMetaType::Int || !validUndoSeconds(delay.toInt())
+        || !boolean(preferences.value(u"attachmentReminders"_s))
         || !boolean(preferences.value(QStringLiteral("backgroundEnabled")))
         || !boolean(preferences.value(QStringLiteral("remoteImagesDefault")))
         || !boolean(preferences.value(QStringLiteral("conversationView")))
@@ -949,6 +951,11 @@ QString EmailClient::readingPane() const
 int EmailClient::undoSendSeconds() const
 {
     return preferences_.value(u"undoSendSeconds"_s, 10).toInt();
+}
+
+bool EmailClient::attachmentReminders() const
+{
+    return preferences_.value(u"attachmentReminders"_s, true).toBool();
 }
 
 QString EmailClient::notice() const
@@ -1962,7 +1969,7 @@ void EmailClient::cancelUnavailableDraft()
 }
 
 void EmailClient::save(const QString &nextDensity, const QString &nextReadingPane,
-                       const QVariantMap &conversationChanges, int undoSeconds)
+                       const QVariantMap &conversationChanges, int undoSeconds, bool reminders)
 {
     // Draft scopes identify the exact binding the user saw when editing.
     // Only the engine's local profile IDs belong in the revisioned update.
@@ -1989,6 +1996,7 @@ void EmailClient::save(const QString &nextDensity, const QString &nextReadingPan
     requested.insert(QStringLiteral("messageListDensity"), nextDensity);
     requested.insert(QStringLiteral("readingPane"), nextReadingPane);
     requested.insert(u"undoSendSeconds"_s, undoSeconds);
+    requested.insert(u"attachmentReminders"_s, reminders);
     saving_ = true;
     preserveSaveError_ = false;
     error_.clear();

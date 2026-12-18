@@ -51,6 +51,7 @@ ApplicationWindow {
         ]
         signal draftFinished(string operation, string scope, var result, string error)
         readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
+        readonly property bool attachmentReminders: fakePreferences.attachmentReminders
         property int sendCountdown: 0
         function stopPendingSend() {
             const waiting = sendCountdown > 0;
@@ -71,7 +72,7 @@ ApplicationWindow {
                 draftFinished(operation, scope, draft, "");
             else if (operation === "review")
                 draftFinished(operation, scope, Object.assign({}, workshopDraft, {
-                    attachments: workshopFiles.map(file => ({name: file.name, size: file.size}))
+                    attachments: attachmentStore.items.map(file => ({name: file.name, size: file.size}))
                 }), "");
             else if (operation === "sendOutbox")
                 sendCountdown = undoSendSeconds;
@@ -199,9 +200,10 @@ ApplicationWindow {
         property string density: "comfortable"
         property string readingPane: "right"
         property int undoSendSeconds: 10
+        property bool attachmentReminders: true
         signal saved()
         signal saveFailed()
-        function save(density, readingPane, changes, seconds) {}
+        function save(density, readingPane, changes, seconds, reminders) {}
     }
 
     Rectangle {

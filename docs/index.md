@@ -89,6 +89,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   [open email links for review](emaild.md#open-an-email-link),
   [manage recent recipients](emaild.md#use-recent-recipients),
   [check spelling locally](emaild.md#check-spelling),
+  [check for missing attachments](emaild.md#missing-attachment-reminders),
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message),
   [undo a send during the countdown](emaild.md#undo-send)
   and send with [Gmail, Microsoft or Fastmail JMAP](emaild.md#send-a-message)

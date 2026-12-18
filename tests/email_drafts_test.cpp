@@ -568,7 +568,7 @@ void EmailDraftsTest::outboxAcrossWindows()
         backend.unregisterService(QString::fromLatin1(emailBusName));
     });
 
-    const auto note = u"Meet at the studio at noon."_s;
+    const auto note = u"Meet at the studio at noon. I’ve attached the proof."_s;
     const auto signature = u"\n\n-- \nPrint studio"_s;
     const auto body = note + signature;
     QVERIFY(storage.setSignature(scope, sender->id, {{"text", u"Print studio"_s},
@@ -644,15 +644,37 @@ void EmailDraftsTest::outboxAcrossWindows()
             file.close();
             auto *files = qobject_cast<EmailAttachments *>(mail.attachmentStore());
             QVERIFY(files);
-            files->addFiles({QUrl::fromLocalFile(file.fileName())});
+            // Review the saved text without a file. The reminder opens the
+            // normal attachment picker and never queues this first revision.
+            const auto firstBody = note + u" First version."_s + signature;
+            QVERIFY(control(u"emailDraftBody")->setProperty("text", firstBody));
+            QVERIFY(click(u"emailReviewSend"));
+            QTRY_VERIFY(control(u"emailReminderAttach") && control(u"emailReminderAttach")->isEnabled());
+            QVERIFY(!control(u"emailQueueDraft")->isEnabled());
+            QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 0);
+            const auto firstReview = result(u"review");
+            QCOMPARE(firstReview.value("plainBody").toString(), firstBody);
+            QVERIFY(firstReview.value("attachments").toList().isEmpty());
+            auto *picker = view->findChild<QObject *>(u"emailAttachmentPicker"_s);
+            QVERIFY(picker);
+            const auto url = QUrl::fromLocalFile(file.fileName());
+            QVERIFY(picker->setProperty("currentFolder", QUrl::fromLocalFile(temporary.path())));
+            QVERIFY(picker->setProperty("selectedFile", url));
+            QVERIFY(click(u"emailReminderAttach"));
+            QTRY_VERIFY(picker->property("visible").toBool());
+            QTRY_COMPARE(picker->property("selectedFiles").value<QList<QUrl>>(), QList<QUrl>{url});
+            QVERIFY(QMetaObject::invokeMethod(picker, "accept"));
             QTRY_COMPARE(files->items().size(), 1);
             QVERIFY(file.remove());
+            replies.clear();
             // Request review in the same event turn as the edit, before autosave.
             QVERIFY(control(u"emailDraftBody")->setProperty("text", body));
             QVERIFY(view->property("unsavedChanges").toBool());
             QVERIFY(click(u"emailReviewSend"));
             QTRY_VERIFY(!result(u"review").isEmpty());
             const auto reviewed = result(u"review");
+            QCOMPARE(reviewed.value("draftId"), firstReview.value("draftId"));
+            QVERIFY(reviewed.value("revision").toULongLong() > firstReview.value("revision").toULongLong());
             QCOMPARE(reviewed.value("identityAddress").toString(), sender->address);
             QCOMPARE(reviewed.value("bcc").toString(), bcc);
             QCOMPARE(reviewed.value("plainBody").toString(), body);
@@ -666,6 +688,7 @@ void EmailDraftsTest::outboxAcrossWindows()
             auto *dialog = view->findChild<QObject *>(u"emailSendReview"_s);
             QVERIFY(dialog);
             QTRY_VERIFY(dialog->property("opened").toBool());
+            QVERIFY(!dialog->property("missingAttachment").toBool());
             QVERIFY(control(u"emailReviewBcc") && control(u"emailReviewBcc")->isVisible());
             QCOMPARE(control(u"emailReviewBcc")->property("value").toString(), bcc);
             QVERIFY(click(u"emailQueueDraft"));

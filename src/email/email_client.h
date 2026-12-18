@@ -59,6 +59,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QString density READ density NOTIFY changed)
     Q_PROPERTY(QString readingPane READ readingPane NOTIFY changed)
     Q_PROPERTY(int undoSendSeconds READ undoSendSeconds NOTIFY changed)
+    Q_PROPERTY(bool attachmentReminders READ attachmentReminders NOTIFY changed)
     Q_PROPERTY(int sendCountdown READ sendCountdown NOTIFY sendCountdownChanged)
 
 public:
@@ -108,6 +109,7 @@ public:
     [[nodiscard]] QString density() const;
     [[nodiscard]] QString readingPane() const;
     [[nodiscard]] int undoSendSeconds() const;
+    [[nodiscard]] bool attachmentReminders() const;
     [[nodiscard]] int sendCountdown() const { return sendCountdown_; }
     Q_INVOKABLE bool stopPendingSend();
 
@@ -119,10 +121,10 @@ public:
                                   const QVariantMap &values);
     void save(const QString &density, const QString &readingPane, const QVariantMap &conversationChanges = {})
     {
-        save(density, readingPane, conversationChanges, undoSendSeconds());
+        save(density, readingPane, conversationChanges, undoSendSeconds(), attachmentReminders());
     }
     Q_INVOKABLE void save(const QString &density, const QString &readingPane,
-                          const QVariantMap &conversationChanges, int undoSeconds);
+                          const QVariantMap &conversationChanges, int undoSeconds, bool reminders);
     [[nodiscard]] bool syncSettingsBusy() const { return syncSave_ != nullptr; }
     [[nodiscard]] QString syncSettingsError() const { return syncSettingsError_; }
     Q_INVOKABLE void saveSyncSettings(const QString &profileId, int interval,
