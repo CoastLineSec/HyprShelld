@@ -276,8 +276,22 @@ public:
     QVariantList searchRows;
     bool delaySearch = false;
     int cancelledSearches = 0;
+    QVariantMap historyReply;
+    bool delayRecipients = false;
+    QStringList recipientReads;
 
 public slots:
+    QVariantMap GetRecipientHistory(const QString &id, const QString &, qulonglong)
+    {
+        recipientReads.append(id);
+        if (delayRecipients) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        return historyReply;
+    }
+
     QVariantMap GetIdentities(const QString &id, const QString &receipt, qulonglong generation)
     {
         identityRequests.append(id);
@@ -706,6 +720,58 @@ private slots:
         QTest::qWait(50);
         QVERIFY(!profile().contains("privateField"));
         QVERIFY(!profile().contains("newMessages"));
+    }
+
+    void lateOrMalformedRecipientHistoryStaysHidden()
+    {
+        const auto initial = imapSnapshot(2);
+        const auto work = initial.value("profiles").toList().last().toMap().value("profileId").toString();
+        FakeEmailRuntime runtime(initial);
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.ready() && !client.busy());
+        QVERIFY(runtime.recipientReads.isEmpty());
+        const auto token = [&](const QString &id) {
+            for (const auto &entry : client.profiles())
+                if (entry.toMap().value("profileId") == id)
+                    return entry.toMap().value("draftScope").toString();
+            return QString{};
+        };
+        const auto personal = token(profileId);
+        const auto studio = token(work);
+        QVERIFY(!personal.isEmpty() && !studio.isEmpty() && studio != personal);
+        const auto history = [](const QString &profile, const QStringList &rows) {
+            return QVariantMap{{"profileId", profile}, {"version", 1u}, {"enabled", true}, {"recipients", rows}};
+        };
+        const auto rows = [&] { return client.recipientHistory().value("recipients").toStringList(); };
+        runtime.delayRecipients = true;
+        client.requestRecipientHistory(personal, "load", {});
+        QTRY_COMPARE(runtime.recipientReads, QStringList{profileId});
+        runtime.delayRecipients = false;
+        const QStringList names{"avery@studio.test"};
+        runtime.historyReply = history(work, names);
+        client.requestRecipientHistory(studio, "load", {});
+        QTRY_COMPARE(rows(), names);
+        client.releaseRecipientHistory(personal);
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(
+            QVariant(history(profileId, {"personal@example.test"})))));
+        QTest::qWait(50);
+        QCOMPARE(rows(), names);
+
+        auto hidden = history(work, names);
+        hidden["enabled"] = false;
+        for (const auto &reply : {hidden, history(profileId, names), history(work, {"not an address"}),
+                                   history(work, {"a@studio.test", "A@studio.test"}),
+                                   history(work, {QString(512, 'x') + " <a@studio.test>"})}) {
+            runtime.historyReply = reply;
+            client.requestRecipientHistory(studio, "load", {});
+            QVERIFY(rows().isEmpty());
+            QTRY_VERIFY(!client.recipientHistory().value("error").toString().isEmpty());
+            QVERIFY(rows().isEmpty());
+        }
+        client.releaseRecipientHistory(studio);
+        QVERIFY(client.recipientHistory().isEmpty());
     }
 
     void crossAccountSearchRetainsPrivateActionTargets()

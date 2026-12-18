@@ -1195,6 +1195,23 @@ CREATE TABLE IF NOT EXISTS draft_signature_ranges (
 );
 PRAGMA user_version=20;
 )SQL";
+  // Only future confirmed submissions contribute. In particular, cached
+  // server envelopes do not reliably distinguish visible and blind recipients.
+  constexpr auto recipients = R"SQL(
+CREATE TABLE IF NOT EXISTS recipient_settings (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
+INSERT OR IGNORE INTO recipient_settings(singleton,enabled) VALUES(1,1);
+CREATE TABLE IF NOT EXISTS recipient_history (
+  position INTEGER PRIMARY KEY,
+  binding_receipt TEXT NOT NULL,
+  binding_generation INTEGER NOT NULL CHECK(binding_generation>0),
+  recipient_key TEXT NOT NULL UNIQUE,
+  mailbox TEXT NOT NULL CHECK(length(mailbox) BETWEEN 1 AND 512)
+);
+PRAGMA user_version=21;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1217,7 +1234,7 @@ PRAGMA user_version=20;
                      execute(database, "ALTER TABLE folders ADD COLUMN arrival_mark "
                                        "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
                     execute(database, arrivals) && execute(database, signatures) &&
-                    execute(database, conversationIndexes) &&
+                    execute(database, recipients) && execute(database, conversationIndexes) &&
                     commit(database);
   if (!okay)
     rollback(database);
@@ -1878,6 +1895,12 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("checkpointed"), QStringLiteral("uncertain"),
                      QStringLiteral("append_claimed")}) &&
          hasColumns(database, u"sent_drafts", {QStringLiteral("draft_id")}) &&
+         hasColumns(database, u"recipient_settings",
+                    {QStringLiteral("singleton"), QStringLiteral("enabled")}) &&
+         hasColumns(database, u"recipient_history",
+                    {QStringLiteral("position"), QStringLiteral("binding_receipt"),
+                     QStringLiteral("binding_generation"), QStringLiteral("recipient_key"),
+                     QStringLiteral("mailbox")}) &&
          hasColumns(database, u"outbox_reviews",
                     {QStringLiteral("outbox_id"), QStringLiteral("binding_generation"),
                      QStringLiteral("draft_revision"), QStringLiteral("issue")}) &&
@@ -2896,6 +2919,14 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
   }
+  // Preserve the account's opt-out across reauthorization. Even if purging
+  // fails, every history read also checks the receipt and generation.
+  Statement purge;
+  if (present && purge.prepare(profile.get(),
+          "DELETE FROM recipient_history WHERE binding_receipt<>? OR binding_generation<>?") &&
+      bindText(purge.get(), 1, binding.bindingReceipt) &&
+      bindUnsigned(purge.get(), 2, binding.bindingGeneration))
+    sqlite3_step(purge.get());
   return {{}, next};
 }
 
@@ -2906,6 +2937,77 @@ IdentityResult EmailStorage::readIdentities(const ProfileScope &scope) const {
   if (!opened.ok())
     return {opened};
   return senderDirectory(database.get(), scope, true);
+}
+
+RecipientHistoryResult EmailStorage::readRecipientHistory(const ProfileScope &scope) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+  const RecipientHistoryResult failed{{StorageError::StorageFailure,
+                                       QStringLiteral("recipient-history-read-failed")}};
+  // Take the privacy preference and the matching rows from one snapshot.
+  Statement rows;
+  if (!rows.prepare(database.get(),
+          "SELECT s.enabled,h.recipient_key,h.mailbox FROM recipient_settings s "
+          "LEFT JOIN recipient_history h ON s.enabled=1 AND h.binding_receipt=? "
+          "AND h.binding_generation=? WHERE s.singleton=1 ORDER BY h.position DESC LIMIT ?") ||
+      !bindText(rows.get(), 1, scope.bindingReceipt) ||
+      !bindUnsigned(rows.get(), 2, scope.generation) ||
+      !bindUnsigned(rows.get(), 3, EmailRecipients::maximumRecipientHistory) ||
+      sqlite3_step(rows.get()) != SQLITE_ROW)
+    return failed;
+  RecipientHistoryResult result;
+  result.enabled = sqlite3_column_int(rows.get(), 0) == 1;
+  if (!result.enabled || sqlite3_column_type(rows.get(), 1) == SQLITE_NULL)
+    return result;
+  int step;
+  do {
+    const auto text = readTextColumn(rows.get(), 2);
+    const auto item = EmailRecipients::mailbox(text);
+    if (text.size() > EmailRecipients::maximumRecipientText || item.key.isEmpty() ||
+        item.key != readTextColumn(rows.get(), 1))
+      return failed;
+    result.recipients.append(item.text);
+  } while ((step = sqlite3_step(rows.get())) == SQLITE_ROW);
+  if (step != SQLITE_DONE)
+    return failed;
+  return result;
+}
+
+StorageResult EmailStorage::updateRecipientHistory(const ProfileScope &scope,
+                                                   const QString &action,
+                                                   const QString &address) {
+  QMutexLocker lock(&impl_->mutex);
+  const bool forget = action == u"forget";
+  const auto mailbox = EmailRecipients::mailbox(address);
+  if (forget ? mailbox.key.isEmpty() || mailbox.address != address
+             : !address.isEmpty() || (action != u"enable" && action != u"disable" && action != u"clear"))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-recipient-history-action")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("recipient-history-write-failed")};
+  if (action == u"clear")
+    return execute(db, "DELETE FROM recipient_history") ? StorageResult{} : failed;
+  Statement change;
+  if (forget) {
+    if (!change.prepare(db, "DELETE FROM recipient_history WHERE recipient_key=? "
+                             "AND binding_receipt=? AND binding_generation=?") ||
+        !bindText(change.get(), 1, mailbox.key) ||
+        !bindText(change.get(), 2, scope.bindingReceipt) ||
+        !bindUnsigned(change.get(), 3, scope.generation) ||
+        sqlite3_step(change.get()) != SQLITE_DONE)
+      return failed;
+  } else if (!change.prepare(db, "UPDATE recipient_settings SET enabled=? WHERE singleton=1") ||
+             sqlite3_bind_int(change.get(), 1, action == u"enable") != SQLITE_OK ||
+             sqlite3_step(change.get()) != SQLITE_DONE || sqlite3_changes(db) != 1) {
+    return failed;
+  }
+  return {};
 }
 
 StorageResult EmailStorage::replaceIdentities(
@@ -3727,6 +3829,64 @@ WHERE o.outbox_id=? AND o.binding_receipt=? AND r.binding_generation=?
          sqlite3_step(stmt.get()) == SQLITE_DONE && sqlite3_changes(db) == 1;
 }
 
+// Read only the confirmed draft's visible fields. The outgoing envelope also
+// contains blind recipients, so it must never be a source of suggestions.
+[[nodiscard]] EmailRecipients::Mailboxes visibleRecipients(sqlite3 *db, QStringView draftId) {
+  Statement fields;
+  if (!fields.prepare(db, "SELECT recipients_to,recipients_cc FROM drafts WHERE draft_id=? "
+                          "AND (SELECT enabled FROM recipient_settings WHERE singleton=1)=1") ||
+      !bindText(fields.get(), 1, draftId) || sqlite3_step(fields.get()) != SQLITE_ROW)
+    return {};
+  EmailRecipients::Mailboxes result;
+  for (const int column : {0, 1}) {
+    const auto text = readTextColumn(fields.get(), column);
+    if (text.trimmed().isEmpty())
+      continue;
+    if (text.size() > 4096 || !EmailRecipients::visitMailboxes(text, [&](const auto &item) {
+          if (item.key.isEmpty())
+            return false;
+          if (result.size() < EmailRecipients::maximumRecipientHistory)
+            result.append(item);
+          return true;
+        }))
+      return {};
+  }
+  return result;
+}
+
+// Run after delivery commits. A full disk or failed cache update must never
+// leave a successfully filed message in the Outbox.
+void rememberRecipients(sqlite3 *db, const ProfileScope &scope,
+                        const EmailRecipients::Mailboxes &recipients) {
+  if (recipients.isEmpty() || !begin(db))
+    return;
+  Statement insert;
+  const auto cache = [&] {
+    if (!insert.prepare(db,
+            "INSERT OR REPLACE INTO recipient_history(binding_receipt,binding_generation,"
+            "recipient_key,mailbox) SELECT ?,?,?,? FROM recipient_settings WHERE singleton=1 AND enabled=1") ||
+        !bindText(insert.get(), 1, scope.bindingReceipt) ||
+        !bindUnsigned(insert.get(), 2, scope.generation))
+      return false;
+    // Replacing assigns a fresh position. Reverse insertion preserves To/Cc
+    // order within each message when reading the newest addresses first.
+    for (auto it = recipients.crbegin(); it != recipients.crend(); ++it) {
+      const auto &text = it->text.size() <= EmailRecipients::maximumRecipientText
+                             ? it->text : it->address;
+      if (!bindText(insert.get(), 3, it->key) || !bindText(insert.get(), 4, text) ||
+          sqlite3_step(insert.get()) != SQLITE_DONE || sqlite3_reset(insert.get()) != SQLITE_OK)
+        return false;
+    }
+    Statement prune;
+    return prune.prepare(db, "DELETE FROM recipient_history WHERE position IN "
+                             "(SELECT position FROM recipient_history ORDER BY position DESC LIMIT -1 OFFSET ?)") &&
+           bindUnsigned(prune.get(), 1, EmailRecipients::maximumRecipientHistory) &&
+           sqlite3_step(prune.get()) == SQLITE_DONE;
+  };
+  if (!cache() || !commit(db))
+    rollback(db);
+}
+
 [[nodiscard]] bool releaseAttempt(sqlite3 *db, QStringView outboxId, bool providerSubmission) {
   return (!providerSubmission || updateOne(db, "DELETE FROM provider_submissions WHERE outbox_id=?", outboxId)) &&
          updateOne(db, "UPDATE outbox_preparations SET attempt_id='' WHERE outbox_id=?", outboxId);
@@ -3973,8 +4133,9 @@ StorageResult EmailStorage::completeSubmission(const ProfileScope &scope, QStrin
   if (!attempt || !attempt->providerSubmission() || attempt->id != attemptId ||
       !attempt->accepted || attempt->deliveryFailed)
     return {StorageError::Conflict, QStringLiteral("submission-not-current")};
+  const auto recipients = visibleRecipients(db, attempt->draftId);
   // A synced Sent copy replaces the queue and all local draft revisions.
-  // Keep only the opaque draft ID to reject a replay of the first autosave.
+  // Keep the opaque draft ID to reject a replay of the first autosave.
   Statement history;
   if (!updateOne(db, "INSERT INTO sent_drafts(draft_id) VALUES(?)", attempt->draftId) ||
       !updateOne(db, "DELETE FROM outbox WHERE outbox_id=?", outboxId) ||
@@ -3983,6 +4144,7 @@ StorageResult EmailStorage::completeSubmission(const ProfileScope &scope, QStrin
       !bindText(history.get(), 1, attempt->draftId) || sqlite3_step(history.get()) != SQLITE_DONE ||
       impl_->injectFailure(u"submission-complete-before-commit") || !commit(db))
     return failed;
+  rememberRecipients(db, scope, recipients);
   return {};
 }
 

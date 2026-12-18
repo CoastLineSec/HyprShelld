@@ -15,6 +15,20 @@ FocusScope {
     required property string text
     required property var warnings
     property string placeholderText: ""
+    property var candidates: []
+    property var excludedKeys: []
+    readonly property bool suggestionsOpen: menu.visible
+    property bool offering: false
+    property string selectedKey: ""
+    readonly property var suggestions: {
+        if (!offering || readOnly || !visible || !input.activeFocus || inputMethodComposing || entryError)
+            return [];
+        const excluded = chips.filter((_, index) => index !== editIndex).map(item => item.key);
+        if (editing && tail)
+            excluded.push(Recipients.parse(tail).key);
+        return Recipients.suggestions(candidates, input.text, excluded.concat(excludedKeys));
+    }
+    readonly property int highlightedIndex: suggestions.findIndex(item => item.key === selectedKey)
     readonly property int length: text.length
     readonly property bool inputMethodComposing: input.inputMethodComposing
     readonly property bool editing: editIndex >= 0
@@ -62,6 +76,7 @@ FocusScope {
     // Parse the display separately so merely opening a legacy draft never
     // rewrites its original delimiters, whitespace or incomplete addresses.
     function restore() {
+        offering = false;
         updating = true;
         const parsed = Recipients.segments(text);
         const part = Recipients.parse(parsed.tail);
@@ -131,6 +146,8 @@ FocusScope {
         }
         text = combined;
         updating = false;
+        selectedKey = "";
+        offering = input.activeFocus && !!input.text.trim();
     }
 
     function rejectEntry(reason) {
@@ -143,6 +160,7 @@ FocusScope {
     function acceptEntry(explicit) {
         if (readOnly || inputMethodComposing || updating)
             return;
+        offering = false;
         updating = true;
         if (editing) {
             const items = chips.slice();
@@ -160,9 +178,20 @@ FocusScope {
         updating = false;
     }
 
+    function chooseSuggestion(key) {
+        const item = suggestions.find(row => row.key === key);
+        if (!item)
+            return;
+        // Use the regular input path for field limits, serialization and autosave.
+        input.text = item.raw;
+        if (!entryError)
+            acceptEntry(true);
+    }
+
     function edit(index) {
         if (readOnly || editing || !chips[index])
             return;
+        offering = false;
         updating = true;
         beforeEdit = text;
         editIndex = index;
@@ -213,6 +242,104 @@ FocusScope {
         entryError = "";
         updating = false;
         focusAt(index);
+    }
+
+    component AddressTip: ToolTip {
+        id: tip
+        delay: 450
+        width: Math.min(380, root.Window.width - 16, implicitWidth)
+        contentItem: Label {
+            text: tip.text
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 12
+            elide: Text.ElideRight
+            color: ShellTheme.onSurface
+        }
+        background: Rectangle {
+            color: ShellTheme.floating
+            border.color: ShellTheme.outline
+            radius: ControlMetrics.fieldRadius
+        }
+    }
+
+    Popup {
+        id: menu
+        objectName: root.objectName + "Suggestions"
+        readonly property int rowHeight: root.compact ? 44 : 52
+        property real above: 0
+        readonly property real below: root.Window.height - above - root.height - 2 * (margins + 3)
+        onAboutToShow: above = root.mapToItem(null, 0, 0).y - margins - 3
+        visible: root.suggestions.length > 0
+        focus: false
+        closePolicy: Popup.CloseOnPressOutsideParent
+        onClosed: {
+            root.selectedKey = "";
+            if (root.suggestions.length)
+                root.offering = false;
+        }
+        y: below >= height ? root.height + 3 : -height - 3
+        width: Math.min(root.width, 420)
+        margins: 6
+        padding: ControlMetrics.precise ? 3 : 5
+        height: Math.min(rowHeight * root.suggestions.length + 2 * padding, Math.max(above, below))
+        enter: ShellPopupEnter {}
+        background: Rectangle {
+            radius: ControlMetrics.menuRadius
+            color: ShellTheme.floating
+            border.color: ControlMetrics.highContrast ? ShellTheme.onSurface : ShellTheme.outlineStrong
+        }
+        contentItem: ListView {
+            id: matches
+            clip: true
+            model: root.suggestions
+            currentIndex: root.highlightedIndex
+            highlightMoveDuration: 0
+            ScrollIndicator.vertical: ScrollIndicator {}
+            delegate: ShellItemDelegate {
+                id: option
+                required property int index
+                required property var modelData
+                objectName: root.objectName + "Suggestion-" + index
+                focusPolicy: Qt.NoFocus
+                width: matches.width
+                height: menu.rowHeight
+                horizontalPadding: 10
+                verticalPadding: 3
+                highlighted: root.highlightedIndex === index
+                selectedOption: highlighted
+                Accessible.name: modelData.raw
+                Accessible.selected: highlighted
+                onClicked: root.chooseSuggestion(modelData.key)
+                AddressTip {
+                    visible: (option.hovered || option.highlighted) && (nameText.truncated || addressText.truncated)
+                    text: option.modelData.raw
+                }
+                contentItem: ColumnLayout {
+                    spacing: 1
+                    Label {
+                        id: nameText
+                        Layout.fillWidth: true
+                        visible: option.modelData.label !== option.modelData.address
+                        text: option.modelData.label
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        color: ShellTheme.onSurface
+                    }
+                    Label {
+                        id: addressText
+                        Layout.fillWidth: true
+                        text: option.modelData.address
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        font.pixelSize: 13
+                        color: ShellTheme.onSurface
+                    }
+                }
+            }
+        }
     }
 
     ControlSurface {
@@ -286,23 +413,9 @@ FocusScope {
                 Keys.onReturnPressed: root.edit(chip.position)
                 Keys.onEnterPressed: root.edit(chip.position)
                 onClicked: root.edit(chip.position)
-                ToolTip {
+                AddressTip {
                     visible: button.hovered || button.visualFocus
-                    delay: 450
-                    width: Math.min(380, implicitWidth)
-                    contentItem: Label {
-                        text: [chip.modelData.raw, chip.problem].filter(Boolean).join(" · ")
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
-                        maximumLineCount: 4
-                        elide: Text.ElideRight
-                        color: ShellTheme.onSurface
-                    }
-                    background: Rectangle {
-                        color: ShellTheme.floating
-                        border.color: ShellTheme.outline
-                        radius: ControlMetrics.fieldRadius
-                    }
+                    text: [chip.modelData.raw, chip.problem].filter(Boolean).join(" · ")
                 }
                 contentItem: Label {
                     id: label
@@ -371,17 +484,37 @@ FocusScope {
             placeholderText: root.chipCount ? "" : root.placeholderText
             color: root.warnings[root.editing ? root.editIndex : root.chipCount] ? ShellTheme.error : ShellTheme.onSurface
             Accessible.name: root.editing ? qsTr("Edit %1 recipient").arg(root.caption) : root.caption
-            Accessible.description: root.warnings[root.editing ? root.editIndex : root.chipCount] || qsTr("Separate addresses with commas or semicolons")
+            Accessible.description: root.suggestionsOpen
+                ? root.suggestions[root.highlightedIndex]?.raw || qsTr("Use Up or Down to select an address, then press Enter.")
+                : root.warnings[root.editing ? root.editIndex : root.chipCount] || qsTr("Separate addresses with commas or semicolons")
             onTextChanged: root.changed()
             onInputMethodComposingChanged: if (!inputMethodComposing) root.changed()
             onAccepted: root.acceptEntry(true)
             Keys.onPressed: event => {
-                if (readOnly || inputMethodComposing || root.editing || !root.chipCount || selectionStart !== selectionEnd)
+                if (readOnly || inputMethodComposing)
                     return;
-                if (cursorPosition === 0 && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
+                if (!root.editing && root.chipCount && selectionStart === selectionEnd && cursorPosition === 0
+                        && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
                     root.focusAt(root.chipCount - 1);
                     event.accepted = true;
+                    return;
                 }
+                if (!root.suggestionsOpen || (event.modifiers & ~Qt.KeypadModifier))
+                    return;
+                const count = root.suggestions.length;
+                const index = root.highlightedIndex;
+                if (event.key === Qt.Key_Escape) {
+                    root.offering = false;
+                } else if (event.key === Qt.Key_Down) {
+                    root.selectedKey = root.suggestions[(index + 1) % count].key;
+                } else if (event.key === Qt.Key_Up) {
+                    root.selectedKey = root.suggestions[index <= 0 ? count - 1 : index - 1].key;
+                } else if (index >= 0 && [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab].includes(event.key)) {
+                    root.chooseSuggestion(root.selectedKey);
+                } else {
+                    return;
+                }
+                event.accepted = true;
             }
         }
         SmallButton {

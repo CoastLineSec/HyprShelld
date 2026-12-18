@@ -79,3 +79,29 @@ function parse(text) {
     const key = valid ? address.toLowerCase().normalize() : "";
     return {raw, label, address, key, valid};
 }
+
+// The source supplies mailboxes in preference order. Keep that order within
+// each group and compare the same address keys used by duplicate warnings.
+function suggestions(candidates, query, excludedKeys) {
+    const needle = query.trim().toLowerCase().normalize();
+    if (!needle)
+        return [];
+    const seen = new Set(excludedKeys);
+    const prefix = [];
+    const other = [];
+    for (const raw of candidates) {
+        const item = parse(raw);
+        if (!item.valid || seen.has(item.key))
+            continue;
+        seen.add(item.key);
+        const label = item.label.toLowerCase().normalize();
+        if (item.key.startsWith(needle) || label.startsWith(needle)) {
+            prefix.push(item);
+            if (prefix.length === 5)
+                break;
+        } else if (other.length < 5 && (item.key.includes(needle) || label.includes(needle))) {
+            other.push(item);
+        }
+    }
+    return prefix.concat(other).slice(0, 5);
+}

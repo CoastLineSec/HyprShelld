@@ -170,6 +170,7 @@ private slots:
   void flagChangesPreserveFolderScopeAndCounts_data();
   void flagChangesPreserveFolderScopeAndCounts();
   void readsArePrivateScopedAndCached();
+  void recipientHistoryIsPrivateAndScoped();
   void sendingIdentitiesStayPrivateAndAccountBound();
   void replyDraftThreadSurvivesEditing();
   void checkingOlderCopiesPreservesTheBody();
@@ -1035,6 +1036,80 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
     QVERIFY(!projection.contains(token));
     QVERIFY(!snapshot.contains(token));
   }
+}
+
+void EmaildMailboxServiceTest::recipientHistoryIsPrivateAndScoped() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  QVERIFY(storage.open().ok());
+  auto account = binding(u"Studio"_s);
+  account.adapterKind = u"gmail-api"_s;
+  QVERIFY(storage.reconcileProfile(account).ok());
+  const ProfileScope scope{account.profileId, account.bindingReceipt, account.bindingGeneration};
+  const auto sender = HyprShelld::EmailIdentity::make(u"gmail", u"studio@example.test");
+  QVERIFY(sender && storage.replaceIdentities(scope, {*sender}, true).ok());
+  const LocalDraft message{.draftId = id(), .to = u"Avery <avery@example.test>"_s,
+      .cc = u"blair@example.test"_s, .bcc = u"blind@example.test"_s,
+      .identityId = sender->id, .identitySpecified = true};
+  QVERIFY(storage.saveDraft(scope, message).ok());
+  const auto entry = storage.queueDraft(scope, {message.draftId, 1}).entry.outboxId;
+  const auto attempt = storage.beginSubmission(scope, entry, true);
+  QVERIFY(attempt.ok());
+  QVERIFY(storage.checkpointSubmission(scope, entry, attempt.attemptId).ok());
+  QVERIFY(storage.finishSubmission(scope, entry, attempt.attemptId,
+                                    SubmissionOutcome::Accepted, false, u"1abc").ok());
+  QVERIFY(storage.completeSubmission(scope, entry, attempt.attemptId).ok());
+
+  bool trusted = true;
+  EmailEngineService service(storage, nullptr, [&](const QString &owner) {
+    return trusted && owner == app.baseService();
+  });
+  QVERIFY(engine.registerObject(emailObjectPath, &service,
+      QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+  const QVariantList args{scope.profileId, scope.bindingReceipt, scope.generation};
+  auto stale = args;
+  stale[1] = id();
+  QVERIFY(call("GetRecipientHistory", stale).contains("error"));
+  QVERIFY(call("UpdateRecipientHistory", stale + QVariantList{"clear", QString{}}).contains("error"));
+  QVERIFY(call("UpdateRecipientHistory", args + QVariantList{"add", message.bcc}).contains("error"));
+  trusted = false;
+  QVERIFY(call("GetRecipientHistory", args).contains("error"));
+  QVERIFY(call("UpdateRecipientHistory", args + QVariantList{"clear", QString{}}).contains("error"));
+  trusted = true;
+  const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
+  for (const auto &address : {"avery@example.test", "blair@example.test", "blind@example.test"})
+    QVERIFY(!snapshot.contains(address));
+
+  HyprShelld::EmailClient client(app, nullptr, [&](const auto &, const auto &owner) {
+    return owner == engine.baseService();
+  });
+  client.start();
+  QTRY_VERIFY(client.ready() && !client.busy());
+  QVERIFY(client.recipientHistory().isEmpty());
+  const auto token = client.profiles().first().toMap().value("draftScope").toString();
+  QVERIFY(!token.isEmpty());
+  const auto change = [&](const QString &action, const QString &address = {}) {
+    client.requestRecipientHistory(token, action, address);
+    QTRY_VERIFY(!client.recipientHistory().value("busy").toBool());
+    QCOMPARE(client.recipientHistory().value("scope").toString(), token);
+    QCOMPARE(client.recipientHistory().value("error").toString(), QString{});
+  };
+  const auto rows = [&] { return client.recipientHistory().value("recipients").toStringList(); };
+  change("load");
+  QCOMPARE(rows(), (QStringList{message.to, message.cc}));
+  QVERIFY(!QJsonDocument::fromVariant(client.profiles()).toJson().contains("avery@example.test"));
+  change("forget", "AVERY@example.test");
+  QCOMPARE(rows(), QStringList{message.cc});
+  change("disable");
+  QVERIFY(rows().isEmpty() && !client.recipientHistory().value("enabled").toBool());
+  change("enable");
+  QCOMPARE(rows(), QStringList{message.cc});
+  change("clear");
+  QVERIFY(rows().isEmpty());
+  service.setAuthorityAvailable(false);
+  QTRY_VERIFY(client.recipientHistory().isEmpty());
+  QVERIFY(call("GetRecipientHistory", args).contains("error"));
 }
 
 void EmaildMailboxServiceTest::sendingIdentitiesStayPrivateAndAccountBound() {

@@ -650,6 +650,7 @@ Item {
             available: root.available && root.scope === session.scope
             lifecycleBlocked: root.lifecycleBlocked
             onOutboxRequested: {
+                root.mail.releaseRecipientHistory(session.scope);
                 editor.active = false;
                 if (root.mail.attachmentStore)
                     root.mail.attachmentStore.clear();
@@ -668,6 +669,7 @@ Item {
                         root.selected = next;
                     }
                 }
+                root.mail.releaseRecipientHistory(session.scope);
                 editor.active = false;
                 if (root.mail.attachmentStore)
                     root.mail.attachmentStore.clear();

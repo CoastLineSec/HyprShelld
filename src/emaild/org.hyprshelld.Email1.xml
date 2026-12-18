@@ -151,6 +151,22 @@
       <arg name="acknowledgement" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="GetRecipientHistory">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="history" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="UpdateRecipientHistory">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+      <arg name="address" type="s" direction="in"/>
+      <arg name="history" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="GetIdentities">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>

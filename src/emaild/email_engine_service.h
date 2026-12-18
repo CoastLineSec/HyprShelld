@@ -151,6 +151,11 @@ public slots:
       const QString &requestId, const QString &profileId,
       const QString &bindingReceipt, qulonglong bindingGeneration,
       const QString &target, bool older);
+  [[nodiscard]] QVariantMap GetRecipientHistory(
+      const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration);
+  [[nodiscard]] QVariantMap UpdateRecipientHistory(
+      const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+      const QString &action, const QString &address);
   [[nodiscard]] QVariantMap GetIdentities(const QString &profileId,
                                            const QString &bindingReceipt,
                                            qulonglong bindingGeneration);

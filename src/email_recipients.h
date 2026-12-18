@@ -8,6 +8,9 @@
 
 namespace HyprShelld::EmailRecipients {
 
+inline constexpr qsizetype maximumRecipientHistory = 200;
+inline constexpr qsizetype maximumRecipientText = 512;
+
 struct Mailbox {
     QString text;
     QString address;

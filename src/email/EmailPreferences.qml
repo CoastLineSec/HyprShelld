@@ -43,11 +43,12 @@ ShellAppDialog {
     height: Math.min(parent ? parent.height - 24 : 520,
         implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding + fields.implicitHeight + 8)
     anchors.centerIn: parent
-    readonly property bool confirmingDiscard: discardDialog.visible
+    readonly property bool confirmingDiscard: discardDialog.visible || recipientDialog.visible
     readonly property bool editable: preferences.available && !preferences.busy && !mail.syncSettingsBusy
         && !awaitingSave && !lifecycleBlocked
     readonly property string savedDensity: preferences.density
     readonly property string savedPane: preferences.readingPane
+    onClosed: recipientDialog.close()
     onSavedDensityChanged: Qt.callLater(refreshChoices)
     onSavedPaneChanged: Qt.callLater(refreshChoices)
     onEditableChanged: if (editable) Qt.callLater(refreshChoices)
@@ -85,7 +86,7 @@ ShellAppDialog {
     }
 
     function requestClose() {
-        if (preferences.busy || awaitingSave || lifecycleBlocked)
+        if (preferences.busy || awaitingSave || lifecycleBlocked || recipientDialog.visible)
             return;
         if (dirty)
             discardDialog.open();
@@ -451,7 +452,23 @@ ShellAppDialog {
                     }
                 }
             }
+
+            EmailButton {
+                objectName: "emailRecipientManage"
+                Layout.fillWidth: true
+                text: qsTr("Recipient suggestions…")
+                visible: tabs.currentIndex === 0 && recipientDialog.accounts.length > 0
+                enabled: root.editable && root.mail.available
+                onClicked: recipientDialog.show(root.preferredProfileId)
+            }
         }
+    }
+
+    EmailRecipientPreferences {
+        id: recipientDialog
+        parent: root.parent
+        mail: root.mail
+        lifecycleBlocked: root.lifecycleBlocked
     }
 
     footer: ColumnLayout {
@@ -500,7 +517,7 @@ ShellAppDialog {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.visible && !root.lifecycleBlocked && !discardDialog.visible && !signaturePanel.popupOpen
+        enabled: root.visible && !root.lifecycleBlocked && !root.confirmingDiscard && !signaturePanel.popupOpen
         onActivated: root.requestClose()
     }
 

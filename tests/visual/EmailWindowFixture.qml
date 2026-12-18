@@ -103,6 +103,15 @@ ApplicationWindow {
         property bool searchActive: false
         property var searchQuery: ({})
         property bool rememberSearches: true
+        property var recipientHistory: ({})
+        function requestRecipientHistory(scope, action, address) {
+            recipientHistory = {scope, enabled: true, busy: false, error: "", recipients: [
+                "Avery Stone <avery@example.test>", "Alex Rivera <alex@printshop.test>",
+                "Amelia Park <amelia@studio.test>", "Morgan Lee <morgan@example.test>",
+                "Blair Reed <blair@coastline.test>", "Sam Lee <sam@studio.test>"
+            ]};
+        }
+        function releaseRecipientHistory(scope) { recipientHistory = {}; }
         property var searchHistory: [
             {text: "workshop", attachments: true},
             {text: "invoices", profileId: "studio", starred: true},

@@ -275,6 +275,7 @@ private slots:
   void migratesTextDraftsWithoutChangingRevision();
   void upgradesExistingLocalDrafts();
   void verifiedSendersFollowActiveBindings();
+  void recipientHistoryFollowsConfirmedMail();
   void signaturesFollowVerifiedIdentities();
   void signatureRangesFollowDraftRevisions();
   void migratesDraftsWithoutGuessingSenders();
@@ -1262,6 +1263,8 @@ void EmaildStorageTest::gmailSubmissionRecovery() {
                                      true, u"wrong-id").ok());
   QVERIFY(!storage.completeSubmission(stale, key, send.attemptId).ok());
   QVERIFY(storage.completeSubmission(scope, key, send.attemptId).ok());
+  const auto privateCopy = storage.readRecipientHistory(scope);
+  QVERIFY(privateCopy.ok() && privateCopy.enabled && privateCopy.recipients.isEmpty());
   QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
   QVERIFY(!storage.queueDraft(scope, selection).ok());
   QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
@@ -1342,6 +1345,7 @@ void EmaildStorageTest::graphSubmissionRecovery() {
   QVERIFY(accepted.ok() && accepted.accepted);
   QCOMPARE(accepted.emailId, immutableId);
   QVERIFY(storage.completeSubmission(scope, key, send.attemptId).ok());
+  QVERIFY(storage.readRecipientHistory(scope).recipients.isEmpty());
   QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
   QCOMPARE(storage.saveDraft(scope, draft).error, StorageError::Conflict);
   const auto database = storage.rootPath() + QStringLiteral("/profiles/") +
@@ -1477,6 +1481,7 @@ void EmaildStorageTest::smtpSubmissionRecovery() {
     QVERIFY(found.ok() && found.accepted);
     QCOMPARE(found.appendClaimed, lostReply);
     QVERIFY(storage.completeSubmission(scope, key, attempt).ok());
+    QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{draft.to});
     return;
   }
   fail = QStringLiteral("sent-append-before-commit");
@@ -1504,6 +1509,7 @@ void EmaildStorageTest::smtpSubmissionRecovery() {
   QVERIFY(!changed.ok() && changed.message.mime.isEmpty());
   QVERIFY(createLegacyDatabase(database, "UPDATE drafts SET plain_body='Body'"));
   QVERIFY(storage.completeSubmission(scope, key, attempt).ok());
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{draft.to});
   QVERIFY(!storage.recoverSubmission(scope, key).ok());
   QVERIFY(!storage.saveDraft(scope, draft).ok());
   QCOMPARE(scalar(database, "SELECT count(*) FROM provider_submissions"), 0);
@@ -1701,9 +1707,11 @@ PRAGMA user_version=15;
   QVERIFY(!storage.completeSubmission(scope, key, first.attemptId).ok());
   fail = QStringLiteral("submission-complete-before-commit");
   QVERIFY(!storage.completeSubmission(scope, key, second.attemptId).ok());
+  QVERIFY(storage.readRecipientHistory(scope).recipients.isEmpty());
   fail.clear();
   QVERIFY(storage.recoverSubmission(scope, key).accepted);
   QVERIFY(storage.completeSubmission(scope, key, second.attemptId).ok());
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, (QStringList{draft.to, draft.cc}));
   QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
   QVERIFY(!storage.recoverSubmission(scope, key).ok());
   QVERIFY(!storage.queueDraft(scope, selection).ok());
@@ -1714,6 +1722,10 @@ PRAGMA user_version=15;
   QCOMPARE(scalar(database, "SELECT count(*) FROM draft_attachments"), 0);
   QCOMPARE(scalar(database, "SELECT count(*) FROM draft_revisions"), 0);
   QCOMPARE(scalar(database, "SELECT count(*) FROM provider_submissions"), 0);
+  // Disposable suggestions must not retain an otherwise empty account.
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  const auto retired = storage.retireProfile(scope.profileId, scope.bindingReceipt, 2, u"remove-empty");
+  QVERIFY(retired.ok() && retired.removed);
 }
 
 void EmaildStorageTest::fastmailDeliveryStatus() {
@@ -1755,6 +1767,7 @@ void EmaildStorageTest::fastmailDeliveryStatus() {
   QVERIFY(entry.canCheck && !entry.canSend);
   QVERIFY(!storage.finishSubmission(scope, key, pending.attemptId, SubmissionOutcome::Accepted).ok());
   QVERIFY(!storage.completeSubmission(scope, key, pending.attemptId).ok());
+  QVERIFY(storage.readRecipientHistory(scope).recipients.isEmpty());
   QVERIFY(!storage.beginSubmission(scope, key, true).ok());
   QVERIFY(!storage.cancelOutbox(scope, key).ok());
   QVERIFY(!storage.retryOutbox(scope, key).ok());
@@ -2263,6 +2276,121 @@ BEGIN SELECT RAISE(ABORT,'fixture'); END;
   const auto retired = storage.retireProfile(fresh.profileId, fresh.bindingReceipt, 4,
                                              QStringLiteral("remove-empty"));
   QVERIFY(retired.ok() && retired.removed);
+}
+
+void EmaildStorageTest::recipientHistoryFollowsConfirmedMail() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const auto other = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope second{other.profileId, other.bindingReceipt, 1};
+  const ProfileScope stale{profile.profileId, id(), 1};
+  const auto database = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto sender = Identity::make(u"sender", u"me@example.test").value();
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+
+  // Migration cannot mine pre-existing drafts, even when they are valid.
+  const LocalDraft unsent{.draftId = id(), .to = QStringLiteral("unsent@example.test"),
+                          .bcc = QStringLiteral("private@example.test")};
+  QVERIFY(storage.saveDraft(scope, unsent).ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+DROP TABLE recipient_settings;
+DROP TABLE recipient_history;
+PRAGMA user_version=20;
+)SQL"));
+  QVERIFY(storage.open().ok());
+  const auto initial = storage.readRecipientHistory(scope);
+  QVERIFY(initial.ok() && initial.enabled && initial.recipients.isEmpty());
+  QCOMPARE(userVersion(database), int(emailStorageSchemaVersion));
+  QCOMPARE(storage.readDraft(scope, unsent.draftId).draft.bcc, unsent.bcc);
+  QVERIFY(!storage.readRecipientHistory(stale).ok());
+
+  const auto submit = [&](const QString &to, const QString &cc = {}) {
+    const LocalDraft draft{.draftId = id(), .to = to, .cc = cc, .bcc = unsent.bcc,
+                           .identityId = sender.id, .identitySpecified = true};
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+    QVERIFY(!key.isEmpty());
+    const auto attempt = storage.beginSubmission(scope, key, true);
+    QVERIFY(attempt.ok());
+    QVERIFY(storage.checkpointSubmission(scope, key, attempt.attemptId).ok());
+    QVERIFY(storage.finishSubmission(scope, key, attempt.attemptId, SubmissionOutcome::Accepted,
+                                      false, u"1abc").ok());
+    const auto before = storage.readRecipientHistory(scope);
+    QVERIFY(before.ok() && !before.recipients.contains(to));
+    QVERIFY(storage.completeSubmission(scope, key, attempt.attemptId).ok());
+    QVERIFY(!storage.completeSubmission(scope, key, attempt.attemptId).ok());
+  };
+  const auto first = QStringLiteral("\"Lee, Avery\" <Avery@example.test>");
+  const auto copy = QStringLiteral("team@example.test");
+  submit(first, copy);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, (QStringList{first, copy}));
+  QVERIFY(storage.readRecipientHistory(second).recipients.isEmpty());
+  QVERIFY(!storage.updateRecipientHistory(stale, "clear", {}).ok());
+  QVERIFY(!storage.updateRecipientHistory(scope, "forget", first).ok());
+  QVERIFY(!storage.updateRecipientHistory(scope, "clear", copy).ok());
+  QVERIFY(!storage.updateRecipientHistory(scope, "unknown", {}).ok());
+  const auto recent = QStringLiteral("Print studio <TEAM@example.test>");
+  submit(recent);
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, (QStringList{recent, first}));
+  QVERIFY(storage.updateRecipientHistory(scope, "forget", copy).ok());
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{first});
+  QVERIFY(storage.updateRecipientHistory(scope, "disable", {}).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto hidden = storage.readRecipientHistory(scope);
+  QVERIFY(hidden.ok() && !hidden.enabled && hidden.recipients.isEmpty());
+  QVERIFY(storage.readRecipientHistory(second).enabled);
+  submit(QStringLiteral("hidden@example.test"));
+  QVERIFY(storage.updateRecipientHistory(scope, "enable", {}).ok());
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{first});
+
+  // A cache write failure cannot undo the send or leave half a group.
+  QVERIFY(createLegacyDatabase(database, R"SQL(
+CREATE TRIGGER reject_cache BEFORE INSERT ON recipient_history
+WHEN NEW.recipient_key='reject@example.test' BEGIN SELECT RAISE(ABORT,'fixture'); END;
+)SQL"));
+  submit(QStringLiteral("reject@example.test"), copy);
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{first});
+  QVERIFY(storage.listOutbox(scope, 0).entries.isEmpty());
+  QVERIFY(createLegacyDatabase(database, "DROP TRIGGER reject_cache"));
+
+  QStringList group;
+  for (int i = 0; i < 200; ++i)
+    group.append(QStringLiteral("r%1@x.test").arg(i));
+  submit(group.join(u','));
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, group);
+  submit(QString(513, u'x') + QStringLiteral(" <long@example.test>"));
+  group.removeLast();
+  group.prepend(QStringLiteral("long@example.test"));
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, group);
+  QCOMPARE(scalar(database, "SELECT count(*) FROM recipient_history"), 200);
+  QVERIFY(storage.updateRecipientHistory(scope, "disable", {}).ok());
+  QVERIFY(storage.updateRecipientHistory(scope, "clear", {}).ok());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM recipient_history"), 0);
+
+  QVERIFY(storage.updateRecipientHistory(scope, "enable", {}).ok());
+  submit(copy);
+  QCOMPARE(storage.readRecipientHistory(scope).recipients, QStringList{copy});
+  QVERIFY(storage.updateRecipientHistory(scope, "disable", {}).ok());
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 3;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope fresh{profile.profileId, profile.bindingReceipt, 3};
+  QVERIFY(!storage.readRecipientHistory(scope).ok());
+  QVERIFY(!storage.readRecipientHistory(fresh).enabled);
+  QVERIFY(storage.updateRecipientHistory(fresh, "enable", {}).ok());
+  QVERIFY(storage.readRecipientHistory(fresh).recipients.isEmpty());
+  QCOMPARE(scalar(database, "SELECT count(*) FROM recipient_history"), 0);
 }
 
 void EmaildStorageTest::signaturesFollowVerifiedIdentities() {

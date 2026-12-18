@@ -188,6 +188,8 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"DownloadAttachment", {uuid(), profileId, receipt, 1ULL, uuid(), uuid(), uuid()}},
            {"CancelAttachment", {uuid()}},
            {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
+           {"GetRecipientHistory", {profileId, receipt, 1ULL}},
+           {"UpdateRecipientHistory", {profileId, receipt, 1ULL, "clear", QString{}}},
            {"GetIdentities", {profileId, receipt, 1ULL}},
            {"SetDefaultIdentity", {profileId, receipt, 1ULL, uuid()}},
            {"SetSignature", {profileId, receipt, 1ULL, uuid(), QVariantMap{}}},

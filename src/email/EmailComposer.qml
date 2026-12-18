@@ -42,6 +42,14 @@ Item {
     readonly property bool locked: lifecycleBlocked || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
     readonly property bool small: height < 630 || width < 600
     readonly property var fields: [toField, ccField, bccField]
+    // The fields consume mailbox strings. Keep the source separate from
+    // matching, chip editing and the draft's private exclusion list.
+    readonly property var recipientCandidates: {
+        const history = mail.recipientHistory;
+        return available && history?.scope === session.scope && history.enabled && !history.busy && !history.error
+            ? Array.from(history.recipients) : [];
+    }
+    readonly property bool suggesting: fields.some(field => field.suggestionsOpen)
     readonly property var editingField: fields.find(field => field.editing) || null
     readonly property var review: reviewAddresses()
     property int nextIssue: 0
@@ -104,6 +112,8 @@ Item {
         identityAddress = session.draft.identityAddress || sender.selected?.address || "";
         signature.initialize(session.draft);
         initialized = true;
+        if (available)
+            mail.requestRecipientHistory(session.scope, "load", "");
         if (revision === "0" || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
         } else {
@@ -265,9 +275,11 @@ Item {
     }
 
     onAvailableChanged: {
-        if (available)
+        if (available) {
+            if (initialized)
+                mail.requestRecipientHistory(session.scope, "load", "");
             schedule();
-        else {
+        } else {
             autosave.stop();
             actions.cancel();
             attachments.cancel();
@@ -379,12 +391,23 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !spelling.busy && !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
+        enabled: !root.suggesting && !spelling.busy && !root.locked && (!root.conflict || !!root.editingField) && !confirm.visible && !sender.popup.visible
             && !attachments.busy && !actions.busy && !toField.inputMethodComposing && !ccField.inputMethodComposing && !bccField.inputMethodComposing
         onActivated: root.editingField ? root.editingField.revert() : root.finish(false)
     }
 
     component AddressField: EmailRecipientField {
+        id: field
+        candidates: root.recipientCandidates
+        excludedKeys: {
+            const keys = [];
+            for (const other of root.fields) {
+                if (other !== field)
+                    for (const recipient of other.recipients)
+                        if (recipient.key) keys.push(recipient.key);
+            }
+            return keys;
+        }
         compact: root.small
         readOnly: root.locked
         onTextChanged: root.edited()

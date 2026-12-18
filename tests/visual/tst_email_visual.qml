@@ -85,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -102,6 +102,37 @@ TestCase {
             }
         }
         return rows;
+    }
+
+    function exerciseRecipients(window, state) {
+        const mail = window.mail;
+        mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
+        mail.folders = folders();
+        tryCompare(window.view, "selectedProfileId", "coastline");
+        if (state === "recipients") {
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            findChild(dialog.contentItem, "emailRecipientManage").click();
+            const panel = findChild(window, "emailRecipientPreferences");
+            tryCompare(panel, "opened", true);
+            tryCompare(findChild(panel.contentItem, "emailRecipientList"), "count", 6);
+        } else {
+            window.view.editCreatedDraft("coastline", Object.assign({}, mail.workshopDraft, {
+                revision: "0", to: "", cc: "", bcc: "", plainBody: "Hi,\n\nI’m sending along the workshop schedule for Saturday."
+            }));
+            const input = findChild(window, "emailDraftToInput");
+            tryCompare(input, "activeFocus", true);
+            keyClick(Qt.Key_A);
+            const menu = findChild(window, "emailDraftToSuggestions");
+            tryCompare(menu, "opened", true);
+            keyClick(Qt.Key_Down);
+            tryCompare(menu.contentItem, "currentIndex", 0);
+            compare(menu.contentItem.count, 5);
+            const point = menu.contentItem.mapToItem(null, 0, 0);
+            verify(point.x >= 0 && point.x + menu.contentItem.width <= window.width + 0.5);
+            verify(point.y >= 0 && point.y + menu.contentItem.height <= window.height + 0.5);
+        }
     }
 
     function exerciseSignatures(window, state) {
@@ -253,7 +284,9 @@ TestCase {
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
         window.view.LayoutMirroring.childrenInherit = true;
 
-        if (["signatures", "signed"].includes(data.state)) {
+        if (["recipients", "autocomplete"].includes(data.state)) {
+            exerciseRecipients(window, data.state);
+        } else if (["signatures", "signed"].includes(data.state)) {
             exerciseSignatures(window, data.state);
         } else if (["spelling", "suggestions", "dictionary"].includes(data.state)) {
             exerciseSpelling(window, data.state);

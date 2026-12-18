@@ -43,6 +43,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QVariantMap searchQuery READ searchQuery NOTIFY changed)
     Q_PROPERTY(QString searchError READ searchError NOTIFY changed)
     Q_PROPERTY(bool rememberSearches READ rememberSearches WRITE setRememberSearches NOTIFY changed)
+    Q_PROPERTY(QVariantMap recipientHistory READ recipientHistory NOTIFY recipientHistoryChanged)
     Q_PROPERTY(QVariantList searchHistory READ searchHistory NOTIFY changed)
     Q_PROPERTY(QVariantMap reading READ reading NOTIFY readingChanged)
     Q_PROPERTY(QObject *receivedStore READ receivedStore CONSTANT)
@@ -89,6 +90,9 @@ public:
     Q_INVOKABLE void clearSearch();
     Q_INVOKABLE void removeSearch(int index);
     Q_INVOKABLE void clearSearchHistory();
+    [[nodiscard]] QVariantMap recipientHistory() const { return recipientHistory_; }
+    Q_INVOKABLE void requestRecipientHistory(const QString &scope, const QString &action, const QString &address);
+    Q_INVOKABLE void releaseRecipientHistory(const QString &scope);
     [[nodiscard]] QVariantMap reading() const;
     [[nodiscard]] QObject *receivedStore() { return &received_; }
     [[nodiscard]] QVariantMap transfer() const { return transfer_; }
@@ -142,6 +146,7 @@ signals:
     void syncSettingsSaveFailed();
     void readingChanged();
     void searchFoldersChanged();
+    void recipientHistoryChanged();
     void organizationFinished(const QString &action, const QStringList &failedIds,
                               const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
@@ -289,6 +294,8 @@ private:
     QVariantMap searchQuery_;
     QString searchError_;
     QVariantList searchHistory_;
+    QVariantMap recipientHistory_;
+    QDBusPendingCallWatcher *recipientCall_ = nullptr;
     bool rememberSearches_ = false;
     bool hasOlder_ = false;
     bool canFetchOlder_ = false;

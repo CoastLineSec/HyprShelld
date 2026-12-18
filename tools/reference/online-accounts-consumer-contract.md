@@ -293,6 +293,24 @@ grant retires the setting. Saved draft bodies keep their text. The optional
 signatureRange belongs to the draft revision and stays out of summaries,
 outbound MIME and provider settings.
 
+GetRecipientHistory and UpdateRecipientHistory require the same verified
+window and active binding. The private result carries the profile ID, enabled
+state and up to 200 recent mailbox strings. Remembering is on by default.
+The update actions are enable, disable, clear and forget. Only forget takes
+an address. No method accepts a new recipient to remember.
+
+After a confirmed Sent copy, the engine reads only the reviewed To and Cc
+fields before removing the draft. A separate transaction remembers the
+addresses after completion commits. A history write failure cannot reopen
+the Outbox entry. Disabled history is hidden and stops collecting. A new
+binding clears old suggestions and preserves the account’s opt-out.
+
+The composer matches candidates locally and checks duplicates against all
+three fields. Queries and exclusion keys stay in the editor. The history
+contains no contact records or provider credentials. The field accepts
+mailbox strings independently of their source so a separate Contacts app
+can supply candidates without giving Emaild access to contact sync.
+
 ReviewDraft, QueueDraft, ListOutbox, RetryOutbox and CancelOutbox use the same
 verified window and exact active binding. Review and queue validate the saved
 revision and resolve the sender against the local account directory. Only

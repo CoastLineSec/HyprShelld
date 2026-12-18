@@ -561,6 +561,37 @@ Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Saving a draft never
 contacts recipients or uploads the message to your account.
 
+### Use recent recipients
+
+Type part of a name or email address in **To**, **Cc** or **Bcc**. The list
+shows up to five matches for the draft’s account. Matches at the start of a
+name or address come first, with the most recent in each group shown first.
+Addresses already in any of the three fields are filtered out, including
+those in hidden copy fields.
+
+- Click a suggestion or use **↑** and **↓** to highlight one, then press
+  **Enter** or **Tab** to insert it.
+- Press **Escape** to dismiss the list and keep typing. Moving focus away
+  never accepts a highlighted suggestion.
+
+Emaild remembers up to 200 addresses per account on this device. History
+starts empty and grows when Emaild confirms the sent copy of a message.
+It learns only from **To** and **Cc**. Choosing a suggestion in **Bcc**
+does not add it to history or make it more recent. Emaild leaves received
+mail, old Sent folders, unsent drafts and online contacts out of this list.
+
+Open **Preferences → General → Recipient suggestions** and choose the
+account. Changes take effect immediately.
+
+- Filter by name or address and choose **Remove** to forget one entry.
+  You can also move down from the filter and press **Delete** on an entry.
+- Choose **Clear history** and confirm to remove all saved suggestions for
+  that account. Your messages stay in place. A later send can add an address
+  again.
+- **Remember and suggest recipients** starts on. Turning it off stops
+  collection and hides existing entries. Clear the history to delete them
+  as well. Turning it back on resumes collection for future messages.
+
 ### Check spelling
 
 Open a draft and choose **Spelling** beside the subject. Choose an installed

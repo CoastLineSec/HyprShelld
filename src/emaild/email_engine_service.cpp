@@ -1216,6 +1216,33 @@ QVariantMap EmailEngineService::RequestSync(const QString &requestId,
                            QStringLiteral("inbox"), false);
 }
 
+QVariantMap EmailEngineService::GetRecipientHistory(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.readRecipientHistory({profileId, bindingReceipt, bindingGeneration});
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("Recent recipients are unavailable."));
+    return {};
+  }
+  return {{QStringLiteral("version"), 1u}, {QStringLiteral("profileId"), profileId},
+          {QStringLiteral("enabled"), result.enabled}, {QStringLiteral("recipients"), result.recipients}};
+}
+
+QVariantMap EmailEngineService::UpdateRecipientHistory(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+    const QString &action, const QString &address) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.updateRecipientHistory(
+      {profileId, bindingReceipt, bindingGeneration}, action, address);
+  if (!result.ok()) {
+    fail(errorName(result.error), QStringLiteral("Cannot update recent recipients."));
+    return {};
+  }
+  return GetRecipientHistory(profileId, bindingReceipt, bindingGeneration);
+}
+
 // The public account snapshot never carries the provider's address book.
 // Only the verified editor can read identities for the exact active grant.
 QVariantMap EmailEngineService::GetIdentities(const QString &profileId,

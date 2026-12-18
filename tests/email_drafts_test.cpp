@@ -450,6 +450,19 @@ void EmailDraftsTest::outboxAcrossWindows()
     QVERIFY(sender);
     QVERIFY(storage.replaceIdentities(scope, {*sender}, true).ok());
 
+    // Model an earlier send without contacting a provider. Only the visible
+    // address should reach the next composer, even when both names match.
+    const LocalDraft earlier{.draftId = id(), .to = u"avery@example.test"_s,
+        .bcc = u"avery-private@example.test"_s, .identityId = sender->id, .identitySpecified = true};
+    QVERIFY(storage.saveDraft(scope, earlier).ok());
+    const auto queued = storage.queueDraft(scope, {earlier.draftId, 1}).entry.outboxId;
+    const auto attempt = storage.beginSubmission(scope, queued, true);
+    QVERIFY(attempt.ok());
+    QVERIFY(storage.checkpointSubmission(scope, queued, attempt.attemptId).ok());
+    QVERIFY(storage.finishSubmission(scope, queued, attempt.attemptId,
+                                    SubmissionOutcome::Accepted, false, u"1abc").ok());
+    QVERIFY(storage.completeSubmission(scope, queued, attempt.attemptId).ok());
+
     auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"outbox-engine"_s);
     auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"outbox-window"_s);
     EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
@@ -518,7 +531,17 @@ void EmailDraftsTest::outboxAcrossWindows()
             QVERIFY(control(u"emailDraftBody"));
             QTRY_COMPARE(control(u"emailDraftBody")->property("text").toString(), signature);
             QVERIFY(control(u"emailDraftSubject")->setProperty("text", u"Print workshop"_s));
-            QVERIFY(control(u"emailDraftTo")->setProperty("text", u"avery@example.test"_s));
+            auto *input = control(u"emailDraftToInput");
+            QVERIFY(input);
+            window.requestActivate();
+            input->forceActiveFocus();
+            QTRY_VERIFY(input->hasActiveFocus());
+            QTest::keyClick(&window, Qt::Key_A);
+            QTRY_VERIFY(control(u"emailDraftTo")->property("suggestionsOpen").toBool());
+            QCOMPARE(mail.recipientHistory().value("recipients").toStringList(), QStringList{earlier.to});
+            QTest::keyClick(&window, Qt::Key_Down);
+            QTest::keyClick(&window, Qt::Key_Return);
+            QCOMPARE(control(u"emailDraftTo")->property("text").toString(), earlier.to);
             QVERIFY(click(u"emailDraftCopies"));
             QVERIFY(control(u"emailDraftCc")->setProperty("text", u"morgan@example.test"_s));
             QVERIFY(control(u"emailDraftBcc")->setProperty("text", bcc));
@@ -554,6 +577,7 @@ void EmailDraftsTest::outboxAcrossWindows()
             QCOMPARE(control(u"emailReviewBcc")->property("value").toString(), bcc);
             QVERIFY(click(u"emailQueueDraft"));
             QTRY_COMPARE(result(u"queue").value("state").toString(), "queued");
+            QTRY_VERIFY(mail.recipientHistory().isEmpty());
             outboxId = result(u"queue").value("outboxId").toString();
             QVERIFY(!outboxId.isEmpty());
         } else {

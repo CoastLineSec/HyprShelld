@@ -233,6 +233,32 @@ QVariantMap normalizedMap(const QVariantMap &map)
     return result;
 }
 
+bool validRecipientHistory(const QVariantMap &history, const QString &profile,
+                           const QString &action, const QString &address)
+{
+    const auto entries = history.value(u"recipients"_s);
+    const auto enabled = history.value(u"enabled"_s);
+    if (history.size() != 4 || history.value(u"version"_s).typeId() != QMetaType::UInt
+        || history.value(u"version"_s).toUInt() != 1 || history.value(u"profileId"_s) != profile
+        || !boolean(enabled) || entries.typeId() != QMetaType::QStringList)
+        return false;
+    const auto recipients = entries.toStringList();
+    if (recipients.size() > EmailRecipients::maximumRecipientHistory
+        || ((!enabled.toBool() || action == u"clear") && !recipients.isEmpty())
+        || (action == u"disable" && enabled.toBool()) || (action == u"enable" && !enabled.toBool()))
+        return false;
+    const auto forgotten = EmailRecipients::mailbox(address).key;
+    QSet<QString> keys;
+    for (const auto &text : recipients) {
+        const auto entry = EmailRecipients::mailbox(text);
+        if (text.size() > EmailRecipients::maximumRecipientText || entry.key.isEmpty()
+            || entry.key == forgotten || keys.contains(entry.key))
+            return false;
+        keys.insert(entry.key);
+    }
+    return true;
+}
+
 QString draftScope(const QString &profileId, const QString &receipt, quint64 generation)
 {
     const auto binding = profileId.toLatin1() + ':' + receipt.toLatin1() + ':'
@@ -1096,6 +1122,9 @@ bool EmailClient::applySnapshot(const QVariantMap &snapshot)
     if (!ids.contains(selectedProfileId_) && !(isUnified(selectedProfileId_) && !mailboxScopes.isEmpty()))
         selectedProfileId_ = projectedProfiles.value(0).toMap().value(u"profileId"_s).toString();
     mailboxScopes_ = std::move(mailboxScopes);
+    const auto recentScope = recipientHistory_.value(u"scope"_s).toString();
+    if (!recentScope.isEmpty() && !mailboxScopes_.values().contains(recentScope))
+        releaseRecipientHistory(recentScope);
     available_ = true;
     state_ = state.toString();
     revision_ = revision.toULongLong();
@@ -1264,6 +1293,68 @@ void EmailClient::saveSyncSettings(const QString &profileId, int interval,
         }
         refresh();
     });
+}
+
+void EmailClient::releaseRecipientHistory(const QString &scope)
+{
+    if (recipientHistory_.isEmpty() || recipientHistory_.value(u"scope"_s) != scope)
+        return;
+    recipientCall_ = nullptr;
+    recipientHistory_.clear();
+    emit recipientHistoryChanged();
+}
+
+void EmailClient::requestRecipientHistory(const QString &scope, const QString &action, const QString &address)
+{
+    // Only the active composer or management dialog holds a list. Matching
+    // happens locally, so neither typed text nor exclusions cross the bus.
+    const auto binding = draftBindings_.value(scope);
+    const bool reading = action == u"load";
+    const bool forget = action == u"forget";
+    const bool valid = forget ? !address.isEmpty() && EmailRecipients::mailbox(address).address == address
+        : address.isEmpty() && (reading || action == u"clear" || action == u"enable" || action == u"disable");
+    if (!reading && (recipientCall_ || recipientHistory_.value(u"scope"_s) != scope))
+        return;
+    recipientCall_ = nullptr;
+    recipientHistory_ = {{u"scope"_s, scope}, {u"enabled"_s, false}, {u"recipients"_s, QStringList{}},
+                         {u"busy"_s, false}, {u"error"_s, QString{}}};
+    if (!valid || !available() || binding.size() != 3 || mailboxScopes_.value(binding[0].toString()) != scope
+        || !verifyOwner()) {
+        recipientHistory_[u"error"_s] = tr("Recent recipients are unavailable. Check the selected account.");
+        emit recipientHistoryChanged();
+        return;
+    }
+    auto call = QDBusMessage::createMethodCall(verifiedOwner_, QString::fromLatin1(path),
+        QString::fromLatin1(interface), reading ? u"GetRecipientHistory"_s : u"UpdateRecipientHistory"_s);
+    call.setAutoStartService(false);
+    call.setArguments(reading ? binding : binding + QVariantList{action, address});
+    auto *watcher = new QDBusPendingCallWatcher(connection_.asyncCall(call, timeout), this);
+    recipientCall_ = watcher;
+    recipientHistory_[u"busy"_s] = true;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, scope, binding, action, address] {
+        watcher->deleteLater();
+        if (recipientCall_ != watcher)
+            return;
+        recipientCall_ = nullptr;
+        if (!available() || draftBindings_.value(scope) != binding) {
+            releaseRecipientHistory(scope);
+            return;
+        }
+        const auto reply = watcher->reply();
+        const auto history = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
+        recipientHistory_[u"busy"_s] = false;
+        if (validRecipientHistory(history, binding.first().toString(), action, address)) {
+            recipientHistory_[u"enabled"_s] = history.value(u"enabled"_s);
+            recipientHistory_[u"recipients"_s] = history.value(u"recipients"_s);
+        } else {
+            recipientHistory_[u"error"_s] = action == u"load"
+                ? tr("Couldn’t load recent recipients. Try again.")
+                : tr("Couldn’t confirm the change. Reload recent recipients before trying again.");
+        }
+        emit recipientHistoryChanged();
+    });
+    emit recipientHistoryChanged();
 }
 
 void EmailClient::loadIdentities(const QString &scope)
@@ -2105,6 +2196,7 @@ void EmailClient::clearMail()
     identityCalls_.clear();
     directories_.clear();
     mailboxScopes_.clear();
+    releaseRecipientHistory(recipientHistory_.value(u"scope"_s).toString());
     lastFolders_.clear();
     syncStates_.clear();
     syncRequests_.clear();

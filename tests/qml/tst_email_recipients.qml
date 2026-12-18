@@ -1,9 +1,119 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtTest
+import "../../src/email" as EmailApp
 import "../../src/email/EmailRecipients.js" as Recipients
 
 TestCase {
+    id: testCase
     name: "EmailRecipients"
+    when: windowShown
+
+    Component {
+        id: harness
+        Window {
+            width: 340
+            height: 280
+            visible: true
+            property alias field: field
+            EmailApp.EmailRecipientField {
+                id: field
+                objectName: "recipient"
+                x: 10
+                y: 190
+                width: 320
+                caption: "To"
+                readOnly: false
+                text: ""
+                warnings: []
+                compact: true
+                candidates: ["Amy <amy@example.test>", "Andy <andy@example.test>", "Ash <ash@example.test>",
+                    "Ada <ada@example.test>", "Ally <ally@example.test>"]
+            }
+        }
+    }
+
+    function test_suggestionChipEditKeepsTailAndClipsToWindow() {
+        const window = createTemporaryObject(harness, testCase);
+        const field = window.field;
+        const input = findChild(field, "recipientInput");
+        field.text = "Amy <amy@example.test>, bob@example.test, unfinished@";
+        field.edit(0);
+        tryCompare(input, "activeFocus", true);
+        input.text = "a";
+        tryCompare(field, "suggestionsOpen", true);
+        compare(field.suggestions.length, 5);
+        const popup = findChild(field, "recipientSuggestions");
+        tryCompare(popup, "opened", true);
+        const bounds = popup.contentItem.mapToItem(window.contentItem, 0, 0);
+        verify(bounds.y >= 0 && bounds.y + popup.contentItem.height < field.y);
+        keyClick(Qt.Key_Up);
+        compare(field.highlightedIndex, 4);
+        tryVerify(() => {
+            const row = findChild(window.contentItem, "recipientSuggestion-4");
+            if (!row)
+                return false;
+            const top = row.mapToItem(popup.contentItem, 0, 0).y;
+            return top >= 0 && top + row.height <= popup.contentItem.height;
+        });
+        keyClick(Qt.Key_Tab);
+        compare(field.text, "Ally <ally@example.test>, bob@example.test, unfinished@");
+        compare(field.editing, false);
+        compare(input.text, "unfinished@");
+        verify(!field.suggestionsOpen);
+    }
+
+    function test_suggestionDismissAndReplace() {
+        const window = createTemporaryObject(harness, testCase);
+        const field = window.field;
+        const input = findChild(field, "recipientInput");
+        const menu = findChild(field, "recipientSuggestions");
+        input.forceActiveFocus();
+        tryCompare(input, "activeFocus", true);
+        input.text = "a";
+        tryCompare(menu, "opened", true);
+        keyClick(Qt.Key_Down);
+        compare(field.highlightedIndex, 0);
+        keyClick(Qt.Key_Escape);
+        tryCompare(menu, "visible", false);
+        compare(input.text, "a");
+        keyClick(Qt.Key_N);
+        tryCompare(menu, "opened", true);
+        compare(field.highlightedIndex, -1);
+        keyClick(Qt.Key_Down);
+        field.candidates = ["Annie <annie@example.test>"];
+        compare(field.highlightedIndex, -1);
+        window.update();
+        verify(waitForRendering(field));
+        const row = findChild(window.contentItem, "recipientSuggestion-0");
+        verify(row);
+        mouseClick(row);
+        compare(field.chipCount, 1);
+        compare(field.text, "Annie <annie@example.test>");
+        verify(input.activeFocus);
+        verify(!field.suggestionsOpen);
+    }
+
+    function test_suggestionSelectionCannotExceedStorageLimit() {
+        const window = createTemporaryObject(harness, testCase);
+        const field = window.field;
+        const input = findChild(field, "recipientInput");
+        field.text = "a".repeat(4090) + ";";
+        input.forceActiveFocus();
+        tryCompare(input, "activeFocus", true);
+        input.text = "am";
+        const typed = field.text;
+        tryCompare(field, "suggestionsOpen", true);
+        tryCompare(findChild(field, "recipientSuggestions"), "opened", true);
+        keyClick(Qt.Key_Down);
+        compare(field.highlightedIndex, 0);
+        keyClick(Qt.Key_Return);
+        verify(!!field.entryError);
+        compare(field.text, typed);
+        compare(input.text, "am");
+        compare(field.chipCount, 1);
+    }
 
     function test_delimitersAndPartialInput() {
         const list = '  "Doe, Alex" <alex@example.test>, ;first@example.test\r\n'
@@ -70,6 +180,28 @@ TestCase {
             compare(item.raw, text);
             compare(item.key, "");
         }
+    }
+
+    function test_suggestionsPreferPrefixesAndRecentMatches() {
+        const rows = ["Ana Salas <ana@example.test>", "Amber Fox <alfa@example.test>",
+            "Ali Brown <brown@example.test>", "Theo Pal <theo@example.test>",
+            "alice@example.test", "Alex <avery@example.test>", "Alfie <alfie@example.test>"];
+        compare(Recipients.suggestions(rows, "  AL ", []).map(row => row.raw),
+            [rows[1], rows[2], rows[4], rows[5], rows[6]]);
+        compare(Recipients.suggestions(rows.slice(0, 4), "al", []).map(row => row.raw),
+            [rows[1], rows[2], rows[0], rows[3]]);
+        compare(Recipients.suggestions(rows, " ", []), []);
+        compare(Recipients.suggestions(rows, "unknown", []), []);
+    }
+
+    function test_suggestionsUseOnlyValidUniqueMailboxes() {
+        const rows = ['"Vega, Marta" <Marta@example.test>', "MARTA@EXAMPLE.TEST", "Marion <unfinished",
+            "marie@example.test", "first@example.test, marilyn@example.test", "marco@example.test"];
+        compare(Recipients.suggestions(rows, "mar", ["marie@example.test"]).map(row => row.raw),
+            [rows[0], rows[5]]);
+        compare(Recipients.suggestions(rows, "vega", ["marta@example.test"]), []);
+        const names = ["Zoë <zoë@example.test>", "zoe\u0308@example.test"];
+        compare(Recipients.suggestions(names, "ZOE\u0308", []).map(row => row.raw), [names[0]]);
     }
 
     function test_draftFieldBoundary() {

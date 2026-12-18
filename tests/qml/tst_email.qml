@@ -33,6 +33,31 @@ TestCase {
             QtObject {
                 id: fakeMail
 
+                property var recipientHistory: ({})
+                property var recent: ({})
+                property var pausedRecipients: ({})
+                property var historyRequests: []
+                property bool failHistory: false
+                function requestRecipientHistory(scope, action, address) {
+                    historyRequests = historyRequests.concat([{scope, action, address}]);
+                    let rows = recent[scope] || [];
+                    if (!failHistory) {
+                        if (action === "enable" || action === "disable")
+                            pausedRecipients[scope] = action === "disable";
+                        if (action === "clear")
+                            rows = [];
+                        if (action === "forget")
+                            rows = rows.filter(row => !row.includes(address));
+                        recent[scope] = rows;
+                    }
+                    const enabled = !pausedRecipients[scope] && !failHistory;
+                    recipientHistory = {scope, enabled, busy: false, error: failHistory ? "Unavailable" : "",
+                        recipients: enabled ? rows : []};
+                }
+                function releaseRecipientHistory(scope) {
+                    if (recipientHistory.scope === scope)
+                        recipientHistory = {};
+                }
                 property bool ready: true
                 property bool available: true
                 property bool busy: false
@@ -1437,6 +1462,158 @@ TestCase {
         tryVerify(() => window.mail.drafts.length === 1);
         compare(window.mail.drafts[0].plainBody, body.text);
         verify(!spelling.inspected || !spelling.checkedBody);
+    }
+
+    function test_recentRecipientsKeyboardAndPrivacy() {
+        const window = draftWindow({width: 480, height: 540});
+        const mail = window.mail;
+        const row = '"Rivera, Alex" <alex@example.test>';
+        mail.recent = {local: [row, "Alba <alba@example.test>", "Alix <alix@example.test>"],
+            work: ["Alicia <alicia@work.test>"]};
+        compose(window);
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        tryCompare(input, "activeFocus", true);
+        draftControl(window, "Bcc").text = "ALBA@example.test";
+        draftControl(window, "Cc").text = "alix@example.test";
+        verify(!draftControl(window, "Bcc").visible);
+        keyClick(Qt.Key_A);
+        tryCompare(to, "suggestionsOpen", true);
+        compare(to.suggestions.map(item => item.raw), [row]);
+        compare(to.highlightedIndex, -1);
+        keyClick(Qt.Key_Down);
+        compare(to.highlightedIndex, 0);
+        keyClick(Qt.Key_Escape);
+        tryCompare(to, "suggestionsOpen", false);
+        compare(input.text, "a");
+        verify(input.activeFocus);
+        keyClick(Qt.Key_L);
+        tryCompare(to, "suggestionsOpen", true);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return);
+        tryCompare(to, "chipCount", 1);
+        compare(to.text, row);
+        compare(input.text, "");
+        keyClick(Qt.Key_A);
+        compare(to.suggestions.length, 0);
+        keyClick(Qt.Key_Backspace);
+        mouseClick(draftControl(window, "Copies"));
+        const cc = draftControl(window, "Cc");
+        const bcc = draftControl(window, "Bcc");
+        cc.text = "";
+        bcc.text = "";
+        const blind = draftControl(window, "BccInput");
+        blind.forceActiveFocus();
+        keyClick(Qt.Key_A);
+        tryCompare(bcc, "suggestionsOpen", true);
+        compare(bcc.suggestions.map(item => item.address), ["alba@example.test", "alix@example.test"]);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Tab);
+        tryCompare(bcc, "chipCount", 1);
+        compare(bcc.text, "Alix <alix@example.test>");
+        compare(mail.historyRequests, [{scope: "local", action: "load", address: ""}]);
+        draftControl(window, "Done").click();
+        tryVerify(() => !findChild(window, "emailDraftBody"));
+        compare(mail.drafts[0].to, row);
+        compare(mail.drafts[0].bcc, "Alix <alix@example.test>");
+        compare(mail.recipientHistory, {});
+    }
+
+    function test_recentRecipientsMouseAndStaleScope() {
+        const window = draftWindow();
+        const mail = window.mail;
+        mail.recent = {local: ["Avery <avery@example.test>", "Ada <ada@example.test>"]};
+        compose(window);
+        const to = draftControl(window, "To");
+        const input = draftControl(window, "ToInput");
+        tryCompare(input, "activeFocus", true);
+        keyClick(Qt.Key_A);
+        tryCompare(to, "suggestionsOpen", true);
+        const menu = draftControl(window, "ToSuggestions");
+        tryCompare(menu, "opened", true);
+        tryVerify(() => !!menu.contentItem.itemAtIndex(1));
+        const choice = menu.contentItem.itemAtIndex(1);
+        window.update();
+        verify(waitForRendering(choice));
+        mouseClick(choice);
+        tryCompare(to, "text", "Ada <ada@example.test>");
+        compare(to.chipCount, 1);
+        input.forceActiveFocus();
+        keyClick(Qt.Key_A);
+        tryCompare(to, "suggestionsOpen", true);
+        keyClick(Qt.Key_Down);
+        draftControl(window, "Body").forceActiveFocus();
+        tryCompare(to, "suggestionsOpen", false);
+        compare(to.chipCount, 1);
+        compare(input.text, "a");
+        input.forceActiveFocus();
+        keyClick(Qt.Key_V);
+        tryCompare(to, "suggestionsOpen", true);
+        mail.recipientHistory = {scope: "other", enabled: true, recipients: ["avery@other.test"]};
+        tryCompare(to, "suggestionsOpen", false);
+        compare(to.text, "Ada <ada@example.test>, av");
+        compare(mail.historyRequests.length, 1);
+    }
+
+    function test_recentRecipientPreferences() {
+        const window = draftWindow({width: 480, height: 540});
+        const mail = window.mail;
+        mail.profiles = [Object.assign({}, mail.profiles[0], {syncEligible: true}),
+            {profileId: "two", accountName: "Studio", draftScope: "work", syncEligible: true}];
+        mail.recent = {local: ["Avery <avery@example.test>", "Blair <blair@example.test>"],
+            work: ["Avery <avery@example.test>"]};
+        const preferences = window.view.preferencesEditor;
+        preferences.showPreferences();
+        tryCompare(preferences, "opened", true);
+        const manage = findChild(preferences.contentItem, "emailRecipientManage");
+        verify(manage.enabled);
+        manage.click();
+        const dialog = findChild(window, "emailRecipientPreferences");
+        tryCompare(dialog, "opened", true);
+        const control = name => findChild(dialog, "emailRecipient" + name);
+        const list = control("List");
+        tryCompare(list, "count", 2);
+        control("Filter").text = "AvErY";
+        tryCompare(list, "count", 1);
+        list.forceActiveFocus();
+        keyClick(Qt.Key_Delete);
+        tryCompare(list, "count", 0);
+        compare(mail.historyRequests[1], {scope: "local", action: "forget", address: "avery@example.test"});
+        control("Filter").text = "";
+        tryCompare(list, "count", 1);
+        control("Enabled").click();
+        tryCompare(list, "count", 0);
+        verify(!mail.recipientHistory.enabled);
+        control("Enabled").click();
+        tryCompare(list, "count", 1);
+        mail.failHistory = true;
+        control("Account").activated(1);
+        tryCompare(control("Retry"), "visible", true);
+        compare(list.count, 0);
+        mail.failHistory = false;
+        control("Retry").click();
+        tryCompare(list, "count", 1);
+        compare(dialog.matches[0].address, "avery@example.test");
+        control("Clear").click();
+        const confirm = control("ClearDialog");
+        tryCompare(confirm, "opened", true);
+        control("CancelClear").click();
+        tryCompare(confirm, "visible", false);
+        compare(list.count, 1);
+        control("Clear").click();
+        tryCompare(confirm, "opened", true);
+        control("ConfirmClear").click();
+        tryCompare(list, "count", 0);
+        compare(mail.recent.local, ["Blair <blair@example.test>"]);
+        compare(mail.recent.work, []);
+        control("Account").activated(0);
+        tryCompare(list, "count", 1);
+        mail.profiles = [mail.profiles[1]];
+        tryCompare(list, "count", 0);
+        verify(!control("Clear").enabled);
+        control("Done").click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.recipientHistory, {});
     }
 
     function test_recipientPasteAndReviewAcrossFields() {
