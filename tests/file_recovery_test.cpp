@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <unistd.h>
 
 using namespace HyprShelld;
 using Transfers::describe;
@@ -93,6 +94,76 @@ private slots:
         QCOMPARE(reopened.error(), QString());
         QCOMPARE(readFile(f.name), "original");
         QCOMPARE(readFile(f.name + ".new"), "new");
+    }
+
+    void hardLinkBatch()
+    {
+        Fixture f;
+        QVERIFY(writeFile(f.name));
+        const auto original = QFile::encodeName(f.name);
+        QStringList paths{f.name};
+        for (int i = 1; i < 32; ++i) {
+            paths.append(f.name + QString::number(i));
+            QVERIFY(::link(original.constData(), QFile::encodeName(paths.last()).constData()) == 0);
+        }
+        const auto selection = [&] {
+            QVariantList items;
+            for (const auto &path : paths)
+                items.append(describe(path));
+            return items;
+        };
+        const auto selected = selection();
+        f.recovery.trash(selected);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QCOMPARE(f.recovery.items().size(), selected.size());
+        f.recovery.undo();
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QCOMPARE(f.recovery.items().size(), 0);
+        for (const auto &path : paths)
+            QCOMPARE(readFile(path), "original");
+
+        // An independent write still invalidates the reviewed revision.
+        const auto previous = selection();
+        QVERIFY(writeFile(f.name, "updated"));
+        f.recovery.erase(previous, true);
+        QTRY_VERIFY(!f.recovery.busy());
+        QVERIFY(!f.recovery.error().isEmpty());
+        for (const auto &path : paths)
+            QCOMPARE(readFile(path), "updated");
+
+        const auto current = selection();
+        f.recovery.erase(current.mid(0, 16), true);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        for (const auto &path : paths.mid(0, 16))
+            QVERIFY(!QFile::exists(path));
+        f.recovery.trash(selection().mid(16));
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.items().size(), 16);
+        f.recovery.empty(true);
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.error(), QString());
+        QVERIFY(f.recovery.items().isEmpty());
+    }
+
+    void externalRecord()
+    {
+        Fixture f;
+        QVERIFY(QDir().mkpath(f.bin + "/files"));
+        QVERIFY(QDir().mkpath(f.bin + "/info"));
+        const auto metadata = f.bin + "/info/report.trashinfo";
+        QVERIFY(writeFile(f.bin + "/files/report"));
+        QVERIFY(writeFile(metadata, "[Trash Info]\r\nPath=" + QFile::encodeName(f.name)
+                          + "\r\nDeletionDate=2026-01-02T12:00:00\r\n"));
+        f.recovery.refresh();
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(f.recovery.items().size(), 1);
+        QCOMPARE(f.recovery.items().first().toMap().value("path").toString(), f.name);
+        f.recovery.restore(f.id());
+        QTRY_VERIFY(!f.recovery.busy());
+        QCOMPARE(readFile(f.name), "original");
     }
 
     void duplicateNames()

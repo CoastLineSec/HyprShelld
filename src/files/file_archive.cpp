@@ -102,7 +102,8 @@ struct Builder {
     QList<QByteArray> buffers;
     quint64 size = 0;
 
-    QString append(int at, const QByteArray &name, const QString &archiveName, const QString &identity)
+    QString append(int at, const QByteArray &name, const QString &archiveName, const QString &identity,
+                   const QVariant &modified = {})
     {
         if (stop)
             return stopped();
@@ -110,6 +111,11 @@ struct Builder {
         if (::fstatat(at, name.constData(), &original, AT_SYMLINK_NOFOLLOW) || Transfers::identity(original) != identity)
             return unavailable();
         const bool directory = S_ISDIR(original.st_mode);
+        // Directory identities stay stable as siblings are added. Recheck the
+        // selected folder's timestamp before accepting its current contents.
+        if (directory && modified.isValid() && modified.toLongLong() !=
+            qint64(original.st_mtim.tv_sec) * 1000 + original.st_mtim.tv_nsec / 1000000)
+            return unavailable();
         if ((!directory && !S_ISREG(original.st_mode)) || !names.add(archiveName, directory))
             return unsafe();
         const Descriptor input(directory ? openFolder(at, name)
@@ -187,7 +193,8 @@ QString createZip(int destination, const QString &path, const QVariantList &sour
         const auto name = source.value("path").toString().section('/', -1);
         if (!validPart(name))
             return unsafe();
-        if (auto error = builder.append(destination, QFile::encodeName(name), name, source.value("identity").toString()); !error.isEmpty())
+        if (auto error = builder.append(destination, QFile::encodeName(name), name,
+                                        source.value("identity").toString(), source.value("modified")); !error.isEmpty())
             return error;
     }
     zip_register_cancel_callback_with_state(archive.get(), [](zip_t *, void *data) -> int {

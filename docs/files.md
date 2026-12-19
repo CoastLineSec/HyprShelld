@@ -190,7 +190,9 @@ original folders may have no undo record.
 
 **Shift+Delete** asks before permanently deleting a selection. Inside Trash,
 **Delete…** permanently removes the selected entry. **Empty Trash…** removes
-the entries shown when you confirmed. Permanent deletion cannot be undone.
+the entries you reviewed. If another Files window changes the list while
+you are confirming, cancel and review the updated list before trying again.
+Permanent deletion cannot be undone.
 
 ## Check ownership and permissions
 
@@ -285,6 +287,8 @@ paths stay in your private Files library.
 ## Create or extract a ZIP
 
 Select files or folders and choose **Create ZIP…** or press **Ctrl+Shift+Z**.
+If Files detects that a selected folder changed, review its contents,
+select it again and retry.
 Right-click a ZIP and choose **Browse and extract…** to review its contents
 before extracting into a new folder. Choose an unused name for the output.
 

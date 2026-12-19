@@ -129,6 +129,20 @@ private slots:
         QVERIFY(!QFile::exists(path("large.zip")));
     }
 
+    void changedFolder()
+    {
+        QVERIFY(QDir().mkpath(path("Selected")));
+        QVERIFY(write("Selected/First.txt", "included"));
+        const auto before = source("Selected");
+        QTest::qWait(20);
+        QVERIFY(write("Selected/Later.txt", "not selected"));
+        QVERIFY(before.value("modified") != source("Selected").value("modified"));
+        archive.create({before}, source(), "Unexpected");
+        QTRY_VERIFY(!archive.busy());
+        QVERIFY(!archive.error().isEmpty());
+        QVERIFY(!QFile::exists(path("Unexpected.zip")));
+    }
+
     void cancellation()
     {
         QVERIFY(write("large-input", QByteArray(12 << 20, 'q')));

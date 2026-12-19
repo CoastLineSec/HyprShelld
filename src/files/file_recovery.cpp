@@ -156,6 +156,14 @@ QString binFor(const QString &parent, const Stat &source, QString &volume)
     return localTrash(volume);
 }
 
+void bindPayload(QVariantMap &record, const Stat &data)
+{
+    const auto payload = revision(data);
+    record["payload"] = payload;
+    record["id"] = record.value("root").toString() + '/' + record.value("key").toString() + '/'
+        + record.value("metadata").toString() + '/' + payload;
+}
+
 // Match both the data and its trashinfo file. A new object using an old
 // name never inherits a pending restore or permanent deletion.
 QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volume, const QByteArray &key)
@@ -178,7 +186,9 @@ QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volum
     const auto contents = file.read(16385);
     if (contents.size() > 16384)
         return {};
-    for (const auto &line : contents.split('\n')) {
+    for (auto line : contents.split('\n')) {
+        if (line.endsWith('\r'))
+            line.chop(1);
         if (line.startsWith("Path=")) {
             const auto raw = QByteArray::fromPercentEncoding(line.mid(5));
             relative = QFile::decodeName(raw);
@@ -197,10 +207,11 @@ QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volum
         || (!volume.isEmpty() && QDir(volume).relativeFilePath(path).startsWith("../"))
         || !QDateTime::fromString(deleted, Qt::ISODate).isValid())
         return {};
-    return {{"id", root + '/' + name + '/' + revision(info) + '/' + revision(data)},
-            {"path", path}, {"name", QFileInfo(path).fileName()}, {"folder", bool(S_ISDIR(data.st_mode))},
-            {"deleted", deleted}, {"root", root}, {"volume", volume}, {"key", name},
-            {"parent", parent}, {"metadata", revision(info)}, {"payload", revision(data)}};
+    QVariantMap record{{"path", path}, {"name", QFileInfo(path).fileName()}, {"folder", bool(S_ISDIR(data.st_mode))},
+                       {"deleted", deleted}, {"root", root}, {"volume", volume}, {"key", name},
+                       {"parent", parent}, {"metadata", revision(info)}};
+    bindPayload(record, data);
+    return record;
 }
 
 struct Result {
@@ -292,7 +303,34 @@ bool removeMetadata(int dir, const QByteArray &key, const QString &expected)
         && ::unlinkat(dir, name.constData(), 0) == 0;
 }
 
-QString handleRecord(const QVariantMap &record, bool purge)
+// Renaming or unlinking one hard link changes the ctime of all its siblings.
+// Carry forward only the exact revision produced by this operation.
+bool rememberLinks(const Stat &before, const Stat &after, Stat &remaining, bool removed = false)
+{
+    if (S_ISDIR(before.st_mode) || before.st_nlink <= 1)
+        return true;
+    if (!sameObject(before, after) || before.st_mode != after.st_mode || before.st_size != after.st_size
+        || before.st_nlink != after.st_nlink + removed || before.st_mtim.tv_sec != after.st_mtim.tv_sec
+        || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec)
+        return false;
+    remaining = after;
+    return true;
+}
+
+QString eraseSelected(int dir, const QByteArray &name, const Stat &before, Stat &remaining)
+{
+    if (S_ISDIR(before.st_mode) || before.st_nlink <= 1)
+        return removeItem(dir, name, before) ? QString() : eraseFailure();
+    const Handle pinned(::openat(dir, name.constData(), O_PATH | O_CLOEXEC | O_NOFOLLOW));
+    if (pinned.fd < 0 || !removeItem(dir, name, before))
+        return eraseFailure();
+    Stat after{};
+    if (::fstat(pinned.fd, &after) || !rememberLinks(before, after, remaining, true))
+        return issue();
+    return {};
+}
+
+QString handleRecord(const QVariantMap &record, bool purge, Stat &remaining)
 {
     const auto root = record.value("root").toString();
     const auto volume = record.value("volume").toString();
@@ -304,8 +342,8 @@ QString handleRecord(const QVariantMap &record, bool purge)
     if (!inspect(bin.files.fd, key, s) || revision(s) != record.value("payload").toString())
         return issue();
     if (purge) {
-        if (!removeItem(bin.files.fd, key, s))
-            return eraseFailure();
+        if (const auto error = eraseSelected(bin.files.fd, key, s, remaining); !error.isEmpty())
+            return error;
     } else {
         const QFileInfo target(record.value("path").toString());
         const Handle to(directory(AT_FDCWD, QFile::encodeName(target.path())));
@@ -321,7 +359,8 @@ QString handleRecord(const QVariantMap &record, bool purge)
             return FileRecovery::tr("Could not restore the item. Check the original folder and its permissions.");
         }
         Stat restored{};
-        if (!inspect(to.fd, name, restored) || !sameObject(restored, s) || ::fsync(to.fd) != 0)
+        if (!inspect(to.fd, name, restored) || !sameObject(restored, s) || !rememberLinks(s, restored, remaining)
+            || ::fsync(to.fd) != 0)
             return FileRecovery::tr("Check the original folder. The restore could not be verified.");
     }
     if (!removeMetadata(bin.info.fd, key, record.value("metadata").toString()))
@@ -329,7 +368,7 @@ QString handleRecord(const QVariantMap &record, bool purge)
     return {};
 }
 
-QString handleSource(const QVariantMap &source, bool erase, Result &result)
+QString handleSource(const QVariantMap &source, bool erase, Result &result, Stat &remaining)
 {
     const auto path = source.value("path").toString();
     if (!validPath(path))
@@ -350,7 +389,7 @@ QString handleSource(const QVariantMap &source, bool erase, Result &result)
             && qint64(s.st_mtim.tv_sec) * 1000 + s.st_mtim.tv_nsec / 1000000 != source.value("modified").toLongLong()))
         return issue();
     if (erase)
-        return removeItem(from.fd, name, s) ? QString{} : eraseFailure();
+        return eraseSelected(from.fd, name, s, remaining);
 
     QString volume;
     const auto root = binFor(parent, folder, volume);
@@ -393,7 +432,7 @@ QString handleSource(const QVariantMap &source, bool erase, Result &result)
     rollback.dismiss();
     const auto record = readRecord(bin, root, volume, key);
     if (record.isEmpty() || !inspect(bin.files.fd, key, current) || !sameObject(s, current)
-        || ::fsync(bin.files.fd) != 0 || ::fsync(from.fd) != 0)
+        || !rememberLinks(s, current, remaining) || ::fsync(bin.files.fd) != 0 || ::fsync(from.fd) != 0)
         return FileRecovery::tr("Check the source and Trash. The move could not be verified.");
     result.undo.append(record);
     return {};
@@ -514,13 +553,35 @@ void FileRecovery::submit(Action action, const QVariantList &selected)
                     result.volumes.append(path);
             }
         }
+        const bool fromFolder = action == Action::Trash || action == Action::Erase;
+        QHash<QString, Stat> links;
+        QHash<qsizetype, QString> linkedUndo;
         for (const auto &item : selected) {
-            if (action == Action::Trash || action == Action::Erase)
-                result.error = handleSource(item.toMap(), action == Action::Erase, result);
+            auto target = item.toMap();
+            const auto original = target.value(fromFolder ? "identity" : "payload").toString();
+            if (const auto it = links.constFind(original); it != links.cend()) {
+                if (fromFolder)
+                    target["identity"] = Transfers::identity(it.value());
+                else
+                    bindPayload(target, it.value());
+            }
+            Stat remaining{};
+            if (fromFolder)
+                result.error = handleSource(target, action == Action::Erase, result, remaining);
             else
-                result.error = handleRecord(item.toMap(), action == Action::Purge);
+                result.error = handleRecord(target, action == Action::Purge, remaining);
             if (!result.error.isEmpty())
                 break;
+            if (remaining.st_nlink) {
+                links.insert(original, remaining);
+                if (action == Action::Trash)
+                    linkedUndo.insert(result.undo.size() - 1, original);
+            }
+        }
+        for (auto it = linkedUndo.cbegin(); it != linkedUndo.cend(); ++it) {
+            auto record = result.undo.at(it.key()).toMap();
+            bindPayload(record, links.value(it.value()));
+            result.undo[it.key()] = record;
         }
         result.scan();
         return result;

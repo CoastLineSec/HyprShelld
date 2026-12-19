@@ -10,6 +10,7 @@
 #include "files/file_details.h"
 #include "files/file_recovery.h"
 #include "files/file_actions.h"
+#include "files/transfer_engine.h"
 #include "files/transfer_queue.h"
 #include <QClipboard>
 #include <QMimeData>
@@ -497,6 +498,19 @@ private slots:
         QTRY_VERIFY(!recovery.busy() && !home.exists(path));
         click("place-trash");
         QTRY_VERIFY(!recovery.busy() && item("trashItem-0"));
+        click("emptyTrash");
+        QTRY_VERIFY(item("confirmErase") && item("confirmErase")->isEnabled());
+        const auto later = folder + "/Later.txt";
+        QVERIFY(write(later, "Trashed in another window"));
+        recovery.trash({Transfers::describe(later)});
+        QTRY_VERIFY(!recovery.busy() && !home.exists(later));
+        QTRY_VERIFY(!item("confirmErase")->isEnabled());
+        capture("trash-review");
+        click("cancelErase");
+        recovery.undo();
+        QTRY_VERIFY(!recovery.busy() && home.exists(later));
+        QVERIFY(QFile::remove(later));
+        QTRY_VERIFY(item("trashItem-0"));
         click("trashItem-0");
         capture("trash");
         click("restoreTrash");

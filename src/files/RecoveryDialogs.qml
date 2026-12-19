@@ -205,6 +205,12 @@ Item {
         objectName: "confirmEraseDialog"
         property string operation
         property var targets: []
+        readonly property bool changedInTrash: {
+            if (!visible || operation !== "empty" || root.recovery.busy)
+                return false;
+            const entries = root.recovery.items;
+            return entries.length !== targets.length || targets.some((item, i) => item.id !== entries[i].id);
+        }
         title: operation === "empty" ? qsTr("Empty Trash?") : qsTr("Delete permanently?")
         anchors.centerIn: parent
         width: Math.min(498, root.width - 24)
@@ -222,11 +228,12 @@ Item {
 
         function ask(action, items) {
             operation = action;
-            targets = items;
+            // A second window may refresh the shared Trash model during review.
+            targets = action === "empty" ? Array.from(items, item => ({id: item.id, path: item.path})) : items;
             open();
         }
         function remove() {
-            if (!targets.length || root.recovery.busy)
+            if (!targets.length || root.recovery.busy || changedInTrash)
                 return;
             if (operation === "empty")
                 root.recovery.empty(true);
@@ -240,7 +247,8 @@ Item {
         contentItem: ColumnLayout {
             spacing: 12
             Line {
-                text: confirm.targets.length === 1 ? qsTr("This item and its contents will be lost. This cannot be undone.")
+                text: confirm.changedInTrash ? qsTr("Trash changed in another window. Cancel and review the updated list.")
+                    : confirm.targets.length === 1 ? qsTr("This item and its contents will be lost. This cannot be undone.")
                     : qsTr("These %1 items and their contents will be lost. This cannot be undone.").arg(confirm.targets.length)
             }
             ListView {
@@ -272,7 +280,7 @@ Item {
                     objectName: "confirmErase"
                     text: confirm.operation === "empty" ? qsTr("Empty Trash") : qsTr("Delete")
                     palette.buttonText: ShellTheme.error
-                    enabled: !root.recovery.busy && confirm.targets.length > 0
+                    enabled: !root.recovery.busy && !confirm.changedInTrash && confirm.targets.length > 0
                     onClicked: confirm.remove()
                 }
             }
