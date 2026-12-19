@@ -293,6 +293,17 @@ grant retires the setting. Saved draft bodies keep their text. The optional
 signatureRange belongs to the draft revision and stays out of summaries,
 outbound MIME and provider settings.
 
+ListTemplates, SaveTemplate and DeleteTemplate require the verified window
+and an exact active binding. Profile schema 22 stores up to 64 local
+templates per profile. A template contains a UUID, revision, unique name
+(80 UTF-16 units), subject (998 units) and plain text (32,768 units).
+Names use Unicode case folding for comparison. SaveTemplate accepts only
+these five fields. Revision zero creates a template. Updates and deletions
+require the exact current revision. Successful calls return the private
+profile list, never a public snapshot of the text. The window starts a new
+draft from the subject and body with the current sender's signature policy.
+Templates count as retained local work when account access is removed.
+
 GetRecipientHistory and UpdateRecipientHistory require the same verified
 window and active binding. The private result carries the profile ID, enabled
 state and up to 200 recent mailbox strings. Remembering is on by default.

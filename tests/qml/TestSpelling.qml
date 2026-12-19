@@ -1,6 +1,8 @@
 import QtQuick
 
 QtObject {
+    id: provider
+
     property var languages: ["en_US", "de_DE"]
     property string language: "en_US"
     readonly property bool ready: true
@@ -29,9 +31,18 @@ QtObject {
         return result.sort((a, b) => a.start - b.start);
     }
 
+    // A visual fixture can close the window before a pending reply runs.
+    function post(reply) {
+        const owner = provider;
+        Qt.callLater(() => {
+            if (owner?.ready)
+                reply();
+        });
+    }
+
     function check(subject, body) {
         const request = ++serial;
-        Qt.callLater(() => {
+        post(() => {
             checked(request, issues(subject), issues(body), false, false);
             checkedSubject = subject;
             checkedBody = body;
@@ -44,14 +55,14 @@ QtObject {
         const request = ++serial;
         suggestionRequest = request;
         if (!delaySuggestions)
-            Qt.callLater(() => suggested(request, word === "workshp" ? ["workshop", "workshops"] : ["samples", "sample"]));
+            post(() => suggested(request, word === "workshp" ? ["workshop", "workshops"] : ["samples", "sample"]));
         return request;
     }
 
     function add(word) {
         const request = ++serial;
         addedWord = word;
-        Qt.callLater(() => added(request, true));
+        post(() => added(request, true));
         return request;
     }
 }

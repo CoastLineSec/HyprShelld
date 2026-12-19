@@ -85,6 +85,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   [archive, move and restore messages](emaild.md#organize-messages),
   [manage junk mail](emaild.md#manage-junk-mail),
   download attachments, choose a From address, save replies and forwards as drafts,
+  [reuse a message with templates](emaild.md#reuse-a-message-with-templates),
   [set signatures for verified addresses](emaild.md#set-a-signature-for-each-address),
   [open email links for review](emaild.md#open-an-email-link),
   [manage recent recipients](emaild.md#use-recent-recipients),

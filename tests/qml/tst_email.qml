@@ -324,7 +324,8 @@ TestCase {
                             return;
                         }
                     }
-                    if (["reply", "replyAll", "forward", "defaultIdentity", "signature", "review", "queue",
+                    if (["templates", "saveTemplate", "deleteTemplate",
+                            "reply", "replyAll", "forward", "defaultIdentity", "signature", "review", "queue",
                             "outbox", "retryOutbox", "cancelOutbox", "reviewOutbox", "sendOutbox",
                             "checkSubmission"].includes(operation)) {
                         writes.push({scope, operation, values});
@@ -3518,6 +3519,262 @@ TestCase {
         }
         return {window, mail: window.mail, body: draftControl(window, "Body"),
             identity: draftControl(window, "Identity"), toggle: draftControl(window, "Signature")};
+    }
+
+    function templateControl(window, name) {
+        const item = findChild(window, "emailTemplate" + name);
+        verify(item !== null, name);
+        return item;
+    }
+
+    function templateEntry() {
+        return {templateId: "entry", revision: "9007199254740993", name: "Workshop",
+            subject: "Studio 🎨", plainBody: "Hello,\n\n<b>Welcome</b> to the studio!"};
+    }
+
+    function showTemplates(window, rows) {
+        const button = draftControl(window, "Templates");
+        tryCompare(button, "enabled", true);
+        button.click();
+        const dialog = findChild(window, "emailTemplates");
+        tryCompare(dialog, "opened", true);
+        const request = window.mail.writes[window.mail.writes.length - 1];
+        compare(request.operation, "templates");
+        compare(request.values, {});
+        verify(!window.view.requestClose());
+        verify(!window.view.canRespond);
+        window.mail.draftFinished("templates", request.scope, {templates: rows}, "");
+        return dialog;
+    }
+
+    function test_templatesManage() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const dialog = showTemplates(window, []);
+        const item = name => templateControl(window, name);
+        item("First").click();
+        verify(item("Name").activeFocus);
+        item("Name").text = "  Workshop  ";
+        verify(!item("Save").enabled);
+        item("Subject").text = "x".repeat(999);
+        verify(!item("Save").enabled);
+        const row = templateEntry();
+        item("Subject").text = row.subject;
+        item("Body").text = "x".repeat(32769);
+        verify(!item("Save").enabled);
+        item("Body").text = row.plainBody;
+        verify(window.view.unsavedChanges);
+        verify(item("Save").enabled);
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        tryCompare(dialog, "pending", "saveTemplate");
+        compare(mail.writes[mail.writes.length - 1].values, Object.assign({}, row, {templateId: "", revision: "0"}));
+        verify(!item("Save").enabled);
+        mail.draftFinished("saveTemplate", "local", {templates: [row], savedId: row.templateId}, "");
+        verify(!window.view.unsavedChanges);
+        compare(item("Picker").currentText, row.name);
+        compare(item("Body").text, row.plainBody);
+        verify(item("Body").readOnly);
+        item("Edit").click();
+        item("Name").text = "Updated";
+        item("Body").text = "New body";
+        item("Save").click();
+        const edit = Object.assign({}, row, {name: "Updated", plainBody: "New body"});
+        compare(mail.writes[mail.writes.length - 1].values, edit);
+        edit.revision = "9007199254740994";
+        mail.draftFinished("saveTemplate", "local", {templates: [edit], savedId: row.templateId}, "");
+        item("Delete").click();
+        tryCompare(item("Confirm"), "opened", true);
+        item("Keep").click();
+        compare(mail.writes.length, 3);
+        item("Delete").click();
+        item("ConfirmAction").click();
+        compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "deleteTemplate",
+            values: {templateId: row.templateId, revision: edit.revision}});
+        mail.draftFinished("deleteTemplate", "local", {templates: []}, "");
+        tryCompare(item("First"), "visible", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        verify(!mail.drafts.length);
+    }
+
+    function test_templatesConflictsAndDiscard() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const row = templateEntry();
+        const dialog = showTemplates(window, [row]);
+        const item = name => templateControl(window, name);
+        item("Edit").click();
+        item("Name").text = "New name";
+        item("Save").click();
+        mail.draftFinished("saveTemplate", "local", {}, "Duplicate name");
+        compare(item("Hint").text, "Duplicate name");
+        compare(item("Name").text, "New name");
+        item("Name").text = "Copy";
+        item("Save").click();
+        mail.draftFinished("saveTemplate", "local", {conflict: true}, "Conflict");
+        compare(item("Save").text, "Save as new");
+        item("Save").click();
+        compare(mail.writes[mail.writes.length - 1].values.templateId, "");
+        compare(mail.writes[mail.writes.length - 1].values.revision, "0");
+        mail.draftFinished("saveTemplate", "local", {}, "Disk full");
+        keyClick(Qt.Key_Escape);
+        tryCompare(item("Confirm"), "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(item("Confirm"), "visible", false);
+        compare(item("Name").text, "Copy");
+        item("Cancel").click();
+        item("ConfirmAction").click();
+        compare(dialog.pending, "templates");
+        mail.draftFinished("templates", "local", {templates: [row]}, "");
+        item("New").click();
+        compare(item("Name").text, "");
+        item("Cancel").click();
+        compare(item("Body").text, row.plainBody);
+        item("Delete").click();
+        item("ConfirmAction").click();
+        mail.draftFinished("deleteTemplate", "local", {conflict: true}, "Deleted elsewhere");
+        verify(!item("Use").visible);
+        item("Reload").click();
+        mail.draftFinished("templates", "local", {templates: []}, "");
+        verify(item("First").visible);
+    }
+
+    function test_templatesScopeLoss() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const dialog = showTemplates(window, [templateEntry()]);
+        templateControl(window, "Edit").click();
+        templateControl(window, "Name").text = "Pending edit";
+        templateControl(window, "Save").click();
+        mail.profiles = [{profileId: "one", accountName: "Other", draftScope: "other"}];
+        tryCompare(dialog, "visible", false);
+        mail.draftFinished("saveTemplate", "local", {templates: [templateEntry()]}, "");
+        compare(dialog.entries.length, 0);
+        compare(templateControl(window, "Body").text, "");
+        showTemplates(window, []);
+        compare(mail.writes[mail.writes.length - 1].scope, "other");
+        verify(templateControl(window, "First").visible);
+        mail.available = false;
+        tryCompare(dialog, "visible", false);
+    }
+
+    function test_templatesUseCurrentSender() {
+        const window = draftWindow();
+        const mail = window.mail;
+        const profile = withSenders(mail.profiles[0], "local-proofs");
+        profile.identities[1].signature = {text: "Alex", newMessages: true, placement: "afterQuote", replies: false};
+        mail.profiles = [profile];
+        window.view.selectLocalDrafts();
+        const row = templateEntry();
+        const dialog = showTemplates(window, [Object.assign({}, row, {templateId: "other", name: "Other", subject: "Other"}), row]);
+        const picker = templateControl(window, "Picker");
+        picker.currentIndex = 1;
+        picker.activated(1);
+        compare(templateControl(window, "Subject").text, row.subject);
+        mail.attachmentStore.items = [{name: "unrelated.pdf", id: "other", size: 512}];
+        templateControl(window, "Use").click();
+        tryCompare(dialog, "visible", false);
+        const body = draftControl(window, "Body");
+        compare(draftControl(window, "Subject").text, row.subject);
+        compare(body.text, row.plainBody + "\n\n-- \nAlex");
+        compare(mail.attachmentStore.items.length, 0);
+        for (const field of ["To", "Cc", "Bcc"])
+            compare(draftControl(window, field).text, "");
+        tryVerify(() => mail.drafts.length === 1);
+        const draft = mail.drafts[0];
+        verify(draft.interrupted);
+        compare(draft.identityId, "local-proofs");
+        compare(draft.signatureRange.start, row.plainBody.length);
+        verify(!draft.templateId && !draft.reply && !draft.bcc);
+        draftControl(window, "Identity").activated(0);
+        compare(body.text, row.plainBody);
+        draftControl(window, "Identity").activated(1);
+        compare(body.text, draft.plainBody);
+    }
+
+    function test_templatesLimitAndRetry() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const rows = Array.from({length: 64}, (_, i) => Object.assign({}, templateEntry(),
+            {name: "Workshop " + i, templateId: String(i)}));
+        const dialog = showTemplates(window, rows);
+        verify(!templateControl(window, "New").enabled);
+        verify(templateControl(window, "Edit").enabled);
+        templateControl(window, "Cancel").click();
+        draftControl(window, "Templates").click();
+        mail.draftFinished("templates", "local", {}, "Unavailable");
+        verify(!templateControl(window, "Use").visible);
+        templateControl(window, "Reload").click();
+        mail.draftFinished("templates", "local", {templates: rows}, "");
+        tryCompare(templateControl(window, "Picker"), "count", 64);
+        templateControl(window, "Edit").click();
+        templateControl(window, "Subject").text = "Private";
+        window.view.lifecycleBlocked = true;
+        tryCompare(dialog, "visible", false);
+        compare(templateControl(window, "Subject").text, "");
+    }
+
+    function test_templatesTrackedReply() {
+        const block = "\n\n-- \nAlex Rivera";
+        const quote = "\n\nOn Friday, Avery wrote:\n> See my private notes.";
+        const {window, body, identity} = signatureDraft(false, {
+            fresh: "reply", plainBody: block + quote, to: "avery@example.test",
+            signatureRange: {start: 0, length: block.length, quote: 0}
+        });
+        const reply = "Thanks for your question.";
+        body.insert(0, reply);
+        identity.activated(1);
+        compare(body.text, reply + quote + "\n\n-- \nCoastLine\nProofs");
+        draftControl(window, "Actions").click();
+        tryCompare(draftControl(window, "Menu"), "opened", true);
+        const option = draftControl(window, "SaveTemplate");
+        verify(waitForRendering(option));
+        mouseClick(option);
+        const dialog = findChild(window, "emailTemplates");
+        tryCompare(dialog, "opened", true);
+        compare(templateControl(window, "Body").text, reply);
+        templateControl(window, "Cancel").click();
+        tryCompare(dialog, "visible", false);
+        compare(body.text, reply + quote + "\n\n-- \nCoastLine\nProofs");
+    }
+
+    function test_templatesCopyFromDraft() {
+        const {window, mail, body} = signatureDraft();
+        mail.delaySave = true;
+        const row = templateEntry();
+        draftControl(window, "To").text = "visitor@example.test";
+        draftControl(window, "Cc").text = "studio@example.test";
+        draftControl(window, "Bcc").text = "private@example.test";
+        draftControl(window, "Subject").text = row.subject;
+        body.insert(0, "First");
+        const files = mail.attachmentStore;
+        files.items = [{name: "private.pdf", id: "receipt", size: 11}];
+        files.edited();
+        tryVerify(() => mail.writes.length === 1);
+        body.remove(0, 5);
+        body.insert(0, row.plainBody);
+        draftControl(window, "Actions").click();
+        tryCompare(draftControl(window, "Menu"), "opened", true);
+        const option = draftControl(window, "SaveTemplate");
+        verify(waitForRendering(option));
+        mouseClick(option);
+        mail.acknowledge();
+        compare(mail.writes.length, 2);
+        mail.acknowledge();
+        const dialog = findChild(window, "emailTemplates");
+        tryCompare(dialog, "opened", true);
+        verify(!window.view.requestClose());
+        compare(templateControl(window, "Body").text, row.plainBody);
+        templateControl(window, "Name").text = row.name;
+        templateControl(window, "Save").click();
+        compare(mail.writes[mail.writes.length - 1], {operation: "saveTemplate", scope: "local",
+            values: Object.assign({}, row, {templateId: "", revision: "0"})});
+        mail.draftFinished("saveTemplate", "local", {templates: [row], savedId: row.templateId}, "");
+        tryCompare(dialog, "visible", false);
+        compare(body.text, row.plainBody + "\n\n-- \nAlex Rivera");
+        compare(files.items.length, 1);
+        compare(mail.drafts[0].bcc, "private@example.test");
+        compare(mail.drafts.length, 1);
     }
 
     function test_signatureUntouched() {

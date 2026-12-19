@@ -593,6 +593,37 @@ Drafts are plain text, stored only on this device under the selected account.
 Recipient fields can contain unfinished addresses. Saving a draft never
 contacts recipients or uploads the message to your account.
 
+### Reuse a message with templates
+
+Choose an account and open **Local drafts → Templates**. Each account
+has its own library on this device.
+
+1. Choose **New template**. Give it a unique name and add a subject,
+   a message or both. Choose **Save template** or press **Ctrl+S**.
+2. Select a template by name to preview the subject and plain text.
+   Choose **Edit** to rename it or change its contents.
+3. Choose **Use template** to start a fresh draft. **To**, **Cc** and
+   **Bcc** start empty and there are no attached files. The current
+   [From address and signature settings](#set-a-signature-for-each-address)
+   apply just as they do in a new message.
+4. Fill in the recipients and review the draft as usual. Editing the draft
+   leaves the template unchanged.
+
+To reuse text from an open draft, choose **More → Save as template**.
+Emaild waits for the latest draft edits to save. It leaves out recipient
+fields, attachments, the managed signature and any reply history it can
+still identify from the draft's quote marker. Check the preview for pasted
+addresses, quoted text and personal details before saving. Changes in this
+editor apply only to the new template.
+
+**Delete…** asks for confirmation and leaves existing drafts alone.
+If another window changed the template, choose **Save as new** with a
+different name to keep your edits, or cancel the edit to reload the library.
+
+Each account can hold 64 templates. Names can use up to 80 characters,
+subjects 998 and messages 32,768. Some characters, including many emoji,
+count as two.
+
 ### Use recent recipients
 
 Type part of a name or email address in **To**, **Cc** or **Bcc**. The list
@@ -1089,13 +1120,13 @@ Use the account's Email card in **Settings → Online Accounts**:
 
 - **Pause Emaild** blocks new credential leases, asks the engine to checkpoint
   the exact active generation, and retains the profile plus any local drafts,
-  queued work and other retained state.
+  templates, queued work and other retained state.
 - **Retry pause** appears when that safety acknowledgement could not be
   confirmed. Access remains fail-closed while you retry.
 - **Remove from Emaild** safely pauses first, then removes the Emaild binding.
   An empty profile or one containing only cached folders, headers and message text
   is removed. A profile containing protected local work
-  is retained without account access so drafts or uncertain queued work are not
+  is retained without account access so templates, drafts and queued work are not
   silently destroyed. The underlying Online Account Email authorization
   remains connected.
 - **Disconnect** removes the Online Account Email authorization and its

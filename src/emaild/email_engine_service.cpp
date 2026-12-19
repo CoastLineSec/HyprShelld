@@ -68,6 +68,17 @@ namespace {
   return errorName(result.error);
 }
 
+[[nodiscard]] QString templateErrorName(const StorageResult &result) {
+  if (result.detail == u"duplicate-template-name")
+    return emailError(u"DuplicateTemplateName");
+  if (result.detail == u"template-limit")
+    return emailError(u"TemplateLimit");
+  if ((result.error == StorageError::Conflict && result.detail != u"template-conflict") ||
+      result.error == StorageError::NotFound)
+    return emailError(u"ProfileUnavailable");
+  return errorName(result.error);
+}
+
 [[nodiscard]] QVariantMap draftSummary(const LocalDraft &draft) {
   return {{QStringLiteral("draftId"), draft.draftId},
           {QStringLiteral("revision"), draft.revision},
@@ -1241,6 +1252,70 @@ QVariantMap EmailEngineService::UpdateRecipientHistory(
     return {};
   }
   return GetRecipientHistory(profileId, bindingReceipt, bindingGeneration);
+}
+
+QVariantMap EmailEngineService::ListTemplates(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.listTemplates({profileId, bindingReceipt, bindingGeneration});
+  if (!result.ok()) {
+    fail(templateErrorName(result), QStringLiteral("Local templates are unavailable."));
+    return {};
+  }
+  QVariantList items;
+  items.reserve(result.templates.size());
+  for (const auto &item : result.templates) {
+    items.append(QVariantMap{{QStringLiteral("templateId"), item.id},
+                             {QStringLiteral("revision"), item.revision},
+                             {QStringLiteral("name"), item.name},
+                             {QStringLiteral("subject"), item.subject},
+                             {QStringLiteral("plainBody"), item.plainBody}});
+  }
+  return {{QStringLiteral("version"), 1u}, {QStringLiteral("profileId"), profileId},
+          {QStringLiteral("templates"), items}};
+}
+
+QVariantMap EmailEngineService::SaveTemplate(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+    const QVariantMap &entry) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto id = entry.value(QStringLiteral("templateId"));
+  const auto revision = entry.value(QStringLiteral("revision"));
+  const auto name = entry.value(QStringLiteral("name"));
+  const auto subject = entry.value(QStringLiteral("subject"));
+  const auto body = entry.value(QStringLiteral("plainBody"));
+  if (entry.size() != 5 || id.metaType().id() != QMetaType::QString ||
+      revision.metaType().id() != QMetaType::ULongLong ||
+      name.metaType().id() != QMetaType::QString ||
+      subject.metaType().id() != QMetaType::QString ||
+      body.metaType().id() != QMetaType::QString) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Invalid template fields."));
+    return {};
+  }
+  const auto result = storage_.saveTemplate(
+      {profileId, bindingReceipt, bindingGeneration},
+      {id.toString(), revision.toULongLong(), name.toString(), subject.toString(), body.toString()});
+  if (!result.ok()) {
+    fail(templateErrorName(result), QStringLiteral("Cannot save this template."));
+    return {};
+  }
+  return ListTemplates(profileId, bindingReceipt, bindingGeneration);
+}
+
+QVariantMap EmailEngineService::DeleteTemplate(
+    const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+    const QString &templateId, qulonglong revision) {
+  if (!admitApplicationAccess())
+    return {};
+  const auto result = storage_.deleteTemplate(
+      {profileId, bindingReceipt, bindingGeneration}, templateId, revision);
+  if (!result.ok()) {
+    fail(templateErrorName(result), QStringLiteral("Cannot delete this template."));
+    return {};
+  }
+  return ListTemplates(profileId, bindingReceipt, bindingGeneration);
 }
 
 // The public account snapshot never carries the provider's address book.

@@ -29,6 +29,8 @@ Item {
     property bool finishing: false
     property bool copying: false
     property bool reviewing: false
+    property bool preparingTemplate: false
+    property bool templateOpen: false
     property bool queueUnconfirmed: false
     property bool editingCopy: false
     property string actionError: ""
@@ -40,7 +42,7 @@ Item {
     readonly property bool unsavedChanges: dirty || !!pending || finishing || copying || reviewing || confirm.visible || attachments.busy || actions.busy || spelling.busy
         || toField.inputMethodComposing || ccField.inputMethodComposing || bccField.inputMethodComposing
         || subjectField.inputMethodComposing || message.inputMethodComposing
-    readonly property bool locked: lifecycleBlocked || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
+    readonly property bool locked: lifecycleBlocked || preparingTemplate || templateOpen || queueUnconfirmed || finishing || copying || reviewing || pending === "discard" || !available
     readonly property bool small: height < 630 || width < 600
     readonly property var fields: [toField, ccField, bccField]
     // The fields consume mailbox strings. Keep the source separate from
@@ -60,6 +62,7 @@ Item {
     readonly property var inputMethod: Qt.inputMethod
     signal finished(bool closeWindow)
     signal outboxRequested()
+    signal templateRequested(string subject, string plainBody)
 
     function reviewAddresses() {
         const seen = new Set();
@@ -116,7 +119,7 @@ Item {
         if (available)
             mail.requestRecipientHistory(session.scope, "load", "");
         const linked = session.draft.fresh === "mailto";
-        if (linked && !empty)
+        if ((linked || session.draft.fresh === "template") && !empty)
             edited();
         if ((!linked && revision === "0") || (session.draft.fresh && !session.draft.to)) {
             toField.forceActiveFocus();
@@ -176,6 +179,30 @@ Item {
         save();
     }
 
+    function prepareTemplate() {
+        if (locked || conflict || attachments.busy || confirm.visible)
+            return;
+        inputMethod.commit();
+        actionError = "";
+        preparingTemplate = true;
+        save();
+    }
+
+    function copyTemplateText() {
+        preparingTemplate = false;
+        let text = message.text;
+        if (signature.range)
+            text = text.slice(0, signature.start) + text.slice(signature.start + signature.length);
+        // A tracked reply boundary is relative to the unsigned text.
+        if (signature.quote >= 0)
+            text = String(text).slice(0, signature.quote);
+        if (!subjectField.text.trim() && !text.trim()) {
+            actionError = qsTr("Add a subject or message before saving a template.");
+            return;
+        }
+        templateRequested(subjectField.text, text);
+    }
+
     function reviewSend() {
         if (!reviewSendButton.enabled)
             return;
@@ -206,6 +233,7 @@ Item {
         autosave.stop();
         if (revision === "0" && empty && !uncertainCreation) {
             copying = false;
+            preparingTemplate = false;
             savedEdits = edits;
             if (finishing)
                 finished(closeWindow);
@@ -215,7 +243,9 @@ Item {
         // draft just to duplicate it should leave its recovery marker intact.
         const finalize = finishing || (copying && !recovered);
         if (!dirty && !(finalize && checkpoint)) {
-            if (reviewing) {
+            if (preparingTemplate) {
+                copyTemplateText();
+            } else if (reviewing) {
                 // Review the saved revision only after every edit has been acknowledged.
                 pending = "review";
                 mail.requestDraft("review", session.scope, {draftId, revision});
@@ -234,7 +264,7 @@ Item {
     }
 
     function finish(quit) {
-        if (lifecycleBlocked || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy || spelling.busy)
+        if (lifecycleBlocked || preparingTemplate || templateOpen || confirm.visible || finishing || copying || reviewing || pending === "discard" || attachments.busy || actions.busy || spelling.busy)
             return;
         inputMethod.commit();
         if (leaveOnly) {
@@ -289,11 +319,13 @@ Item {
             attachments.cancel();
             sendReview.close();
             reviewing = false;
+            preparingTemplate = false;
             finishing = false;
             copying = false;
         }
     }
     onLifecycleBlockedChanged: if (lifecycleBlocked) {
+        preparingTemplate = false;
         actions.cancel();
         attachments.cancel();
     }
@@ -362,6 +394,7 @@ Item {
                     root.uncertainCreation = true;
                 root.finishing = false;
                 root.copying = false;
+                root.preparingTemplate = false;
                 root.reviewing = false;
                 root.conflict = !!result.conflict;
                 root.error = root.conflict ? qsTr("This draft changed or was removed. Save your edits as a new copy.") : error;
@@ -377,7 +410,7 @@ Item {
             root.checkpoint = action !== "final";
             root.recovered = false;
             root.savedEdits = root.submitted;
-            if (root.finishing || root.copying || root.reviewing)
+            if (root.finishing || root.copying || root.reviewing || root.preparingTemplate)
                 root.save();
             else
                 root.schedule();
@@ -510,6 +543,7 @@ Item {
                     subject: subjectField.text
                     plainBody: message.text
                     onDuplicate: root.duplicate()
+                    onSaveTemplate: root.prepareTemplate()
                     onReviewing: root.actionError = ""
                     onCheckAddress: (carbonCopy, index) => {
                         root.actionError = carbonCopy ? qsTr("Check the Cc address before exporting.")

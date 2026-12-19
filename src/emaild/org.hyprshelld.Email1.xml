@@ -167,6 +167,31 @@
       <arg name="history" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="ListTemplates">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="templates" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="SaveTemplate">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="entry" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In3" value="QVariantMap"/>
+      <arg name="templates" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="DeleteTemplate">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="bindingGeneration" type="t" direction="in"/>
+      <arg name="templateId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="in"/>
+      <arg name="templates" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="GetIdentities">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>

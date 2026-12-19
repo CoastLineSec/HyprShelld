@@ -20,7 +20,7 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool readerModal: mailtoDialog.visible || replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool readerModal: drafts.templatesOpen || mailtoDialog.visible || replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible

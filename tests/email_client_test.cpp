@@ -282,8 +282,53 @@ public:
     QVariantMap historyReply;
     bool delayRecipients = false;
     QStringList recipientReads;
+    QVariantMap templateChange;
+    QVariantMap templateOverrides;
+    QString templateError;
+    QVariantList templateRows;
+    bool delayTemplates = false;
 
 public slots:
+    QVariantMap ListTemplates(const QString &id, const QString &receipt, qulonglong generation)
+    {
+        ++draftCalls;
+        if (id != profileId || receipt != bindingReceipt || generation != 4)
+            return {};
+        if (delayTemplates) {
+            delayed = message();
+            setDelayedReply(true);
+            return {};
+        }
+        if (!templateError.isEmpty()) {
+            sendErrorReply(QStringLiteral("org.hyprshelld.Email1.Error.") + templateError, "private engine detail");
+            return {};
+        }
+        QVariantMap result{{"version", 1u}, {"profileId", id}, {"templates", templateRows}};
+        result.insert(templateOverrides);
+        return result;
+    }
+
+    QVariantMap SaveTemplate(const QString &id, const QString &receipt, qulonglong generation,
+                             const QVariantMap &entry)
+    {
+        templateChange = entry;
+        if (!badAck && templateError.isEmpty()) {
+            auto saved = entry;
+            saved["revision"] = entry.value("revision").toULongLong() + 1;
+            templateRows = {saved};
+        }
+        return ListTemplates(id, receipt, generation);
+    }
+
+    QVariantMap DeleteTemplate(const QString &id, const QString &receipt, qulonglong generation,
+                               const QString &key, qulonglong revision)
+    {
+        templateChange = {{"templateId", key}, {"revision", revision}};
+        if (!badAck && templateError.isEmpty())
+            templateRows.clear();
+        return ListTemplates(id, receipt, generation);
+    }
+
     QVariantMap GetRecipientHistory(const QString &id, const QString &, qulonglong)
     {
         recipientReads.append(id);
@@ -2342,6 +2387,156 @@ private slots:
             QStringLiteral("Paused in Online Accounts"));
         QVERIFY(client.notice().contains(QStringLiteral("paused")));
         QVERIFY(client.profiles().first().toMap().value("draftScope").toString().isEmpty());
+    }
+
+    void templatesRoundTripOnlyTheirOwnFields()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        QCOMPARE(runtime.draftCalls, 0);
+        QVariantMap values{{"templateId", QString{}}, {"revision", "0"}, {"name", "Workshop"},
+                           {"subject", "Print 📅"}, {"plainBody", "Hello,\n\t<b>Plain text</b>"}};
+        client.requestDraft("saveTemplate", scope, values);
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.last()[3].toString(), "");
+        const auto result = done.last()[2].toMap();
+        const auto id = result.value("savedId").toString();
+        QVERIFY(!QUuid(id).isNull());
+        values["templateId"] = id;
+        values["revision"] = 0ULL;
+        QCOMPARE(runtime.templateChange, values);
+        QCOMPARE(runtime.templateChange.value("revision").typeId(), QMetaType::ULongLong);
+        values["revision"] = "1";
+        QCOMPARE(result.value("templates").toList(), QVariantList{values});
+        QCOMPARE(result.size(), 2);
+
+        // Use revisions above JavaScript's safe integer range.
+        auto entry = runtime.templateRows.first().toMap();
+        entry["revision"] = 9007199254740993ULL;
+        runtime.templateRows = {entry};
+        client.requestDraft("templates", scope, {});
+        QTRY_COMPARE(done.size(), 2);
+        values["revision"] = "9007199254740993";
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(done.last()[2].toMap().value("templates").toList(), QVariantList{values});
+        QCOMPARE(done.last()[2].toMap().size(), 1);
+        values["name"] = "New workshop";
+        values["plainBody"] = QString{};
+        client.requestDraft("saveTemplate", scope, values);
+        QTRY_COMPARE(done.size(), 3);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(runtime.templateChange.value("revision").toULongLong(), 9007199254740993ULL);
+        values["revision"] = "9007199254740994";
+        QCOMPARE(done.last()[2].toMap().value("templates").toList(), QVariantList{values});
+        const QVariantMap selection{{"templateId", id}, {"revision", values.value("revision")}};
+        client.requestDraft("deleteTemplate", scope, selection);
+        QTRY_COMPARE(done.size(), 4);
+        QCOMPARE(done.last()[3].toString(), "");
+        QCOMPARE(runtime.templateChange.value("templateId").toString(), id);
+        QCOMPARE(runtime.templateChange.value("revision").toULongLong(), 9007199254740994ULL);
+        QCOMPARE(done.last()[2].toMap(), QVariantMap({{"templates", QVariantList{}}}));
+        QVERIFY(runtime.draft.isEmpty());
+        QVERIFY(runtime.submissions.isEmpty());
+    }
+
+    void templatesRejectInvalidRequestsAndReplies()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const QVariantMap values{{"templateId", messageId}, {"revision", "1"}, {"name", "Meeting"},
+                                 {"subject", ""}, {"plainBody", "Agenda"}};
+        const QVariantMap selection{{"templateId", messageId}, {"revision", "1"}};
+        const auto reject = [&](const QString &operation, const QVariantMap &fields) {
+            done.clear();
+            client.requestDraft(operation, scope, fields);
+            QTRY_COMPARE(done.size(), 1);
+            QVERIFY(!done.last()[3].toString().isEmpty());
+            QVERIFY(!done.last()[3].toString().contains("private engine detail"));
+            QCOMPARE(done.last()[2].toMap().value("templates"), QVariant{});
+        };
+        for (const auto &extra : {"to", "cc", "bcc", "attachments", "identityId", "signatureRange", "draftId"}) {
+            auto invalid = values;
+            invalid.insert(extra, "unexpected");
+            reject("saveTemplate", invalid);
+        }
+        for (const auto &change : QList<QVariantMap>{{{"revision", "0"}}, {{"revision", 1}}, {{"revision", "01"}},
+                {{"templateId", QString{}}}, {{"name", " Meeting"}}, {{"name", QString(81, 'n')}},
+                {{"subject", "Subject\nline"}}, {{"subject", QString(999, 's')}}, {{"plainBody", "  \n"}},
+                {{"plainBody", QString(32769, 'b')}}}) {
+            auto invalid = values;
+            invalid.insert(change);
+            reject("saveTemplate", invalid);
+        }
+        reject("templates", selection);
+        reject("deleteTemplate", values);
+        reject("deleteTemplate", {{"templateId", messageId}, {"revision", "0"}});
+        QCOMPARE(runtime.draftCalls, 0);
+
+        auto row = values;
+        row["revision"] = 1ULL;
+        runtime.templateRows = {row};
+        runtime.badAck = true;
+        reject("saveTemplate", values);
+        reject("deleteTemplate", selection);
+        runtime.templateOverrides = {{"profileId", accountId}};
+        reject("templates", {});
+        runtime.templateOverrides.clear();
+        auto duplicate = row;
+        duplicate["templateId"] = accountId;
+        duplicate["name"] = "MEETING";
+        auto extra = row;
+        extra["bcc"] = "hidden@example.test";
+        for (const auto &bad : QList<QVariantList>{{values}, {extra}, {row, row}, {row, duplicate}}) {
+            runtime.templateRows = bad;
+            reject("templates", {});
+        }
+        for (const auto &error : {"DuplicateTemplateName", "TemplateLimit", "ProfileUnavailable", "RevisionConflict"}) {
+            runtime.templateError = error;
+            reject("saveTemplate", values);
+            QCOMPARE(done.last()[2].toMap().value("conflict").toBool(), runtime.templateError == "RevisionConflict");
+        }
+    }
+
+    void templateResultsAreDroppedAfterRebinding()
+    {
+        FakeEmailRuntime runtime;
+        runtime.delayTemplates = true;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        client.requestDraft("templates", scope, {});
+        QTRY_COMPARE(runtime.draftCalls, 1);
+        auto changed = snapshot(8);
+        auto item = profile();
+        item["generation"] = 5ULL;
+        changed["profiles"] = QVariantList{item};
+        runtime.replaceSnapshot(changed);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(!done.last()[3].toString().isEmpty());
+        QVERIFY(done.last()[2].toMap().isEmpty());
+        client.requestDraft("templates", scope, {});
+        QCOMPARE(done.size(), 2);
+        QCOMPARE(runtime.draftCalls, 1);
+        const QVariantMap row{{"templateId", messageId}, {"revision", 1ULL}, {"name", "Personal"},
+                              {"subject", "Private"}, {"plainBody", ""}};
+        const QVariantMap late{{"version", 1u}, {"profileId", profileId}, {"templates", QVariantList{row}}};
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(late))));
+        client.refresh();
+        QTRY_VERIFY(!client.busy());
+        QCOMPARE(done.size(), 2);
     }
 
     void draftRoundTripRetainsExactRevisionAndLimitsSummary()

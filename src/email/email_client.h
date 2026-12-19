@@ -205,6 +205,7 @@ private:
     void dispatchSync();
     void updateSyncStatus();
     void finishDraft(const QVariantMap &result, const QString &error);
+    void finishTemplates(const QDBusMessage &reply, const QVariantMap &change);
     void cancelUnavailableDraft();
     QString sendingProvider(const QString &scope) const;
     void updateSendCountdown();

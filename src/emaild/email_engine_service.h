@@ -156,6 +156,14 @@ public slots:
   [[nodiscard]] QVariantMap UpdateRecipientHistory(
       const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
       const QString &action, const QString &address);
+  [[nodiscard]] QVariantMap ListTemplates(
+      const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration);
+  [[nodiscard]] QVariantMap SaveTemplate(
+      const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+      const QVariantMap &entry);
+  [[nodiscard]] QVariantMap DeleteTemplate(
+      const QString &profileId, const QString &bindingReceipt, qulonglong bindingGeneration,
+      const QString &templateId, qulonglong revision);
   [[nodiscard]] QVariantMap GetIdentities(const QString &profileId,
                                            const QString &bindingReceipt,
                                            qulonglong bindingGeneration);

@@ -292,6 +292,69 @@ bool draftText(const QVariant &value, qsizetype limit, bool multiline = false)
     return true;
 }
 
+bool templateOperation(QStringView operation)
+{
+    return operation == u"templates" || operation == u"saveTemplate" || operation == u"deleteTemplate";
+}
+
+bool templateContent(const QVariantMap &entry)
+{
+    const auto name = entry.value(u"name"_s);
+    const auto subject = entry.value(u"subject"_s);
+    const auto body = entry.value(u"plainBody"_s);
+    return entry.size() == 5 && draftText(name, 80) && !name.toString().isEmpty()
+        && name.toString() == name.toString().trimmed() && draftText(subject, 998)
+        && draftText(body, 32768, true)
+        && (!subject.toString().trimmed().isEmpty() || !body.toString().trimmed().isEmpty());
+}
+
+QVariantMap templatePage(const QVariant &value, const QString &profile, const QVariantMap &change)
+{
+    const auto page = normalizedMap(variantMap(value));
+    const auto entries = variantList(page.value(u"templates"_s));
+    if (page.size() != 3 || page.value(u"version"_s).typeId() != QMetaType::UInt
+        || page.value(u"version"_s).toUInt() != 1 || !validUuid(page.value(u"profileId"_s))
+        || page.value(u"profileId"_s) != profile || !entries || entries->size() > 64)
+        return {};
+
+    // A save must return the submitted text at the next revision. A deleted
+    // entry must be absent. Never forward a partial or mismatched page to QML.
+    const auto target = change.value(u"templateId"_s).toString();
+    const bool saving = change.contains(u"name"_s);
+    QSet<QString> ids, names;
+    QVariantList rows;
+    for (const auto &item : *entries) {
+        auto row = normalizedMap(variantMap(item));
+        const auto revision = row.value(u"revision"_s);
+        if (!templateContent(row) || !validUuid(row.value(u"templateId"_s)) || !unsignedInteger(revision)
+            || !revision.toULongLong() || revision.toULongLong() > std::numeric_limits<qint64>::max())
+            return {};
+        const auto id = row.value(u"templateId"_s).toString();
+        const auto name = row.value(u"name"_s).toString().toCaseFolded();
+        if (ids.contains(id) || names.contains(name))
+            return {};
+        if (id == target) {
+            if (!saving)
+                return {};
+            auto expected = change;
+            expected.insert(u"revision"_s, change.value(u"revision"_s).toULongLong() + 1);
+            if (row != expected)
+                return {};
+        }
+        ids.insert(id);
+        names.insert(name);
+        row.insert(u"revision"_s, revision.toString());
+        rows.append(row);
+    }
+    QVariantMap result{{u"templates"_s, rows}};
+    if (saving) {
+        if (!ids.contains(target))
+            return {};
+        result.insert(u"savedId"_s, target);
+    }
+    return result;
+}
+
 bool validErrorCode(const QVariant &candidate, const bool allowEmpty = true)
 {
     if (!boundedText(candidate, 64, allowEmpty))
@@ -1626,7 +1689,33 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
     const bool withFiles = include.metaType().id() == QMetaType::Bool && include.toBool();
     std::optional<QVariantList> submittedFiles;
     QString method;
-    if (settingSignature) {
+    QVariantMap templateChange;
+    if (templateOperation(operation)) {
+        const auto id = values.value(u"templateId"_s);
+        if (operation == u"templates" && values.isEmpty()) {
+            method = u"ListTemplates"_s;
+        } else if (revision.typeId() == QMetaType::QString && revision.toString() == QString::number(expected)
+                   && expected <= std::numeric_limits<qint64>::max()) {
+            if (operation == u"saveTemplate" && templateContent(values)
+                && expected < std::numeric_limits<qint64>::max()
+                && (expected ? validUuid(id) : draftText(id, 0))) {
+                method = u"SaveTemplate"_s;
+                templateChange = values;
+                if (!expected)
+                    templateChange.insert(u"templateId"_s, newDraftId());
+                templateChange.insert(u"revision"_s, expected);
+                arguments.append(templateChange);
+            } else if (operation == u"deleteTemplate" && values.size() == 2 && validUuid(id) && expected) {
+                method = u"DeleteTemplate"_s;
+                templateChange = values;
+                arguments << id << expected;
+            }
+        }
+        if (method.isEmpty()) {
+            emit draftFinished(operation, scope, {}, tr("Check the template name, subject and message before trying again."));
+            return;
+        }
+    } else if (settingSignature) {
         if (!explicitSender || address.isEmpty() || values.size() != 2 || !EmailSignature::valid(signature)) {
             emit draftFinished(operation, scope, {}, tr("Check the signature and choose a verified From address."));
             return;
@@ -1805,10 +1894,14 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
     draftCall_ = new QDBusPendingCallWatcher(connection_.asyncCall(call, deadline), this);
     connect(draftCall_, &QDBusPendingCallWatcher::finished, this,
         [this, draftId, outboxId, expected, copyId, submittedFiles, imported, thread, sender, signature,
-         sendingEnabled, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
+         templateChange, sendingEnabled, queried = method == u"QueryDrafts"](QDBusPendingCallWatcher *watcher) {
             if (watcher != draftCall_)
                 return;
             const auto reply = watcher->reply();
+            if (templateOperation(draftOperation_)) {
+                finishTemplates(reply, templateChange);
+                return;
+            }
             const auto name = reply.errorName();
             if (draftOperation_ == u"reviewOutbox" || submissionRequest(draftOperation_)) {
                 const auto fields = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
@@ -1937,6 +2030,30 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
     emit changed();
 }
 
+void EmailClient::finishTemplates(const QDBusMessage &reply, const QVariantMap &change)
+{
+    const auto name = reply.errorName();
+    const auto profile = draftBindings_.value(draftScope_).value(0).toString();
+    if (!available() || profile.isEmpty() || name == u"org.hyprshelld.Email1.Error.ProfileUnavailable"
+        || name == u"org.hyprshelld.Email1.Error.NotAuthorized" || name == u"org.hyprshelld.Email1.Error.AuthorityUnavailable") {
+        finishDraft({}, tr("Template access changed. Check this account and try again."));
+    } else if (name == u"org.hyprshelld.Email1.Error.RevisionConflict" || name == u"org.hyprshelld.Email1.Error.NotFound") {
+        finishDraft({{u"conflict"_s, true}}, tr("This template changed or was removed elsewhere. Reload your templates."));
+    } else if (name == u"org.hyprshelld.Email1.Error.DuplicateTemplateName") {
+        finishDraft({}, tr("This account already has a template with that name. Choose a different name."));
+    } else if (name == u"org.hyprshelld.Email1.Error.TemplateLimit") {
+        finishDraft({}, tr("This account has 64 templates. Delete a template before adding another."));
+    } else {
+        const auto result = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+            ? templatePage(reply.arguments().first(), profile, change) : QVariantMap{};
+        if (!result.isEmpty())
+            finishDraft(result, {});
+        else
+            finishDraft({}, change.isEmpty() ? tr("Could not load templates for this account. Try again.")
+                : tr("Could not confirm the change. Reload templates before trying again."));
+    }
+}
+
 void EmailClient::finishDraft(const QVariantMap &result, const QString &error)
 {
     draftCall_->deleteLater();
@@ -1959,7 +2076,9 @@ void EmailClient::cancelUnavailableDraft()
         || !mailboxScopes_.values().contains(reading_.value(u"sourceScope"_s).toString())))
         cancelAttachment();
     if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_))) {
-        if (draftOperation_ == u"queue")
+        if (templateOperation(draftOperation_))
+            finishDraft({}, tr("Template access changed. Check this account and try again."));
+        else if (draftOperation_ == u"queue")
             finishDraft({{u"unconfirmed"_s, true}}, tr("Access changed before Emaild confirmed the move. Check the Outbox and Local drafts."));
         else if (submissionRequest(draftOperation_))
             finishDraft({}, tr("Account access changed. Check the Outbox and Sent before sending again."));

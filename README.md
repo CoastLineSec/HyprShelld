@@ -143,7 +143,9 @@ saves a bounded offline copy. You can download selected attachments, preview
 images and PDFs, and save one file or a batch.
 
 Reply, Reply All and Forward create recoverable local drafts under the
-account you choose. You can also [review email links](docs/emaild.md#open-an-email-link)
+account you choose. [Save a template](docs/emaild.md#reuse-a-message-with-templates)
+to start a new draft with just the subject and message. You can also
+[review email links](docs/emaild.md#open-an-email-link)
 from other apps before creating a draft. Emaild [suggests recent recipients](docs/emaild.md#use-recent-recipients)
 from that account’s sent To and Cc fields. [Set a signature for each address](docs/emaild.md#set-a-signature-for-each-address)
 and [check spelling offline](docs/emaild.md#check-spelling)

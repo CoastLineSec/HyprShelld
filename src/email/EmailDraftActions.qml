@@ -22,6 +22,7 @@ EmailButton {
     readonly property var inputMethod: Qt.inputMethod
     property var snapshot: null
     signal duplicate()
+    signal saveTemplate()
     signal reviewing()
     signal checkAddress(bool carbonCopy, int index)
 
@@ -117,6 +118,12 @@ EmailButton {
             text: qsTr("Duplicate draft")
             keys: "Ctrl+D"
             onTriggered: root.duplicate()
+        }
+        ActionItem {
+            objectName: "emailDraftSaveTemplate"
+            text: qsTr("Save as template…")
+            keys: ""
+            onTriggered: root.saveTemplate()
         }
         ActionItem {
             objectName: "emailDraftExport"

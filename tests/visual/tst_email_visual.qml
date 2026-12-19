@@ -85,7 +85,7 @@ TestCase {
         for (const style of ["fluid", "structured", "precise", "simple"]) {
             const mode = ["fluid", "precise"].includes(style) ? "dark" : "light";
             for (const layout of ["wide", "compact"]) {
-                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked"])
+                for (const state of ["flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -479,6 +479,28 @@ TestCase {
                 control.popup.open();
                 tryCompare(control.popup, "opened", true);
                 wait(ControlMetrics.popupDuration);
+            }
+        } else if (["templates", "template-editor"].includes(data.state)) {
+            window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Studio"}];
+            const open = findChild(window, "emailDraftTemplates");
+            tryVerify(() => open.visible && open.enabled);
+            open.click();
+            const dialog = findChild(window, "emailTemplates");
+            tryCompare(dialog, "opened", true);
+            wait(ControlMetrics.popupDuration);
+            const editing = data.state === "template-editor";
+            if (editing)
+                findChild(dialog, "emailTemplateEdit").click();
+            const actions = editing ? ["Name", "Subject", "Body", "Save", "Cancel"]
+                : ["Picker", "New", "Subject", "Body", "Edit", "Delete", "Use", "Cancel"];
+            window.update();
+            verify(waitForRendering(dialog.contentItem));
+            for (const suffix of actions) {
+                const control = findChild(dialog, "emailTemplate" + suffix);
+                verify(control.visible, suffix);
+                const point = control.mapToItem(window.captureRoot, 0, 0);
+                verify(point.x >= 0 && point.x + control.width <= window.width, suffix);
+                verify(point.y >= 0 && point.y + control.height <= window.height, suffix);
             }
         } else if (data.state === "drafts" || data.state === "composer") {
             window.mail.profiles = [{profileId: "local", draftScope: "personal", accountName: "Personal"}];

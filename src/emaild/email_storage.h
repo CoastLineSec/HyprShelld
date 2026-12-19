@@ -18,8 +18,12 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 21;
+inline constexpr quint32 emailStorageSchemaVersion = 22;
 inline constexpr qsizetype maximumEmailProfiles = 64;
+inline constexpr qsizetype maximumMailTemplates = 64;
+inline constexpr qsizetype maximumTemplateName = 80;
+inline constexpr qsizetype maximumTemplateSubject = 998;
+inline constexpr qsizetype maximumTemplateBody = 32768;
 
 inline constexpr qsizetype maximumImapFolders = 512;
 inline constexpr qsizetype maximumImapFolderAttributes = 32;
@@ -164,6 +168,18 @@ struct IdentityResult final : StorageResult {
 struct RecipientHistoryResult final : StorageResult {
   bool enabled = true;
   QStringList recipients;
+};
+
+struct MailTemplate final {
+  QString id;
+  quint64 revision = 0;
+  QString name;
+  QString subject;
+  QString plainBody;
+};
+
+struct TemplateListResult final : StorageResult {
+  QList<MailTemplate> templates;
 };
 
 struct DraftQuery final {
@@ -522,6 +538,14 @@ public:
   readRecipientHistory(const ProfileScope &scope) const;
   [[nodiscard]] StorageResult updateRecipientHistory(
       const ProfileScope &scope, const QString &action, const QString &address);
+
+  // A template belongs to the local profile. Revision zero creates it.
+  [[nodiscard]] TemplateListResult listTemplates(const ProfileScope &scope) const;
+  [[nodiscard]] StorageResult saveTemplate(const ProfileScope &scope,
+                                           const MailTemplate &item);
+  [[nodiscard]] StorageResult deleteTemplate(const ProfileScope &scope,
+                                             QStringView id,
+                                             quint64 expectedRevision);
 
   // Summaries omit the body, Cc and Bcc. Saving a new draft requires revision
   // zero. Changes and discards must match the last committed revision.

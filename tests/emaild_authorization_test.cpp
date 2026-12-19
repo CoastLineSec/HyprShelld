@@ -58,6 +58,83 @@ QDBusMessage invoke(const QDBusConnection &connection, const QString &method,
   return watcher.reply();
 }
 
+void checkTemplates(const QDBusConnection &editor, const QVariantList &scope,
+                    const QVariantMap &entry, EmailEngineService &service) {
+  const auto profile = scope.first().toString();
+  const auto id = entry.value("templateId").toString();
+  const auto save = [&](const QVariantMap &value) {
+    return invoke(editor, "SaveTemplate", scope + QVariantList{value});
+  };
+  const auto remove = [&](qulonglong revision) {
+    return invoke(editor, "DeleteTemplate", scope + QVariantList{id, revision});
+  };
+  const auto checkList = [&](const QDBusMessage &reply, const QVariantMap &expected) {
+    QCOMPARE(reply.type(), QDBusMessage::ReplyMessage);
+    const auto result = qdbus_cast<QVariantMap>(reply.arguments().value(0));
+    QCOMPARE(result.size(), 3);
+    QCOMPARE(result.value("version"), QVariant(1u));
+    QCOMPARE(result.value("profileId").toString(), profile);
+    QVERIFY(result.contains("templates"));
+    const auto items = qdbus_cast<QVariantList>(result.value("templates"));
+    QCOMPARE(items.size(), expected.isEmpty() ? 0 : 1);
+    if (!items.isEmpty()) {
+      const auto saved = qdbus_cast<QVariantMap>(items.first());
+      QCOMPARE(saved.value("revision").metaType().id(), QMetaType::ULongLong);
+      QCOMPARE(saved, expected);
+    }
+  };
+  const auto invalid = QStringLiteral("org.hyprshelld.Email1.Error.InvalidRequest");
+  const auto conflict = QStringLiteral("org.hyprshelld.Email1.Error.RevisionConflict");
+  const auto unavailable = QStringLiteral("org.hyprshelld.Email1.Error.ProfileUnavailable");
+  for (const auto &key : {"to", "cc", "bcc", "attachments", "identityId", "signatureRange"}) {
+    auto extra = entry;
+    extra.insert(QString::fromLatin1(key), "private@example.test");
+    const auto reply = save(extra);
+    QCOMPARE(reply.errorName(), invalid);
+    QVERIFY(!reply.errorMessage().contains("private@example.test"));
+  }
+  for (const auto &key : entry.keys()) {
+    auto broken = entry;
+    broken.remove(key);
+    QCOMPARE(save(broken).errorName(), invalid);
+    broken.insert(key, 0u);
+    QCOMPARE(save(broken).errorName(), invalid);
+  }
+  checkList(invoke(editor, "ListTemplates", scope), {});
+  auto first = entry;
+  first["revision"] = 1ULL;
+  checkList(save(entry), first);
+  QCOMPARE(save(entry).errorName(), conflict);
+  auto duplicate = entry;
+  duplicate["templateId"] = uuid();
+  QCOMPARE(save(duplicate).errorName(),
+           QStringLiteral("org.hyprshelld.Email1.Error.DuplicateTemplateName"));
+  const auto snapshot = QDebug::toString(service.GetSnapshot());
+  QVERIFY(!snapshot.contains(id) && !snapshot.contains(entry.value("name").toString()) &&
+          !snapshot.contains(entry.value("subject").toString()));
+  for (const auto &stale : {QVariantList{profile, uuid(), 1ULL},
+                            QVariantList{profile, scope.at(1), 2ULL}}) {
+    QCOMPARE(invoke(editor, "ListTemplates", stale).errorName(), unavailable);
+    QCOMPARE(invoke(editor, "SaveTemplate", stale + QVariantList{first}).errorName(),
+             unavailable);
+    QCOMPARE(invoke(editor, "DeleteTemplate", stale + QVariantList{id, 1ULL}).errorName(),
+             unavailable);
+  }
+  checkList(invoke(editor, "ListTemplates", scope), first);
+  auto edited = first;
+  edited["name"] = "Revised invitation";
+  edited["plainBody"] = "Please confirm.";
+  const auto updated = save(edited);
+  edited["revision"] = 2ULL;
+  checkList(updated, edited);
+  QCOMPARE(save(first).errorName(), conflict);
+  QCOMPARE(remove(1).errorName(), conflict);
+  checkList(invoke(editor, "ListTemplates", scope), edited);
+  checkList(remove(2), {});
+  QCOMPARE(save(edited).errorName(), conflict);
+  checkList(invoke(editor, "ListTemplates", scope), {});
+}
+
 } // namespace
 
 class EmaildAuthorizationTest final : public QObject {
@@ -199,6 +276,9 @@ void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
            {"RequestFolderSync", {uuid(), profileId, receipt, 1ULL, QStringLiteral("trash"), false}},
            {"GetRecipientHistory", {profileId, receipt, 1ULL}},
            {"UpdateRecipientHistory", {profileId, receipt, 1ULL, "clear", QString{}}},
+           {"ListTemplates", {profileId, receipt, 1ULL}},
+           {"SaveTemplate", {profileId, receipt, 1ULL, QVariantMap{}}},
+           {"DeleteTemplate", {profileId, receipt, 1ULL, uuid(), 1ULL}},
            {"GetIdentities", {profileId, receipt, 1ULL}},
            {"SetDefaultIdentity", {profileId, receipt, 1ULL, uuid()}},
            {"SetSignature", {profileId, receipt, 1ULL, uuid(), QVariantMap{}}},
@@ -307,7 +387,15 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
       QStringLiteral("org.hyprshelld.Email1.Error.InvalidRequest");
   const auto unavailable =
       QStringLiteral("org.hyprshelld.Email1.Error.ProfileUnavailable");
+  const auto templateId = uuid();
+  const QVariantMap invitation{{"templateId", templateId}, {"revision", 0ULL},
+                               {"name", "Café invitation"}, {"subject", "Workshop details"},
+                               {"plainBody", "Hello,\n<plain text>"}};
   const auto blocked = [&](const QDBusConnection &bus, const QString &error) {
+    QCOMPARE(invoke(bus, "ListTemplates", scope).errorName(), error);
+    QCOMPARE(invoke(bus, "SaveTemplate", scope + QVariantList{invitation}).errorName(), error);
+    QCOMPARE(invoke(bus, "DeleteTemplate", scope + QVariantList{templateId, 1ULL}).errorName(),
+             error);
     QCOMPARE(invoke(bus, list, page).errorName(), error);
     QCOMPARE(invoke(bus, query, page + QVariantList{filters}).errorName(), error);
     QCOMPARE(invoke(bus, get, draft).errorName(), error);
@@ -333,6 +421,9 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
           QStringLiteral("org.hyprshelld.Email1.Error.AuthorityUnavailable"));
   service.setAuthorityAvailable(true);
 
+  const auto afterAuthorityRestore = changed.count();
+  checkTemplates(editor, scope, invitation, service);
+  QCOMPARE(changed.count(), afterAuthorityRestore);
   const auto before = storage.snapshot();
   auto layout = preferencesToVariantMap(before.preferences);
   const auto set = [&](const QDBusConnection &caller, qulonglong revision) {

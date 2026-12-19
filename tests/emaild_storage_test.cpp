@@ -277,6 +277,8 @@ private slots:
   void migratesTextDraftsWithoutChangingRevision();
   void upgradesExistingLocalDrafts();
   void verifiedSendersFollowActiveBindings();
+  void templatesFollowLocalProfiles();
+  void templateLimitsAndRevisions();
   void recipientHistoryFollowsConfirmedMail();
   void signaturesFollowVerifiedIdentities();
   void signatureRangesFollowDraftRevisions();
@@ -2375,6 +2377,141 @@ BEGIN SELECT RAISE(ABORT,'fixture'); END;
   const auto retired = storage.retireProfile(fresh.profileId, fresh.bindingReceipt, 4,
                                              QStringLiteral("remove-empty"));
   QVERIFY(retired.ok() && retired.removed);
+}
+
+void EmaildStorageTest::templatesFollowLocalProfiles() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  auto profile = binding();
+  const auto other = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const ProfileScope second{other.profileId, other.bindingReceipt, 1};
+  const auto database = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.reconcileProfile(other).ok());
+
+  // Upgrading must never turn a private draft into reusable content.
+  const LocalDraft draft{.draftId = id(), .bcc = QStringLiteral("private@example.test"),
+                         .subject = QStringLiteral("Limited distribution"),
+                         .plainBody = QStringLiteral("Private draft text")};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  storage.close();
+  QVERIFY(createLegacyDatabase(database, "DROP TABLE mail_templates; PRAGMA user_version=21;"));
+  QVERIFY(storage.open().ok());
+  const auto empty = storage.listTemplates(scope);
+  QVERIFY(empty.ok() && empty.templates.isEmpty());
+  QCOMPARE(userVersion(database), int(emailStorageSchemaVersion));
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.bcc, draft.bcc);
+
+  MailTemplate item{id(), 0, "Welcome", "The studio", QStringLiteral("Hello 🌿\n\nStudio\tEast")};
+  QVERIFY(storage.saveTemplate(scope, item).ok());
+  QVERIFY(storage.listTemplates(second).templates.isEmpty());
+  QCOMPARE(storage.deleteTemplate(second, item.id, 1).error, StorageError::Conflict);
+  const MailTemplate different{item.id, 0, item.name, {}, "Other account"};
+  QVERIFY(storage.saveTemplate(second, different).ok());
+  QCOMPARE(storage.listDrafts(second, 0, 1).drafts.size(), 0);
+  storage.close();
+  QVERIFY(storage.open().ok());
+  requirePrivateTree(storage.rootPath(), scope.profileId);
+  const auto saved = storage.listTemplates(scope);
+  QVERIFY(saved.ok());
+  QCOMPARE(saved.templates.size(), 1);
+  QCOMPARE(saved.templates.first().id, item.id);
+  QCOMPARE(saved.templates.first().revision, 1ULL);
+  QCOMPARE(saved.templates.first().subject, item.subject);
+  QCOMPARE(saved.templates.first().plainBody, item.plainBody);
+  QCOMPARE(storage.listTemplates(second).templates.first().plainBody, different.plainBody);
+
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  QVERIFY(!storage.listTemplates(scope).ok());
+  QVERIFY(!storage.deleteTemplate(scope, item.id, 1).ok());
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 3;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope fresh{profile.profileId, profile.bindingReceipt, 3};
+  item.revision = 1;
+  for (const auto &stale : {scope, ProfileScope{profile.profileId, profile.bindingReceipt, 1}}) {
+    QVERIFY(!storage.listTemplates(stale).ok());
+    QVERIFY(!storage.saveTemplate(stale, item).ok());
+    QVERIFY(!storage.deleteTemplate(stale, item.id, 1).ok());
+  }
+  QCOMPARE(storage.listTemplates(fresh).templates.first().plainBody, item.plainBody);
+  QVERIFY(storage.deleteTemplate(fresh, item.id, 1).ok());
+  QCOMPARE(storage.readDraft(fresh, draft.draftId).draft.plainBody, draft.plainBody);
+
+  // The second profile holds just a template. It is still local work.
+  QVERIFY(storage.prepareProfilePause(second.profileId, second.bindingReceipt, 2).ok());
+  const auto retired = storage.retireProfile(second.profileId, second.bindingReceipt, 2, u"remove-empty");
+  QVERIFY(retired.ok() && !retired.removed);
+  QCOMPARE(retired.storedItems, 1ULL);
+}
+
+void EmaildStorageTest::templateLimitsAndRevisions() {
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto database = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+
+  MailTemplate item{id(), 0, QStringLiteral("Résumé"), "Summary", {}};
+  const auto malformed = [&](const MailTemplate &bad) {
+    const auto rejected = storage.saveTemplate(scope, bad);
+    QCOMPARE(rejected.error, StorageError::InvalidValue);
+    QCOMPARE(rejected.detail, u"invalid-template");
+  };
+  malformed({"00000000-0000-0000-0000-000000000000", 0, item.name, item.subject, {}});
+  malformed({item.id, 0, item.name, " ", "\n\t"});
+  malformed({item.id, 0, item.name, "Two\nlines", {}});
+  malformed({item.id, 0, item.name, QString(999, u'a'), {}});
+  malformed({item.id, 0, item.name, {}, QString(32769, u'a')});
+  malformed({item.id, 0, item.name, {}, QString(1, QChar(0xd800))});
+  malformed({item.id, 0, item.name, "Subject", QString(1, QChar(1))});
+  for (const auto &name : {QString{}, QStringLiteral(" leading"), QStringLiteral("trailing "),
+                           QStringLiteral("Line\nbreak"), QString(81, u'a')})
+    malformed({item.id, 0, name, item.subject, {}});
+  QVERIFY(storage.listTemplates(scope).templates.isEmpty());
+
+  QVERIFY(storage.saveTemplate(scope, item).ok());
+  QCOMPARE(storage.saveTemplate(scope, item).error, StorageError::Conflict);
+  MailTemplate duplicate{id(), 0, QStringLiteral("RÉSUMÉ"), {}, "Other"};
+  QCOMPARE(storage.saveTemplate(scope, duplicate).detail, u"duplicate-template-name");
+  item.revision = 1;
+  item.name = QString(80, u'a');
+  item.subject = QString(998, u's');
+  item.plainBody = QString(32768, u'b');
+  QVERIFY(storage.saveTemplate(scope, item).ok());
+  QCOMPARE(storage.saveTemplate(scope, item).detail, u"template-conflict");
+  QCOMPARE(storage.deleteTemplate(scope, item.id, 0).error, StorageError::InvalidValue);
+  QCOMPARE(storage.deleteTemplate(scope, item.id, 1).error, StorageError::Conflict);
+  QVERIFY(storage.saveTemplate(scope, duplicate).ok());
+  duplicate.revision = 1;
+  duplicate.name = item.name;
+  QCOMPARE(storage.saveTemplate(scope, duplicate).detail, u"duplicate-template-name");
+  const auto updated = storage.listTemplates(scope);
+  QCOMPARE(updated.templates.size(), 2);
+  QCOMPARE(updated.templates.first().revision, 2ULL);
+  QCOMPARE(updated.templates.first().plainBody, item.plainBody);
+  QCOMPARE(updated.templates.last().name, QStringLiteral("RÉSUMÉ"));
+
+  for (int n = 2; n < maximumMailTemplates; ++n)
+    QVERIFY(storage.saveTemplate(scope, {id(), 0, QString::number(n), "Subject", {}}).ok());
+  const MailTemplate extra{id(), 0, "Extra", "Subject", {}};
+  QCOMPARE(storage.saveTemplate(scope, extra).detail, u"template-limit");
+  item.revision = 2;
+  QVERIFY(storage.saveTemplate(scope, item).ok());
+  QVERIFY(storage.deleteTemplate(scope, item.id, 3).ok());
+  QCOMPARE(storage.deleteTemplate(scope, item.id, 3).error, StorageError::Conflict);
+  QCOMPARE(storage.saveTemplate(scope, item).error, StorageError::Conflict);
+  QVERIFY(storage.saveTemplate(scope, extra).ok());
+  QCOMPARE(storage.listTemplates(scope).templates.size(), maximumMailTemplates);
+
+  // A malformed row must not return a partial list to the editor.
+  QVERIFY(createLegacyDatabase(database, "UPDATE mail_templates SET name_key='zzz' WHERE name='Extra'"));
+  const auto corrupt = storage.listTemplates(scope);
+  QVERIFY(!corrupt.ok() && corrupt.templates.isEmpty());
 }
 
 void EmaildStorageTest::recipientHistoryFollowsConfirmedMail() {

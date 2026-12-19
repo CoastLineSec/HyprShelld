@@ -17,7 +17,8 @@ Item {
     readonly property bool available: !!scope && mail.available && !lifecycleBlocked
     readonly property bool editing: editor.active
     readonly property EmailComposer composer: editor.item as EmailComposer
-    readonly property bool unsavedChanges: !!composer && composer.unsavedChanges
+    readonly property bool templatesOpen: templates.visible
+    readonly property bool unsavedChanges: templates.dirty || !!templates.pending || (!!composer && composer.unsavedChanges)
     property var rows: []
     property bool more: false
     property int offset: 0
@@ -25,7 +26,7 @@ Item {
     property string error: ""
     property bool refreshQueued: false
     property var session: null
-    readonly property bool querying: available && !previewOpen && !editing && (!pending || pending === "list")
+    readonly property bool querying: available && !previewOpen && !templatesOpen && !editing && (!pending || pending === "list")
     readonly property bool ready: querying && !pending && !debounce.running
     readonly property bool filtered: !!search.text.trim() || recoveredFilter.checked || attachmentFilter.checked
     readonly property bool confirmingDiscard: confirm.visible
@@ -118,7 +119,7 @@ Item {
     }
 
     function reload() {
-        if (!visible || editing || previewOpen || !available || debounce.running || confirm.visible)
+        if (!visible || editing || previewOpen || templatesOpen || !available || debounce.running || confirm.visible)
             return;
         if (pending) {
             refreshQueued = true;
@@ -283,6 +284,9 @@ Item {
                     Layout.fillWidth: true
                     spacing: 4
                     Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
                         text: qsTr("Local drafts")
                         color: ShellTheme.onSurface
                         font.pixelSize: ControlMetrics.precise ? 19 : 23
@@ -316,6 +320,14 @@ Item {
                     enabled: root.ready && root.selectedCount > 0
                     text: root.discarding ? qsTr("Discarding…") : qsTr("Discard (%1)").arg(root.selectedCount)
                     onClicked: root.askDiscard()
+                }
+                DraftButton {
+                    id: templateButton
+                    objectName: "emailDraftTemplates"
+                    visible: !root.selecting
+                    enabled: root.ready
+                    text: qsTr("Templates")
+                    onClicked: templates.browse()
                 }
                 DraftButton {
                     id: compose
@@ -638,6 +650,16 @@ Item {
         }
     }
 
+    EmailTemplates {
+        id: templates
+        mail: root.mail
+        available: root.available && root.visible
+        scope: root.scope
+        account: root.profile.accountName || ""
+        onChosen: (subject, plainBody) => root.begin({draftId: root.mail.newDraftId(),
+            revision: "0", fresh: "template", subject, plainBody})
+    }
+
     Loader {
         id: editor
         anchors.fill: parent
@@ -649,6 +671,8 @@ Item {
             profile: root.scope === session.scope ? root.profile : null
             available: root.available && root.scope === session.scope
             lifecycleBlocked: root.lifecycleBlocked
+            templateOpen: root.templatesOpen
+            onTemplateRequested: (subject, plainBody) => templates.copyText(subject, plainBody)
             onOutboxRequested: {
                 root.mail.releaseRecipientHistory(session.scope);
                 editor.active = false;

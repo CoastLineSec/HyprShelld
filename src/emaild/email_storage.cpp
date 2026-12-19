@@ -1240,6 +1240,19 @@ CREATE TABLE IF NOT EXISTS recipient_history (
 );
 PRAGMA user_version=21;
 )SQL";
+  // Templates are authored separately from drafts. Never infer reusable
+  // text from existing messages or copy their private envelope fields.
+  constexpr auto templates = R"SQL(
+CREATE TABLE IF NOT EXISTS mail_templates (
+  template_id TEXT PRIMARY KEY NOT NULL CHECK(length(template_id)=36),
+  revision INTEGER NOT NULL CHECK(revision>0),
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+  name_key TEXT NOT NULL UNIQUE,
+  subject TEXT NOT NULL CHECK(length(subject)<=998),
+  plain_body TEXT NOT NULL CHECK(length(plain_body)<=32768)
+);
+PRAGMA user_version=22;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1262,8 +1275,8 @@ PRAGMA user_version=21;
                      execute(database, "ALTER TABLE folders ADD COLUMN arrival_mark "
                                        "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
                     execute(database, arrivals) && execute(database, signatures) &&
-                    execute(database, recipients) && execute(database, conversationIndexes) &&
-                    commit(database);
+                    execute(database, recipients) && execute(database, templates) &&
+                    execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1291,6 +1304,15 @@ readOptionalUnsignedColumn(sqlite3_stmt *statement, const int column) {
   return value ? QString::fromUtf8(reinterpret_cast<const char *>(value),
                                    sqlite3_column_bytes(statement, column))
                : QString{};
+}
+
+[[nodiscard]] bool validTemplate(const MailTemplate &item) {
+  return validUuid(item.id) && validSqliteUnsigned(item.revision) &&
+         validSingleLine(item.name, maximumTemplateName) &&
+         !item.name.isEmpty() && item.name == item.name.trimmed() &&
+         validSingleLine(item.subject, maximumTemplateSubject) &&
+         validBoundedText(item.plainBody, maximumTemplateBody, true) &&
+         (!item.subject.trimmed().isEmpty() || !item.plainBody.trimmed().isEmpty());
 }
 
 [[nodiscard]] bool validDraft(const LocalDraft &draft) {
@@ -1946,6 +1968,10 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                     {QStringLiteral("position"), QStringLiteral("binding_receipt"),
                      QStringLiteral("binding_generation"), QStringLiteral("recipient_key"),
                      QStringLiteral("mailbox")}) &&
+         hasColumns(database, u"mail_templates",
+                    {QStringLiteral("template_id"), QStringLiteral("revision"),
+                     QStringLiteral("name"), QStringLiteral("name_key"),
+                     QStringLiteral("subject"), QStringLiteral("plain_body")}) &&
          hasColumns(database, u"outbox_reviews",
                     {QStringLiteral("outbox_id"), QStringLiteral("binding_generation"),
                      QStringLiteral("draft_revision"), QStringLiteral("issue")}) &&
@@ -2398,6 +2424,7 @@ public:
             database,
             "SELECT (SELECT count(*) FROM sending_identities)+"
             "(SELECT count(*) FROM identity_signatures)+"
+            "(SELECT count(*) FROM mail_templates)+"
             "(SELECT count(*) FROM folders WHERE ?1=0 OR binding_generation=0 "
             "OR local_alias<>'')+"
             "(SELECT count(*) FROM messages WHERE ?1=0 OR binding_generation=0 "
@@ -2993,6 +3020,122 @@ IdentityResult EmailStorage::readIdentities(const ProfileScope &scope) const {
   if (!opened.ok())
     return {opened};
   return senderDirectory(database.get(), scope, true);
+}
+
+TemplateListResult EmailStorage::listTemplates(const ProfileScope &scope) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return {opened};
+
+  const TemplateListResult failed{{StorageError::StorageFailure,
+                                    QStringLiteral("template-read-failed")}};
+  Statement rows;
+  if (!rows.prepare(database.get(),
+                    "SELECT template_id,revision,name,subject,plain_body,name_key "
+                    "FROM mail_templates ORDER BY name_key LIMIT ?") ||
+      !bindUnsigned(rows.get(), 1, maximumMailTemplates + 1))
+    return failed;
+  TemplateListResult result;
+  int step;
+  while ((step = sqlite3_step(rows.get())) == SQLITE_ROW) {
+    auto *row = rows.get();
+    MailTemplate item{readTextColumn(row, 0), readUnsignedColumn(row, 1),
+                      readTextColumn(row, 2), readTextColumn(row, 3), readTextColumn(row, 4)};
+    if (result.templates.size() >= maximumMailTemplates ||
+        sqlite3_column_type(row, 1) != SQLITE_INTEGER || !item.revision ||
+        !validTemplate(item) || readTextColumn(row, 5) != item.name.toCaseFolded())
+      return failed;
+    result.templates.append(std::move(item));
+  }
+  if (step != SQLITE_DONE)
+    return failed;
+  return result;
+}
+
+StorageResult EmailStorage::saveTemplate(const ProfileScope &scope,
+                                         const MailTemplate &item) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validTemplate(item))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-template")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+
+  // Reserve the writer across revision, name and capacity checks. SQLite's
+  // NOCASE only folds ASCII, so use the same Unicode key as the editor.
+  auto *db = database.get();
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("template-save-failed")};
+  if (!begin(db))
+    return failed;
+  const auto key = item.name.toCaseFolded();
+  Statement check;
+  if (!check.prepare(db,
+          "SELECT (SELECT revision FROM mail_templates WHERE template_id=?1),"
+          "EXISTS(SELECT 1 FROM mail_templates WHERE name_key=?2 AND template_id<>?1),"
+          "(SELECT count(*) FROM mail_templates)") ||
+      !bindText(check.get(), 1, item.id) || !bindText(check.get(), 2, key) ||
+      sqlite3_step(check.get()) != SQLITE_ROW) {
+    rollback(db);
+    return failed;
+  }
+  const auto current = readUnsignedColumn(check.get(), 0);
+  const bool duplicate = sqlite3_column_int(check.get(), 1) != 0;
+  const bool full = sqlite3_column_int64(check.get(), 2) >= maximumMailTemplates;
+  if (sqlite3_step(check.get()) != SQLITE_DONE) {
+    rollback(db);
+    return failed;
+  }
+  if (item.revision != current) {
+    rollback(db);
+    return {StorageError::Conflict, QStringLiteral("template-conflict")};
+  }
+  if (duplicate || (!current && full)) {
+    rollback(db);
+    return {StorageError::InvalidValue, duplicate ? QStringLiteral("duplicate-template-name")
+                                                   : QStringLiteral("template-limit")};
+  }
+  if (!validSqliteUnsigned(current + 1)) {
+    rollback(db);
+    return {StorageError::GenerationExhausted, QStringLiteral("template-revision-exhausted")};
+  }
+
+  Statement write;
+  if (!write.prepare(db, current
+          ? "UPDATE mail_templates SET revision=?,name=?,name_key=?,subject=?,plain_body=? "
+            "WHERE template_id=?"
+          : "INSERT INTO mail_templates(revision,name,name_key,subject,plain_body,template_id) "
+            "VALUES(?,?,?,?,?,?)") ||
+      !bindUnsigned(write.get(), 1, current + 1) ||
+      !bindText(write.get(), 2, item.name) || !bindText(write.get(), 3, key) ||
+      !bindText(write.get(), 4, item.subject) || !bindText(write.get(), 5, item.plainBody) ||
+      !bindText(write.get(), 6, item.id) || sqlite3_step(write.get()) != SQLITE_DONE ||
+      sqlite3_changes(db) != 1 || !commit(db)) {
+    rollback(db);
+    return failed;
+  }
+  return {};
+}
+
+StorageResult EmailStorage::deleteTemplate(const ProfileScope &scope, QStringView id,
+                                           const quint64 expectedRevision) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(id) || !expectedRevision || !validSqliteUnsigned(expectedRevision))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-template")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  Statement remove;
+  if (!remove.prepare(database.get(), "DELETE FROM mail_templates WHERE template_id=? AND revision=?") ||
+      !bindText(remove.get(), 1, id) || !bindUnsigned(remove.get(), 2, expectedRevision) ||
+      sqlite3_step(remove.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, QStringLiteral("template-delete-failed")};
+  if (sqlite3_changes(database.get()) != 1)
+    return {StorageError::Conflict, QStringLiteral("template-conflict")};
+  return {};
 }
 
 RecipientHistoryResult EmailStorage::readRecipientHistory(const ProfileScope &scope) const {

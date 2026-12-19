@@ -46,7 +46,7 @@ EmailButton {
         previous = editor.text;
         // Responses already include their signature in the first saved revision.
         // A saved or imported body is always authoritative when reopened.
-        if (draft.revision === "0" && (!editor.length || draft.fresh === "mailto"))
+        if (draft.revision === "0" && (!editor.length || draft.fresh === "mailto" || draft.fresh === "template"))
             selectSender(settings);
     }
 

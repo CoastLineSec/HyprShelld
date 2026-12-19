@@ -66,6 +66,14 @@ ApplicationWindow {
                 plainBody: "Hello,\n\nIs there still room in the Saturday printmaking class?\n\nThanks,\nAlex"};
             if (operation === "list")
                 draftFinished(operation, scope, {drafts: [draft], hasMore: false}, "");
+            else if (operation === "templates")
+                draftFinished(operation, scope, {templates: [
+                    {templateId: "invitation", revision: "3", name: "Print workshop · Welcome",
+                        subject: "Your place at Saturday’s workshop",
+                        plainBody: "Hello,\n\nYour place at the print workshop is confirmed. We’ll meet at the studio at 10 am on Saturday.\n\nWe’ll provide paper and ink. Please bring a sketch or a photo you’d like to turn into a print.\n\nSee you there!"},
+                    {templateId: "proofs", revision: "2", name: "Proofs ready", subject: "Your proofs are ready",
+                        plainBody: "Thanks for your patience. Your proofs are ready for review."}
+                ]}, "");
             else if (operation === "save")
                 draftFinished(operation, scope, {revision: String(Number(values.revision) + 1)}, "");
             else if (operation === "get")
