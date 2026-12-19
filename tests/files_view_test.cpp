@@ -703,6 +703,111 @@ private slots:
         QVERIFY(dialog->setProperty("client", original));
     }
 
+    void offlineConflicts()
+    {
+        auto *dialog = window->findChild<QObject *>("driveDialog");
+        QVERIFY(dialog);
+        const auto original = dialog->property("client");
+        struct State {
+            std::atomic_int reviews{0}, submitted{0};
+            std::atomic_bool waiting{false};
+        };
+        const auto state = std::make_shared<State>();
+        DriveClient client(this, [state](const QString &, const QVariantMap &, const QVariantMap &request,
+                                         const std::atomic_bool &stop) -> QVariantMap {
+            const auto op = request.value("operation").toString();
+            const auto answer = [](const QVariantMap &entry) {
+                return QVariantMap{{"ok", true}, {"items", QVariantList{entry}}};
+            };
+            if (op == "authorized")
+                return answer({{"name", "Studio"}, {"provider", "nextcloud"}, {"adapter", "webdav"}});
+            if (op == "list")
+                return answer({{"path", "/Photos"}, {"name", "Photos"}, {"folder", true}});
+            const QVariantMap pin{{"path", "/Photos"}, {"local", "/Pictures/Photos"}, {"folder", true},
+                                  {"status", "conflict"}};
+            if (op == "offline")
+                return answer(pin);
+            if (request.value("path") != "/Photos")
+                return {{"ok", false}, {"error", "Wrong selection"}};
+            if (op == "review") {
+                const auto n = ++state->reviews;
+                QVariantList conflicts{QVariantMap{{"path", "/Photos/Map.png"}, {"kind", "missingServer"},
+                                                    {"localSize", 512}}};
+                if (n < 4)
+                    conflicts.append(QVariantMap{{"path", "/Photos/Pier.jpg"}, {"kind", "edited"},
+                        {"localModified", "2026-10-05T15:23:35Z"}, {"serverModified", "2026-10-06T11:47:22Z"},
+                        {"localSize", 16384}, {"serverSize", 18852}, {"token", QString::number(n)}});
+                auto result = answer(pin);
+                result["conflicts"] = conflicts;
+                return result;
+            }
+            if (op == "resolve") {
+                const auto n = ++state->submitted;
+                const QStringList choices{"local", "server", "both"};
+                if (request.value("entry") != "/Photos/Pier.jpg" || request.value("token") != QString::number(n)
+                    || request.value("choice") != choices.value(n - 1))
+                    return {{"ok", false}, {"error", "Wrong decision"}};
+                if (n == 1)
+                    return {{"ok", false}, {"error", "The file changed."}};
+                if (n == 2) {
+                    state->waiting = true;
+                    for (int i = 0; !stop && i < 300; ++i)
+                        QThread::msleep(10);
+                }
+                return answer(pin);
+            }
+            return {{"ok", false}, {"error", "Unexpected request"}};
+        });
+        client.setEnabled(true);
+        QVERIFY(dialog->setProperty("client", QVariant::fromValue(&client)));
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        click("driveEntry-0");
+        click("driveOffline");
+        click("offlineReview");
+        QTRY_VERIFY(item("offlineMissing"));
+        QVERIFY(!item("offlineChoose-both"));
+        QCOMPARE(item("offlineServerVersion")->property("text").toString(), "Missing");
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_VERIFY(item("offlineChoose-both"));
+        QCOMPARE(item("offlineConflictPath")->property("text").toString(), "/Photos/Pier.jpg");
+        capture("offline-conflicts");
+        auto *list = item("offlineConflictList");
+        QVERIFY(list);
+        click("offlineChoose-local");
+        QTRY_VERIFY(item("offlineResolution"));
+        QVERIFY(!item("offlineConflictList"));
+        click("offlineClose");
+        QTRY_VERIFY(!item("offlineConfirm"));
+        QCOMPARE(state->submitted.load(), 0);
+        click("offlineChoose-local");
+        QTRY_VERIFY(item("offlineResolution"));
+        QVERIFY(list->setProperty("currentIndex", 0));
+        QCOMPARE(item("offlineConflictPath")->property("text").toString(), "/Photos/Pier.jpg");
+        click("offlineConfirm");
+        QTRY_COMPARE(client.error(), "The file changed.");
+        QVERIFY(!item("offlineChoose-local"));
+        click("offlineReview");
+        click("offlineConflict-1");
+        click("offlineChoose-server");
+        click("offlineConfirm");
+        QTRY_VERIFY(state->waiting);
+        click("offlineClose");
+        QTRY_VERIFY(!client.busy() && !client.error().isEmpty());
+        QVERIFY(!item("offlineConfirm"));
+        click("offlineReview");
+        click("offlineConflict-1");
+        click("offlineChoose-both");
+        click("offlineConfirm");
+        QTRY_VERIFY(!client.busy() && item("offlineMissing"));
+        QCOMPARE(state->reviews.load(), 4);
+        QCOMPARE(state->submitted.load(), 3);
+        QVERIFY(!item("offlineConflict-1"));
+        click("offlineClose");
+        click("offlineClose");
+        click("driveClose");
+        QVERIFY(dialog->setProperty("client", original));
+    }
+
     void folderRouting()
     {
         FolderRequests service;

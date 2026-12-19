@@ -15,6 +15,11 @@ ShellAppDialog {
     property var copies: []
     property var estimate: null
     property string confirmation
+    property var conflicts: null
+    property var decision: null
+    readonly property bool reviewing: conflicts !== null
+    readonly property var conflict: decision ?? conflicts?.[conflictList.currentIndex] ?? null
+    readonly property bool canResolve: conflict?.kind === "edited" && !!conflict.token
     readonly property var selected: copies[chooser.currentIndex] ?? null
     readonly property bool connected: !!drive
     readonly property bool locked: client.busy
@@ -22,7 +27,8 @@ ShellAppDialog {
     readonly property bool paused: selected?.status === "paused"
 
     objectName: "offlineDialog"
-    title: subject ? qsTr("Keep offline") : connected ? qsTr("Offline copies") : qsTr("Local recovery")
+    title: reviewing ? qsTr("Review conflicts") : subject ? qsTr("Keep offline")
+        : connected ? qsTr("Offline copies") : qsTr("Local recovery")
     anchors.centerIn: parent
     width: Math.min(578, parent.width - 24)
     height: Math.min(550, parent.height - 24)
@@ -49,15 +55,45 @@ ShellAppDialog {
         client.request(drive, {operation: "estimate", path: row.path, folder: row.folder});
     }
     function clearSelection() {
+        conflicts = null;
+        decision = null;
         confirmation = "";
         estimate = null;
         subject = null;
         copies = [];
     }
+    function choose(choice) {
+        if (locked || !canResolve || confirmation)
+            return;
+        decision = conflict;
+        confirmation = choice;
+    }
     function request(op) {
+        if (!selected || !connected || locked)
+            return;
+        const data = {operation: op, path: selected.path};
+        if (op === "resolve") {
+            if (!decision || !canResolve || !["local", "server", "both"].includes(confirmation))
+                return;
+            data.entry = decision.path;
+            data.token = decision.token;
+            data.choice = confirmation;
+        }
+        // Cancellation has no completion signal. Never reuse a submitted decision.
+        conflicts = null;
+        decision = null;
         confirmation = "";
-        if (selected && connected && !locked)
-            client.request(drive, {operation: op, path: selected.path});
+        client.request(drive, data);
+    }
+    function version(size, modified) {
+        if (typeof size !== "number" || size < 0)
+            return qsTr("Size unavailable");
+        const date = new Date(modified || "");
+        const bytes = Qt.locale().formattedDataSize(size);
+        return isNaN(date.getTime()) ? bytes : bytes + "  ·  " + ShellTime.formatDateTime(date, false);
+    }
+    function resolutionLabel(choice) {
+        return choice === "local" ? qsTr("Use local") : choice === "server" ? qsTr("Use server") : qsTr("Keep both");
     }
     function showLocal(path, folder) {
         const slash = path.lastIndexOf("/");
@@ -100,13 +136,25 @@ ShellAppDialog {
                 if (op === "pin" && (result.ok || index >= 0))
                     panel.subject = null;
             }
-            if (result.ok && ["pin", "sync", "keepBoth", "resume", "free"].includes(op))
+            if (!result.ok)
+                return;
+            if (["pin", "sync", "resolve", "resume", "free"].includes(op))
                 panel.files.refresh();
+            if (panel.selected?.path !== path || panel.selected?.status !== "conflict")
+                return;
+            if (op === "review") {
+                panel.conflicts = result.conflicts ?? [];
+                conflictList.currentIndex = panel.conflicts.length ? 0 : -1;
+                conflictList.forceActiveFocus(Qt.TabFocusReason);
+            } else if (op === "resolve") {
+                panel.request("review");
+            }
         }
     }
 
     component Line: Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         textFormat: Text.PlainText
         color: ShellTheme.onSurface
         wrapMode: Text.Wrap
@@ -184,7 +232,7 @@ ShellAppDialog {
                     }
                 }
                 ColumnLayout {
-                    visible: !panel.subject
+                    visible: !panel.subject && !panel.reviewing
                     Layout.fillWidth: true
                     spacing: 10
                     Line {
@@ -257,11 +305,11 @@ ShellAppDialog {
                                 onClicked: panel.request(panel.paused ? "resume" : "pause")
                             }
                             ShellButton {
-                                objectName: "offlineKeepBoth"
+                                objectName: "offlineReview"
                                 Layout.fillWidth: true
-                                visible: panel.connected && !panel.frozen && !panel.paused && !!panel.selected?.canKeepBoth
-                                text: qsTr("Keep both…")
-                                onClicked: panel.confirmation = "keepBoth"
+                                visible: panel.connected && panel.selected?.status === "conflict"
+                                text: qsTr("Review conflicts…")
+                                onClicked: panel.request("review")
                             }
                             ShellButton {
                                 objectName: "offlineStop"
@@ -289,14 +337,123 @@ ShellAppDialog {
                             visible: !!panel.confirmation
                             text: panel.confirmation === "free" ? qsTr("Remove the local copy if it has no changes? Check the drive first. Files will only delete local data.")
                                 : panel.confirmation === "stop" ? qsTr("Stop syncing permanently? Your local and drive copies will remain.")
-                                : panel.confirmation === "forget" ? qsTr("Remove this stopped selection from Offline copies? All files will remain. Choose an unused location to sync it again.")
-                                : qsTr("Preserve conflicting local files separately and use the drive versions in this copy?")
+                                : qsTr("Remove this stopped selection from Offline copies? All files will remain. Choose an unused location to sync it again.")
                         }
+                    }
+                }
+                ColumnLayout {
+                    visible: panel.reviewing
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Line {
+                        text: panel.conflicts?.length
+                            ? qsTr("Select a file to compare versions (%1 remaining).").arg(panel.conflicts.length)
+                            : qsTr("No conflicts to review. Go back and choose Sync now to check for changes.")
+                        color: ShellTheme.onSurfaceMuted
+                        visible: !panel.confirmation
+                    }
+                    ListView {
+                        id: conflictList
+                        objectName: "offlineConflictList"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(3, count) * 40
+                        visible: !panel.confirmation && count > 0
+                        enabled: visible
+                        activeFocusOnTab: true
+                        clip: true
+                        model: panel.conflicts ?? []
+                        ScrollBar.vertical: ShellScrollBar {}
+                        Accessible.name: qsTr("Conflicting files")
+                        delegate: ShellItemDelegate {
+                            id: row
+                            required property int index
+                            required property var modelData
+                            objectName: "offlineConflict-" + index
+                            width: conflictList.width
+                            height: 40
+                            selectedOption: index === conflictList.currentIndex
+                            Accessible.name: modelData.path
+                            onClicked: conflictList.currentIndex = index
+                            contentItem: Line {
+                                text: row.modelData.path
+                                elide: Text.ElideMiddle
+                                maximumLineCount: 1
+                            }
+                        }
+                    }
+                    Line {
+                        objectName: "offlineConflictPath"
+                        visible: !!panel.conflict
+                        text: panel.conflict?.path ?? ""
+                        wrapMode: Text.WrapAnywhere
+                        font.weight: Font.DemiBold
+                    }
+                    GridLayout {
+                        visible: !!panel.conflict
+                        Layout.fillWidth: true
+                        columns: panel.width > 425 ? 2 : 1
+                        columnSpacing: 14
+                        rowSpacing: 4
+                        Repeater {
+                            model: ["local", "server"]
+                            delegate: ColumnLayout {
+                                id: side
+                                required property string modelData
+                                readonly property bool local: modelData === "local"
+                                readonly property bool missing: panel.conflict?.kind === "missingBoth"
+                                    || panel.conflict?.kind === (local ? "missingLocal" : "missingServer")
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                spacing: 2
+                                Line {
+                                    text: side.local ? qsTr("Local") : qsTr("Server")
+                                    color: ShellTheme.onSurfaceMuted
+                                }
+                                Line {
+                                    objectName: side.local ? "offlineLocalVersion" : "offlineServerVersion"
+                                    text: !panel.conflict ? "" : side.missing ? qsTr("Missing")
+                                        : panel.conflict.folder ? qsTr("Folder")
+                                        : side.local ? panel.version(panel.conflict.localSize, panel.conflict.localModified)
+                                        : panel.version(panel.conflict.serverSize, panel.conflict.serverModified)
+                                    color: side.missing ? ShellTheme.warning : ShellTheme.onSurface
+                                }
+                            }
+                        }
+                    }
+                    Line {
+                        objectName: "offlineMissing"
+                        visible: !!panel.conflict && !panel.canResolve
+                        color: ShellTheme.warning
+                        text: qsTr("Restore missing items to their original locations, then sync again. You can also stop syncing this selection. Files won’t delete either copy.")
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: panel.width > 410 ? 3 : 1
+                        visible: panel.canResolve && !panel.confirmation
+                        Repeater {
+                            model: ["both", "local", "server"]
+                            delegate: ShellButton {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                objectName: "offlineChoose-" + modelData
+                                text: qsTr("%1…").arg(panel.resolutionLabel(modelData))
+                                onClicked: panel.choose(modelData)
+                            }
+                        }
+                    }
+                    Line {
+                        objectName: "offlineResolution"
+                        visible: !!panel.confirmation
+                        text: panel.confirmation === "local"
+                            ? qsTr("Save the server version in Earlier copies and replace it on the drive with your local file?")
+                            : panel.confirmation === "server"
+                            ? qsTr("Save your local file in Earlier copies and replace it with the server version?")
+                            : qsTr("Save both versions in Earlier copies and use the server version for the synced file?")
                     }
                 }
                 ShellCheckBox {
                     objectName: "offlineSchedule"
-                    visible: panel.connected && !panel.subject && !panel.confirmation
+                    visible: panel.connected && !panel.subject && !panel.confirmation && !panel.reviewing
                     text: qsTr("Sync offline copies automatically")
                     checked: panel.client.scheduling
                     onToggled: panel.client.scheduling = checked
@@ -315,12 +472,15 @@ ShellAppDialog {
             Layout.alignment: Qt.AlignRight
             ShellButton {
                 objectName: "offlineClose"
-                text: panel.locked || panel.confirmation ? qsTr("Cancel") : qsTr("Close")
+                text: panel.locked || panel.confirmation ? qsTr("Cancel") : panel.reviewing ? qsTr("Back") : qsTr("Close")
                 onClicked: {
                     if (panel.locked)
                         panel.client.cancel();
-                    else if (panel.confirmation)
+                    else if (panel.confirmation) {
+                        panel.decision = null;
                         panel.confirmation = "";
+                    } else if (panel.reviewing)
+                        panel.conflicts = null;
                     else
                         panel.close();
                 }
@@ -329,9 +489,10 @@ ShellAppDialog {
                 objectName: "offlineConfirm"
                 visible: !!panel.confirmation
                 enabled: !panel.locked
-                text: panel.confirmation === "stop" ? qsTr("Stop syncing") : panel.confirmation === "free" ? qsTr("Free up space")
-                    : panel.confirmation === "forget" ? qsTr("Forget selection") : qsTr("Keep both")
-                onClicked: panel.request(panel.confirmation)
+                text: panel.reviewing ? panel.resolutionLabel(panel.confirmation)
+                    : panel.confirmation === "stop" ? qsTr("Stop syncing")
+                    : panel.confirmation === "free" ? qsTr("Free up space") : qsTr("Forget selection")
+                onClicked: panel.request(panel.reviewing ? "resolve" : panel.confirmation)
             }
             ShellButton {
                 objectName: "offlinePin"

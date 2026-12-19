@@ -2,6 +2,7 @@
 #include "drive_local.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QObject>
@@ -31,7 +32,7 @@ QString journalError() { return tr("Offline records are unavailable. Check permi
 QString changed() { return tr("The drive or local folder changed. Check both locations before continuing."); }
 QString unsupported() { return tr("This drive or selection does not support guarded offline updates. Save a copy instead."); }
 QString limits() { return tr("Check the offline storage limit, file sizes and number of items."); }
-QString conflict() { return tr("Both copies changed. Keep both to save the local version separately and use the drive version."); }
+QString conflict() { return tr("Both copies changed. Review conflicts to choose a version for each file."); }
 QString uncertain() { return tr("Upload unconfirmed. Check the drive and sync again to compare both copies."); }
 QString digest(const QByteArray &bytes)
 {
@@ -220,6 +221,7 @@ struct Item {
     QString revision;
     QString hash;
     QString id;
+    QString modified;
 };
 
 using Tree = QMap<QString, Item>;
@@ -246,6 +248,7 @@ bool fingerprint(int fd, Item &item)
         || before.st_ctim.tv_sec != after.st_ctim.tv_sec || before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
         return false;
     item.id = inode(after);
+    item.modified = QDateTime::fromSecsSinceEpoch(after.st_mtim.tv_sec, QTimeZone::UTC).toString(Qt::ISODate);
     item.size = after.st_size;
     item.hash = QString::fromLatin1(hash.result().toHex());
     return true;
@@ -342,6 +345,7 @@ struct Inventory {
             } else {
                 Item item;
                 item.revision = row.value("revision").toString();
+                item.modified = row.value("modified").toString();
                 item.size = row.value("size", -1).toLongLong();
                 if (!strongRevision(item.revision))
                     return unsupported();
@@ -451,7 +455,7 @@ struct Sync {
         Item check;
         struct stat before{};
         if (!item.folder && (!localFile.open(localPath(key), false) || ::fstat(localFile.file.handle(), &before)
-            || !snapshot(localFile.file, copy) || !fingerprint(copy.fileName(), check) || check.hash != item.hash))
+            || inode(before) != item.id || !snapshot(localFile.file, copy) || !fingerprint(copy.fileName(), check) || check.hash != item.hash))
             return changed();
         pin["intent"] = Map{{"path", key}, {"hash", item.hash}, {"revision", revision}, {"folder", item.folder}};
         if (!save("attention", uncertain()))
@@ -481,7 +485,50 @@ struct Sync {
         return {};
     }
 
-    QString download(const QString &key, Item incoming, const Item &existing, bool preserve, bool compare)
+    // Recovery copies are durable and discoverable before either live version
+    // is replaced. A failed write may leave a copy, but cannot authorize a write.
+    QString archiveVersion(const QString &source, const Item &version, const QString &name)
+    {
+        QString folder;
+        if (pin.contains("savedCopy")) {
+            folder = parentOf(pin.value("savedCopy").toString());
+            if (folder == local || (folder != parentOf(local) && parentOf(folder) != parentOf(local)))
+                return changed();
+        }
+        if (folder.isEmpty() || absent(folder)) {
+            QTemporaryDir backups(parentOf(local) + "/Earlier copies-XXXXXX");
+            if (!backups.isValid())
+                return tr("Cannot create a folder for earlier copies.");
+            folder = backups.path();
+            backups.setAutoRemove(false);
+        }
+        const auto target = QDir(folder).filePath(name);
+        const Descriptor dest(openLocal(folder, true));
+        const Descriptor parent(openLocal(parentOf(folder), true));
+        const Descriptor in(openLocal(source, false));
+        QFile file;
+        LocalTransfer copy;
+        const auto failed = tr("Cannot save the earlier version. Check permissions and free space.");
+        if (!valid() || dest.fd < 0 || parent.fd < 0 || in.fd < 0 || !file.open(in.fd, QFile::ReadOnly)
+            || !copy.open(target, true))
+            return failed;
+        qint64 left = version.size;
+        while (left > 0) {
+            const auto chunk = file.read(qMin<qint64>(left, 256 * 1024));
+            if (chunk.isEmpty() || copy.file.write(chunk) != chunk.size())
+                return failed;
+            left -= chunk.size();
+        }
+        Item written;
+        if (!valid() || !copy.publish() || ::fsync(dest.fd) || ::fsync(parent.fd)
+            || !fingerprint(target, written) || written.hash != version.hash)
+            return failed;
+        pin["savedCopy"] = target;
+        return {};
+    }
+
+    QString download(const QString &key, Item incoming, const Item &existing, bool preserve, bool compare,
+                     const QString &choice = {})
     {
         const auto output = localPath(key);
         const auto parent = parentOf(output);
@@ -512,6 +559,9 @@ struct Sync {
             return changed();
         incoming.hash = received.hash;
         if (compare) {
+            Item verify;
+            if (!fingerprint(output, verify) || existing.id != verify.id || existing.hash != verify.hash)
+                return changed();
             if (incoming.hash == existing.hash) {
                 base[key] = baseline(incoming);
                 pin.remove("intent");
@@ -522,6 +572,23 @@ struct Sync {
                 return conflict();
             }
         }
+        if (preserve) {
+            const auto suffix = QUuid::createUuid().toString(QUuid::WithoutBraces) + "-" + nameOf(output).left(48);
+            if (choice == "local" || choice == "both") {
+                const auto error = archiveVersion(staged, incoming, "Drive-" + suffix);
+                if (!error.isEmpty())
+                    return error;
+            }
+            if (choice != "local") {
+                const auto error = archiveVersion(output, existing, "Local-" + suffix);
+                if (!error.isEmpty())
+                    return error;
+            }
+            if (!save("conflict", conflict()))
+                return journalError();
+            if (choice == "local")
+                return upload(key, existing, revision);
+        }
         const Descriptor temp(openLocal(staging.path(), true));
         if (temp.fd < 0 || !valid())
             return changed();
@@ -529,29 +596,8 @@ struct Sync {
             if (::renameat2(temp.fd, "incoming", dir.fd, filename.constData(), RENAME_NOREPLACE))
                 return changed();
         } else {
-            // Keep all conflicts for this selection together, outside the
-            // synchronized tree. Older records used the local parent directly.
-            QString savedFolder;
-            Descriptor destination(-1);
-            if (preserve) {
-                if (pin.contains("savedCopy")) {
-                    savedFolder = parentOf(pin.value("savedCopy").toString());
-                    if (savedFolder == local || (savedFolder != parentOf(local) && parentOf(savedFolder) != parentOf(local)))
-                        return changed();
-                }
-                if (savedFolder.isEmpty() || absent(savedFolder)) {
-                    QTemporaryDir backups(parentOf(local) + "/Earlier copies-XXXXXX");
-                    if (!backups.isValid())
-                        return tr("Cannot create a folder for earlier copies.");
-                    savedFolder = backups.path();
-                    backups.setAutoRemove(false);
-                }
-                destination.fd = openLocal(savedFolder, true);
-                if (destination.fd < 0)
-                    return tr("Cannot open the folder for earlier copies.");
-            }
             Item verify;
-            if (!fingerprint(output, verify) || existing.id != verify.id || existing.hash != verify.hash)
+            if (!fingerprint(output, verify) || existing.id != verify.id || existing.hash != verify.hash || !valid())
                 return changed();
             if (::renameat2(temp.fd, "incoming", dir.fd, filename.constData(), RENAME_EXCHANGE))
                 return changed();
@@ -563,15 +609,6 @@ struct Sync {
                 status = "conflict";
                 return tr("The local copy changed during sync. Review the displaced file at %1.").arg(staged);
             }
-            if (preserve) {
-                const auto backup = QFile::encodeName("Local-" + QUuid::createUuid().toString(QUuid::WithoutBraces)
-                                                     + "-" + nameOf(output).left(48));
-                if (::renameat2(temp.fd, "incoming", destination.fd, backup.constData(), RENAME_NOREPLACE))
-                    return tr("Your earlier copy is preserved at %1.").arg(staged);
-                pin["savedCopy"] = QDir(savedFolder).filePath(QFile::decodeName(backup));
-                if (::fsync(destination.fd))
-                    return changed();
-            }
             staging.setAutoRemove(true);
         }
         if (::fsync(dir.fd))
@@ -581,7 +618,7 @@ struct Sync {
         return {};
     }
 
-    QString apply(bool keepBoth)
+    QString scan(QStringList &keys, bool reviewing)
     {
         if (!valid())
             return changed();
@@ -600,7 +637,7 @@ struct Sync {
             if (!remote.tree.contains(it.key()) || !disk.tree.contains(it.key()))
                 ++missing;
         }
-        if (missing || !remote.tree.contains(path)) {
+        if (!reviewing && (missing || !remote.tree.contains(path))) {
             status = "conflict";
             return missing >= 3 ? tr("Several items disappeared. Sync stopped before changing any files. Review both locations.")
                                 : tr("An item disappeared. Restore it or stop syncing. No deletions were propagated.");
@@ -609,9 +646,13 @@ struct Sync {
             all.insert(key);
         for (const auto &key : disk.tree.keys())
             all.insert(key);
+        if (reviewing) {
+            for (auto it = base.cbegin(); it != base.cend(); ++it)
+                all.insert(it.key());
+        }
         if (all.size() > maxEntries)
             return limits();
-        auto keys = all.values();
+        keys = all.values();
         std::sort(keys.begin(), keys.end());
         qint64 budget = 0;
         int folders = 0;
@@ -626,9 +667,92 @@ struct Sync {
             if (budget > limit || ((a.folder || b.folder) && ++folders > maxFolders))
                 return limits();
             if ((remote.tree.contains(key) && disk.tree.contains(key) && a.folder != b.folder)
-                || (base.contains(key) && a.folder != base.value(key).toMap().value("folder").toBool()))
+                || (base.contains(key) && (remote.tree.contains(key) || disk.tree.contains(key))
+                    && (remote.tree.contains(key) ? a : b).folder != base.value(key).toMap().value("folder").toBool()))
                 return changed();
         }
+        return {};
+    }
+
+    // A decision is bound to the reviewed version on both sides, the pin and
+    // the account generation. Never take a local filename from the request.
+    QString decisionToken(const QString &key, const Item &src, const Item &dst) const
+    {
+        const QVariantList values{nameOf(records.root), path, local, key, base.value(key), pin.value("intent"),
+                                  dst.id, dst.hash, dst.modified, src.revision, src.size};
+        return digest(QJsonDocument::fromVariant(values).toJson(QJsonDocument::Compact));
+    }
+
+    QString review(const Map &request, QVariantList &rows)
+    {
+        QStringList keys;
+        if (auto error = scan(keys, true); !error.isEmpty())
+            return error;
+        const auto uncertainKey = pin.value("intent").toMap().value("path").toString();
+        bool pending = false;
+        for (const auto &key : std::as_const(keys)) {
+            const auto prior = base.value(key).toMap();
+            const bool hasLocal = disk.tree.contains(key), hasServer = remote.tree.contains(key);
+            const auto src = remote.tree.value(key), dst = disk.tree.value(key);
+            QString kind;
+            if (!hasLocal || !hasServer) {
+                if (prior.isEmpty()) {
+                    pending = true;
+                    continue;
+                }
+                kind = !hasLocal && !hasServer ? "missingBoth" : !hasLocal ? "missingLocal" : "missingServer";
+            } else {
+                const bool edited = !dst.folder && dst.hash != prior.value("hash").toString();
+                const bool incoming = !src.folder && src.revision != prior.value("revision").toString();
+                if (!(edited && incoming) && (key != uncertainKey || src.folder)) {
+                    pending |= edited || incoming || prior.isEmpty();
+                    continue;
+                }
+                kind = "edited";
+            }
+            Map row{{"path", key}, {"kind", kind}, {"folder", prior.value("folder", false)}, {"localSize", dst.size}, {"serverSize", src.size},
+                    {"localModified", dst.modified}, {"serverModified", src.modified}};
+            if (kind == "edited")
+                row["token"] = decisionToken(key, src, dst);
+            rows.append(row);
+        }
+        if (request.value("operation") == "review")
+            return valid() ? QString{} : changed();
+
+        const auto choice = request.value("choice").toString();
+        const auto entry = request.value("entry").toString();
+        const auto token = request.value("token").toString();
+        if (!valid() || (choice != "local" && choice != "server" && choice != "both")
+            || token.isEmpty() || std::none_of(rows.cbegin(), rows.cend(), [&](const auto &value) {
+                const auto row = value.toMap();
+                return row.value("path") == entry && row.value("token") == token;
+            }))
+            return tr("The conflict changed. Review both versions again.");
+        if (!uncertainKey.isEmpty() && uncertainKey != entry)
+            return tr("Review the unconfirmed upload first or sync again.");
+
+        // Never run a whole sync as a side effect of choosing one file.
+        const auto before = base.value(entry);
+        const auto error = download(entry, remote.tree.value(entry), disk.tree.value(entry), true, true, choice);
+        if (!error.isEmpty()) {
+            // An editor may save again while the confirmed upload is in flight.
+            // Keep the receipt so the next manual sync sees a local edit.
+            if (base.value(entry) != before && !save("attention", error))
+                return journalError();
+            return error;
+        }
+        const bool more = rows.size() > 1;
+        const auto state = more ? "conflict" : pending ? "attention" : "offline";
+        const auto message = more ? tr("More items need review.")
+                           : pending ? tr("Choose Sync now to check the remaining changes.") : QString{};
+        return save(state, message) ? QString{} : journalError();
+    }
+
+    QString apply(bool keepBoth)
+    {
+        QStringList keys;
+        if (auto error = scan(keys, false); !error.isEmpty())
+            return error;
         const auto intent = pin.value("intent").toMap();
         const auto uncertainKey = intent.value("path").toString();
         if (!intent.isEmpty()) {
@@ -768,7 +892,8 @@ QVariantMap syncDrive(const QVariantMap &drive, const QVariantMap &request, cons
         }
         return report(records.write() ? QString() : journalError());
     }
-    if (op != "pin" && op != "sync" && op != "resume" && op != "keepBoth" && op != "estimate")
+    const bool reviewing = op == "review" || op == "resolve";
+    if (!reviewing && op != "pin" && op != "sync" && op != "resume" && op != "keepBoth" && op != "estimate")
         return report(unsupported());
     if (drive.value("adapter") != "webdav" || !run || !current || !current())
         return report(unsupported());
@@ -826,6 +951,16 @@ QVariantMap syncDrive(const QVariantMap &drive, const QVariantMap &request, cons
     }
 
     Sync session{records, run, current, pin};
+    if (reviewing) {
+        if (status != "conflict")
+            return report(tr("Sync again to check for conflicts."));
+        QVariantList rows;
+        const auto error = session.review(request, rows);
+        auto response = report(error);
+        if (op == "review" && error.isEmpty())
+            response["conflicts"] = rows;
+        return response;
+    }
     const auto result = session.apply(op == "keepBoth");
     if (op == "pin" && !result.isEmpty() && !records.pins.contains(path))
         return report(result);

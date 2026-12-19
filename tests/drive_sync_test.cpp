@@ -108,6 +108,11 @@ struct Drive {
         request["path"] = path;
         return syncDrive(identity, request, [&](const auto &r) { return run(r); }, [&] { return valid; });
     }
+    Map decision(const QString &choice, const QString &root = "/Notes", int index = 0)
+    {
+        const auto row = call("review", root).value("conflicts").toList().value(index).toMap();
+        return {{"entry", row.value("path")}, {"token", row.value("token")}, {"choice", choice}};
+    }
     Map pin()
     {
         const auto items = call("offline").value("items").toList();
@@ -371,6 +376,177 @@ private slots:
         QVERIFY(drive.call("keepBoth")["ok"].toBool());
         QCOMPARE(read(drive.pin()["savedCopy"].toString()), "local");
         QCOMPARE(read(local), "server");
+        QCOMPARE(drive.uploads, 0);
+    }
+
+    void resolveOneAtATime()
+    {
+        Drive drive;
+        for (auto name : {"/Docs/a", "/Docs/b", "/Docs/c", "/Docs/new"})
+            drive.set(name, "original");
+        QVERIFY(drive.call("pin", "/Docs", {{"folder", true}})["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        for (const QString name : {"a", "b", "c"}) {
+            QVERIFY(write(local + "/" + name, "work-" + name.toUtf8()));
+            drive.set("/Docs/" + name, "remote-" + name.toUtf8());
+        }
+        QVERIFY(write(local + "/new", "unrelated"));
+        QVERIFY(!drive.call("sync", "/Docs")["ok"].toBool());
+        const auto list = drive.call("review", "/Docs");
+        QVERIFY(list["ok"].toBool());
+        const auto rows = list["conflicts"].toList();
+        QCOMPARE(rows.size(), 3);
+        const auto row = rows.first().toMap();
+        QCOMPARE(row["path"], "/Docs/a");
+        QCOMPARE(row["kind"], "edited");
+        QCOMPARE(row["localSize"], 6);
+        QCOMPARE(row["serverSize"], 8);
+        QVERIFY(!row["localModified"].toString().isEmpty());
+        QVERIFY(!row["token"].toString().isEmpty());
+        QCOMPARE(drive.uploads, 0);
+
+        const auto choose = drive.decision("local", "/Docs", 1);
+        QVERIFY(drive.call("resolve", "/Docs", choose)["ok"].toBool());
+        QCOMPARE(drive.files.value("/Docs/b"), "work-b");
+        QCOMPARE(read(drive.pin()["savedCopy"].toString()), "remote-b");
+        QCOMPARE(drive.files.value("/Docs/a"), "remote-a");
+        QCOMPARE(read(local + "/a"), "work-a");
+        QCOMPARE(drive.pin()["status"], "conflict");
+        QVERIFY(!drive.call("resolve", "/Docs", choose)["ok"].toBool());
+        QCOMPARE(drive.uploads, 1);
+
+        QVERIFY(drive.call("resolve", "/Docs", drive.decision("server", "/Docs"))["ok"].toBool());
+        QCOMPARE(read(local + "/a"), "remote-a");
+        QCOMPARE(read(drive.pin()["savedCopy"].toString()), "work-a");
+        QCOMPARE(drive.call("review", "/Docs")["conflicts"].toList().size(), 1);
+        QVERIFY(drive.call("resolve", "/Docs", drive.decision("both", "/Docs"))["ok"].toBool());
+        QCOMPARE(read(local + "/c"), "remote-c");
+        const QDir earlier(drive.pin()["savedFolder"].toString());
+        QSet<QByteArray> versions;
+        for (const auto &entry : earlier.entryList(QDir::Files))
+            versions.insert(read(earlier.filePath(entry)));
+        QCOMPARE(versions, QSet<QByteArray>({"remote-b", "work-a", "work-c", "remote-c"}));
+        QCOMPARE(drive.uploads, 1);
+        QCOMPARE(drive.files.value("/Docs/new"), "original");
+        QCOMPARE(drive.pin()["status"], "attention");
+        QVERIFY(drive.call("sync", "/Docs")["ok"].toBool());
+        QCOMPARE(drive.uploads, 2);
+        QCOMPARE(drive.files.value("/Docs/new"), "unrelated");
+        QCOMPARE(drive.pin()["status"], "offline");
+    }
+
+    void staleConflict()
+    {
+        Drive drive;
+        drive.set("/Notes", "base");
+        QVERIFY(drive.call("pin")["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "mine"));
+        drive.set("/Notes", "theirs");
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        auto data = drive.decision("server");
+        for (auto field : {"token", "choice", "entry"}) {
+            auto invalid = data;
+            invalid[field] = "../invalid";
+            QVERIFY(!drive.call("resolve", "/Notes", invalid)["ok"].toBool());
+        }
+        auto automatic = data;
+        automatic["automatic"] = true;
+        QVERIFY(!drive.call("resolve", "/Notes", automatic)["ok"].toBool());
+        QVERIFY(write(local, "edit"));
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QCOMPARE(read(local), "edit");
+        data = drive.decision("local");
+        drive.set("/Notes", "newest");
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QCOMPARE(drive.uploads, 0);
+        data = drive.decision("local");
+        drive.race = local;
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QCOMPARE(read(local), "concurrent edit");
+        QCOMPARE(drive.files.value("/Notes"), "newest");
+        QCOMPARE(drive.uploads, 0);
+        QVERIFY(!drive.pin().contains("savedCopy"));
+        drive.race.clear();
+        data = drive.decision("server");
+        drive.revoke = true;
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QCOMPARE(read(local), "concurrent edit");
+    }
+
+    void resolutionReceipt()
+    {
+        Drive drive;
+        drive.set("/Notes", "original");
+        QVERIFY(drive.call("pin")["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "edited"));
+        drive.set("/Notes", "newer");
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        const auto data = drive.decision("local");
+        drive.loseReply = true;
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QCOMPARE(drive.uploads, 1);
+        QCOMPARE(drive.pin()["status"], "attention");
+        QCOMPARE(read(drive.pin()["savedCopy"].toString()), "newer");
+        QVERIFY(!drive.call("resolve", "/Notes", data)["ok"].toBool());
+        QVERIFY(!drive.call("sync", "/Notes", {{"automatic", true}})["ok"].toBool());
+        drive.loseReply = false;
+        QVERIFY(drive.call("sync")["ok"].toBool());
+        QCOMPARE(drive.uploads, 1);
+        QCOMPARE(drive.pin()["status"], "offline");
+    }
+
+    void saveDuringResolution()
+    {
+        Drive drive;
+        drive.set("/Notes", "original");
+        QVERIFY(drive.call("pin")["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "mine"));
+        drive.set("/Notes", "remote");
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        auto data = drive.decision("local");
+        data["operation"] = "resolve";
+        data["path"] = "/Notes";
+        auto run = [&](const Map &request) {
+            if (request.value("operation") == "upload")
+                drive.race = local;
+            return drive.run(request);
+        };
+        QVERIFY(!syncDrive(drive.identity, data, run, [&] { return drive.valid; })["ok"].toBool());
+        QCOMPARE(drive.pin()["status"], "attention");
+        QCOMPARE(read(drive.pin()["savedCopy"].toString()), "remote");
+        QCOMPARE(drive.files.value("/Notes"), "mine");
+        QCOMPARE(read(local), "concurrent edit");
+        drive.race.clear();
+        QVERIFY(drive.call("sync")["ok"].toBool());
+        QCOMPARE(drive.files.value("/Notes"), "concurrent edit");
+        QCOMPARE(drive.uploads, 2);
+    }
+
+    void reviewMissing()
+    {
+        Drive drive;
+        for (auto name : {"/Docs/a", "/Docs/b", "/Docs/c"})
+            drive.set(name, "data");
+        QVERIFY(drive.call("pin", "/Docs", {{"folder", true}})["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        drive.files.remove("/Docs/b");
+        drive.files.remove("/Docs/c");
+        QVERIFY(QFile::remove(local + "/a"));
+        QVERIFY(QFile::remove(local + "/c"));
+        QVERIFY(!drive.call("sync", "/Docs")["ok"].toBool());
+        const auto rows = drive.call("review", "/Docs")["conflicts"].toList();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.at(0).toMap()["kind"], "missingLocal");
+        QCOMPARE(rows.at(1).toMap()["kind"], "missingServer");
+        QCOMPARE(rows.at(2).toMap()["kind"], "missingBoth");
+        for (const auto &row : rows)
+            QVERIFY(!row.toMap().contains("token"));
+        QVERIFY(!drive.call("resolve", "/Docs", drive.decision("local", "/Docs"))["ok"].toBool());
+        QCOMPARE(read(local + "/b"), "data");
+        QCOMPARE(drive.files.size(), 1);
         QCOMPARE(drive.uploads, 0);
     }
 

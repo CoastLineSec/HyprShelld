@@ -329,6 +329,7 @@ ShellAppDialog {
                 }
             }
             ShellButton {
+                objectName: "driveOffline"
                 visible: !panel.action && (!panel.drive || panel.drive.adapter === "webdav")
                 enabled: !panel.locked
                 text: panel.drive ? qsTr("Offline copies") : qsTr("Local recovery")

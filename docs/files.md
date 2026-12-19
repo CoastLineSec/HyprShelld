@@ -410,7 +410,6 @@ the copy in private state. The destination name must be unused.
 the server supplies reliable revisions. Deletions are never propagated
 automatically. Changed versions on both sides, missing files, weak revisions
 or an uncertain upload require review. Check both copies before retrying.
-When available, **Keep both** saves the prior local version separately.
 If you edited a file during an upload, choose **Sync now** again to check
 for newer edits. Files checks the last confirmed server revision before
 uploading the next change.
@@ -421,8 +420,26 @@ its sync record without deleting files. You can then select it again at
 an unused location. **Free up space** removes only a verified, unchanged
 managed copy.
 
-**Earlier copies** opens the folder containing all local versions saved by
-**Keep both**. For a folder you chose, these stay beside the working copy.
+### Resolve an offline conflict
+
+Open **Offline copies**, choose the affected selection and click
+**Review conflicts…**. Select a file to compare local and server sizes
+and available modification times. Confirm one choice at a time.
+
+| Choice | Synced file | Saved in **Earlier copies** |
+| --- | --- | --- |
+| **Keep both** | Server version | A separate pair of local and server versions |
+| **Use local** | Local version uploaded to the drive | Previous server version |
+| **Use server** | Server version downloaded to this computer | Previous local version |
+
+Files checks both versions again before applying your choice. If either
+changed, review again. An unconfirmed upload needs a manual **Sync now**.
+If an item is missing, restore it to its original location and sync again,
+or stop syncing the selection. Files never resolves a missing item by
+deleting its other copy.
+
+**Earlier copies** opens the recovery folder. For a folder you chose,
+these copies stay beside the working copy.
 Use **Local recovery** from the drive list to find private copies left after
 freeing space, forgetting a selection or disconnecting an account.
 
