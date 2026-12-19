@@ -12,6 +12,7 @@ Item {
     required property var actions
     required property var transfers
     required property var recovery
+    required property var library
     required property var details
     property bool activePane: true
     signal activated()
@@ -43,7 +44,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -81,6 +82,14 @@ Item {
         browser.focusView();
     }
     onCompactChanged: if (!compact) drawer.close()
+
+    LibraryDialog {
+        id: collection
+        library: root.library
+        files: root.files
+        onSelected: (path, names) => root.reveal(path, names, false)
+    }
+    Shortcut { sequence: "Ctrl+F"; enabled: root.shortcuts; onActivated: collection.show(0) }
 
     FileDialogs {
         id: dialogs
@@ -254,6 +263,21 @@ Item {
                     }
                 }
             }
+            Repeater {
+                model: [qsTr("Find files"), qsTr("Favorites"), qsTr("Tags"), qsTr("Recent"), qsTr("Saved searches")]
+                delegate: ShellItemDelegate {
+                    required property int index
+                    required property string modelData
+                    width: placeList.width
+                    objectName: "library-" + index
+                    text: modelData
+                    height: ControlMetrics.precise ? 33 : 37
+                    onClicked: {
+                        drawer.close();
+                        collection.show(index);
+                    }
+                }
+            }
         }
     }
 
@@ -381,6 +405,22 @@ Item {
                     visible: !browser.multiple
                     text: qsTr("Open in Terminal")
                     onClicked: operations.terminal()
+                }
+                MenuAction {
+                    visible: !browser.multiple
+                    text: qsTr("Add to Favorites")
+                    onClicked: {
+                        const path = root.selection ? root.files.snapshot(browser.rows)[0]?.path : root.files.path;
+                        if (path && root.library.save("favorite", path))
+                            operations.report(qsTr("Added to Favorites"));
+                        else
+                            operations.report(root.library.message);
+                    }
+                }
+                MenuAction {
+                    visible: !!root.selection
+                    text: qsTr("Add tag…")
+                    onClicked: collection.show(2, root.files.snapshot(browser.rows)[0].path)
                 }
                 MenuAction {
                     objectName: "menuProperties"

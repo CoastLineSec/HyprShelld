@@ -33,6 +33,7 @@ signals:
     void applicationsChanged();
     void choicesReady();
     void launchFinished(bool success);
+    void opened(const QString &path);
 
 private:
     enum class Action { Open, Choose, Launch };

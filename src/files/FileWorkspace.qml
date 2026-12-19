@@ -10,6 +10,7 @@ Item {
     objectName: "workspace"
     required property var files
     required property var actions
+    required property var library
     required property var details
     required property var transfers
     required property var recovery
@@ -119,6 +120,7 @@ Item {
         files: space.files.createPane(panel, initial)
         opener: space.opener
         actions: space.actions
+        library: space.library
         details: space.details
         recovery: space.recovery
         transfers: space.transfers

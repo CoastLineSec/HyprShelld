@@ -1,6 +1,7 @@
 #include "application/first_party_application_lifecycle.h"
 #include "document_opener.h"
 #include "file_model.h"
+#include "file_library.h"
 #include "media_preview.h"
 #include "folder_requests.h"
 #include <QDir>
@@ -113,6 +114,7 @@ int main(int argc, char **argv)
     DocumentOpener opener;
     FileActions actions;
     TransferQueue transfers;
+    FileLibrary library;
     FileDetails details;
     FileRecovery recovery;
     transfers.setLauncher([bus] {
@@ -121,6 +123,7 @@ int main(int argc, char **argv)
         start << QStringLiteral("hyprshelld-filesd.service") << QStringLiteral("fail");
         return QDBusReply<QDBusObjectPath>(bus.call(start, QDBus::Block, 1000)).isValid();
     });
+    QObject::connect(&opener, &DocumentOpener::opened, &library, &FileLibrary::opened);
     details.observe(&files, &recovery, &transfers);
     FilesLifecycle lifecycle(&authority);
     FolderRequests requests;
@@ -153,6 +156,7 @@ int main(int argc, char **argv)
                                      {"opener", QVariant::fromValue(&opener)},
                                      {"actions", QVariant::fromValue(&actions)},
                                      {"details", QVariant::fromValue(&details)},
+                                     {"library", QVariant::fromValue(&library)},
                                      {"recovery", QVariant::fromValue(&recovery)},
                                      {"transfers", QVariant::fromValue(&transfers)}});
         engine.loadFromModule("HyprShelld.Files", "Main");
@@ -190,6 +194,7 @@ int main(int argc, char **argv)
         files.setEnabled(state.enabled);
         opener.setEnabled(state.enabled);
         actions.setEnabled(state.enabled);
+        library.setEnabled(state.enabled);
         details.setEnabled(state.enabled);
         recovery.setEnabled(state.enabled);
         transfers.setEnabled(state.enabled);

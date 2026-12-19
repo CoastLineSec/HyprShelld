@@ -10,6 +10,7 @@ ApplicationWindow {
     required property var files
     required property var opener
     required property var recovery
+    required property var library
     required property var details
     required property var actions
     required property var transfers
@@ -48,6 +49,7 @@ ApplicationWindow {
         files: window.files
         opener: window.opener
         recovery: window.recovery
+        library: window.library
         details: window.details
         actions: window.actions
         transfers: window.transfers

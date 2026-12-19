@@ -186,3 +186,22 @@ use Space in a small window. Return to List or Grid with **Ctrl+1** or
 Choose **Hide thumbnails** in More actions to suppress automatic previews
 in the pane. Hidden paths, symbolic links and unsupported filesystems,
 including remote shares, are excluded from media decoding.
+
+## Find files and save locations
+
+Press **Ctrl+F** to search names in the current folder and its subfolders.
+This skips hidden items and symbolic links. A search stops at 500 matches
+or 100,000 examined entries. Choose a result to reveal it in its folder.
+**Save search** keeps the location and query so you can run it again.
+**Indexed files** and **Indexed folders** use Searchd's existing index and
+access settings. A local search does not enroll a folder in the index.
+
+Use **Add to Favorites** or **Add tag** to keep a shortcut. Choose **Favorites**
+or **Tags** in the sidebar to filter your collection. **Remove** forgets the
+shortcut and leaves the original in place. These references use local paths.
+
+In **Recent**, choose **Remember recent files** to keep up to 64 successfully
+opened documents in your home directory. Hidden paths are excluded.
+Remembering is off initially. Stop remembering to pause collection, or
+choose **Clear recent** to remove old entries. These preferences and saved
+paths stay in your private Files library.

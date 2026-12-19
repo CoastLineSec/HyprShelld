@@ -1,5 +1,6 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/file_library.h"
 #include "files/media_preview.h"
 #include "files/folder_requests.h"
 #include "files/file_details.h"
@@ -53,6 +54,7 @@ class FilesViewTest : public QObject {
     FileModel files;
     FileActions actions;
     TransferQueue transfers;
+    FileLibrary library;
     FileDetails details;
     FileRecovery recovery;
     DocumentOpener opener;
@@ -139,6 +141,7 @@ private slots:
         files.setEnabled(true);
         actions.setEnabled(true);
         details.observe(&files, &recovery, &transfers);
+        library.setEnabled(true);
         details.setEnabled(true);
         recovery.setEnabled(true);
         transfers.setLauncher([] {
@@ -151,6 +154,7 @@ private slots:
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)},
                                      {"actions", QVariant::fromValue(&actions)},
                                      {"details", QVariant::fromValue(&details)},
+                                     {"library", QVariant::fromValue(&library)},
                                      {"recovery", QVariant::fromValue(&recovery)}, {"transfers", QVariant::fromValue(&transfers)}});
         engine.load(QUrl::fromLocalFile(FILES_WINDOW_FIXTURE));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -578,6 +582,24 @@ private slots:
         capture("columns");
         QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
         QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier);
+    }
+
+    void libraryViews()
+    {
+        const auto folder = home.filePath("Documents/Harbor study");
+        files.navigate(folder);
+        QTRY_VERIFY(files.valid() && !files.busy() && files.path() == folder);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(item("libraryQuery"));
+        QTest::keyClick(window, Qt::Key_T);
+        QTest::keyClick(window, Qt::Key_I);
+        QTest::keyClick(window, Qt::Key_D);
+        QTRY_VERIFY(library.results().size() == 1 && item("result-0"));
+        capture("library");
+        click("result-0");
+        QTRY_VERIFY(!item("closeLibrary") && !files.busy());
+        QCOMPARE(files.path(), folder);
     }
 
     void folderRouting()

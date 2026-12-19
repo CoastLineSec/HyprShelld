@@ -165,6 +165,8 @@ void DocumentOpener::start(Action action, QString path, QString id)
         emit busyChanged();
         if (cancelled || !enabled_)
             return;
+        if (!choosing && result.error.isEmpty())
+            emit opened(path);
         if (!choosing)
             emit launchFinished(result.error.isEmpty());
         else if (result.error.isEmpty())
