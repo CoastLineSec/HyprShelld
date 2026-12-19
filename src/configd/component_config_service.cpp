@@ -329,7 +329,7 @@ void ComponentConfigService::applyCatalog(
     if (available_) {
         emit authoritativeSnapshotEstablished();
         if (establishing)
-            resumeScheduledMail();
+            resumeScheduledApplications();
     }
 }
 
@@ -789,9 +789,13 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
         FirstPartyApplication::Emaild).componentId);
     const bool enablingMail = !state_.components.value(email).enabled
         && next.components.value(email).enabled;
+    const auto contacts = QString::fromLatin1(firstPartyApplicationDescriptor(
+        FirstPartyApplication::Contactsd).componentId);
+    const bool enablingContacts = !state_.components.value(contacts).enabled
+        && next.components.value(contacts).enabled;
     state_ = std::move(next);
-    if (enablingMail)
-        resumeScheduledMail();
+    if (enablingMail || enablingContacts)
+        resumeScheduledApplications(enablingMail, enablingContacts);
     publishProperties({
         {QStringLiteral("Revision"),
          QVariant::fromValue<qulonglong>(state_.revision)},
@@ -799,25 +803,31 @@ qulonglong ComponentConfigService::ReplaceSnapshot(
     return revision();
 }
 
-void ComponentConfigService::resumeScheduledMail()
+void ComponentConfigService::resumeScheduledApplications(bool mail, bool contacts)
 {
-    const auto id = QString::fromLatin1(firstPartyApplicationDescriptor(
-        FirstPartyApplication::Emaild).componentId);
-    const auto desired = state_.components.constFind(id);
-    if (!available_ || !catalogAvailable_ || desired == state_.components.cend()
-        || !desired->enabled || !catalog_.entries.contains(id))
-        return;
     const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-    const QFileInfo hint(data + QStringLiteral("/hyprshelld/emaild/background"));
-    if (data.isEmpty() || !hint.isFile() || hint.isSymLink() || hint.size() != 0)
+    if (!available_ || !catalogAvailable_ || data.isEmpty())
         return;
-    // Only wake the installed engine. It rechecks component authority, account
-    // grants, schedules and device conditions before requesting any lease.
-    auto call = QDBusMessage::createMethodCall(
-        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
-        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("StartServiceByName"));
-    call << QStringLiteral("org.hyprshelld.Email1") << quint32(0);
-    connection_.asyncCall(call, 5000);
+    const auto resume = [&](FirstPartyApplication app, const QString &directory, const QString &name) {
+        const auto id = QString::fromLatin1(firstPartyApplicationDescriptor(app).componentId);
+        const auto desired = state_.components.constFind(id);
+        if (desired == state_.components.cend() || !desired->enabled || !catalog_.entries.contains(id))
+            return;
+        const QFileInfo hint(data + QStringLiteral("/hyprshelld/") + directory + QStringLiteral("/background"));
+        if (!hint.isFile() || hint.isSymLink() || hint.size() != 0)
+            return;
+        // The hint wakes only a known engine. It must recheck grants,
+        // schedules and current conditions before transferring any data.
+        auto call = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+            QStringLiteral("org.freedesktop.DBus"), QStringLiteral("StartServiceByName"));
+        call << name << quint32(0);
+        connection_.asyncCall(call, 5000);
+    };
+    if (mail)
+        resume(FirstPartyApplication::Emaild, QStringLiteral("emaild"), QStringLiteral("org.hyprshelld.Email1"));
+    if (contacts)
+        resume(FirstPartyApplication::Contactsd, QStringLiteral("contactsd"), QStringLiteral("org.hyprshelld.Contacts1"));
 }
 
 void ComponentConfigService::reportError(

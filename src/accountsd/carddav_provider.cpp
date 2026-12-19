@@ -29,7 +29,7 @@ const QByteArray properties =
     "<d:resourcetype/><d:displayname/><d:current-user-privilege-set/>"
     "<d:owner/><d:current-user-principal/><c:max-resource-size/"
     "><c:addressbook-home-set/"
-    "><c:supported-address-data/>"
+    "><c:supported-address-data/><d:sync-token/><d:supported-report-set/>"
     "</d:prop></d:propfind>";
 const QByteArray inventory =
     "<d:propfind" + namespaces +
@@ -169,7 +169,8 @@ struct Node {
 
 // Only recognized namespaces participate in DAV decisions. Parse with explicit
 // structural bounds, no DTDs or entity references, including in unknown nodes.
-bool parseXml(const QByteArray &bytes, Node &root) {
+bool parseXml(const QByteArray &bytes, Node &root,
+              QStringView expected = u"d:multistatus") {
   if (bytes.isEmpty() || bytes.size() > maxBody)
     return false;
   QXmlStreamReader xml(bytes);
@@ -203,12 +204,32 @@ bool parseXml(const QByteArray &bytes, Node &root) {
       stack.removeLast();
     }
   }
-  return !xml.hasError() && stack.size() == 1 && root.has(u"d:multistatus");
+  return !xml.hasError() && stack.size() == 1 && root.has(expected);
+}
+
+bool validToken(const QString &token) {
+  const QUrl uri(token, QUrl::StrictMode);
+  return safeText(token, 4096) && uri.isValid() && !uri.isRelative();
 }
 
 struct Entry {
   QUrl url;
   Node props;
+  QString syncToken() const {
+    const auto token = props.value(u"d:sync-token");
+    if (!validToken(token))
+      return {};
+    const auto *reports = props.one(u"d:supported-report-set");
+    if (!reports)
+      return token;
+    for (const auto &descriptor : reports->children) {
+      const auto *report = descriptor.one(u"d:report");
+      if (descriptor.name == "d:supported-report" && report &&
+          report->has(u"d:sync-collection"))
+        return token;
+    }
+    return {};
+  }
   bool book() const {
     const auto *types = props.one(u"d:resourcetype");
     return types && types->has(u"c:addressbook") && types->has(u"d:collection");
@@ -247,32 +268,74 @@ struct Entry {
   }
 };
 
+QByteArray cardFields(const Entry &entry) {
+  return "<d:prop><d:getetag/><c:address-data content-type=\"text/vcard\" "
+         "version=\"" +
+         QByteArray::number(entry.version()) + ".0\"/></d:prop>";
+}
+
+struct SyncPage {
+  QString token;
+  QStringList removed;
+  bool more = false;
+};
+
 bool multistatus(const QUrl &base, const Reply &reply, QList<Entry> &entries,
-                 bool discovery = false) {
+                 bool discovery = false, SyncPage *sync = nullptr) {
   if (reply.status != 207)
     return false;
   Node root;
   if (!parseXml(reply.body, root))
     return false;
+  const auto *multi = root.one(u"d:multistatus");
+  static const QRegularExpression status(
+      R"(\AHTTP/[0-9]+(?:\.[0-9]+)? ([0-9]{3})(?: .*)?\z)");
+  if (sync) {
+    sync->token = multi->value(u"d:sync-token");
+    if (!validToken(sync->token))
+      return false;
+  }
   QSet<QUrl> seen;
-  for (const auto &row : root.one(u"d:multistatus")->children) {
+  for (const auto &row : multi->children) {
     if (row.name == "d:responsedescription" || row.name == "d:sync-token")
       continue;
-    if (row.name != "d:response" || row.has(u"d:status") ||
-        row.has(u"d:error") || entries.size() > maxRecords)
+    if (row.name != "d:response" || seen.size() > maxRecords)
       return false;
     Entry entry;
     entry.url = resolve(base, row.value(u"d:href"));
     if (entry.url.isEmpty() || seen.contains(entry.url))
       return false;
     seen.insert(entry.url);
+    bool hasStatus = false, hasProperties = false, hasError = false;
+    for (const auto &part : row.children) {
+      hasStatus |= part.name == "d:status";
+      hasProperties |= part.name == "d:propstat";
+      hasError |= part.name == "d:error";
+    }
+    if (hasStatus) {
+      if (!sync || hasProperties)
+        return false;
+      const auto code = status.match(row.value(u"d:status")).captured(1);
+      const auto name = child(base, entry.url);
+      if (code == "404" && !hasError && !name.isEmpty()) {
+        sync->removed.append(name);
+        continue;
+      }
+      const auto *error = row.one(u"d:error");
+      if (code == "507" && directory(entry.url) == base && error &&
+          error->has(u"d:number-of-matches-within-limits") && !sync->more) {
+        sync->more = true;
+        continue;
+      }
+      return false;
+    }
+    if (hasError)
+      return false;
     QSet<QString> properties;
     bool accepted = false;
     for (const auto &stat : row.children) {
       if (stat.name != "d:propstat")
         continue;
-      static const QRegularExpression status(
-          R"(\AHTTP/[0-9]+(?:\.[0-9]+)? ([0-9]{3})(?: .*)?\z)");
       const auto code = status.match(stat.value(u"d:status")).captured(1);
       if (code == "404" && discovery)
         continue;
@@ -414,7 +477,7 @@ public:
     return failure();
   }
 
-  QVariantMap pull(const QUrl &book, const Entry &entry) {
+  QVariantMap full(const QUrl &book, const Entry &entry, const QString &token) {
     // A partial REPORT must never look like removal of unreturned contacts.
     // Require a complete, independent ETag inventory for the same snapshot.
     auto response = send({"PROPFIND", book, 1, inventory, {}});
@@ -439,16 +502,104 @@ public:
     if (!parent || tags.size() > maxRecords)
       return failure();
 
-    const auto report =
-        "<c:addressbook-query" + namespaces +
-        "><d:prop><d:getetag/>"
-        "<c:address-data content-type=\"text/vcard\" version=\"" +
-        QByteArray::number(entry.version()) +
-        ".0\"/></d:prop><c:filter/></c:addressbook-query>";
+    const auto report = "<c:addressbook-query" + namespaces + ">" +
+                        cardFields(entry) + "<c:filter/></c:addressbook-query>";
     response = send({"REPORT", book, 1, report, {}});
     rows.clear();
     if (!multistatus(book, response, rows) || rows.size() != tags.size())
       return statusError(response.status);
+    return snapshot(book, entry, rows, std::move(tags), token);
+  }
+
+  QVariantMap pull(const QUrl &book, const Entry &entry,
+                   const QString &cursor) {
+    const auto initial = entry.syncToken();
+    if (initial.isEmpty() || !validToken(cursor))
+      return full(book, entry, initial);
+
+    // RFC 6578 may truncate a report at a server-selected intermediate
+    // token. Finish all pages before fetching cards or publishing removals.
+    QMap<QString, QString> tags;
+    QSet<QString> removed, seen;
+    QString token = cursor;
+    for (;;) {
+      if (seen.contains(token) || seen.size() >= 32)
+        return failure();
+      seen.insert(token);
+      const auto body = "<d:sync-collection" + namespaces + "><d:sync-token>" +
+                        token.toHtmlEscaped().toUtf8() +
+                        "</d:sync-token><d:sync-level>1</d:sync-level>"
+                        "<d:prop><d:getetag/></d:prop></d:sync-collection>";
+      const auto reply = send({"REPORT", book, 0, body, {}});
+      if (reply.status == 405 || reply.status == 501)
+        return full(book, entry, {});
+      if (reply.status == 403 || reply.status == 409) {
+        Node root;
+        if (parseXml(reply.body, root, u"d:error") &&
+            root.one(u"d:error")->has(u"d:valid-sync-token"))
+          return full(book, entry, initial);
+      }
+      QList<Entry> changed;
+      SyncPage page;
+      if (!multistatus(book, reply, changed, false, &page))
+        return statusError(reply.status);
+      for (const auto &name : std::as_const(page.removed)) {
+        tags.remove(name);
+        removed.insert(name);
+      }
+      for (const auto &item : changed) {
+        const auto name = child(book, item.url);
+        const auto tag = item.props.value(u"d:getetag");
+        if (name.isEmpty() || !strongTag(tag))
+          return failure();
+        tags.insert(name, tag);
+        removed.remove(name);
+      }
+      if (tags.size() + removed.size() > maxRecords)
+        return failure();
+      if (seen.contains(page.token) &&
+          (page.token != token || !changed.isEmpty() ||
+           !page.removed.isEmpty() || page.more))
+        return failure();
+      token = page.token;
+      if (!page.more)
+        break;
+    }
+
+    QList<Entry> rows;
+    qsizetype bytes = 0;
+    auto it = tags.cbegin();
+    while (it != tags.cend()) {
+      auto body =
+          "<c:addressbook-multiget" + namespaces + ">" + cardFields(entry);
+      QSet<QString> required;
+      for (int count = 0; count < 128 && it != tags.cend(); ++count, ++it) {
+        required.insert(it.key());
+        const auto path = book.path(QUrl::FullyEncoded) + it.key();
+        body += "<d:href>" + path.toHtmlEscaped().toUtf8() + "</d:href>";
+      }
+      body += "</c:addressbook-multiget>";
+      const auto reply = send({"REPORT", book, 0, body, {}});
+      if (reply.status == 405 || reply.status == 501)
+        return full(book, entry, {});
+      bytes += reply.body.size();
+      QList<Entry> batch;
+      if (bytes > maxBody || !multistatus(book, reply, batch) ||
+          batch.size() != required.size())
+        return statusError(reply.status);
+      for (const auto &item : batch)
+        if (!required.remove(child(book, item.url)))
+          return failure();
+      rows.append(std::move(batch));
+    }
+    return snapshot(book, entry, rows, std::move(tags), token, true,
+                    removed.values());
+  }
+
+  QVariantMap snapshot(const QUrl &book, const Entry &entry,
+                       const QList<Entry> &rows, QMap<QString, QString> tags,
+                       const QString &token, bool delta = false,
+                       QStringList removed = {}) {
     QVariantList records;
     QSet<QString> ids;
     qsizetype total = 0;
@@ -467,8 +618,12 @@ public:
       if (uid.isEmpty() || ids.contains(uid))
         return failure();
       ids.insert(uid);
-      if (identity.value("group").toBool())
+      if (identity.value("group").toBool()) {
+        // A resource that used to be a person can now represent a group.
+        if (delta)
+          removed.append(name);
         continue;
+      }
       auto parsed = Contacts::VCard::parse(raw);
       const auto cards = parsed.value("cards").toList();
       if (!parsed.value("ok").toBool() || cards.size() != 1)
@@ -488,10 +643,17 @@ public:
     }
     if (!tags.isEmpty())
       return failure();
-    return {{"ok", true},
-            {"records", records},
-            {"writable", entry.writable()},
-            {"label", entry.label()}};
+    QVariantMap result{{"ok", true},
+                       {"records", records},
+                       {"writable", entry.writable()},
+                       {"label", entry.label()}};
+    if (!token.isEmpty())
+      result["cursor"] = token;
+    if (delta) {
+      result["delta"] = true;
+      result["removed"] = removed;
+    }
+    return result;
   }
 
   QVariantMap write(const QVariantMap &request, const QUrl &book,
@@ -621,7 +783,7 @@ QVariantMap transfer(const QVariantMap &request,
       !rows.first().version())
     return statusError(reply.status);
   if (action == "pull")
-    return session.pull(book, rows.first());
+    return session.pull(book, rows.first(), request.value("cursor").toString());
   return session.write(request, book, rows.first());
 }
 } // namespace CardDav

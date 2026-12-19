@@ -16,3 +16,8 @@ qt_add_library(hyprshelld-calendar-app-preference STATIC
     calendar_app_preference.cpp calendar_app_preference.h)
 set_target_properties(hyprshelld-calendar-app-preference PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(hyprshelld-calendar-app-preference PUBLIC hyprshelld-application-gate PRIVATE PkgConfig::CalendarAppGio)
+
+qt_add_library(hyprshelld-sync-conditions STATIC sync_conditions.cpp sync_conditions.h)
+set_target_properties(hyprshelld-sync-conditions PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(hyprshelld-sync-conditions PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-sync-conditions PUBLIC Qt6::Core Qt6::DBus)

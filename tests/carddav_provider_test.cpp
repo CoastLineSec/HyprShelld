@@ -49,6 +49,25 @@ Reply report(const QByteArray &raw = original) {
       item(resource, tag + "<c:address-data>" + raw + "</c:address-data>"));
 }
 
+const QByteArray capability =
+    "<d:supported-report-set><d:supported-report><d:report>"
+    "<d:sync-collection/></d:report></d:supported-report></"
+    "d:supported-report-set>";
+const QByteArray current = "<d:sync-token>urn:example:now</d:sync-token>";
+const QByteArray firstPage =
+    "<d:sync-token>urn:example:intermediate</d:sync-token>";
+const QByteArray truncated =
+    "<d:response><d:href>" + path +
+    "</d:href>"
+    "<d:status>HTTP/1.1 507 Insufficient Storage</d:status>"
+    "<d:error><d:number-of-matches-within-limits/></d:error></d:response>";
+QByteArray tombstone(const QByteArray &url) {
+  return "<d:response><d:href>" + url +
+         "</d:href>"
+         "<d:status>HTTP/1.1 404 Not Found</d:status></d:response>";
+}
+Reply syncBook() { return describe(discoverBook + capability + current); }
+
 Map request(const QString &action) {
   return {{"action", action},
           {"provider", "custom"},
@@ -351,6 +370,167 @@ private slots:
     QVERIFY(result.value("ok").toBool());
     QVERIFY(!result.value("writable").toBool());
     QVERIFY(result.value("records").toList().isEmpty());
+  }
+
+  void incrementalSync() {
+    Mock server;
+    auto args = request("pull");
+    server.replies = {syncBook(), inventory(), report()};
+    const auto baseline = server.run(args);
+    QVERIFY(baseline.value("ok").toBool());
+    QCOMPARE(baseline.value("cursor").toString(), "urn:example:now");
+    QVERIFY(!baseline.contains("delta"));
+    QVERIFY(server.calls.first().body.contains("d:sync-token"));
+    QVERIFY(server.calls.last().body.contains("addressbook-query"));
+    args["cursor"] = "https://dav.example.test/sync?t=old&book=01";
+    const auto gone = tombstone(path + "gone.vcf");
+    const auto groupPath = path + "group.vcf";
+    const auto group =
+        QByteArray("BEGIN:VCARD\nVERSION:3.0\nUID:new-group\n"
+                   "X-ADDRESSBOOKSERVER-KIND:group\nEND:VCARD\n");
+    const auto batch =
+        item(resource,
+             tag + "<c:address-data>" + original + "</c:address-data>") +
+        item(groupPath, tag + "<c:address-data>" + group + "</c:address-data>");
+    server.calls.clear();
+    server.replies = {
+        syncBook(), response(firstPage + item(resource, tag) + truncated),
+        response(gone + item(groupPath, tag) + current), response(batch)};
+    const auto result = server.run(args);
+    QVERIFY(result.value("ok").toBool());
+    QVERIFY(result.value("delta").toBool());
+    QCOMPARE(result.value("cursor").toString(), "urn:example:now");
+    QCOMPARE(result.value("records").toList().size(), 1);
+    auto removed = result.value("removed").toStringList();
+    removed.sort();
+    QCOMPARE(removed, QStringList({"gone.vcf", "group.vcf"}));
+    QCOMPARE(server.calls.size(), 4);
+    for (auto i = 1; i < 4; ++i) {
+      QCOMPARE(server.calls.at(i).method, "REPORT");
+      QCOMPARE(server.calls.at(i).depth, 0);
+      QCOMPARE(server.calls.at(i).url, QUrl(book));
+    }
+    QVERIFY(server.calls.at(1).body.contains("<d:sync-level>1</d:sync-level>"));
+    QVERIFY(server.calls.at(1).body.contains("old&amp;book=01"));
+    QVERIFY(server.calls.at(2).body.contains("urn:example:intermediate"));
+    QVERIFY(server.calls.last().body.contains("addressbook-multiget"));
+    QVERIFY(server.calls.last().body.contains("version=\"3.0\""));
+    QVERIFY(!server.calls.last().body.contains("gone.vcf"));
+    args["cursor"] = result.value("cursor");
+    server.calls.clear();
+    server.replies = {describe(types + current), response(current)};
+    const auto unchanged = server.run(args);
+    QVERIFY(unchanged.value("delta").toBool());
+    QVERIFY(!unchanged.value("writable").toBool());
+    QVERIFY(unchanged.value("records").toList().isEmpty());
+    QVERIFY(unchanged.value("removed").toStringList().isEmpty());
+    QCOMPARE(server.calls.size(), 2);
+  }
+
+  void multigetBatches() {
+    auto args = request("pull");
+    args["cursor"] = "urn:example:old";
+    QByteArray changes, first, last;
+    for (int i = 100; i <= 228; ++i) {
+      const auto id = QByteArray::number(i);
+      const auto href = path + id + ".vcf";
+      const auto raw = QByteArray(original).replace("my-uid", id);
+      changes += item(href, tag);
+      (i == 228 ? last : first) +=
+          item(href, tag + "<c:address-data>" + raw + "</c:address-data>");
+    }
+    Mock server;
+    server.replies = {syncBook(), response(changes + current), response(first),
+                      response(last)};
+    const auto pulled = server.run(args);
+    QVERIFY(pulled.value("ok").toBool());
+    QCOMPARE(pulled.value("records").toList().size(), 129);
+    QCOMPARE(server.calls.at(2).body.count("<d:href>"), 128);
+    QCOMPARE(server.calls.at(3).body.count("<d:href>"), 1);
+    server.replies = {syncBook(), response(changes + current), response(first),
+                      response({})};
+    const auto partial = server.run(args);
+    QVERIFY(!partial.value("ok").toBool());
+    QVERIFY(!partial.contains("records"));
+    QVERIFY(!partial.contains("cursor"));
+    server.replies = {syncBook(),
+                      response(changes + current),
+                      {405, {}, {}, {}},
+                      inventory(),
+                      report()};
+    const auto fallback = server.run(args);
+    QVERIFY(fallback.value("ok").toBool());
+    QVERIFY(!fallback.contains("delta"));
+    QVERIFY(!fallback.contains("cursor"));
+  }
+
+  void expiredAndUnsupported() {
+    auto args = request("pull");
+    args["cursor"] = "urn:example:old";
+    const Reply expired{
+        403,
+        R"(<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>)",
+        {},
+        {}};
+    Mock server;
+    server.replies = {syncBook(), expired, inventory(), report()};
+    const auto refreshed = server.run(args);
+    QVERIFY(refreshed.value("ok").toBool());
+    QVERIFY(!refreshed.contains("delta"));
+    QCOMPARE(refreshed.value("cursor").toString(), "urn:example:now");
+    QVERIFY(server.calls.last().body.contains("addressbook-query"));
+    for (const auto &replies : QList<QList<Reply>>{
+             {describe(), inventory(), report()},
+             {describe(discoverBook + current + "<d:supported-report-set/>"),
+              inventory(), report()},
+             {syncBook(), {501, {}, {}, {}}, inventory(), report()},
+             {syncBook(), {405, {}, {}, {}}, inventory(), report()}}) {
+      server.replies = replies;
+      const auto full = server.run(args);
+      QVERIFY(full.value("ok").toBool());
+      QVERIFY(!full.contains("cursor"));
+      QVERIFY(!full.contains("delta"));
+      QCOMPARE(full.value("records").toList().size(), 1);
+    }
+    server.calls.clear();
+    server.replies = {syncBook(), {403, {}, {}, {}}, inventory(), report()};
+    QCOMPARE(server.run(args).value("code").toString(), "forbidden");
+    QCOMPARE(server.calls.size(), 2);
+    server.replies = {syncBook(), expired, inventory(), response({})};
+    QVERIFY(!server.run(args).value("ok").toBool());
+  }
+
+  void incompleteDelta() {
+    auto args = request("pull");
+    args["cursor"] = "urn:example:old";
+    const auto gone = tombstone(path + "gone.vcf");
+    const auto change = gone + item(resource, tag) + current;
+    auto mismatch = report();
+    mismatch.body.replace("first", "newer");
+    for (const auto &replies : QList<QList<Reply>>{
+             {response(gone)},
+             {response(current + current)},
+             {response(gone + gone + current)},
+             {response(gone + "<d:sync-token>bad token</d:sync-token>")},
+             {response(tombstone("/another/book/file.vcf") + current)},
+             {response(tombstone("https://cross.invalid/f.vcf") + current)},
+             {response(gone + truncated + firstPage),
+              response(firstPage + truncated)},
+             {response(gone + truncated + firstPage), {401, {}, {}, {}}},
+             {response(change), response({})},
+             {response(change), mismatch},
+             {response(change), report("invalid")},
+             {response(change), {507, {}, {}, {}}},
+             {response(change), response(item("/other/book/a.vcf", tag))}}) {
+      Mock server;
+      server.replies = replies;
+      server.replies.prepend(syncBook());
+      const auto failed = server.run(args);
+      QVERIFY(!failed.value("ok").toBool());
+      QVERIFY(!failed.contains("cursor"));
+      QVERIFY(!failed.contains("records"));
+      QVERIFY(!failed.contains("removed"));
+    }
   }
 
   void conditionalWrites() {

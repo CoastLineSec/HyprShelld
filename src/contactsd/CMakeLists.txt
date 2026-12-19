@@ -8,5 +8,5 @@ target_compile_definitions(hyprshelld-contactsd PRIVATE
     HYPRSHELLD_EMAIL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_CONTACTS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts")
 target_link_libraries(hyprshelld-contactsd PRIVATE
-    hyprshelld-contacts-store hyprshelld-application-gate Qt6::Concurrent)
+    hyprshelld-contacts-store hyprshelld-application-gate hyprshelld-sync-conditions Qt6::Concurrent)
 install(TARGETS hyprshelld-contactsd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

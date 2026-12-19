@@ -8,7 +8,7 @@
 
 #include <array>
 
-namespace HyprShelld::Emaild {
+namespace HyprShelld {
 
 struct SyncConditions final {
   bool online = false;
@@ -18,6 +18,7 @@ struct SyncConditions final {
   bool lowBattery = false;
   bool powerSaver = false;
   bool sleeping = false;
+  bool powerKnown = false;
 
   bool operator==(const SyncConditions &) const = default;
 };
@@ -66,4 +67,4 @@ private:
   bool started_ = false;
 };
 
-} // namespace HyprShelld::Emaild
+} // namespace HyprShelld

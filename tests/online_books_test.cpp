@@ -1,7 +1,11 @@
 #include "contactsd/contact_store.h"
 #include "contactsd/protocol.h"
+#include "contactsd/sync_schedule.h"
+#include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <sys/wait.h>
+#include <unistd.h>
 
 using namespace HyprShelld::Contacts;
 using Map = QVariantMap;
@@ -121,6 +125,220 @@ private slots:
     QVERIFY(run("resolveOnline", conflict).value("ok").toBool());
     QCOMPARE(current().value("displayName"), "Another person");
     QCOMPARE(server.writes, 1);
+  }
+
+  void interruptedTransfer_data() {
+    QTest::addColumn<bool>("applied");
+    QTest::newRow("server saved") << true;
+    QTest::newRow("unknown delivery") << false;
+  }
+
+  void interruptedTransfer() {
+    QFETCH(bool, applied);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    Server server;
+    QString key;
+    auto call = [&](ContactStore &store, QString action, Map args = Map{}) {
+      args["action"] = action;
+      args["key"] = key;
+      return store.online(args, [&](const Map &op) { return server.call(op); });
+    };
+    {
+      ContactStore store(path);
+      key = call(store, "books")
+                .value("books")
+                .toList()
+                .at(0)
+                .toMap()
+                .value("key")
+                .toString();
+      QVERIFY(call(store, "sync").value("ok").toBool());
+      auto card =
+          call(store, "listOnline").value("items").toList().at(0).toMap();
+      card["firstName"] = "Revised";
+      QVERIFY(call(store, "saveOnline", {{"card", card}}).value("ok").toBool());
+    }
+    const auto child = ::fork();
+    QVERIFY(child >= 0);
+    if (!child) {
+      ContactStore store(path);
+      // Exit inside the provider call, with no cleanup or response.
+      (void)store.online({{"action", "sync"}, {"key", key}},
+                         [&](const Map &op) {
+                           if (op.value("action") == "put")
+                             ::_exit(22);
+                           return server.call(op);
+                         });
+      ::_exit(1);
+    }
+    int status = 0;
+    QCOMPARE(::waitpid(child, &status, 0), child);
+    QVERIFY(WIFEXITED(status));
+    QCOMPARE(WEXITSTATUS(status), 22);
+    if (applied) {
+      auto item = server.data.value("a.vcf").toMap();
+      item["etag"] = "v2";
+      item["card"] = person("Revised");
+      server.data["a.vcf"] = item;
+    }
+    ContactStore restarted(path);
+    QVERIFY(call(restarted, "sync").value("ok").toBool());
+    const auto row =
+        call(restarted, "listOnline").value("items").toList().at(0).toMap();
+    QCOMPARE(row.value("firstName"), "Revised");
+    QCOMPARE(row.value("conflict").toBool(), !applied);
+    QCOMPARE(row.value("pending").toBool(), !applied);
+    QCOMPARE(server.writes, 0);
+  }
+
+  void preferencesAndSchedule() {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("private");
+    const auto hint = path + "/background";
+    auto engine = std::make_unique<ContactStore>(path);
+    Server server;
+    QString key;
+    int calls = 0;
+    auto run = [&](QString action, Map args = Map{}) {
+      args["action"] = action;
+      args["key"] = key;
+      return engine->online(args, [&](const Map &op) {
+        ++calls;
+        return server.call(op);
+      });
+    };
+    QCOMPARE(run("defaultOnline").value("key").toString(), QString{});
+    QCOMPARE(calls, 0);
+    auto book = [&] {
+      return run("books").value("books").toList().value(0).toMap();
+    };
+    key = book().value("key").toString();
+    QVERIFY(!key.isEmpty());
+    QVERIFY(!QFile::exists(hint));
+    Map pref{{"makeDefault", true},
+             {"downloadOnly", false},
+             {"intervalMinutes", 15},
+             {"allowBattery", false},
+             {"allowMetered", false}};
+    auto invalid = pref;
+    invalid["intervalMinutes"] = 17;
+    QVERIFY(!run("preferencesOnline", invalid).value("ok").toBool());
+    invalid = pref;
+    invalid["downloadOnly"] = true;
+    QVERIFY(!run("preferencesOnline", invalid).value("ok").toBool());
+    QVERIFY(QFile::link(dir.filePath("absent"), hint));
+    QVERIFY(!run("preferencesOnline", pref).value("ok").toBool());
+    QCOMPARE(book().value("intervalMinutes").toInt(), 0);
+    QVERIFY(QFile::remove(hint));
+    QVERIFY(run("preferencesOnline", pref).value("ok").toBool());
+    QVERIFY(QFile::exists(hint));
+    engine = std::make_unique<ContactStore>(path);
+    QCOMPARE(run("defaultOnline").value("key").toString(), key);
+    QVERIFY(!run("sync", {{"automatic", true}}).value("ok").toBool());
+    server.paused = true;
+    QVERIFY(!run("defaultOnline").value("ok").toBool());
+    server.paused = false;
+    QVERIFY(run("sync").value("ok").toBool());
+    auto ready = book();
+    const auto start = QDateTime::fromString(ready.value("lastSync").toString(),
+                                             Qt::ISODateWithMs)
+                           .toMSecsSinceEpoch();
+    const qint64 due = start + 900000;
+    HyprShelld::SyncConditions device{
+        .online = true, .meteringKnown = true, .powerKnown = true};
+    auto next = [&] { return nextRefresh({ready}, device, {}, due); };
+    QVERIFY(nextRefresh({ready}, device, {}, due - 1).isEmpty());
+    QCOMPARE(next(), key);
+    QVERIFY(nextRefresh({ready}, device, {{key, due + 1}}, due).isEmpty());
+    device.metered = true;
+    QVERIFY(next().isEmpty());
+    device.metered = false;
+    device.meteringKnown = false;
+    QVERIFY(next().isEmpty());
+    ready["allowMetered"] = true;
+    QCOMPARE(next(), key);
+    device.powerKnown = false;
+    QVERIFY(next().isEmpty());
+    device.powerKnown = true;
+    device.onBattery = true;
+    QVERIFY(next().isEmpty());
+    ready["allowBattery"] = true;
+    QCOMPARE(next(), key);
+    for (auto *flag :
+         {&device.powerSaver, &device.sleeping, &device.lowBattery}) {
+      *flag = true;
+      QVERIFY(next().isEmpty());
+      *flag = false;
+    }
+    device.online = false;
+    QVERIFY(next().isEmpty());
+    auto card = run("listOnline").value("items").toList().first().toMap();
+    card["firstName"] = "Changed";
+    QVERIFY(run("saveOnline", {{"card", card}}).value("ok").toBool());
+    pref["downloadOnly"] = true;
+    pref["makeDefault"] = false;
+    QVERIFY(run("preferencesOnline", pref).value("ok").toBool());
+    QVERIFY(!book().value("writable").toBool());
+    QVERIFY(book().value("serverWritable").toBool());
+    QVERIFY(!run("saveOnline", {{"card", person("New")}}).value("ok").toBool());
+    QVERIFY(run("sync", {{"automatic", true}}).value("ok").toBool());
+    QCOMPARE(server.writes, 0);
+    QCOMPARE(book().value("pending").toInt(), 1);
+    QCOMPARE(run("defaultOnline").value("key").toString(), QString{});
+    pref["downloadOnly"] = false;
+    pref["makeDefault"] = true;
+    QVERIFY(run("preferencesOnline", pref).value("ok").toBool());
+    QVERIFY(run("sync", {{"automatic", true}}).value("ok").toBool());
+    QCOMPARE(server.writes, 1);
+    server.selected = false;
+    QVERIFY(!run("defaultOnline").value("ok").toBool());
+    QVERIFY(run("books").value("books").toList().isEmpty());
+    QVERIFY(!QFile::exists(hint));
+    QVERIFY(run("resetDefaultOnline").value("ok").toBool());
+    QCOMPARE(run("defaultOnline").value("key").toString(), QString{});
+  }
+
+  void cardDavCursors() {
+    QTemporaryDir dir;
+    ContactStore store(dir.filePath("private"));
+    Server server;
+    QString key, previous;
+    int step = 0;
+    auto call = [&](QString action) {
+      return store.online(
+          {{"action", action}, {"key", key}}, [&](const Map &op) {
+            auto result = server.call(op);
+            if (op.value("action") == "pull") {
+              previous = op.value("cursor").toString();
+              if (step < 2)
+                result["cursor"] = QString("urn:change:%1").arg(step);
+              if (step == 1) {
+                result["records"] = QVariantList{};
+                result["delta"] = true;
+                result["removed"] = QStringList{};
+              }
+              ++step;
+            }
+            return result;
+          });
+    };
+    key = call("books")
+              .value("books")
+              .toList()
+              .first()
+              .toMap()
+              .value("key")
+              .toString();
+    QVERIFY(call("sync").value("ok").toBool());
+    QVERIFY(previous.isEmpty());
+    QVERIFY(call("sync").value("ok").toBool());
+    QCOMPARE(previous, "urn:change:0");
+    QCOMPARE(call("listOnline").value("total").toInt(), 1);
+    QVERIFY(call("sync").value("ok").toBool());
+    QCOMPARE(previous, "urn:change:1");
+    QVERIFY(call("sync").value("ok").toBool());
+    QVERIFY(previous.isEmpty());
   }
 
   void savedPeopleChanges() {
@@ -363,6 +581,8 @@ private slots:
     QVERIFY(move("startMoveOnline", b));
     QVERIFY(!move("finishMoveOnline"));
     QCOMPARE(first(a).value("moveState"), "copying");
+    QVERIFY(!run(b, "sync", {{"automatic", true}}).value("ok").toBool());
+    QCOMPARE(writes, 0);
     QVERIFY(first(b).value("moveCopy").toBool());
     QVERIFY(!run(b, "deleteOnline", first(b)).value("ok").toBool());
     QVERIFY(move("cancelMoveOnline"));

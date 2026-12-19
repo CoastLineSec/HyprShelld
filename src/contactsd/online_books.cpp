@@ -5,6 +5,8 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDeadlineTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QScopeGuard>
 #include <QUuid>
@@ -77,18 +79,24 @@ Map updateBooks(sqlite3 *db, const Map &status) {
       if (found.contains(key) || str(book, "id").isEmpty())
         return failed("Invalid book identifier.");
       Map info = loadBook(db, key);
-      info.insert(Map{{"key", key},
-                      {"id", account.value("id")},
-                      {"book", book.value("id")},
-                      {"label", book.value("label")},
-                      {"shared", has(book, "shared")},
-                      {"provider", account.value("provider")},
-                      {"accountLabel", account.value("label")},
-                      {"generation", account.value("generation")},
-                      {"paused", has(account, "paused")},
-                      {"reconnectRequired", has(account, "reconnectRequired")},
-                      {"removed", false},
-                      {"writable", has(book, "writable")}});
+      info.insert(Map{
+          {"key", key},
+          {"id", account.value("id")},
+          {"book", book.value("id")},
+          {"label", book.value("label")},
+          {"shared", has(book, "shared")},
+          {"provider", account.value("provider")},
+          {"accountLabel", account.value("label")},
+          {"generation", account.value("generation")},
+          {"paused", has(account, "paused")},
+          {"reconnectRequired", has(account, "reconnectRequired")},
+          {"removed", false},
+          {"serverWritable", has(book, "writable")},
+          {"downloadOnly", has(info, "downloadOnly")},
+          {"intervalMinutes", info.value("intervalMinutes").toInt()},
+          {"allowMetered", has(info, "allowMetered")},
+          {"allowBattery", has(info, "allowBattery")},
+          {"writable", has(book, "writable") && !has(info, "downloadOnly")}});
       if (str(account, "provider") == "microsoft") {
         QVariantList folders;
         for (const auto &item : account.value("books").toList()) {
@@ -140,6 +148,20 @@ Map updateBooks(sqlite3 *db, const Map &status) {
     if (state != SQLITE_DONE)
       return storageError();
   }
+  for (auto &info : found) {
+    if (!info.contains("siblings"))
+      continue;
+    auto siblings = info.value("siblings").toList();
+    for (auto &sibling : siblings) {
+      auto other = sibling.toMap();
+      auto otherKey = str(other, "key");
+      if (otherKey.isEmpty())
+        otherKey = keyFor(info, other);
+      other["writable"] = has(found.value(otherKey), "writable");
+      sibling = other;
+    }
+    info["siblings"] = siblings;
+  }
   for (const auto &info : std::as_const(found)) {
     const auto key = str(info, "key");
     if (info != loadBook(db, key) && !saveBook(db, info))
@@ -163,6 +185,92 @@ Map updateBooks(sqlite3 *db, const Map &status) {
   return ok();
 }
 
+Map defaultBook(sqlite3 *db) {
+  Statement read(db, "SELECT default_key,default_label FROM book_preferences "
+                     "WHERE singleton=1");
+  const auto state = read.step();
+  if (state != SQLITE_ROW && state != SQLITE_DONE)
+    return storageError();
+  return {{"ok", true},
+          {"defaultKey",
+           state == SQLITE_ROW ? QString::fromUtf8(read.text()) : QString{}},
+          {"defaultLabel", state == SQLITE_ROW
+                               ? QString::fromUtf8(read.text(1))
+                               : QObject::tr("On This Device")}};
+}
+
+bool wakeHint(const QString &directory, bool enabled) {
+  QFile file(directory + "/background");
+  const QFileInfo info(file);
+  if (info.isSymLink() ||
+      (info.exists() && (!info.isFile() || info.size() != 0)))
+    return false;
+  if (!enabled)
+    return !info.exists() || file.remove();
+  return info.exists() || file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+}
+
+bool scheduled(sqlite3 *db) {
+  Statement check(
+      db, "SELECT 1 FROM books WHERE json_extract(info,'$.intervalMinutes')>0 "
+          "AND NOT json_extract(info,'$.removed') LIMIT 1");
+  return check.step() != SQLITE_DONE;
+}
+
+Map preferences(sqlite3 *db, Map book, const Map &request,
+                const QString &directory) {
+  const auto minutes = request.value("intervalMinutes");
+  int interval = minutes.toInt();
+  if (!QJsonValue::fromVariant(minutes).isDouble() ||
+      minutes.toDouble() != interval ||
+      !QList<int>{0, 15, 30, 60, 180, 360, 720, 1440}.contains(interval))
+    return failed("Choose an available refresh interval.");
+  for (auto field :
+       {"allowMetered", "allowBattery", "makeDefault", "downloadOnly"})
+    if (request.value(field).typeId() != QMetaType::Bool)
+      return failed("Review the address book preferences.");
+  if (!active(book))
+    return failed("Select a connected book first.");
+  book["downloadOnly"] = has(request, "downloadOnly");
+  book["writable"] = has(book, "serverWritable") && !has(book, "downloadOnly");
+  book["intervalMinutes"] = interval;
+  book["allowMetered"] = has(request, "allowMetered");
+  book["allowBattery"] = has(request, "allowBattery");
+  if (has(request, "makeDefault") && !has(book, "writable"))
+    return failed("Choose a writable book as the default.");
+  if (!execute(db, "BEGIN IMMEDIATE"))
+    return storageError();
+  auto rollback = qScopeGuard([&] { execute(db, "ROLLBACK"); });
+  if (!saveBook(db, book))
+    return storageError();
+  const auto key = str(book, "key");
+  if (has(request, "makeDefault")) {
+    Statement write(db, "INSERT OR REPLACE INTO "
+                        "book_preferences(singleton,default_key,default_label) "
+                        "VALUES(1,?1,?2)");
+    if (!write.bind(1, key.toUtf8()) ||
+        !write.bind(2, str(book, "label").toUtf8()) ||
+        write.step() != SQLITE_DONE)
+      return storageError();
+  } else {
+    Statement clear(db, "DELETE FROM book_preferences WHERE default_key=?1");
+    if (!clear.bind(1, key.toUtf8()) || clear.step() != SQLITE_DONE)
+      return storageError();
+  }
+  // Only the database authorizes scheduled work. An empty file lets
+  // Configd wake the engine after login without reading contact data.
+  const bool enabled = scheduled(db);
+  if (enabled && !wakeHint(directory, true))
+    return failed(
+        "Could not enable background startup. Check the Contacts data folder.");
+  if (!execute(db, "COMMIT"))
+    return storageError();
+  rollback.dismiss();
+  if (!enabled)
+    wakeHint(directory, false);
+  return ok();
+}
+
 Map books(sqlite3 *db) {
   Statement read(db, R"SQL(
         SELECT info,coalesce(sum(pending),0),coalesce(sum(conflict),0)
@@ -181,7 +289,9 @@ Map books(sqlite3 *db) {
   }
   if (state != SQLITE_DONE)
     return storageError();
-  return {{"ok", true}, {"books", rows}};
+  auto result = defaultBook(db);
+  result["books"] = rows;
+  return result;
 }
 
 bool multipleBooks(const Map &book) {
@@ -666,8 +776,8 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
   const bool delta = has(result, "delta");
   const auto cursor = str(result, "cursor");
   if ((delta &&
-       (!allowDelta || !incremental(book) || str(book, "cursor").isEmpty())) ||
-      (incremental(book) &&
+       (!allowDelta || multipleBooks(book) || str(book, "cursor").isEmpty())) ||
+      ((delta || incremental(book) || result.contains("cursor")) &&
        (cursor.isEmpty() || cursor.size() > 16384 ||
         result.value("cursor").typeId() != QMetaType::QString)))
     return failed("Missing or invalid address book sync token.");
@@ -790,11 +900,13 @@ Map applySnapshot(sqlite3 *db, Map &book, const Map &result,
       return failed("Incomplete address book groups.");
     updated["groups"] = result.value("groups");
   }
-  updated["writable"] = has(result, "writable");
-  updated["lastSync"] = now();
+  updated["serverWritable"] = has(result, "writable");
+  updated["writable"] = has(result, "writable") && !has(book, "downloadOnly");
   updated["error"] = QString();
   if (result.contains("cursor"))
     updated["cursor"] = result.value("cursor");
+  else
+    updated.remove("cursor");
   if (!saveBook(db, updated) || !execute(db, "COMMIT"))
     return storageError();
   rollback.dismiss();
@@ -813,7 +925,7 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
   };
   auto pull = [&] {
     auto cursor = str(book, "cursor");
-    if (incremental(book) && !cursor.isEmpty()) {
+    if (!multipleBooks(book) && !cursor.isEmpty()) {
       // Recovery after interruption needs to see even an unchanged server
       // record. An empty delta can never prove whether a write succeeded.
       Statement check(db, "SELECT 1 FROM records WHERE book=?1 AND pending=1 "
@@ -842,6 +954,8 @@ Map synchronize(sqlite3 *db, Map book, const ContactStore::Transfer &transfer) {
   auto status = pull();
   if (!has(status, "ok"))
     return fail(status);
+  if (has(book, "downloadOnly"))
+    return ok();
   QList<Map> queue;
   {
     Statement read(db, "SELECT record FROM records WHERE book=?1 AND pending=1 "
@@ -974,23 +1088,48 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
     return storageError();
   const auto action = str(request, "action");
   const auto key = str(request, "key");
+  if (action == "resetDefaultOnline")
+    return execute(db_, "DELETE FROM book_preferences") ? ok() : storageError();
+  if (action == "defaultOnline") {
+    auto result = defaultBook(db_);
+    if (!has(result, "ok"))
+      return result;
+    const auto target = str(result, "defaultKey");
+    if (!target.isEmpty()) {
+      const auto status = updateBooks(db_, transfer({{"action", "status"}}));
+      if (!has(status, "ok"))
+        return status;
+      const auto selected = loadBook(db_, target);
+      if (selected.isEmpty() || !active(selected) ||
+          !has(selected, "writable") || has(selected, "reconnectRequired"))
+        return failed("The default book is unavailable. Select a writable book "
+                      "or reset to On This Device in Online address books.");
+    }
+    return {
+        {"ok", true}, {"key", target}, {"label", result.value("defaultLabel")}};
+  }
   if (action == "onlineGrants")
     return grantList(db_);
   const bool move = action == "startMoveOnline" ||
                     action == "finishMoveOnline" ||
                     action == "cancelMoveOnline";
-  if (move || action == "books" || action == "sync" ||
-      action == "createGroup" || action == "shareOnline") {
+  if (move || action == "preferencesOnline" || action == "books" ||
+      action == "sync" || action == "createGroup" || action == "shareOnline") {
     const auto status = updateBooks(db_, transfer({{"action", "status"}}));
     onlineReady_ = has(status, "ok");
     if (!onlineReady_)
       return status;
   }
-  if (action == "books")
+  if (action == "books") {
+    if (!scheduled(db_))
+      wakeHint(dataDir_, false);
     return books(db_);
+  }
   const auto book = loadBook(db_, key);
   if (book.isEmpty())
     return failed("Reload Online Accounts to check this address book.");
+  if (action == "preferencesOnline")
+    return preferences(db_, book, request, dataDir_);
   if (move)
     return moveOnline(db_, book, request);
   if (action == "shareOnline") {
@@ -1033,8 +1172,30 @@ QVariantMap ContactStore::online(const Map &request, const Transfer &transfer) {
           "The group was created. Sync the book to refresh its groups.");
     return ok();
   }
-  if (action == "sync")
-    return synchronize(db_, book, transfer);
+  if (action == "sync") {
+    if (has(request, "automatic")) {
+      if (!active(book) || book.value("intervalMinutes").toInt() <= 0 ||
+          str(book, "lastSync").isEmpty() || has(book, "reconnectRequired"))
+        return failed("Check this address book before scheduling a refresh.");
+      Statement review(db_,
+                       "SELECT 1 FROM records WHERE book=?1 AND pending=1 AND "
+                       "(conflict OR json_extract(record,'$.attempted')=1 OR "
+                       "json_type(record,'$.move') IS NOT NULL OR "
+                       "json_type(record,'$.moveFrom') IS NOT NULL) LIMIT 1");
+      if (!review.bind(1, key.toUtf8()) || review.step() != SQLITE_DONE)
+        return failed("Complete the pending review in this address book.");
+    }
+    const auto result = synchronize(db_, book, transfer);
+    if (!has(result, "ok"))
+      return result;
+    // Only a completed sync arms the schedule. A preflight pull, group
+    // refresh or failed first upload must not authorize future transfers.
+    auto completed = loadBook(db_, key);
+    if (completed.isEmpty())
+      return storageError();
+    completed["lastSync"] = now();
+    return saveBook(db_, completed) ? result : storageError();
+  }
   if (action == "listOnline")
     return listing(db_, key, request);
   if (action == "recoverOnline") {

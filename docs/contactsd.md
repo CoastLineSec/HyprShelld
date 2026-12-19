@@ -9,7 +9,9 @@ address book.
 
 ## Save a contact on this device
 
-1. Choose **New contact** or press **Ctrl+N**. Choose **Person** or **Company**.
+1. Choose **Organize → New on this device**, then **Person** or **Company**.
+   **New contact** and **Ctrl+N** also save locally until you choose a
+   different default address book.
 2. Enter a name, organization, phone number or email address. For a company,
    the organization appears first. Use **Add** beside Email, Phone or Addresses
    for additional entries. Each has its own label.
@@ -117,10 +119,12 @@ in Contacts, select a book and choose **Sync now**. Connecting a book
 checks its metadata. Sync downloads the people. The main All Contacts
 view includes active books and identifies the source of each online card.
 
-Use **New contact** inside a writable book to add someone there. The main
-window's new contact action saves on this device. Book edits and deletions
-are queued locally, including across restarts. Choose **Sync now** again
-to send changes and check the server. A sync processes up to 50 queued
+Use **New contact** or **Ctrl+N** inside a writable book to add someone
+there. Press **Ctrl+F** to search the book, then use the down arrow and
+**Enter** to open a result. Use **Escape** to go back.
+
+Book edits and deletions are queued locally, including across restarts.
+Choose **Sync now** to send changes and check the server. A sync processes up to 50 queued
 changes. Check the pending count before disconnecting. A read-only book
 does not allow changes. Sharing a vCard and backing up local contacts do
 not change the server.
@@ -133,14 +137,50 @@ applying your choice. Sync again to send any remaining changes.
 
 Pausing a book stops transfers and removes it from suggestions. If you
 disconnect a book with pending work, use **Save a local copy** for each
-pending card. Disconnecting does not delete contacts on the server.
-Local backups exclude online data and access permissions.
+pending card. If a book changes while you are editing, the editor keeps
+your draft open. Choose **Save a local copy** to keep the visible fields
+on this device without uploading the draft or copying group memberships.
+Disconnecting leaves contacts on the server. Local backups exclude online
+data and access permissions.
 
 To use a book in Emaild, select it when approving the sending profile
 in Contacts. Each approval covers one book. Use **Allow another address
 book** in Emaild to add another. **Organize → Emaild access** lets you
 revoke individual books. Revoking in Emaild removes all book approvals
 for the selected sending profile.
+
+### Choose a default address book
+
+Open **Organize → Online address books**, choose a writable book and
+open **Settings**. Enable **Default for new contacts** and choose **Save**.
+The main window’s **New contact** action and **Ctrl+N** now open that
+book. Check the account and book name in the editor before saving.
+
+If the default is paused, disconnected or unavailable, Contacts asks you
+to choose another destination. To return to local storage, open **Online
+address books** and choose **Use this device** below the list. To keep
+just one card local, choose **Organize → New on this device**.
+
+### Schedule sync and control uploads
+
+Each book starts on **Manual**. Open a book’s **Settings**, choose **Sync
+frequency** and select **Save**. Available intervals range from 15 minutes
+to one day. Choose **Sync now** for the first successful sync. After that,
+the schedule can run with the Contacts window closed. Select **Manual**
+again to turn the schedule off.
+
+- **Download only** disables editing and uploads in a writable book.
+  Pending edits and deletions stay on the device. Turning this option off
+  allows them to upload on the next manual or scheduled sync. A download-only
+  book cannot be the default for new contacts.
+- Background sync normally waits for an unmetered network and external
+  power. You can allow metered or unknown network status and battery or
+  unknown power status independently. Sleep, low battery, power saver and
+  offline status still postpone background sync.
+- Check the book for errors, pending moves, interrupted uploads or
+  conflicts if scheduled updates stop. Resolve any conflict and use
+  **Sync now** to check the result. Manual sync bypasses scheduling and
+  power restrictions while respecting **Download only**.
 
 ### Fastmail groups and shared cards
 
@@ -171,8 +211,11 @@ Changes to a shared book can reach other people. Check the access label
 before editing. A Nextcloud system directory is excluded. For Synology,
 connect each exact book URL separately.
 
-Each refresh checks the full list of resources and their versions against
-the downloaded cards. A book can have up to 5,000 resources. Each XML
+A first sync checks the full list of resources and their versions.
+When the server supports [WebDAV collection sync](https://www.rfc-editor.org/rfc/rfc6578),
+Contacts saves a sync token to request changes on subsequent refreshes.
+If the server does not support this feature or the token expires, Contacts
+compares the full list again. A book can have up to 5,000 resources. Each XML
 response is limited to 12 MiB and the complete processed result to
 15 MiB. If verification fails, the previous local copy stays available.
 A server may also set a smaller limit on individual cards. Reduce the

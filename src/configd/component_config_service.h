@@ -74,7 +74,7 @@ private:
     bool acceptsPluginInstance(const QString &componentId, const QString &digest, const QString &instanceId,
                                qulonglong expectedConfigurationRevision) const;
     void reportError(const QString &name, const QString &message) const;
-    void resumeScheduledMail();
+    void resumeScheduledApplications(bool mail = true, bool contacts = true);
     void publishProperties(const QVariantMap &changed) const;
     [[nodiscard]] bool preservesProtectedState(
         const Components::ComponentConfiguration &candidate,

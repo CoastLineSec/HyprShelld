@@ -4421,6 +4421,12 @@ qt_add_executable(hyprshelld-contact-store-test contact_store_test.cpp)
 target_link_libraries(hyprshelld-contact-store-test PRIVATE
     hyprshelld-contacts-store Qt6::Gui Qt6::Test SQLite3::SQLite3)
 add_test(NAME contact-store COMMAND hyprshelld-contact-store-test)
+
+qt_add_executable(hyprshelld-contact-performance-test contact_performance_test.cpp)
+target_link_libraries(hyprshelld-contact-performance-test PRIVATE
+    hyprshelld-contacts-store Qt6::Test SQLite3::SQLite3)
+add_test(NAME contact-performance COMMAND hyprshelld-contact-performance-test)
+set_tests_properties(contact-performance PROPERTIES TIMEOUT 180 LABELS "contacts;performance" RUN_SERIAL TRUE)
 hyprshelld_add_visual_capture_test(contactsd-visual tst_contacts_visual.qml 1)
 set_tests_properties(contactsd-visual PROPERTIES LABELS "contacts;visual"
     ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")
@@ -4462,7 +4468,7 @@ foreach(check IN ITEMS online_books contact_accounts carddav_provider contact_ac
     qt_add_executable(${target} "${check}_test.cpp")
     target_link_libraries(${target} PRIVATE Qt6::Test)
     if(check STREQUAL "online_books")
-        target_link_libraries(${target} PRIVATE hyprshelld-contacts-store)
+        target_link_libraries(${target} PRIVATE hyprshelld-contacts-store hyprshelld-sync-conditions)
     elseif(check STREQUAL "contact_accounts_client")
         target_sources(${target} PRIVATE ../src/settings/contact_accounts_client.cpp ../src/settings/contact_accounts_client.h)
         target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src")

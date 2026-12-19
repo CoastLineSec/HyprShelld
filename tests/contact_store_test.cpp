@@ -1,12 +1,18 @@
+#include "contactsd/contact_sql.h"
 #include "contactsd/contact_store.h"
 
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <array>
+#include <barrier>
+#include <thread>
 
 #include <sqlite3.h>
 #include <sys/stat.h>
@@ -312,7 +318,8 @@ private slots:
     QCOMPARE(
         sqlite3_exec(
             db,
-            "DROP TABLE book_grants; DROP TABLE records; DROP TABLE books; "
+            "DROP TABLE book_preferences; DROP TABLE book_grants; "
+            "DROP TABLE records; DROP TABLE books; "
             "DROP TABLE email_grants; DROP TABLE smart_lists; DROP TABLE "
             "memberships; DROP TABLE "
             "personal; DROP TABLE links;"
@@ -695,6 +702,193 @@ private slots:
                 .value("ok")
                 .toBool());
     QVERIFY(reopened.request(grants).value("grants").toList().isEmpty());
+  }
+
+  void mixedPagesAndRevocation() {
+    QTemporaryDir dir;
+    ContactStore store(dir.path());
+    const QString profile(64, 'a');
+    QVERIFY(store
+                .request({{"action", "shareEmail"},
+                          {"profile", profile},
+                          {"label", "Test"},
+                          {"allowed", true}})
+                .value("ok")
+                .toBool());
+    for (const auto *name : {"Ada", "Cora"})
+      QVERIFY(save(store, {{"firstName", name}}).value("ok").toBool());
+    sqlite3 *db = nullptr;
+    QCOMPARE(sqlite3_open(
+                 QFile::encodeName(dir.filePath("contacts.sqlite")).constData(),
+                 &db),
+             SQLITE_OK);
+    const auto close = qScopeGuard([&] { sqlite3_close(db); });
+    QCOMPARE(sqlite3_exec(db, R"SQL(
+      INSERT INTO books VALUES('team','{"label":"Work","accountLabel":"Shared"}',1);
+      INSERT INTO book_preferences VALUES(1,'team','Work');
+      INSERT INTO book_grants SELECT profile,'team',label FROM email_grants;
+      INSERT INTO records VALUES(
+        'ceb5ad31-ee1f-4234-a033-92775787d2bd','team','remote','{}',
+        '{"id":"ceb5ad31-ee1f-4234-a033-92775787d2bd","displayName":"Ben","revision":1,"deleted":false,"emails":[{"label":"Work","value":"ben@example.test"}]}',
+        'ben','ben',0,0,0);
+      CREATE TRIGGER deny_revoke BEFORE DELETE ON email_grants
+      BEGIN SELECT RAISE(ABORT,'failed write'); END;
+    )SQL",
+                          nullptr, nullptr, nullptr),
+             SQLITE_OK);
+    store.setOnlineReady(true);
+    const auto page = [&](int offset, const QString &query = {}) {
+      return store
+          .request({{"action", "list"},
+                    {"unified", true},
+                    {"offset", offset},
+                    {"limit", 1},
+                    {"query", query}})
+          .value("items")
+          .toList()
+          .value(0)
+          .toMap();
+    };
+    QCOMPARE(page(0).value("displayName"), "Ada");
+    const auto remote = page(1);
+    QCOMPARE(remote.value("displayName"), "Ben");
+    QCOMPARE(remote.value("bookKey"), "team");
+    QCOMPARE(remote.value("bookLabel"), "Work");
+    QCOMPARE(remote.value("accountLabel"), "Shared");
+    QCOMPARE(page(2).value("displayName"), "Cora");
+    QVERIFY(page(3).isEmpty());
+    QCOMPARE(page(0, "ben"), remote);
+    QVERIFY(!store.emailSuggestions(profile, true).value("ok").toBool());
+    QCOMPARE(store.emailSuggestions(profile, false)
+                 .value("candidates")
+                 .toStringList(),
+             QStringList{"Ben <ben@example.test>"});
+    QCOMPARE(
+        sqlite3_exec(db, "DROP TRIGGER deny_revoke", nullptr, nullptr, nullptr),
+        SQLITE_OK);
+    QVERIFY(store.emailSuggestions(profile, true).value("ok").toBool());
+    QVERIFY(!store.emailSuggestions(profile, false).value("granted").toBool());
+    store.setOnlineReady(false);
+    QCOMPARE(page(1).value("displayName"), "Cora");
+    QVERIFY(page(0, "ben").isEmpty());
+    const auto data = store.request({{"action", "backup"}}).value("backup");
+    QCOMPARE(data.toMap().value("cards").toList().size(), 2);
+    const auto review =
+        store.request({{"action", "previewRestore"}, {"backup", data}});
+    QVERIFY(store
+                .request({{"action", "restoreBackup"},
+                          {"backup", data},
+                          {"token", review.value("token")}})
+                .value("ok")
+                .toBool());
+    store.setOnlineReady(true);
+    QCOMPARE(page(1), remote);
+    Statement preserved(db, "SELECT default_key,default_label FROM book_preferences");
+    QCOMPARE(preserved.step(), SQLITE_ROW);
+    QCOMPARE(preserved.text(0), "team");
+    QCOMPARE(preserved.text(1), "Work");
+  }
+
+  void simultaneousEditors() {
+    QTemporaryDir dir;
+    constexpr int count = 8;
+    QVariantMap original;
+    {
+      ContactStore store(dir.path());
+      original = save(store, {{"firstName", "One"}, {"notes", "Original"}})
+                     .value("card")
+                     .toMap();
+    }
+    QCOMPARE(original.value("revision").toInt(), 1);
+    const auto path = dir.path();
+    std::barrier ready(count);
+    std::array<QVariantMap, count> replies;
+    std::array<std::thread, count> editors;
+    for (int i = 0; i < count; ++i) {
+      editors[i] = std::thread([&, i] {
+        ContactStore store(path);
+        auto edit = perform(store, "get", original).value("card").toMap();
+        ready.arrive_and_wait();
+        if (edit.isEmpty())
+          return;
+        edit.insert("firstName", QString::number(i));
+        replies[i] = save(store, edit);
+      });
+    }
+    for (auto &editor : editors)
+      editor.join();
+    int successes = 0;
+    QVariantMap winner;
+    for (const auto &reply : replies) {
+      if (reply.value("ok").toBool()) {
+        winner = reply.value("card").toMap();
+        ++successes;
+      } else {
+        QVERIFY(reply.value("error").toString().contains("changed"));
+      }
+    }
+    QCOMPARE(successes, 1);
+    QCOMPARE(winner.value("revision").toInt(), 2);
+    ContactStore reopened(path);
+    QCOMPARE(perform(reopened, "get", winner).value("card").toMap(), winner);
+    QVERIFY(!save(reopened, original).value("ok").toBool());
+    QCOMPARE(list(reopened).value("total").toInt(), 1);
+  }
+
+  void diskFullRecovery() {
+    QTemporaryDir dir;
+    QVariantMap original;
+    {
+      ContactStore store(dir.path());
+      original = save(store, {{"firstName", "Before"},
+                              {"lists", QStringList{"Saved"}}})
+                     .value("card")
+                     .toMap();
+    }
+    QVERIFY(!original.isEmpty());
+    auto edited = original;
+    edited["firstName"] = "After";
+    edited["lists"] = QStringList{"Changed"};
+    edited["notes"] = QString(8192, QChar(0x754c));
+    edited["privateNote"] = QString(8192, QChar(0x754c));
+    const auto child = ::fork();
+    QVERIFY(child >= 0);
+    if (!child) {
+      // Constrain only this child's SQLite connection. Setting max_page_count
+      // below the current size clamps it to the current size, so the large
+      // edit must fail with SQLITE_FULL without filling the host filesystem.
+      const auto limit =
+          +[](sqlite3 *db, char **, const sqlite3_api_routines *) {
+            return sqlite3_exec(db, "PRAGMA max_page_count=1", nullptr, nullptr,
+                                nullptr);
+          };
+      if (sqlite3_auto_extension(reinterpret_cast<void (*)()>(limit)) !=
+          SQLITE_OK)
+        ::_exit(1);
+      ContactStore store(dir.path());
+      if (perform(store, "get", original).value("card").toMap() != original)
+        ::_exit(2);
+      if (save(store, edited).value("ok").toBool())
+        ::_exit(3);
+      if (perform(store, "get", original).value("card").toMap() != original)
+        ::_exit(4);
+      ::_exit(0);
+    }
+    int status;
+    QCOMPARE(::waitpid(child, &status, 0), child);
+    QVERIFY(WIFEXITED(status));
+    QCOMPARE(WEXITSTATUS(status), 0);
+    ContactStore reopened(dir.path());
+    QCOMPARE(perform(reopened, "get", original).value("card").toMap(),
+             original);
+    QCOMPARE(list(reopened).value("lists").toStringList(),
+             QStringList{"Saved"});
+    const auto saved = save(reopened, edited);
+    QVERIFY2(saved.value("ok").toBool(),
+             qPrintable(saved.value("error").toString()));
+    QCOMPARE(saved.value("card").toMap().value("revision").toInt(), 2);
+    QCOMPARE(list(reopened).value("lists").toStringList(),
+             QStringList{"Changed"});
   }
 
   void interruptedWriteRecovery() {

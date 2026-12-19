@@ -1,11 +1,11 @@
-#include "emaild/sync_conditions.h"
+#include "application/sync_conditions.h"
 
 #include <QDBusObjectPath>
 #include <QDBusVirtualObject>
 #include <QSignalSpy>
 #include <QTest>
 
-using namespace HyprShelld::Emaild;
+using HyprShelld::SyncConditionsMonitor;
 
 namespace {
 

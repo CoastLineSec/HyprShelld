@@ -84,7 +84,8 @@ private slots:
     QTemporaryDir dir;
     auto vault = std::make_shared<TestVault>();
     ContactCancellation cancel;
-    int reads = 0, writes = 0;
+    int reads = 0, writes = 0, changes = 0;
+    const bool tokens = provider == "nextcloud";
     QByteArray item =
         "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:sample-1\r\n"
         "N:Stone;Avery;;;\r\nFN:Avery Stone\r\n"
@@ -135,6 +136,9 @@ private slots:
         return multi(node(
             url,
             resource +
+                (tokens ? "<d:sync-token>urn:batch:" +
+                              QByteArray::number(writes) + "</d:sync-token>"
+                        : QByteArray{}) +
                 "<d:displayname>Example</d:displayname>"
                 "<d:current-user-privilege-set><d:privilege><d:read/></"
                 "d:privilege>" +
@@ -144,6 +148,19 @@ private slots:
       }
       if (target == url && request.method == "REPORT") {
         ++reads;
+        if (request.body.contains("sync-collection")) {
+          ++changes;
+          auto token = "<d:sync-token>urn:batch:" + QByteArray::number(writes) +
+                       "</d:sync-token>";
+          if (request.body.contains(token))
+            return multi(token);
+          if (item.isEmpty())
+            return multi("<d:response><d:href>" + file.toUtf8() +
+                         "</d:href><d:status>HTTP/1.1 404 Not "
+                         "Found</d:status></d:response>" +
+                         token);
+          return multi(node(file, etag) + token);
+        }
         return multi(
             item.isEmpty()
                 ? QByteArray{}
@@ -237,6 +254,7 @@ private slots:
     QVERIFY(run("sync").value("ok").toBool());
     QVERIFY(item.isEmpty());
     QCOMPARE(writes, 2);
+    QCOMPARE(changes > 0, tokens);
     QCOMPARE(run("listOnline").value("total").toInt(), 0);
   }
 

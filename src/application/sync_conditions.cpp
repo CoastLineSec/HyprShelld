@@ -8,7 +8,7 @@
 #include <cmath>
 #include <utility>
 
-namespace HyprShelld::Emaild {
+namespace HyprShelld {
 namespace {
 
 const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
@@ -210,6 +210,8 @@ void SyncConditionsMonitor::publish() {
     const bool present = enabled(display.value("IsPresent")) && (kind == 2 || kind == 3);
     const auto &battery = sources_[Power].values;
     const auto state = unsignedValue(display.value("State"));
+    next.powerKnown = battery.value("OnBattery").typeId() == QMetaType::Bool ||
+                      (present && state > 0 && state <= 6);
     next.onBattery = battery.contains("OnBattery") ? enabled(battery.value("OnBattery"))
         : present && (state == 2 || state == 3 || state == 6);
     const auto charge = display.value("Percentage");
@@ -228,4 +230,4 @@ void SyncConditionsMonitor::publish() {
   }
 }
 
-} // namespace HyprShelld::Emaild
+} // namespace HyprShelld

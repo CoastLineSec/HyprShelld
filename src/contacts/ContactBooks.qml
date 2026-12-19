@@ -12,6 +12,10 @@ ShellAppDialog {
     required property var photoTool
     required property bool blocked
     property var books: []
+    property string defaultKey: ""
+    property string defaultLabel: ""
+    property bool creatingDefault: false
+    property bool refreshPending: false
     property string key: ""
     property var items: []
     property int total: 0
@@ -26,9 +30,9 @@ ShellAppDialog {
     property var pending: null
     readonly property var book: books.find(row => row.key === key)
     readonly property bool active: visible || !!pending || editor.pickingPhoto || confirm.visible
-    readonly property bool unsavedChanges: (editing && editor.dirty) || (!!pending && !["books", "listOnline"].includes(pending.action))
+    readonly property bool unsavedChanges: preferences.saving || (editing && editor.dirty) || (!!pending && !["books", "listOnline"].includes(pending.action))
     readonly property bool ready: !blocked && !pending && !online?.busy && !confirm.visible && !editor.pickingPhoto
-        && !membership.visible && !createGroup.visible && !moveDialog.visible
+        && !membership.visible && !createGroup.visible && !moveDialog.visible && !preferences.visible
     readonly property bool jmap: book?.provider === "fastmail-jmap"
     readonly property bool google: book?.provider === "google"
     readonly property bool grouped: jmap || google
@@ -68,6 +72,8 @@ ShellAppDialog {
         key = "";
         card = null;
         requestedId = "";
+        creatingDefault = false;
+        refreshPending = false;
         groupFilterId = "";
         memberGroups = memberBooks = [];
         server = false;
@@ -84,7 +90,8 @@ ShellAppDialog {
         resetView();
         if (target?.bookKey) {
             key = target.bookKey;
-            requestedId = target.id;
+            requestedId = target.id || "";
+            creatingDefault = target.create === true;
             search.text = (target.displayName || "").slice(0, 120);
         }
         open();
@@ -138,6 +145,12 @@ ShellAppDialog {
     }
 
     function cancelEdit() {
+        clearEditor();
+        if (!card && !total)
+            browse();
+    }
+
+    function clearEditor() {
         editing = false;
         memberGroups = memberBooks = [];
         editor.load(null);
@@ -146,6 +159,19 @@ ShellAppDialog {
 
     function editRequest(action) {
         return {action, key, id: card.id, revision: card.revision};
+    }
+
+    function saveOnDevice() {
+        if (!editing || !ready || editor.tooLong)
+            return;
+        const values = editor.value();
+        const local = {revision: 0};
+        for (const name of ["firstName", "lastName", "organization", "company", "jobTitle", "notes", "details", "emails", "phones", "addresses", "photo"])
+            if (name in values)
+                local[name] = values[name];
+        confirm.show(qsTr("Save a local copy?"),
+            qsTr("Create a new contact on this device. This keeps the edited fields without changing the online card or copying its groups."),
+            {action: "save", card: local});
     }
 
     function save() {
@@ -187,6 +213,8 @@ ShellAppDialog {
     function request(command) {
         if (!ready || !online)
             return;
+        if (command.action === "books")
+            refreshPending = false;
         pending = command;
         error = "";
         if (online.request(command) === false) {
@@ -210,6 +238,18 @@ ShellAppDialog {
         }
         if (command.action === "books") {
             books = reply.books;
+            defaultKey = reply.defaultKey || "";
+            defaultLabel = defaultKey ? reply.defaultLabel || qsTr("Unavailable book") : qsTr("On This Device");
+            if (creatingDefault) {
+                creatingDefault = false;
+                if (writable && key === defaultKey) {
+                    edit(null);
+                    return;
+                }
+                key = "";
+                error = qsTr("The default book changed or is unavailable. Choose a writable book or reset the default.");
+                return;
+            }
             if (groupFilterId && !groups.some(group => group.id === groupFilterId))
                 groupFilterId = "";
             if (key && !book) {
@@ -247,17 +287,18 @@ ShellAppDialog {
             }
             return;
         }
-        cancelEdit();
+        clearEditor();
         card = null;
         server = false;
         firstPage();
         search.clear();
-        notice = command.action === "startMoveOnline" ? qsTr("Copy queued. Sync the destination folder and review the copy before finishing the move.")
+        notice = command.action === "resetDefaultOnline" ? qsTr("New contacts will be saved on this device.")
+            : command.action === "startMoveOnline" ? qsTr("Copy queued. Sync the destination folder and review the copy before finishing the move.")
             : command.action === "finishMoveOnline" ? qsTr("Removal queued. Sync this folder to finish moving the contact.")
             : command.action === "cancelMoveOnline" ? qsTr("Move cancelled. The original and any uploaded copy stay in place.")
             : command.action === "createGroup" ? qsTr("Group created.")
             : command.action === "sync" ? qsTr("Sync finished.")
-            : command.action === "recoverOnline" ? qsTr("Copy saved on this device.")
+            : command.action === "recoverOnline" || command.action === "save" ? qsTr("Copy saved on this device.")
             : command.action === "resolveOnline" ? qsTr("Conflict resolved. Sync to apply pending changes.")
             : command.action === "purgeOnline" ? qsTr("Book removed.")
             : qsTr("Changes saved on this device. Sync to update the server.");
@@ -271,7 +312,9 @@ ShellAppDialog {
             return "";
         const stamp = entry.lastSync ? new Date(entry.lastSync) : null;
         return [entry.removed ? qsTr("Disconnected") : entry.reconnectRequired ? qsTr("Reconnect required") : entry.paused ? qsTr("Paused")
-                : entry.writable ? qsTr("Can edit") : qsTr("Read only"),
+                : entry.downloadOnly ? qsTr("Download only") : entry.writable ? qsTr("Can edit") : qsTr("Read only"),
+            entry.key === defaultKey ? qsTr("Default") : "",
+            entry.intervalMinutes && !entry.removed ? qsTr("Scheduled") : "",
             entry.shared ? qsTr("Shared") : "",
             entry.pending ? qsTr("%1 pending").arg(entry.pending) : "",
             entry.conflicts === 1 ? qsTr("1 conflict") : entry.conflicts ? qsTr("%1 conflicts").arg(entry.conflicts) : "",
@@ -282,10 +325,42 @@ ShellAppDialog {
     Connections {
         target: root.online
         function onFinished(reply) { root.finish(reply); }
+        function onBooksChanged() {
+            if (root.visible)
+                root.refreshPending = true;
+        }
+    }
+    Timer {
+        interval: 120
+        running: root.visible && root.refreshPending && root.ready && !root.editing
+            && !debounce.running && !groupFilter.popup.visible
+        onTriggered: {
+            root.refreshPending = false;
+            if (root.card) {
+                root.requestedId = root.card.id;
+                root.card = null;
+                root.server = false;
+            }
+            root.items = [];
+            root.request({action: "books"});
+        }
     }
     Timer { id: debounce; interval: 180; onTriggered: root.browse() }
     Shortcut { sequence: "Escape"; enabled: root.visible && root.ready && !groupFilter.popup.visible; onActivated: root.back() }
     Shortcut { sequences: [StandardKey.Save]; enabled: root.visible && root.ready && root.editing; onActivated: root.save() }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: root.visible && root.ready && root.listing
+        onActivated: {
+            search.forceActiveFocus(Qt.ShortcutFocusReason);
+            search.selectAll();
+        }
+    }
+    Shortcut {
+        sequences: [StandardKey.New]
+        enabled: root.visible && root.ready && root.listing && root.writable
+        onActivated: root.edit(null)
+    }
 
     component Line: Label {
         Layout.fillWidth: true
@@ -352,7 +427,8 @@ ShellAppDialog {
         Line {
             visible: !!text
             text: root.pending ? (root.pending.action === "sync" ? qsTr("Syncing…") : qsTr("Loading…"))
-                : root.error || root.book?.error || root.notice
+                : root.error || (root.editing && root.refreshPending
+                    ? qsTr("This book changed while you were editing. Your draft is still here.") : root.book?.error || root.notice)
             color: root.error || root.book?.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
             maximumLineCount: 3
             elide: Text.ElideRight
@@ -375,6 +451,7 @@ ShellAppDialog {
                 clip: true
                 model: root.books
                 Keys.onReturnPressed: if (currentItem) (currentItem as Entry).click()
+                Keys.onEnterPressed: if (currentItem) (currentItem as Entry).click()
                 ScrollBar.vertical: ShellScrollBar {}
                 delegate: Entry {
                     objectName: "onlineBook" + index
@@ -394,10 +471,26 @@ ShellAppDialog {
                     horizontalAlignment: Text.AlignHCenter
                 }
             }
-            Action {
-                objectName: "onlineReload"
-                text: qsTr("Reload books")
-                onClicked: root.request({action: "books"})
+            Line {
+                objectName: "onlineDefaultLabel"
+                visible: !!root.defaultLabel
+                text: qsTr("New contacts · %1").arg(root.defaultLabel)
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                Action {
+                    objectName: "onlineReload"
+                    text: qsTr("Reload books")
+                    onClicked: root.request({action: "books"})
+                }
+                Action {
+                    objectName: "onlineResetDefault"
+                    visible: !!root.defaultKey
+                    text: qsTr("Use this device")
+                    Accessible.name: qsTr("Save new contacts on this device by default")
+                    onClicked: root.request({action: "resetDefaultOnline"})
+                }
             }
         }
         ColumnLayout {
@@ -423,6 +516,13 @@ ShellAppDialog {
                     visible: root.writable
                     text: qsTr("New contact")
                     onClicked: root.edit(null)
+                }
+                Action {
+                    objectName: "onlinePreferences"
+                    visible: root.connected
+                    text: qsTr("Settings…")
+                    Accessible.name: qsTr("Address book settings")
+                    onClicked: preferences.show(root.book, root.key === root.defaultKey)
                 }
                 Action {
                     visible: !!root.book?.removed && !root.book.pending
@@ -465,6 +565,7 @@ ShellAppDialog {
                 Accessible.name: placeholderText
                 onTextEdited: { root.firstPage(); debounce.restart(); }
                 onAccepted: root.browse()
+                Keys.onDownPressed: if (root.items.length) people.forceActiveFocus(Qt.TabFocusReason)
             }
             ListView {
                 id: people
@@ -477,6 +578,7 @@ ShellAppDialog {
                 model: root.items
                 ScrollBar.vertical: ShellScrollBar {}
                 Keys.onReturnPressed: if (currentItem) (currentItem as Entry).click()
+                Keys.onEnterPressed: if (currentItem) (currentItem as Entry).click()
                 delegate: Entry {
                     objectName: "onlinePerson" + index
                     heading: modelData.displayName
@@ -650,6 +752,13 @@ ShellAppDialog {
                 onClicked: root.request(root.editRequest("recoverOnline"))
             }
         }
+        Action {
+            objectName: "onlineSaveLocalDraft"
+            text: qsTr("Save a local copy…")
+            visible: root.editing && (!!root.error || root.refreshPending)
+            enabled: root.ready && !editor.tooLong
+            onClicked: root.saveOnDevice()
+        }
         ContactEditor {
             id: editor
             objectName: "onlineEditor"
@@ -689,6 +798,16 @@ ShellAppDialog {
                 : jmap ? qsTr("The next sync removes this contact from this book. If this is its only book, Fastmail deletes the contact.")
                 : qsTr("Remove this card and any pending edits. If it already exists on the server, the next sync will delete it there too."),
             editRequest("deleteOnline"));
+    }
+
+    ContactBookPreferences {
+        id: preferences
+        online: root.online
+        blocked: root.blocked
+        onSaved: {
+            root.notice = qsTr("Address book settings saved.");
+            Qt.callLater(() => root.request({action: "books"}));
+        }
     }
 
     ShellAppDialog {

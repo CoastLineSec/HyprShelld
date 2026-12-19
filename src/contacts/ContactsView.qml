@@ -14,6 +14,43 @@ Item {
     property var photoTool: null
     property var exchange: null
     property var online: null
+    property bool pendingDefault: false
+
+    function newContact() {
+        if (!ready || editing || linking || library.visible)
+            return;
+        if (!online) {
+            edit(null);
+            return;
+        }
+        searchTimer.stop();
+        error = "";
+        pendingDefault = true;
+        if (online.request({action: "defaultOnline"}) === false) {
+            pendingDefault = false;
+            error = qsTr("Could not check the default address book. Try again.");
+        }
+    }
+    Connections {
+        target: root.online
+        function onFinished(reply) {
+            if (root.pendingDefault)
+                Qt.callLater(root.beginNewContact, reply);
+        }
+    }
+
+    function beginNewContact(reply) {
+        pendingDefault = false;
+        if (!reply.ok || typeof reply.key !== "string") {
+            error = reply.error || qsTr("Check the default book under Organize → Online address books.");
+            return;
+        }
+        if (reply.key)
+            openBooks({bookKey: reply.key, create: true});
+        else
+            edit(null);
+    }
+
     function openBooks(card) {
         if (online && !online.busy && !editing && !linking)
             booksDialog.show(card);
@@ -23,13 +60,13 @@ Item {
         online: root.online
         photoTool: root.photoTool
         blocked: root.lifecycleBlocked
-        onClosed: Qt.callLater(() => {
+        onClosed: {
             if (root.selected?.bookKey) {
                 root.selected = null;
                 root.viewing = false;
             }
             root.reload();
-        })
+        }
     }
     property var mailStore: null
     property var mailReview: null
@@ -165,7 +202,7 @@ Item {
     readonly property bool unsavedChanges: writing || (editing && editor.dirty) || booksDialog.unsavedChanges
     readonly property bool compact: width < 760
     readonly property bool threePanes: width >= 1000
-    readonly property bool ready: !booksDialog.active && !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
+    readonly property bool ready: !pendingDefault && !booksDialog.active && !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
         && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
     readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
     signal closeRequested()
@@ -358,12 +395,12 @@ Item {
     Timer { id: searchTimer; interval: 140; onTriggered: root.reload() }
     Shortcut {
         sequences: [StandardKey.New]
-        enabled: root.ready && !root.editing
-        onActivated: root.edit(null)
+        enabled: root.ready && !root.editing && !root.linking && !library.visible
+        onActivated: root.newContact()
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: !booksDialog.active && !mailSheet.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
+        enabled: !booksDialog.active && !mailSheet.visible && !library.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
         onActivated: {
             root.viewing = false;
             search.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -383,12 +420,12 @@ Item {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: root.ready && (root.editing || (root.compact && root.viewing))
+        enabled: root.ready && !library.visible && (root.editing || (root.compact && root.viewing))
         onActivated: root.back()
     }
     Shortcut {
         sequences: [StandardKey.Refresh]
-        enabled: root.ready && !root.editing
+        enabled: root.ready && !root.editing && !library.visible
         onActivated: { root.viewing = false; root.reload(); }
     }
 
@@ -415,8 +452,8 @@ Item {
                 font.pixelSize: ControlMetrics.precise ? 21 : 25
             }
             BusyIndicator {
-                visible: running
-                running: !!root.pending
+                visible: running && (!root.compact || root.width >= 500)
+                running: !!root.pending || root.pendingDefault
                 implicitHeight: 32
                 implicitWidth: 32
             }
@@ -447,7 +484,7 @@ Item {
                 enabled: root.ready
                 text: qsTr("New contact")
                 highlighted: true
-                onClicked: root.edit(null)
+                onClicked: root.newContact()
             }
         }
 
@@ -538,18 +575,21 @@ Item {
                         onClicked: root.openBooks(null)
                     }
                     Item { Layout.fillHeight: true }
-                    Label {
+                    ShellItemDelegate {
+                        objectName: "contactsNewLocalSidebar"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: qsTr("On This Device")
-                        font.weight: Font.DemiBold
-                        color: ShellTheme.onSurface
-                        wrapMode: Text.Wrap
+                        visible: !!root.online && root.height >= 520
+                        enabled: root.ready && !root.editing && !root.linking
+                        text: qsTr("New on this device")
+                        onClicked: root.edit(null)
                     }
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: qsTr("New contacts are local unless you add them in an online book.")
+                        visible: root.height >= 600
+                        text: root.online ? qsTr("Choose a default for new contacts in Online books.")
+                            : qsTr("New contacts stay on this device.")
                         color: ShellTheme.onSurfaceMuted
                         wrapMode: Text.Wrap
                     }

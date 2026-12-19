@@ -71,8 +71,8 @@ int main(int argc, char **argv) {
         syncCoordinator.cancel(std::move(profileId));
       });
   const Email1Adaptor adaptor(&service);
-  HyprShelld::Emaild::SyncConditionsMonitor conditions(QDBusConnection::systemBus());
-  QObject::connect(&conditions, &HyprShelld::Emaild::SyncConditionsMonitor::changed,
+  HyprShelld::SyncConditionsMonitor conditions(QDBusConnection::systemBus());
+  QObject::connect(&conditions, &HyprShelld::SyncConditionsMonitor::changed,
                    &service, [&] { service.setSyncConditions(conditions.conditions()); });
   conditions.start();
   service.setSyncConditions(conditions.conditions());

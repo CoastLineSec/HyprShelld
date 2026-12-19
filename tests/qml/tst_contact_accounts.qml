@@ -38,11 +38,14 @@ TestCase {
                 property string moveState: ""
                 property bool moveCopy: false
                 property bool attempted: false
+                property var prefs: ({intervalMinutes: 0, allowMetered: false, allowBattery: false, downloadOnly: false})
+                property string defaultKey: ""
                 property var lastChange: null
                 property var actions: []
                 property var last: null
                 signal finished(var reply)
                 signal refreshNeeded()
+                signal booksChanged()
                 function cancelSignIn() {
                     busy = false;
                     finished({ok: false, error: "Cancelled"});
@@ -55,7 +58,7 @@ TestCase {
                     delete last.password;
                     if (operation.action === "discover" && ["fastmail-jmap", "google"].includes(operation.provider) && holdBrowser)
                         return true;
-                    if (["saveOnline", "createGroup", "startMoveOnline", "cancelMoveOnline", "finishMoveOnline"].includes(operation.action))
+                    if (["save", "preferencesOnline", "resetDefaultOnline", "saveOnline", "createGroup", "startMoveOnline", "cancelMoveOnline", "finishMoveOnline"].includes(operation.action))
                         lastChange = last;
                     const rows = [{id: "one", label: "Studio <b>group</b>", selected: true, writable: true},
                                   {id: "two", label: "Clients", selected: false, writable: false, shared: true}];
@@ -81,8 +84,16 @@ TestCase {
                             finished({ok: true, books: [{id: "contacts", label: "Contacts", writable: operation.writable}], token: "preview"});
                         else if (operation.action === "discover")
                             finished({ok: true, books: rows, token: "preview"});
-                        else if (operation.action === "books")
-                            finished({ok: true, books: [{key: "alpha", label: "Studio",
+                        else if (operation.action === "preferencesOnline") {
+                            prefs = operation;
+                            defaultKey = operation.makeDefault ? operation.key : "";
+                            finished({ok: true});
+                        } else if (operation.action === "resetDefaultOnline") {
+                            defaultKey = "";
+                            finished({ok: true});
+                        } else if (operation.action === "books")
+                            finished({ok: true, defaultKey, defaultLabel: defaultKey ? "Studio" : "",
+                                books: [{key: "alpha", label: "Studio",
                                 accountLabel: microsoft ? "Outlook" : google ? "Google" : "Fastmail",
                                 provider: microsoft ? "microsoft" : google ? "google" : jmap ? "fastmail-jmap" : "fastmail", sourceId: "one",
                                 siblings: microsoft ? [{key: "read", label: "Read only", writable: false},
@@ -90,7 +101,9 @@ TestCase {
                                     : [{id: "two", label: "Shared", writable: true}],
                                 groups: [{id: "staff", label: "Studio", writable: true},
                                          {id: "readonly", label: "Clients", writable: false}],
-                                paused, removed, writable, shared: true, pending: 1, conflicts: conflict ? 1 : 0}]});
+                                intervalMinutes: prefs.intervalMinutes, allowMetered: prefs.allowMetered, allowBattery: prefs.allowBattery,
+                                downloadOnly: prefs.downloadOnly, serverWritable: writable,
+                                paused, removed, writable: writable && !prefs.downloadOnly, shared: true, pending: 1, conflicts: conflict ? 1 : 0}]});
                         else if (operation.action === "listOnline")
                             finished({ok: true, items: [contact], total: 1});
                         else
@@ -576,6 +589,123 @@ TestCase {
         compare(fake.lastChange.card.books, ["one", "two"]);
         compare(fake.lastChange.card.groups, ["staff"]);
         tryCompare(books, "editing", false);
+    }
+
+    function test_scheduleAndDefault() {
+        const window = setup();
+        const fake = window.client;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        books.back();
+        tryVerify(() => books.ready && books.listing);
+        control("Preferences").click();
+        const dialog = control("PreferencesDialog");
+        const option = suffix => findChild(dialog.contentItem, "online" + suffix);
+        const apply = findChild(dialog.footer, "onlinePreferencesApply");
+        tryCompare(dialog, "opened", true);
+        compare(option("Interval").currentIndex, 0);
+        verify(!option("AllowMetered").visible);
+        verify(!option("AllowBattery").visible);
+        option("Interval").currentIndex = 2;
+        verify(!option("AllowMetered").checked);
+        verify(!option("AllowBattery").checked);
+        option("AllowBattery").click();
+        option("MakeDefault").click();
+        fake.failed = true;
+        apply.click();
+        tryCompare(dialog, "error", "Offline");
+        verify(dialog.opened);
+        compare(option("Interval").currentIndex, 2);
+        fake.failed = false;
+        apply.click();
+        tryVerify(() => books.ready && books.defaultKey === "alpha");
+        compare(fake.lastChange, {action: "preferencesOnline", key: "alpha", intervalMinutes: 30,
+            allowMetered: false, allowBattery: true, makeDefault: true, downloadOnly: false});
+        control("Preferences").click();
+        tryCompare(dialog, "opened", true);
+        verify(option("MakeDefault").checked);
+        option("DownloadOnly").click();
+        verify(!option("MakeDefault").checked);
+        verify(!option("MakeDefault").enabled);
+        apply.click();
+        tryVerify(() => books.ready && books.book.downloadOnly);
+        compare(books.defaultKey, "");
+        verify(!control("New").visible);
+        verify(!fake.actions.includes("sync"));
+        control("Preferences").click();
+        tryCompare(dialog, "opened", true);
+        verify(option("DownloadOnly").visible);
+        verify(option("DownloadOnly").checked);
+        option("DownloadOnly").click();
+        option("Interval").currentIndex = 0;
+        apply.click();
+        tryVerify(() => books.ready && books.writable);
+        verify(!fake.actions.includes("sync"));
+    }
+
+    function test_removedDefaultAndStaleEdit() {
+        const window = setup();
+        const fake = window.client;
+        fake.defaultKey = "alpha";
+        fake.jmap = true;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        control("Edit").click();
+        const field = findChild(control("Editor"), "contactFirstName");
+        field.text = "Morgan";
+        field.textEdited();
+        fake.removed = true;
+        fake.booksChanged();
+        tryCompare(books, "refreshPending", true);
+        verify(books.unsavedChanges);
+        compare(field.text, "Morgan");
+        control("SaveLocalDraft").click();
+        const confirm = control("Confirm");
+        tryCompare(confirm, "opened", true);
+        verify(!fake.lastChange);
+        confirm.accept();
+        tryVerify(() => !!fake.lastChange);
+        compare(fake.lastChange.action, "save");
+        compare(fake.lastChange.card.firstName, "Morgan");
+        compare(fake.lastChange.card.revision, 0);
+        for (const key of ["id", "bookKey", "books", "groups", "pending", "remoteCard"])
+            verify(!(key in fake.lastChange.card));
+        tryVerify(() => books.ready && books.book.removed && !books.editing);
+        verify(!control("New").visible);
+        verify(!control("Preferences").visible);
+        books.back();
+        tryVerify(() => books.ready && !books.book);
+        verify(control("ResetDefault").visible);
+        control("ResetDefault").click();
+        tryVerify(() => books.ready && !books.defaultKey);
+        compare(fake.lastChange, {action: "resetDefaultOnline"});
+    }
+
+    function test_bookChangeAndKeyboard() {
+        const window = setup();
+        const fake = window.client;
+        const books = showBook(window);
+        const control = suffix => findChild(books, "online" + suffix);
+        fake.paused = true;
+        fake.booksChanged();
+        tryVerify(() => books.ready && !!books.card && books.book.paused);
+        verify(!control("Edit").visible);
+        fake.paused = false;
+        fake.booksChanged();
+        tryVerify(() => books.ready && !!books.card && !books.book.paused);
+        books.back();
+        tryVerify(() => books.ready && books.listing);
+        keyClick(Qt.Key_F, Qt.ControlModifier);
+        tryCompare(control("Search"), "activeFocus", true);
+        keyClick(Qt.Key_Down);
+        tryCompare(control("People"), "activeFocus", true);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !!books.card);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => books.ready && books.listing);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        tryCompare(books, "editing", true);
+        verify(!fake.actions.includes("sync"));
     }
 
     function test_offlineEdit() {

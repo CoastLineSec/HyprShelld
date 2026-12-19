@@ -19,7 +19,6 @@ qt_add_library(hyprshelld-emaild-core STATIC
     camel_imap_adapter.cpp camel_imap_adapter.h
     mail_notifications.cpp mail_notifications.h
     sync_schedule.cpp sync_schedule.h
-    sync_conditions.cpp sync_conditions.h
     imap_sync_coordinator.cpp imap_sync_coordinator.h
     email_engine_service.cpp email_engine_service.h)
 set_target_properties(hyprshelld-emaild-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -30,7 +29,7 @@ target_compile_definitions(hyprshelld-emaild-core PRIVATE
     HYPRSHELLD_CAMEL_PROVIDER_DIR="${emaild_camel_provider_dir}"
     HYPRSHELLD_EMAIL_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_ACCOUNTSD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
-target_link_libraries(hyprshelld-emaild-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
+target_link_libraries(hyprshelld-emaild-core PUBLIC hyprshelld-sync-conditions Qt6::Core Qt6::DBus Qt6::Network
     PRIVATE hyprshelld-email-html hyprshelld-email-mime SQLite3::SQLite3 PkgConfig::Systemd PkgConfig::ACCOUNTS_CAMEL hyprshelld-application-gate)
 
 qt_add_dbus_adaptor(email1_adaptor_sources

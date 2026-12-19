@@ -190,7 +190,22 @@ bool initialize(sqlite3 *db) {
       COMMIT;
     )SQL"))
       return false;
-  } else if (version != 4)
+    version = 4;
+  }
+  if (version == 4) {
+    if (!execute(db, R"SQL(
+      BEGIN IMMEDIATE;
+      CREATE TABLE book_preferences(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        default_key TEXT NOT NULL, default_label TEXT NOT NULL
+      ) STRICT;
+      DROP INDEX cards_by_name;
+      CREATE INDEX cards_by_name ON cards(deleted,sort_key,id,favorite,search_key);
+      PRAGMA user_version=5;
+      COMMIT;
+    )SQL"))
+      return false;
+  } else if (version != 5)
     return false;
   return execute(db, "PRAGMA journal_mode=WAL");
 }
@@ -469,8 +484,9 @@ bool memberships(sqlite3 *db, const QByteArray &id, const QJsonArray &lists) {
 bool catalog(sqlite3 *db, QVariantMap &page, const QString &smartList,
              QString &query) {
   Statement names(
-      db, "SELECT min(name) FROM memberships JOIN cards USING(id) WHERE "
-          "deleted=0 GROUP BY name_key ORDER BY name_key LIMIT 129");
+      db, "SELECT min(name) FROM memberships WHERE id NOT IN "
+          "(SELECT id FROM cards WHERE deleted=1) "
+          "GROUP BY name_key ORDER BY name_key LIMIT 129");
   QVariantList lists;
   int state;
   while ((state = names.step()) == SQLITE_ROW)
@@ -541,14 +557,23 @@ QVariantMap listCards(sqlite3 *db, const QJsonObject &r, bool onlineReady) {
     AND (?5='' OR instr(search_key,?5)>0)
     AND (?6=0 OR c.id IN (SELECT id FROM personal))
   )SQL";
-  if (onlineReady && r.value("unified").toBool() && filter == "all" &&
-      list.isEmpty() && smartList.isEmpty()) {
+  bool includeOnline = onlineReady && r.value("unified").toBool() &&
+                       filter == "all" && list.isEmpty() && smartList.isEmpty();
+  if (includeOnline) {
+    Statement active(db, "SELECT 1 FROM books WHERE active=1 LIMIT 1");
+    const auto state = active.step();
+    if (state != SQLITE_ROW && state != SQLITE_DONE)
+      return unavailable();
+    includeOnline = state == SQLITE_ROW;
+  }
+  // Keep the full card (including pictures and notes) out of counts,
+  // sorting and offset scans. Fetch JSON only for the selected page.
+  if (includeOnline) {
     predicate.replace("FROM cards c", R"SQL(FROM (
-        SELECT id,card,deleted,favorite,sort_key,search_key FROM cards
+        SELECT id,rowid AS local_row,NULL AS remote_row,deleted,favorite,sort_key,search_key FROM cards
         UNION ALL
-        SELECT id,card,0,0,sort_key,search_key FROM (
-          SELECT r.id,json_set(r.card,'$.bookKey',b.key,'$.bookLabel',json_extract(b.info,'$.label'),
-            '$.accountLabel',json_extract(b.info,'$.accountLabel')) AS card,r.sort_key,r.search_key,
+        SELECT id,NULL,remote_row,0,0,sort_key,search_key FROM (
+          SELECT r.id,r.rowid AS remote_row,r.sort_key,r.search_key,
             row_number() OVER (PARTITION BY CASE json_extract(b.info,'$.provider')
               WHEN 'fastmail-jmap' THEN json_extract(b.info,'$.generation') ELSE b.key END, r.remote
               ORDER BY r.pending DESC,json_extract(b.info,'$.lastSync') DESC,r.id) AS position
@@ -571,9 +596,16 @@ QVariantMap listCards(sqlite3 *db, const QJsonObject &r, bool onlineReady) {
   if (!bind(count) || count.step() != SQLITE_ROW)
     return unavailable();
   result.insert("total", count.number());
-  Statement page(db, ("SELECT card" + predicate +
-                      " ORDER BY sort_key,id LIMIT ?7 OFFSET ?8")
-                         .constData());
+  const QByteArray window = predicate + " ORDER BY sort_key,id LIMIT ?7 OFFSET ?8";
+  const QByteArray sql = includeOnline
+      ? R"SQL(SELECT CASE WHEN local_row IS NOT NULL THEN
+                    (SELECT card FROM cards WHERE rowid=local_row)
+                  ELSE (SELECT json_set(r.card,'$.bookKey',b.key,'$.bookLabel',json_extract(b.info,'$.label'),
+                       '$.accountLabel',json_extract(b.info,'$.accountLabel'))
+                       FROM records r JOIN books b ON b.key=r.book WHERE r.rowid=remote_row)
+                  END FROM (SELECT local_row,remote_row,sort_key,id)SQL" + window + ") ORDER BY sort_key,id"
+      : "SELECT card FROM cards WHERE rowid IN (SELECT rowid" + window + ") ORDER BY sort_key,id";
+  Statement page(db, sql.constData());
   if (!bind(page) || !page.bind(7, limit) || !page.bind(8, offset))
     return unavailable();
   QVariantList items;
@@ -829,8 +861,8 @@ QVariantMap changeCard(sqlite3 *db, const QJsonObject &r) {
   if (!writeCard(db, card, search, raw, create, save))
     return unavailable();
   if (!card.value("lists").toArray().isEmpty() && action != "trash") {
-    Statement count(db, "SELECT count(DISTINCT name_key) FROM memberships JOIN "
-                        "cards USING(id) WHERE deleted=0");
+    Statement count(db, "SELECT count(DISTINCT name_key) FROM memberships "
+                        "WHERE id NOT IN (SELECT id FROM cards WHERE deleted=1)");
     if (count.step() != SQLITE_ROW)
       return unavailable();
     if (count.number() > 128)
@@ -852,6 +884,17 @@ QVariantMap backup(sqlite3 *db) {
   QJsonArray cards, groups, smartLists;
   qsizetype bytes = 0;
   int state;
+  // Stop before decoding tens of thousands of cards for a file we cannot
+  // export. Recheck the normalized size including metadata below.
+  Statement sizes(db, "SELECT length(CAST(card AS BLOB)) FROM cards");
+  while ((state = sizes.step()) == SQLITE_ROW) {
+    bytes += sizes.number() + 1;
+    if (bytes > maxTransferBytes)
+      return error("The address book is too large for a 16 MiB backup.");
+  }
+  if (state != SQLITE_DONE)
+    return unavailable();
+  bytes = 0;
   Statement rows(db, "SELECT card FROM cards ORDER BY id");
   while ((state = rows.step()) == SQLITE_ROW) {
     auto card = QJsonDocument::fromJson(rows.text()).object();
@@ -1214,21 +1257,25 @@ QVariantMap ContactStore::emailSuggestions(const QString &profile,
                                            bool revoke) {
   if (!validEmailProfile(profile))
     return error("Select an active email profile.");
-  if (revoke) {
-    if (!ensureOpen())
-      return unavailable();
-    Statement clear(db_, "DELETE FROM book_grants WHERE profile=?1");
-    if (!clear.bind(1, profile.toUtf8()) || clear.step() != SQLITE_DONE)
-      return unavailable();
-    const auto result = request(
-        {{"action", "shareEmail"}, {"profile", profile}, {"allowed", false}});
-    if (!result.value("ok").toBool())
-      return result;
-  }
-  if (!db_)
-    db_ = openStore(dataDir_);
-  if (!db_)
+  if (!ensureOpen())
     return unavailable();
+  if (revoke) {
+    // Email revokes one profile across every approved source. A failed
+    // write must not leave a subset of those permissions behind.
+    if (!execute(db_, "BEGIN IMMEDIATE"))
+      return unavailable();
+    auto rollback = qScopeGuard([&] { execute(db_, "ROLLBACK"); });
+    for (const auto *sql : {"DELETE FROM book_grants WHERE profile=?1",
+                            "DELETE FROM email_grants WHERE profile=?1"}) {
+      Statement clear(db_, sql);
+      if (!clear.bind(1, profile.toLatin1()) || clear.step() != SQLITE_DONE)
+        return unavailable();
+    }
+    if (!execute(db_, "COMMIT"))
+      return unavailable();
+    rollback.dismiss();
+    return {{"ok", true}, {"granted", false}, {"candidates", QStringList{}}};
+  }
   Statement grant(db_,
                   "SELECT 1 FROM email_grants WHERE profile=?1 UNION ALL "
                   "SELECT 1 FROM book_grants g JOIN books b ON b.key=g.book "
@@ -1245,11 +1292,12 @@ QVariantMap ContactStore::emailSuggestions(const QString &profile,
     // linked sources or expose any other card fields to the composer.
     Statement rows(db_, R"SQL(
       SELECT json_extract(card,'$.displayName'),json_extract(card,'$.emails')
-      FROM (SELECT card,sort_key,id FROM cards WHERE deleted=0 AND EXISTS
-            (SELECT 1 FROM email_grants WHERE profile=?1)
+      FROM (SELECT * FROM (SELECT card,sort_key,id FROM cards WHERE deleted=0 AND EXISTS
+            (SELECT 1 FROM email_grants WHERE profile=?1) AND json_array_length(card,'$.emails')>0
+            ORDER BY sort_key,id LIMIT 2000)
             UNION ALL SELECT r.card,r.sort_key,r.id FROM records r JOIN books b ON b.key=r.book
-            JOIN book_grants g ON g.book=b.key WHERE ?2 AND g.profile=?1 AND b.active=1 AND r.deleted=0)
-      WHERE json_array_length(card,'$.emails')>0
+            JOIN book_grants g ON g.book=b.key WHERE ?2 AND g.profile=?1 AND b.active=1 AND r.deleted=0
+            AND json_array_length(r.card,'$.emails')>0)
       ORDER BY sort_key,id LIMIT 2000
     )SQL");
     if (!rows.bind(1, profile.toLatin1()) || !rows.bind(2, onlineReady_))
@@ -1265,7 +1313,8 @@ QVariantMap ContactStore::emailSuggestions(const QString &profile,
       auto name = QString::fromUtf8(rows.text());
       if (name.contains('@'))
         name.clear();
-      if (name.contains(QRegularExpression(R"([",;<>:\\])"))) {
+      static const QRegularExpression needsQuotes(R"([",;<>:\\])");
+      if (name.contains(needsQuotes)) {
         name.replace("\\", "\\\\").replace("\"", "\\\"");
         name = '"' + name + '"';
       }

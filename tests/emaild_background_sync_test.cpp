@@ -9,6 +9,7 @@
 #include <QUuid>
 
 using namespace HyprShelld::Emaild;
+using HyprShelld::SyncConditions;
 using namespace Qt::StringLiterals;
 
 namespace {

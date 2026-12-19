@@ -724,18 +724,17 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
             if (supportsGroups && !validMemberships(card, target, selected, provider == "google"))
                 return fail("Choose groups and books from the selected account.", "forbidden");
         }
-        if (scoped) {
+        if (scoped)
             request["writable"] = writable;
-            if (read && !input.value("cursor").toString().isEmpty()) {
-                if (!text(input.value("cursor"), 4096))
-                    return malformed();
-                request["cursor"] = input.value("cursor");
-            }
-        } else {
+        else
             request["selected"] = selected;
-        }
     } else {
         request["url"] = entry.value("url");
+    }
+    if (read && provider != jmap && !input.value("cursor").toString().isEmpty()) {
+        if (!text(input.value("cursor"), 4096))
+            return malformed();
+        request["cursor"] = input.value("cursor");
     }
     const auto stored = vault_->read(reference(entry), false, cancel.vault.get());
     if (stored.status != VaultStatus::Ready
@@ -816,13 +815,14 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
         if (!boolean(result.value("writable")) || result.value("records").typeId() != QMetaType::QVariantList)
             return fail("The server did not return a complete address book.", "incomplete");
         if ((supportsGroups && result.value("groups").typeId() != QMetaType::QVariantList)
-            || (browser && !text(result.value("cursor"), 4096)))
+            || ((browser || result.contains("cursor")) && !text(result.value("cursor"), 4096)))
             return fail("The server did not return a complete address book.", "incomplete");
-        if (scoped && result.contains("delta") && !boolean(result.value("delta")))
+        if (result.contains("delta") && !boolean(result.value("delta")))
             return fail("The server returned an invalid set of changes.", "incomplete");
-        if (scoped && result.value("delta").toBool()) {
+        if (result.value("delta").toBool()) {
             const auto removed = result.value("removed");
-            if (!request.contains("cursor") || (removed.typeId() != QMetaType::QVariantList
+            if (!request.contains("cursor") || !result.contains("cursor")
+                || (removed.typeId() != QMetaType::QVariantList
                 && removed.typeId() != QMetaType::QStringList))
                 return fail("The server returned an incomplete set of changes.", "incomplete");
         }
@@ -840,15 +840,14 @@ QVariantMap ContactAccounts::request(const QString &owner, bool settings, const 
                 return storageError();
         }
         Map snapshot{{"ok", true}, {"records", result.value("records")}, {"writable", book.value("writable")}};
-        if (browser) {
-            if (scoped && result.value("delta").toBool()) {
-                snapshot["delta"] = true;
-                snapshot["removed"] = result.value("removed");
-            }
-            if (supportsGroups)
-                snapshot["groups"] = result.value("groups");
-            snapshot["cursor"] = result.value("cursor");
+        if (result.value("delta").toBool()) {
+            snapshot["delta"] = true;
+            snapshot["removed"] = result.value("removed");
         }
+        if (supportsGroups)
+            snapshot["groups"] = result.value("groups");
+        if (result.contains("cursor"))
+            snapshot["cursor"] = result.value("cursor");
         return snapshot;
     }
     Map reply = success();

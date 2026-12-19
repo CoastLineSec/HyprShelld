@@ -115,7 +115,9 @@ index cloud account metadata or content merely because a connection is saved.
    Accounts stores the credential in the system keyring.
 4. In [Contacts](contactsd.md), open **Organize → Online address books**.
    Choose a book and **Sync now**. Sync can upload changes from writable
-   books. Sharing suggestions with Emaild requires a separate approval.
+   books. Open the book’s **Settings** to [schedule sync or restrict
+   uploads](contactsd.md#schedule-sync-and-control-uploads). Sharing
+   suggestions with Emaild requires a separate approval.
 
 **Contacts accounts** lets you change selected books, pause, resume, reconnect
 or disconnect each Contacts connection. Pausing retains downloaded contacts

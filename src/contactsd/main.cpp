@@ -1,4 +1,7 @@
 #include "contact_store.h"
+#include "sync_schedule.h"
+#include <QFileInfo>
+#include <QSet>
 #include "protocol.h"
 #include "application/first_party_application_gate.h"
 #include "application/session_bus_peer.h"
@@ -50,14 +53,18 @@ class Engine final : public QObject, protected QDBusContext {
 
 public:
     explicit Engine(ApplicationAvailabilityObserver &authority, const QString &directory)
-        : authority_(authority), store_(directory), directory_(directory)
+        : authority_(authority), store_(directory), directory_(directory),
+          monitor_(QDBusConnection::systemBus())
     {
         disableTimeout_.setSingleShot(true);
         connect(&disableTimeout_, &QTimer::timeout, &authority_,
                 &ApplicationAvailabilityObserver::refresh);
+        timer_.setInterval(30000);
+        connect(&timer_, &QTimer::timeout, this, &Engine::checkSchedule);
+        connect(&monitor_, &SyncConditionsMonitor::changed, this, &Engine::checkSchedule);
         idle_.setInterval(120000);
         connect(&idle_, &QTimer::timeout, this, [this] {
-            if (!sharing_ && !working_)
+            if (!sharing_ && !working_ && !timer_.isActive())
                 qApp->quit();
         });
         auto *mail = new QDBusServiceWatcher(emaildBus, QDBusConnection::sessionBus(),
@@ -107,7 +114,7 @@ public slots:
         const auto action = parsed.value->value("action").toString();
         if (action=="books" || action=="createGroup" || action=="sync" || action.endsWith("Online") || action=="onlineGrants") {
             if (working_) {
-                if (action=="books" && background_ && waiting_.isEmpty()) {
+                if (action=="books" && background_ && !scheduledTransfer_ && waiting_.isEmpty()) {
                     setDelayedReply(true);
                     waiting_.append(message());
                     return {};
@@ -177,17 +184,68 @@ private slots:
     }
 
 private:
+    void checkSchedule()
+    {
+        if (working_ || !timer_.isActive() || disableTimeout_.isActive() ||
+            !authority_.state().available || !authority_.state().enabled)
+            return;
+        if (retryStatus_) {
+            accountsChanged();
+            return;
+        }
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto key = nextRefresh(books_, monitor_.conditions(), retryAfter_, now);
+        if (key.isEmpty())
+            return;
+        // A provider outage must not wake a tight retry loop or starve a
+        // second book. Device changes can trigger checks between timer ticks.
+        retryAfter_[key] = now + 15 * 60000;
+        runOnline({{"action","sync"},{"key",key},{"automatic",true}},true);
+    }
+
+    void updateSchedule(const QVariantMap &result)
+    {
+        retryStatus_ = !result.value("ok").toBool();
+        books_ = result.value("books").toList();
+        bool needed = retryStatus_ && QFileInfo::exists(directory_ + "/background");
+        QSet<QString> live;
+        for (const auto &entry: std::as_const(books_)) {
+            const auto book = entry.toMap();
+            if (book.value("intervalMinutes").toInt()>0 && !book.value("removed").toBool()) {
+                needed = true;
+                live.insert(book.value("key").toString());
+            }
+        }
+        if (!retryStatus_)
+            retryAfter_.removeIf([&live](QHash<QString,qint64>::iterator it){
+                return !live.contains(it.key());
+            });
+        if (!needed) {
+            timer_.stop();
+            return;
+        }
+        timer_.start();
+        monitor_.start();
+        if (!retryStatus_)
+            QTimer::singleShot(0, this, &Engine::checkSchedule);
+    }
+
     void runOnline(const QVariantMap &request, bool background)
     {
         working_=true;
         background_=background;
+        scheduledTransfer_=background && request.value("action")=="sync";
         auto *job=new QFutureWatcher<QVariantMap>(this);
         connect(job,&QFutureWatcher<QVariantMap>::finished,this,[this,job,request] {
             auto result=job->future().takeResult();
             job->deleteLater();
             const auto action=request.value("action").toString();
-            if (action=="books" && !refreshPending_)
+            if (action=="books" && !refreshPending_) {
                 store_.setOnlineReady(result.value("ok").toBool());
+                updateSchedule(result);
+            }
+            if (action=="sync" || action=="preferencesOnline")
+                refreshPending_=true;
             auto bus=QDBusConnection::sessionBus();
             if (!authority_.state().enabled || !authority_.state().available)
                 result=failure(tr("Contacts is unavailable."));
@@ -199,7 +257,7 @@ private:
             working_=false;
             if (action!="listOnline" && action!="onlineGrants")
                 invalidate();
-            if (background_ && bus.interface()) {
+            if (background_ && !refreshPending_ && bus.interface()) {
                 const auto app = bus.interface()->serviceOwner(contactsdBus).value();
                 if (!app.isEmpty())
                     bus.send(QDBusMessage::createTargetedSignal(app,enginePath,engineName,"BooksChanged"));
@@ -232,6 +290,11 @@ private:
     QTimer disableTimeout_;
     QTimer idle_;
     QString directory_;
+    SyncConditionsMonitor monitor_;
+    QTimer timer_;
+    QVariantList books_;
+    QHash<QString,qint64> retryAfter_;
+    bool retryStatus_=false, scheduledTransfer_=false;
     QList<QDBusMessage> waiting_;
     bool started_=false, working_=false, background_=false, refreshPending_=false;
     QString subscriber_;

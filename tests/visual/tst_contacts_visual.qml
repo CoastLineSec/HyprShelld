@@ -21,6 +21,39 @@ TestCase {
             property alias capture: surface
             property var lastOperation: null
             property alias transfer: transfers
+            property alias online: online
+            QtObject {
+                id: online
+                property bool busy: false
+                property string defaultKey: ""
+                property bool unavailable: false
+                property bool changed: false
+                property var actions: []
+                signal finished(var reply)
+                signal booksChanged()
+                function request(operation) {
+                    if (busy) return false;
+                    actions = actions.concat(operation.action);
+                    busy = true;
+                    Qt.callLater(() => {
+                        busy = false;
+                        if (operation.action === "defaultOnline") {
+                            finished(unavailable ? {ok: false, error: "Default unavailable"}
+                                : {ok: true, key: defaultKey, label: "Studio"});
+                        } else if (operation.action === "books") {
+                            finished({ok: true, defaultKey: changed ? "other" : defaultKey,
+                                defaultLabel: "Studio", books: [{key: "studio", accountLabel: "Shoreline Press",
+                                    provider: "google", label: "Studio", writable: true, serverWritable: true,
+                                    pending: 3, intervalMinutes: 60}]});
+                        } else if (operation.action === "listOnline") {
+                            finished({ok: true, items: [], total: 0});
+                        } else {
+                            finished({ok: false, error: "Unexpected operation"});
+                        }
+                    });
+                    return true;
+                }
+            }
             QtObject {
                 id: transfers
                 property bool busy: false
@@ -147,6 +180,81 @@ TestCase {
             for (const width of [440, 1200])
                 rows.push({tag: style + "-" + width, style, width});
         return rows;
+    }
+
+    function test_defaultBook() {
+        const window = createTemporaryObject(harness, null, {width: 460, height: 700});
+        const view = window.view;
+        view.online = window.online;
+        tryVerify(() => view.items.length === 5);
+        const books = findChild(view, "contactsBooksDialog");
+        const add = findChild(view, "contactsNew");
+        add.click();
+        tryCompare(view, "editing", true);
+        verify(!books.visible);
+        view.cancelEdit();
+        window.online.defaultKey = "studio";
+        window.online.unavailable = true;
+        add.click();
+        tryCompare(view, "error", "Default unavailable");
+        verify(!view.editing);
+        verify(!books.visible);
+        window.online.unavailable = false;
+        window.online.changed = true;
+        add.click();
+        tryVerify(() => books.opened && books.ready && !!books.error);
+        verify(!view.editing);
+        verify(!books.editing);
+        books.close();
+        tryCompare(view, "ready", true);
+        findChild(view, "contactsLibrary").click();
+        const local = findChild(view, "contactsNewLocal");
+        tryVerify(() => local.visible);
+        local.click();
+        tryCompare(view, "editing", true);
+        compare(window.online.actions.filter(action => action === "defaultOnline").length, 3);
+        verify(!books.visible);
+        verify(!window.online.actions.includes("sync"));
+    }
+
+    function test_preferences_data() { return test_card_data(); }
+
+    function test_preferences(data) {
+        const mode = ["fluid", "precise"].includes(data.style) ? "dark" : "light";
+        ShellTheme.previewMode = mode;
+        ShellTheme.appearanceProvider = {controlStyle: data.style, appearanceMode: mode,
+            appearanceAutomationSource: "desktop", scheduledAppearanceMode: ""};
+        ControlMetrics.active = true;
+        const window = createTemporaryObject(harness, null, {width: data.width, height: data.width === 440 ? 480 : 800});
+        const view = window.view;
+        view.online = window.online;
+        window.online.defaultKey = "studio";
+        tryVerify(() => view.items.length === 5 && view.ready);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        const books = findChild(view, "contactsBooksDialog");
+        tryVerify(() => books.opened && books.editing);
+        verify(!view.editing);
+        compare(books.key, "studio");
+        compare(books.book.label, "Studio");
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => books.listing && books.ready);
+        verify(window.online.actions.includes("listOnline"));
+        findChild(books, "onlinePreferences").click();
+        const dialog = findChild(books, "onlinePreferencesDialog");
+        tryVerify(() => dialog.opened);
+        const interval = findChild(dialog.contentItem, "onlineInterval");
+        tryVerify(() => interval.activeFocus);
+        compare(interval.currentIndex, 3);
+        const option = findChild(dialog.contentItem, "onlineMakeDefault");
+        verify(option.checked);
+        verify(dialog.width <= window.width && dialog.height <= window.height);
+        capture(window, "preferences-" + data.tag, true);
+        keyClick(Qt.Key_Tab);
+        tryVerify(() => !interval.activeFocus);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !dialog.visible);
+        verify(!window.online.actions.includes("sync"));
+        window.visible = false;
     }
 
     function test_exchange_data() { return test_card_data(); }

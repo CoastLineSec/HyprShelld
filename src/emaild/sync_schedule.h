@@ -1,7 +1,7 @@
 #pragma once
 
 #include "email_storage.h"
-#include "sync_conditions.h"
+#include "application/sync_conditions.h"
 
 namespace HyprShelld::Emaild {
 

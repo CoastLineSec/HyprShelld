@@ -55,6 +55,15 @@ ShellAppDialog {
                 text: dialog.current?.displayName || ""
             }
             ShellButton {
+                objectName: "contactsNewLocal"
+                visible: !!dialog.view.online
+                text: qsTr("New on this device")
+                onClicked: {
+                    dialog.close();
+                    Qt.callLater(() => dialog.view.edit(null));
+                }
+            }
+            ShellButton {
                 objectName: "contactsManageBooks"
                 visible: !!dialog.view.online
                 text: qsTr("Online address books…")
