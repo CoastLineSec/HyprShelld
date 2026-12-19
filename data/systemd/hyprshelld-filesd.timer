@@ -1,0 +1,11 @@
+[Unit]
+Description=Check offline Files selections
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=graphical-session.target

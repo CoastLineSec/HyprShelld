@@ -41,6 +41,7 @@ set(
     hyprshelld-contacts.service.in
     hyprshelld-contactsd.service.in
     hyprshelld-files.service.in
+    hyprshelld-filesd.timer
     hyprshelld-filesd.service.in
     hyprshelld-notificationd.service.in
     hyprshelld-bard.service.in

@@ -88,6 +88,7 @@ Item {
     DriveDialog {
         id: driveDialog
         client: root.files.drives(driveDialog)
+        onRevealLocal: (path, names) => root.reveal(path, names, false)
         files: root.files
         opener: root.opener
         listing: browser

@@ -268,6 +268,7 @@ set(required_files
     "${systemd_root}/hyprshelld-email.service"
     "${systemd_root}/hyprshelld-contacts.service"
     "${systemd_root}/hyprshelld-files.service"
+    "${systemd_root}/hyprshelld-filesd.timer"
     "${systemd_root}/hyprshelld-filesd.service"
     "${systemd_root}/hyprshelld-emaild.service"
     "${systemd_root}/hyprshelld-contactsd.service"

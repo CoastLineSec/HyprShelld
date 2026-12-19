@@ -1,4 +1,5 @@
 #include "drive_client.h"
+#include "drive_schedule.h"
 #include "application/first_party_application_gate.h"
 #include "application/session_bus_peer.h"
 #include "drive_authorization.h"
@@ -70,6 +71,26 @@ DriveClient::DriveClient(QObject *parent, Runner runner) : QObject(parent), runn
                                         "org.hyprshelld.Accounts.Files1", "Changed", this, SLOT(invalidate()));
 }
 
+bool DriveClient::scheduling() const { return Drives::scheduled(); }
+
+void DriveClient::setScheduling(bool value)
+{
+    if (busy() || !enabled_ || value == scheduling())
+        return;
+    job_ = QUuid::createUuid().toString();
+    auto *watch = new QFutureWatcher<bool>(this);
+    connect(watch, &QFutureWatcher<bool>::finished, this, [this, watch, id = job_] {
+        watch->deleteLater();
+        if (job_ != id)
+            return;
+        job_.clear();
+        error_ = watch->result() ? QString() : tr("Could not change the automatic sync timer. Check the user service.");
+        emit changed();
+    });
+    emit changed();
+    watch->setFuture(QtConcurrent::run(Drives::setSchedule, value));
+}
+
 void DriveClient::setEnabled(bool enabled)
 {
     if (enabled_ && !enabled)
@@ -103,7 +124,7 @@ void DriveClient::request(const QVariantMap &drive, const QVariantMap &data)
     if (!enabled_ || busy())
         return;
     const auto op = data.value("operation").toString();
-    if (op != "authorized" && !drives_.contains(drive)) {
+    if (op != "authorized" && op != "recoveries" && !drives_.contains(drive)) {
         error_ = tr("Access changed. Refresh the drive list.");
         emit changed();
         return;

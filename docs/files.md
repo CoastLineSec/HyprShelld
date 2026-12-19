@@ -256,3 +256,32 @@ support for a reliable file revision or a writable folder.
 To revoke access, turn off **Show in Files**. Locally saved copies remain.
 After an interruption, refresh and check both locations before repeating
 a change. See [Online Accounts](online-accounts.md) for provider limits.
+
+## Keep a WebDAV file or folder offline
+
+Select an item on a supported drive and choose **Keep offline**. Review the
+estimate and storage limit first. The default is 1,024 MiB per selection.
+Choose a local parent folder for a visible working copy or let Files manage
+the copy in private state. The destination name must be unused.
+
+**Offline copies** shows the current state and opens the local copy.
+**Sync now** checks both sides and transfers new files and edits where
+the server supplies reliable revisions. Deletions are never propagated
+automatically. Changed versions on both sides, missing files, weak revisions
+or an uncertain upload require review. Check both copies before retrying.
+When available, **Keep both** saves the prior local version separately.
+
+**Pause** suspends updates. **Stop syncing** leaves the local and remote
+copies in place. **Free up space** removes only a verified, unchanged
+managed copy. Use **Local recovery** from the drive list to find saved
+copies after disconnecting or replacing an account.
+
+**Sync offline copies automatically** is off by default. It controls one
+user timer for all eligible selections, including while the window is
+closed. Checks run about every 15 minutes during the desktop session.
+They wait for a known unmetered connection and power status and defer
+during sleep, low battery or power saving. Manual sync remains available.
+
+Offline selections are limited to 1,024 entries, 128 folders and 256 MiB
+per file. Choose a subfolder instead of the entire drive. Hidden files,
+links and overlapping selections can prevent synchronization.

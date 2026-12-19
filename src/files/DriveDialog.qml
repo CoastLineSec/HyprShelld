@@ -11,6 +11,7 @@ ShellAppDialog {
     required property var files
     required property var opener
     required property var listing
+    signal revealLocal(string path, var names)
     property var drive: null
     property var entries: []
     property var stack: []
@@ -124,6 +125,16 @@ ShellAppDialog {
         message = "";
         client.request(drive, data);
     }
+    OfflineDialog {
+        id: offline
+        client: panel.client
+        drive: panel.drive
+        files: panel.files
+        onRevealLocal: (path, names) => {
+            panel.close();
+            panel.revealLocal(path, names);
+        }
+    }
     Connections {
         target: panel.client
         function onRevoked() {
@@ -131,7 +142,7 @@ ShellAppDialog {
             panel.message = qsTr("Drive access changed. Refresh to continue.");
         }
         function onCompleted(operation, result) {
-            if (!panel.visible || !result.ok)
+            if (!panel.visible || offline.visible || !result.ok)
                 return;
             panel.action = "";
             if (operation === "authorized") {
@@ -245,6 +256,13 @@ ShellAppDialog {
             ShellButton { text: qsTr("Rename"); enabled: !!panel.selected; onClicked: panel.prepare("rename") }
             ShellButton { text: qsTr("Move"); enabled: !!panel.selected; onClicked: panel.prepare("move") }
             ShellButton { text: qsTr("Copy"); enabled: !!panel.selected; onClicked: panel.prepare("copy") }
+            ShellButton {
+                visible: panel.drive?.adapter === "webdav"
+                text: qsTr("Keep offline…")
+                enabled: !!panel.selected
+                objectName: "chooseOffline"
+                onClicked: offline.select(panel.selected)
+            }
             ShellButton { text: qsTr("Delete…"); enabled: !!panel.selected; onClicked: panel.prepare("delete") }
         }
         ColumnLayout {
@@ -279,6 +297,12 @@ ShellAppDialog {
                     else if (panel.action) panel.action = "";
                     else panel.close();
                 }
+            }
+            ShellButton {
+                visible: !panel.action && (!panel.drive || panel.drive.adapter === "webdav")
+                enabled: !panel.locked
+                text: panel.drive ? qsTr("Offline copies") : qsTr("Local recovery")
+                onClicked: offline.showPins()
             }
             Item { Layout.fillWidth: true }
             ShellButton {

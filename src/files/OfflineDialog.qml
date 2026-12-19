@@ -1,0 +1,340 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HyprShelld.UI
+
+ShellAppDialog {
+    id: panel
+    required property var client
+    required property var drive
+    required property var files
+    signal revealLocal(string path, var names)
+    property var subject: null
+    property var copies: []
+    property var estimate: null
+    property string confirmation
+    readonly property var selected: copies[chooser.currentIndex] ?? null
+    readonly property bool connected: !!drive
+    readonly property bool locked: client.busy
+    readonly property bool frozen: selected?.status === "stopped"
+    readonly property bool paused: selected?.status === "paused"
+
+    objectName: "offlineDialog"
+    title: subject ? qsTr("Keep offline") : connected ? qsTr("Offline copies") : qsTr("Local recovery")
+    anchors.centerIn: parent
+    width: Math.min(578, parent.width - 24)
+    height: Math.min(550, parent.height - 24)
+    modal: true
+    focus: true
+    closePolicy: locked ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+    function showPins() {
+        if (locked)
+            return;
+        clearSelection();
+        open();
+        client.request(drive || {}, {operation: connected ? "offline" : "recoveries"});
+    }
+    function select(row) {
+        if (!row || locked || !drive)
+            return;
+        clearSelection();
+        subject = row;
+        limit.value = 1024;
+        custom.checked = false;
+        destination.text = files.path;
+        open();
+        client.request(drive, {operation: "estimate", path: row.path, folder: row.folder});
+    }
+    function clearSelection() {
+        confirmation = "";
+        estimate = null;
+        subject = null;
+        copies = [];
+    }
+    function request(op) {
+        confirmation = "";
+        if (selected && connected && !locked)
+            client.request(drive, {operation: op, path: selected.path});
+    }
+    function showLocal(path, folder) {
+        const slash = path.lastIndexOf("/");
+        if (slash < 0)
+            return;
+        close();
+        revealLocal(folder ? path : path.slice(0, slash) || "/", folder ? [] : [path.slice(slash + 1)]);
+    }
+    function state(item) {
+        if (!connected)
+            return qsTr("Local copy");
+        switch (item?.status) {
+        case "offline": return qsTr("Kept offline");
+        case "pending": return qsTr("Pending sync");
+        case "paused": return qsTr("Paused");
+        case "stopped": return qsTr("Sync stopped");
+        case "conflict": return qsTr("Conflict");
+        default: return qsTr("Needs attention");
+        }
+    }
+
+    Connections {
+        target: panel.client
+        function onRevoked() {
+            panel.close();
+            panel.clearSelection();
+        }
+        function onCompleted(op, result) {
+            if (!panel.visible)
+                return;
+            if (op === "estimate") {
+                panel.estimate = result.ok ? result : null;
+                return;
+            }
+            const path = panel.subject?.path || panel.selected?.path;
+            if (result.items) {
+                panel.copies = result.items;
+                const index = panel.copies.findIndex(item => item.path === path);
+                chooser.currentIndex = index < 0 && panel.copies.length ? 0 : index;
+                if (op === "pin" && (result.ok || index >= 0))
+                    panel.subject = null;
+            }
+            if (result.ok && ["pin", "sync", "keepBoth", "resume", "free"].includes(op))
+                panel.files.refresh();
+        }
+    }
+
+    component Line: Label {
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        color: ShellTheme.onSurface
+        wrapMode: Text.Wrap
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 9
+        ShellScrollView {
+            id: scroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: availableWidth
+            stableGutter: true
+            revealFocus: true
+            clip: true
+            onVisibleChanged: if (visible && contentItem instanceof Flickable) (contentItem as Flickable).contentY = 0
+            ColumnLayout {
+                width: scroll.availableWidth
+                spacing: 10
+                enabled: !panel.locked
+                Line {
+                    font.weight: Font.DemiBold
+                    text: panel.drive?.name || qsTr("Copies saved on this computer")
+                }
+                ColumnLayout {
+                    visible: !!panel.subject
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Line {
+                        text: panel.subject?.path ?? ""
+                        color: ShellTheme.accentText
+                    }
+                    Line {
+                        visible: !!panel.estimate
+                        text: qsTr("%1 items · %2 to download").arg(panel.estimate?.count ?? 0)
+                            .arg(Qt.locale().formattedDataSize(panel.estimate?.bytes ?? 0))
+                    }
+                    Line {
+                        text: qsTr("Sync sends local edits and new files to this drive and downloads changes here. Deletions stop sync for review. Hidden items and links are unsupported.")
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Line { text: qsTr("Limit for this copy (MiB)") }
+                        ShellSpinBox {
+                            id: limit
+                            objectName: "offlineLimit"
+                            from: 1
+                            to: 16384
+                            editable: true
+                            Accessible.name: qsTr("Storage limit in MiB")
+                        }
+                    }
+                    Line {
+                        visible: !!panel.estimate && panel.estimate.bytes > limit.value * 1048576
+                        color: ShellTheme.warning
+                        text: qsTr("Increase the limit or select a smaller item.")
+                    }
+                    ShellCheckBox {
+                        id: custom
+                        objectName: "offlineCustom"
+                        text: qsTr("Use a folder I choose")
+                    }
+                    ShellTextField {
+                        id: destination
+                        objectName: "offlineLocal"
+                        visible: custom.checked
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Local parent folder")
+                    }
+                    Line {
+                        color: ShellTheme.onSurfaceMuted
+                        text: custom.checked
+                            ? qsTr("Files creates a new item in this folder. You manage the local copy.")
+                            : qsTr("Files manages this copy in private storage. You can open it locally or free up space later.")
+                    }
+                }
+                ColumnLayout {
+                    visible: !panel.subject
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Line {
+                        visible: !panel.selected && !panel.locked && !panel.client.error
+                        text: qsTr("No offline copies")
+                        color: ShellTheme.onSurfaceMuted
+                    }
+                    ShellComboBox {
+                        id: chooser
+                        objectName: "offlineCopies"
+                        Layout.fillWidth: true
+                        visible: count > 0
+                        textRole: "label"
+                        model: panel.copies.map(item => ({ label: panel.connected ? item.path : (item.name || "") + "  ·  " + item.path }))
+                        Accessible.name: qsTr("Offline copy")
+                        onActivated: panel.confirmation = ""
+                    }
+                    ColumnLayout {
+                        visible: !!panel.selected
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Line {
+                            text: panel.state(panel.selected) + "  ·  " + Qt.locale().formattedDataSize(panel.selected?.bytes ?? 0)
+                            font.weight: Font.DemiBold
+                            color: panel.selected?.error ? ShellTheme.warning : ShellTheme.accentText
+                        }
+                        Line {
+                            text: panel.selected?.local ?? ""
+                            wrapMode: Text.WrapAnywhere
+                            color: ShellTheme.onSurfaceMuted
+                        }
+                        Line {
+                            visible: !!text && !panel.client.error
+                            text: panel.selected?.error ?? ""
+                            color: ShellTheme.warning
+                        }
+                        Line {
+                            visible: panel.connected && !panel.frozen
+                            text: qsTr("Sync exchanges changes in both directions. Deletions require review.")
+                        }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: panel.width > 510 ? 3 : panel.width > 355 ? 2 : 1
+                            visible: !panel.confirmation
+                            ShellButton {
+                                objectName: "offlineReveal"
+                                Layout.fillWidth: true
+                                text: qsTr("Show locally")
+                                onClicked: panel.showLocal(panel.selected.local, panel.selected.folder)
+                            }
+                            ShellButton {
+                                visible: !!panel.selected?.savedCopy
+                                Layout.fillWidth: true
+                                text: qsTr("Earlier copy")
+                                onClicked: panel.showLocal(panel.selected.savedCopy, false)
+                            }
+                            ShellButton {
+                                objectName: "offlineSync"
+                                Layout.fillWidth: true
+                                visible: panel.connected && !panel.paused && !panel.frozen
+                                text: qsTr("Sync now")
+                                onClicked: panel.request("sync")
+                            }
+                            ShellButton {
+                                objectName: "offlinePause"
+                                Layout.fillWidth: true
+                                visible: panel.connected && !panel.frozen
+                                text: panel.paused ? qsTr("Resume") : qsTr("Pause")
+                                onClicked: panel.request(panel.paused ? "resume" : "pause")
+                            }
+                            ShellButton {
+                                objectName: "offlineKeepBoth"
+                                Layout.fillWidth: true
+                                visible: panel.connected && !!panel.selected?.canKeepBoth
+                                text: qsTr("Keep both…")
+                                onClicked: panel.confirmation = "keepBoth"
+                            }
+                            ShellButton {
+                                objectName: "offlineStop"
+                                Layout.fillWidth: true
+                                visible: panel.connected && !panel.frozen
+                                text: qsTr("Stop syncing…")
+                                onClicked: panel.confirmation = "stop"
+                            }
+                            ShellButton {
+                                objectName: "offlineFree"
+                                Layout.fillWidth: true
+                                visible: panel.connected && !!panel.selected?.managed
+                                text: qsTr("Free up space…")
+                                onClicked: panel.confirmation = "free"
+                            }
+                        }
+                        Line {
+                            visible: !!panel.confirmation
+                            text: panel.confirmation === "free" ? qsTr("Remove the local copy if it has no changes? Check the drive first. Files will only delete local data.")
+                                : panel.confirmation === "stop" ? qsTr("Stop syncing permanently? Your local and drive copies will remain.")
+                                : qsTr("Preserve conflicting local files separately and use the drive versions in this copy?")
+                        }
+                    }
+                }
+                ShellCheckBox {
+                    objectName: "offlineSchedule"
+                    visible: panel.connected && !panel.subject && !panel.confirmation
+                    text: qsTr("Sync offline copies automatically")
+                    checked: panel.client.scheduling
+                    onToggled: panel.client.scheduling = checked
+                }
+            }
+        }
+        Line {
+            visible: !!text
+            text: panel.locked ? qsTr("Working…") : panel.client.error
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            color: panel.client.error ? ShellTheme.error : ShellTheme.onSurfaceMuted
+            Accessible.role: Accessible.AlertMessage
+        }
+        RowLayout {
+            Layout.alignment: Qt.AlignRight
+            ShellButton {
+                objectName: "offlineClose"
+                text: panel.locked || panel.confirmation ? qsTr("Cancel") : qsTr("Close")
+                onClicked: {
+                    if (panel.locked)
+                        panel.client.cancel();
+                    else if (panel.confirmation)
+                        panel.confirmation = "";
+                    else
+                        panel.close();
+                }
+            }
+            ShellButton {
+                objectName: "offlineConfirm"
+                visible: !!panel.confirmation
+                enabled: !panel.locked
+                text: panel.confirmation === "stop" ? qsTr("Stop syncing") : panel.confirmation === "free" ? qsTr("Free up space") : qsTr("Keep both")
+                onClicked: panel.request(panel.confirmation)
+            }
+            ShellButton {
+                objectName: "offlinePin"
+                text: qsTr("Keep offline")
+                highlighted: true
+                visible: !!panel.subject
+                enabled: !panel.locked && !!panel.estimate && panel.estimate.bytes <= limit.value * 1048576
+                    && (!custom.checked || destination.text.startsWith("/"))
+                onClicked: panel.client.request(panel.drive, {
+                    operation: "pin", path: panel.subject.path, folder: panel.subject.folder,
+                    limitMiB: limit.value, local: custom.checked ? destination.text : ""
+                })
+            }
+        }
+    }
+}

@@ -53,6 +53,7 @@ set(units
     hyprshelld-email.service
     hyprshelld-contacts.service
     hyprshelld-files.service
+    hyprshelld-filesd.timer
     hyprshelld-filesd.service
     hyprshelld-emaild.service
     hyprshelld-contactsd.service

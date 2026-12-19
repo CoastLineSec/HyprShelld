@@ -1,6 +1,7 @@
 #include "application/first_party_application_gate.h"
 #include "application/session_bus_peer.h"
 #include "drive_dispatch.h"
+#include "drive_schedule.h"
 #include "transfer_queue.h"
 
 #include <QCoreApplication>
@@ -20,12 +21,45 @@ public:
     {
         idle_.setSingleShot(true);
         connect(&idle_, &QTimer::timeout, this, [this] {
-            if (!pending_ && !local_.isRunning())
+            if (!pending_ && !local_.isRunning() && !checking_)
                 QCoreApplication::exit(local_.result());
         });
         connect(&local_, &QFutureWatcher<int>::finished, this, [this] {
             if (!pending_)
                 idle_.start(1300);
+        });
+    }
+
+    void checkSchedule()
+    {
+        if (!Drives::scheduled())
+            return;
+        checking_ = true;
+        auto *conditions = new SyncConditionsMonitor(QDBusConnection::systemBus(), this);
+        conditions->start();
+        connect(conditions, &SyncConditionsMonitor::changed, this, [this, conditions] {
+            if (background_ && !Drives::eligible(conditions->conditions()))
+                *background_ = true;
+        });
+        QTimer::singleShot(2000, this, [this, conditions] {
+            if (pending_ || !Drives::eligible(conditions->conditions())) {
+                checking_ = false;
+                idle_.start(1300);
+                return;
+            }
+            auto *watch = new QFutureWatcher<void>(this);
+            background_ = std::make_shared<std::atomic_bool>(false);
+            connect(watch, &QFutureWatcher<void>::finished, this, [this, watch] {
+                watch->deleteLater();
+                checking_ = false;
+                background_.reset();
+                idle_.start(1300);
+            });
+            watch->setFuture(QtConcurrent::run([bus = bus_, stop = background_] {
+                const auto state = readApplicationAvailability(FirstPartyApplication::Files, bus);
+                if (state.available && state.enabled)
+                    Drives::synchronize(*stop);
+            }));
         });
     }
 
@@ -94,7 +128,8 @@ private:
     QTimer idle_;
     QFutureWatcher<int> local_;
     QString requestId_;
-    std::shared_ptr<std::atomic_bool> pending_;
+    std::shared_ptr<std::atomic_bool> pending_, background_;
+    bool checking_ = false;
 };
 }
 
@@ -109,6 +144,7 @@ int main(int argc, char **argv)
     if (!bus.registerObject(filesEnginePath, &lifecycle, QDBusConnection::ExportAllSlots)
         || !bus.registerService(filesEngineBus))
         return 1;
+    lifecycle.checkSchedule();
     lifecycle.drain();
     return app.exec();
 }

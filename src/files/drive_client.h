@@ -8,6 +8,7 @@
 namespace HyprShelld {
 class DriveClient final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool scheduling READ scheduling WRITE setScheduling NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantList drives READ drives NOTIFY changed)
@@ -15,6 +16,8 @@ public:
     using Runner = std::function<QVariantMap(const QString &, const QVariantMap &, const QVariantMap &, const std::atomic_bool &)>;
     explicit DriveClient(QObject *parent = nullptr, Runner runner = {});
     void setEnabled(bool enabled);
+    bool scheduling() const;
+    void setScheduling(bool value);
     QVariantList drives() const { return drives_; }
     bool busy() const { return !job_.isEmpty(); }
     QString error() const { return error_; }

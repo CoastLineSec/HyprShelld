@@ -4518,6 +4518,11 @@ qt_add_executable(hyprshelld-drive-authorization-test drive_authorization_test.c
 target_link_libraries(hyprshelld-drive-authorization-test PRIVATE Qt6::Test hyprshelld-accounts-core hyprshelld-application-gate)
 add_test(NAME drive-authorization COMMAND hyprshelld-drive-authorization-test)
 
+qt_add_executable(hyprshelld-drive-sync-test drive_sync_test.cpp ../src/files/drive_sync.cpp)
+target_link_libraries(hyprshelld-drive-sync-test PRIVATE Qt6::Test hyprshelld-transfers hyprshelld-drive-access)
+target_include_directories(hyprshelld-drive-sync-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME drive-sync COMMAND hyprshelld-drive-sync-test)
+
 qt_add_executable(hyprshelld-dav-drive-test dav_drive_test.cpp ../src/files/dav_drive.cpp)
 target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
 target_include_directories(hyprshelld-dav-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")

@@ -1,6 +1,12 @@
 #include "drive_dispatch.h"
 #include "drive_authorization.h"
 #include "dav_drive.h"
+#include "drive_sync.h"
+#include "drive_schedule.h"
+#include <QDateTime>
+#include <QStandardPaths>
+#include <QFileInfo>
+#include <QSaveFile>
 
 #include <QObject>
 
@@ -28,9 +34,46 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
             return dav(*access, task, valid);
         return error(QObject::tr("This drive does not support browsing."));
     };
+    static const QStringList syncOps{"recoveries", "offline", "estimate", "pin", "sync", "pause",
+                                     "resume", "stop", "free", "keepBoth"};
+    const auto operation = request.value("operation").toString();
+    if (syncOps.contains(operation)) {
+        if (operation != "recoveries" && !valid())
+            return error(QObject::tr("Access changed. Check local recovery for saved copies."));
+        return syncDrive(drive, request, invoke, valid);
+    }
     if (request.value("operation") == "upload" && request.value("localIdentity").toString().isEmpty())
         return error(QObject::tr("Select the local file again before uploading."));
     return invoke(request);
 }
 
+// A local transfer also activates this unit. Keep automatic checks at least
+// fifteen minutes apart regardless of how often the worker starts.
+void synchronize(const std::atomic_bool &stop)
+{
+    const auto path = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                    + "/hyprshelld/files/last-check";
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto last = QFileInfo(path).lastModified();
+    if (!scheduled() || stop || (last.isValid() && last <= now && last.secsTo(now) < 900))
+        return;
+    QSaveFile stamp(path);
+    if (!stamp.open(QIODevice::WriteOnly) || !stamp.commit())
+        return;
+    const auto drives = authorized();
+    for (const auto &row : drives) {
+        const auto drive = row.toMap();
+        if (drive.value("adapter") != "webdav")
+            continue;
+        const auto items = syncDrive(drive, {{"operation", "offline"}}, {}, {}).value("items").toList();
+        for (const auto &item : items) {
+            if (stop || !scheduled())
+                return;
+            const auto pin = item.toMap();
+            const auto status = pin.value("status").toString();
+            if (status == "pending" || status == "offline")
+                dispatch(drive, {{"operation", "sync"}, {"automatic", true}, {"path", pin.value("path")}}, stop);
+        }
+    }
+}
 } // namespace HyprShelld::Drives
