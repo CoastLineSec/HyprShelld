@@ -1,4 +1,8 @@
 #include "file_model.h"
+#include "file_preferences.h"
+#include "file_session.h"
+#include <QPointer>
+#include <pwd.h>
 #include "drive_client.h"
 #include "storage_locations.h"
 #include "file_archive.h"
@@ -32,7 +36,7 @@ namespace {
 
 enum Role {
     FileName = Qt::UserRole + 1,
-    IsFolder, IsLink, SizeText, Modified, Kind, CanRename, CanOpenWith,
+    IsFolder, IsLink, SizeText, Owner, Permissions, Type, Bytes, Modified, Kind, CanRename, CanOpenWith,
 };
 
 struct Identity {
@@ -57,6 +61,7 @@ struct Identity {
 struct Item {
     QString name;
     Identity id{};
+    QString owner;
     qint64 modified = 0;
     qint64 size = -1;
     bool directory = false;
@@ -142,7 +147,26 @@ bool sameItem(int fd, const Item &item, bool requireUnchanged)
                                  && current.st_ctim.tv_nsec == item.id.changed.tv_nsec);
 }
 
-void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QString &key, bool descending)
+struct ListingOptions {
+    QString key = "name";
+    bool descending = false;
+    bool foldersFirst = true;
+    bool owners = false;
+    bool operator==(const ListingOptions &) const = default;
+};
+
+QList<Item> filtered(const QList<Item> &all, const QString &text)
+{
+    if (text.isEmpty())
+        return all;
+    QList<Item> result;
+    for (const Item &item : all)
+        if (item.name.contains(text, Qt::CaseInsensitive))
+            result.append(item);
+    return result;
+}
+
+void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const ListingOptions &options)
 {
     if (promise.isCanceled())
         return;
@@ -154,6 +178,8 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QSt
     // An open descriptor delays IN_DELETE_SELF, so only retain one during an edit.
     auto close = qScopeGuard([dir] { ::closedir(dir); });
     const int fd = ::dirfd(dir);
+    const auto &[key, descending, foldersFirst, owners] = options;
+    QHash<uid_t, QString> names;
     struct stat parent{};
     if (::faccessat(fd, ".", X_OK, AT_EACCESS) != 0 || ::fstat(fd, &parent) != 0)
         return fail(errno);
@@ -180,6 +206,15 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QSt
             continue;
         }
         item.id = {info.st_dev, info.st_ino, info.st_ctim, info.st_mode, info.st_size};
+        if (owners) {
+            if (!names.contains(info.st_uid)) {
+                struct passwd entry{}, *found = nullptr;
+                char buffer[16384];
+                ::getpwuid_r(info.st_uid, &entry, buffer, sizeof(buffer), &found);
+                names.insert(info.st_uid, found ? QString::fromLocal8Bit(found->pw_name) : QString::number(info.st_uid));
+            }
+            item.owner = names.value(info.st_uid);
+        }
         item.modified = info.st_mtim.tv_sec * 1000 + info.st_mtim.tv_nsec / 1000000;
         item.link = S_ISLNK(info.st_mode);
         // Unrepresentable names must never address a different entry after UTF-8 conversion.
@@ -198,7 +233,7 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const QSt
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     collator.setNumericMode(true);
     std::sort(folder.items.begin(), folder.items.end(), [&](const Item &a, const Item &b) {
-        if (a.directory != b.directory)
+        if (foldersFirst && a.directory != b.directory)
             return a.directory;
         if (key == "size" && a.size != b.size)
             return descending ? a.size > b.size : a.size < b.size;
@@ -256,8 +291,31 @@ struct FileModel::State {
     bool enabled = false;
     bool started = false;
     bool hidden = false;
-    bool descending = false;
-    QString key = "name";
+    ListingOptions options;
+    QPointer<FilePreferences> preferences;
+    QString filter;
+    QList<Item> complete;
+
+    // A hidden or mounted folder may have its own view while this pane is open.
+    QVariantMap temporary;
+    QVariantMap view(const QString &path) const
+    {
+        if (!preferences)
+            return {};
+        auto values = preferences->forFolder(path);
+        if (current >= 0 && history.at(current).path == path && values.value("remember").toBool())
+            values.insert(temporary);
+        return values;
+    }
+
+    ListingOptions listing(const QString &path) const
+    {
+        if (!preferences)
+            return options;
+        const auto values = view(path);
+        return {values.value("sort").toString(), values.value("descending").toBool(),
+                values.value("foldersFirst").toBool(), values.value("owner").toBool()};
+    }
     QString error;
     QList<Location> history;
     int current = -1;
@@ -271,6 +329,11 @@ struct FileModel::State {
 
 FileModel::FileModel(QObject *parent) : QAbstractListModel(parent), d(std::make_unique<State>())
 {
+    connect(this, &FileModel::pathChanged, this, &FileModel::viewOptionsChanged);
+    connect(this, &FileModel::viewOptionsChanged, this, [this] {
+        if (valid() && !busy() && !d->edit && d->listing(path()) != d->options)
+            refresh();
+    });
     d->debounce.setSingleShot(true);
     d->debounce.setInterval(120);
     connect(&d->watch, &QFileSystemWatcher::directoryChanged, this, [this](const QString &name) {
@@ -292,6 +355,7 @@ FileModel::~FileModel()
 QHash<int, QByteArray> FileModel::roleNames() const
 {
     return {{FileName, "fileName"}, {IsFolder, "isFolder"}, {IsLink, "isLink"}, {SizeText, "sizeText"},
+            {Owner, "ownerName"}, {Permissions, "permissions"}, {Type, "typeName"}, {Bytes, "byteSize"},
             {Modified, "modified"}, {Kind, "kind"}, {CanRename, "canRename"}, {CanOpenWith, "canOpenWith"}};
 }
 
@@ -313,6 +377,15 @@ QVariant FileModel::data(const QModelIndex &index, int role) const
     case SizeText: return item.size < 0 ? QString() : QLocale().formattedDataSize(item.size);
     case Modified: return QDateTime::fromMSecsSinceEpoch(item.modified);
     case Kind: return kind(item);
+    case Bytes: return item.size;
+    case Owner: return item.owner;
+    case Permissions: return item.usable ? QString("%1").arg(item.id.mode & 07777, 4, 8, QChar('0')) : QString();
+    case Type:
+        if (item.link)
+            return tr("Link");
+        if (item.directory)
+            return tr("Folder");
+        return QMimeDatabase().mimeTypeForFile(item.name, QMimeDatabase::MatchExtension).comment();
     case CanRename: return item.usable;
     case CanOpenWith: return item.usable && item.size >= 0;
     default: return {};
@@ -449,8 +522,8 @@ bool FileModel::canUp() const { return d->current >= 0 && path() != "/"; }
 bool FileModel::busy() const { return d->read || mutating(); }
 bool FileModel::mutating() const { return d->write; }
 bool FileModel::showHidden() const { return d->hidden; }
-QString FileModel::sortKey() const { return d->key; }
-bool FileModel::descending() const { return d->descending; }
+QString FileModel::sortKey() const { return d->options.key; }
+bool FileModel::descending() const { return d->options.descending; }
 QString FileModel::error() const { return d->error; }
 
 QVariantList FileModel::places() const
@@ -529,6 +602,12 @@ void FileModel::setEnabled(bool enabled)
     d->history.clear();
     d->current = -1;
     d->folder = {};
+    d->complete.clear();
+    d->temporary.clear();
+    if (!d->filter.isEmpty()) {
+        d->filter.clear();
+        emit filterChanged();
+    }
     d->edit.reset();
     endResetModel();
     clearError();
@@ -564,6 +643,7 @@ QObject *FileModel::drives(QObject *owner)
 QObject *FileModel::createPane(QObject *owner, const QString &location)
 {
     auto *pane = new FileModel(owner);
+    pane->setPreferences(d->preferences);
     connect(this, &FileModel::enabledChanged, pane, &FileModel::setEnabled);
     connect(pane, &FileModel::itemChanged, this, &FileModel::itemChanged);
     pane->setEnabled(d->enabled);
@@ -642,12 +722,90 @@ void FileModel::setShowHidden(bool show)
     refresh();
 }
 
+void FileModel::setPreferences(FilePreferences *preferences)
+{
+    if (d->preferences)
+        disconnect(d->preferences, nullptr, this, nullptr);
+    d->preferences = preferences;
+    d->temporary.clear();
+    if (preferences) {
+        connect(preferences, &FilePreferences::changed, this, [this] {
+            if (!d->preferences->values().value("remember").toBool())
+                d->temporary.clear();
+            emit viewOptionsChanged();
+        });
+    }
+    emit viewOptionsChanged();
+}
+
+QVariantMap FileModel::viewOptions() const
+{
+    auto values = d->view(path());
+    if (d->preferences && values.value("remember").toBool()) {
+        values["temporary"] = !FileSession::localFolder(path());
+        values["customized"] = !d->temporary.isEmpty() || d->preferences->customized(path());
+    }
+    return values;
+}
+
+void FileModel::modifyView(const QVariantMap &changes)
+{
+    if (!d->preferences || !d->enabled || !valid())
+        return;
+    if (!d->preferences->values().value("remember").toBool()) {
+        d->preferences->apply(changes);
+    } else if (FileSession::localFolder(path())) {
+        d->preferences->saveFolder(path(), changes);
+    } else {
+        d->temporary.insert(changes);
+        emit viewOptionsChanged();
+    }
+}
+
+void FileModel::resetView()
+{
+    if (!d->preferences)
+        return;
+    if (d->preferences->customized(path()))
+        d->preferences->resetFolder(path());
+    if (!d->temporary.isEmpty()) {
+        d->temporary.clear();
+        emit viewOptionsChanged();
+    }
+}
+
+QString FileModel::folderIdentity() const
+{
+    return valid() ? QString("%1:%2").arg(d->folder.device).arg(d->folder.inode) : QString();
+}
+
+QString FileModel::filter() const { return d->filter; }
+
+void FileModel::setFilter(const QString &text)
+{
+    if (!d->enabled || d->edit || d->filter == text || text.size() > 256)
+        return;
+    const auto selected = valid() ? d->history.at(d->current).selected : QString();
+    beginResetModel();
+    d->filter = text;
+    d->folder.items = filtered(d->complete, text);
+    endResetModel();
+    emit filterChanged();
+    emit countChanged();
+    emit selectRow(selected.isEmpty() ? -1 : rowsNamed({selected}).value(0, -1).toInt());
+}
+
 void FileModel::sortBy(const QString &key)
 {
     if (busy() || d->edit || !d->enabled || (key != "name" && key != "size" && key != "modified"))
         return;
-    d->descending = key == d->key ? !d->descending : key != "name";
-    d->key = key;
+    const bool descending = key == d->options.key ? !d->options.descending : key != "name";
+    if (d->preferences) {
+        modifyView({{"sort", key}, {"descending", descending}});
+        return;
+    }
+    d->options.descending = descending;
+    d->options.key = key;
     emit sortChanged();
     refresh();
 }
@@ -669,11 +827,16 @@ void FileModel::load(const QString &location, int historyIndex)
     d->read = job;
     clearError();
     emit stateChanged();
-    connect(job, &QFutureWatcher<Folder>::finished, this, [this, job, location, historyIndex] {
+    const auto options = d->listing(location);
+    connect(job, &QFutureWatcher<Folder>::finished, this, [this, job, location, historyIndex, options] {
         job->deleteLater();
         if (job != d->read)
             return;
         auto folder = job->future().takeResult();
+        if (d->listing(location) != options) {
+            load(location, historyIndex);
+            return;
+        }
         const auto message = folder.error;
         const bool moved = path() != location;
         // A failed navigation must not discard the current directory or create
@@ -700,8 +863,21 @@ void FileModel::load(const QString &location, int historyIndex)
         } else {
             d->current = historyIndex;
         }
+        const bool sortingChanged = d->options != options;
+        d->options = options;
+        if (moved)
+            d->temporary.clear();
+        const bool clearFilter = moved && !d->filter.isEmpty();
+        if (clearFilter)
+            d->filter.clear();
+        d->complete = std::move(folder.items);
+        folder.items = filtered(d->complete, d->filter);
         d->folder = std::move(folder);
         endResetModel();
+        if (clearFilter)
+            emit filterChanged();
+        if (sortingChanged)
+            emit sortChanged();
 
         if (moved && !d->watch.directories().isEmpty())
             d->watch.removePaths(d->watch.directories());
@@ -724,7 +900,7 @@ void FileModel::load(const QString &location, int historyIndex)
         emit stateChanged();
         emit selectRow(row);
     });
-    job->setFuture(QtConcurrent::run(scan, location, d->hidden, d->key, d->descending));
+    job->setFuture(QtConcurrent::run(scan, location, d->hidden, options));
 }
 
 void FileModel::activate(int row)

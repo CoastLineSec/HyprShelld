@@ -1,4 +1,5 @@
 #include "files/file_model.h"
+#include "files/file_preferences.h"
 
 #include <QAbstractItemModelTester>
 #include <QDir>
@@ -38,6 +39,7 @@ private slots:
     void historyAndSelection();
     void supersededAndDisabled();
     void sortAndVisibility();
+    void preferencesAndFiltering();
     void openDocumentsAndLinks();
     void createAndRename();
     void renamedSinceConfirmation();
@@ -191,6 +193,69 @@ void FileModelTest::sortAndVisibility()
     model.setShowHidden(false);
     QTRY_VERIFY(!model.busy());
     QCOMPARE(model.count(), 3);
+}
+
+void FileModelTest::preferencesAndFiltering()
+{
+    const auto path = home.filePath("Filter");
+    QVERIFY(QDir(path).mkpath("Zoo"));
+    QVERIFY(put(path + "/alpha.txt"));
+    QVERIFY(put(path + "/bravo.jpg"));
+    HyprShelld::FilePreferences settings;
+    QVERIFY(settings.apply({{"owner", true}, {"foldersFirst", false}, {"remember", true}}));
+    FileModel model;
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    model.setPreferences(&settings);
+    model.setEnabled(true);
+    model.navigate(path);
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(row(model, "Zoo"), 2);
+    QVERIFY(!model.entry(0)["ownerName"].toString().isEmpty());
+    QCOMPARE(model.entry(0)["permissions"].toString().size(), 4);
+    QVERIFY(!model.entry(0)["typeName"].toString().isEmpty());
+    const auto identity = model.folderIdentity();
+    const auto saved = model.snapshot({1});
+    model.setFilter("BRA");
+    QCOMPARE(model.count(), 1);
+    QVERIFY(!model.busy());
+    QCOMPARE(model.reselect(saved), QVariantList{0});
+    QCOMPARE(model.sources({0}).first().toMap()["path"], path + "/bravo.jpg");
+    model.sortBy("size");
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(settings.forFolder(path)["sort"], "size");
+    QCOMPARE(settings.values().value("sort"), "name");
+    model.setFilter("absent");
+    QCOMPARE(model.count(), 0);
+    model.setFilter("");
+    QCOMPARE(model.count(), 3);
+    model.setFilter("zoo");
+    model.navigate("Zoo");
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.filter(), QString());
+    QVERIFY(model.folderIdentity() != identity);
+    QCOMPARE(model.sortKey(), "name");
+    model.back();
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.count(), 3);
+    QCOMPARE(model.sortKey(), "size");
+    settings.resetFolder(path);
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.sortKey(), "name");
+    QVERIFY(QDir(path).mkpath(".private"));
+    model.navigate(".private");
+    QTRY_VERIFY(!model.busy());
+    QVERIFY(model.viewOptions()["temporary"].toBool());
+    model.modifyView({{"zoom", 175}, {"sort", "size"}});
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.sortKey(), "size");
+    QCOMPARE(model.viewOptions()["zoom"], 175);
+    QCOMPARE(settings.folderCount(), 0);
+    model.up();
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.viewOptions()["zoom"], 100);
+    QCOMPARE(model.sortKey(), "name");
+    settings.reset();
 }
 
 void FileModelTest::openDocumentsAndLinks()

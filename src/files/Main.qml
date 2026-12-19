@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import HyprShelld.Client
 import HyprShelld.UI
 
@@ -14,6 +15,12 @@ ApplicationWindow {
     required property var details
     required property var actions
     required property var transfers
+    property var preferences: null
+    property var pins: null
+    property var session: null
+    property string initialFolder: ""
+    property bool lastWindow: true
+    property bool skipSessionSave: false
     property bool lifecycleBlocked: false
     property bool confirmedClose: false
     readonly property bool unsavedChanges: view.editing
@@ -47,15 +54,57 @@ ApplicationWindow {
         id: view
         anchors.fill: parent
         files: window.files
+        preferences: window.preferences
+        pins: window.pins
+        session: window.session
+        initialFolder: window.initialFolder
         opener: window.opener
         recovery: window.recovery
         library: window.library
         details: window.details
         actions: window.actions
         transfers: window.transfers
-        enabled: !window.lifecycleBlocked
+        enabled: !window.lifecycleBlocked && !saveFailed.visible
         onNewWindow: path => window.newWindow(path)
         onCloseWindow: window.close()
+    }
+
+    ShellAppDialog {
+        id: saveFailed
+        objectName: "sessionSaveFailed"
+        title: qsTr("Couldn’t save open tabs")
+        anchors.centerIn: parent
+        width: Math.min(440, window.width - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        onOpened: cancel.forceActiveFocus()
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+                text: qsTr("Check permissions and free space, then try again. Closing now may restore an older session next time.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ShellButton {
+                    id: cancel
+                    text: qsTr("Cancel")
+                    onClicked: saveFailed.reject()
+                }
+                ShellButton {
+                    text: qsTr("Close anyway")
+                    onClicked: {
+                        saveFailed.accept();
+                        window.skipSessionSave = true;
+                        window.close();
+                        window.skipSessionSave = false;
+                    }
+                }
+            }
+        }
     }
 
     // Keep the launcher alive only until the independent worker claims the job.
@@ -86,5 +135,10 @@ ApplicationWindow {
         close.accepted = confirmedClose || (!view.blocked && !recovery.busy && !opener.busy && !view.editing);
         if (view.editing)
             view.cancelEdit();
+        if (close.accepted && lastWindow && !confirmedClose && !skipSessionSave && !view.saveSession()) {
+            close.accepted = false;
+            show();
+            saveFailed.open();
+        }
     }
 }

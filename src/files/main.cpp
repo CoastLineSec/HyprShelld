@@ -1,6 +1,9 @@
 #include "application/first_party_application_lifecycle.h"
 #include "document_opener.h"
 #include "file_model.h"
+#include "file_preferences.h"
+#include "file_session.h"
+#include "share_pins.h"
 #include "file_library.h"
 #include "media_preview.h"
 #include "folder_requests.h"
@@ -111,6 +114,10 @@ int main(int argc, char **argv)
 
     ApplicationAvailabilityObserver authority(app, bus);
     FileModel files;
+    FilePreferences preferences;
+    files.setPreferences(&preferences);
+    FileSession session;
+    SharePins pins(nullptr, false);
     DocumentOpener opener;
     FileActions actions;
     TransferQueue transfers;
@@ -151,11 +158,16 @@ int main(int argc, char **argv)
 
     QQmlApplicationEngine engine;
     MediaPreview::install(&engine);
-    auto createWindow = [&]() -> QWindow * {
+    auto createWindow = [&](const QString &path) -> QWindow * {
         if (windows.size() >= 16)
             return nullptr;
         const int previous = engine.rootObjects().size();
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)},
+                                     {"preferences", QVariant::fromValue(&preferences)},
+                                     {"session", QVariant::fromValue(&session)},
+                                     {"pins", QVariant::fromValue(&pins)},
+                                     {"initialFolder", path},
+                                     {"lastWindow", windows.isEmpty()},
                                      {"opener", QVariant::fromValue(&opener)},
                                      {"actions", QVariant::fromValue(&actions)},
                                      {"details", QVariant::fromValue(&details)},
@@ -166,6 +178,8 @@ int main(int argc, char **argv)
         if (engine.rootObjects().size() == previous)
             return nullptr;
         auto *win = qobject_cast<QWindow *>(engine.rootObjects().last());
+        if (windows.size() == 1)
+            windows.first()->setProperty("lastWindow", false);
         windows.append(win);
         lifecycle.setWindow(win);
         QObject::connect(win, SIGNAL(newWindow(QString)), &lifecycle, SLOT(newWindow(QString)));
@@ -179,6 +193,8 @@ int main(int argc, char **argv)
             if (visible || win->property("waitingForWorker").toBool())
                 return;
             windows.removeOne(win);
+            if (windows.size() == 1)
+                windows.first()->setProperty("lastWindow", true);
             if (!windows.isEmpty())
                 lifecycle.setWindow(windows.last());
             win->deleteLater();
@@ -195,6 +211,7 @@ int main(int argc, char **argv)
         if (!state.available)
             return;
         files.setEnabled(state.enabled);
+        pins.setEnabled(state.enabled);
         opener.setEnabled(state.enabled);
         actions.setEnabled(state.enabled);
         library.setEnabled(state.enabled);
@@ -204,7 +221,9 @@ int main(int argc, char **argv)
         requests.setEnabled(state.enabled);
         if (lifecycle.open)
             return;
-        if (!state.enabled || !createWindow()) {
+        const auto initial = lifecycle.pending.isEmpty() ? QString{}
+            : FolderRequests::locations(lifecycle.pending.constFirst(), false).firstKey();
+        if (!state.enabled || !createWindow(initial)) {
             application.exit(1);
             return;
         }
@@ -212,7 +231,7 @@ int main(int argc, char **argv)
             if (!authority.state().enabled || !authority.state().available || !path.startsWith('/'))
                 return;
             auto *win = fresh || windows.isEmpty() || windows.last()->property("writing").toBool()
-                      ? createWindow() : windows.last();
+                      ? createWindow(path) : windows.last();
             if (!win || win->property("lifecycleBlocked").toBool())
                 return;
             QMetaObject::invokeMethod(win, "reveal", Q_ARG(QVariant, path), Q_ARG(QVariant, names), Q_ARG(QVariant, properties));

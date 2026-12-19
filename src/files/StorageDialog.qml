@@ -10,12 +10,19 @@ Item {
     required property var storage
     required property var files
     required property var transfers
-    readonly property bool active: panel.visible
-    readonly property bool editing: active && !!storage.prompt.target
+    property var pins: null
+    readonly property bool active: panel.visible || editor.visible
+    readonly property bool prompting: panel.visible && !!storage.prompt.target
+    readonly property bool editing: prompting || editor.visible
+    property string pinAddress: ""
+    readonly property bool openingPin: !!pinAddress
+    readonly property var candidate: network && !openingPin && pins && panel.visible && !prompting
+        ? pins.candidate(address.text.trim() || (current?.kind === "share" ? current.address : "") || "") : ({})
+    readonly property var existingPin: candidate.address ? lookupPin(candidate.address) : null
     property bool network: false
     property string warning: ""
     readonly property var saved: storage.prompt.accounts ?? []
-    readonly property bool remembering: editing && network && !!storage.prompt.canRemember && !guest.checked
+    readonly property bool remembering: prompting && network && !!storage.prompt.canRemember && !guest.checked
     readonly property var account: remembering && accountChoice.currentIndex > 0
         ? saved[accountChoice.currentIndex - 1] : null
     readonly property int challenge: storage.prompt.challenge ?? 0
@@ -23,6 +30,28 @@ Item {
     readonly property var current: storage.items[locations.currentIndex]
     readonly property bool detaching: !network && !!(current?.canUnmount || current?.canEject)
 
+    function lookupPin(target) {
+        return pins?.items.find(item => item.address === target) ?? null;
+    }
+    function openPin(target) {
+        if (active || !pins || storage.busy)
+            return;
+        pins.refresh();
+        if (!lookupPin(target)) {
+            warning = pins.error || qsTr("This shortcut is no longer available.");
+            return;
+        }
+        warning = "";
+        network = true;
+        pinAddress = target;
+        panel.open();
+        storage.connectPin(target);
+    }
+    function editPin(target) {
+        const item = lookupPin(target);
+        if (item && !editing)
+            editor.show(item, true);
+    }
     function showNetwork() {
         warning = "";
         network = true;
@@ -35,6 +64,10 @@ Item {
         storage.devices();
     }
     function cancelEdit() {
+        if (editor.visible) {
+            editor.close();
+            return;
+        }
         storage.cancel();
         password.text = "";
     }
@@ -72,7 +105,7 @@ Item {
         domain.text = storage.prompt.domain ?? "";
         if (challenge && storage.prompt.target)
             Qt.callLater(() => {
-                if (editing && !guest.checked && !account && !reading) {
+                if (prompting && !guest.checked && !account && !reading) {
                     const target = user.visible && !user.text ? user : password;
                     if (target.visible)
                         target.forceActiveFocus();
@@ -95,26 +128,31 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(644, (parent?.width ?? root.width) - 24)
-        height: Math.min(524, (parent?.height ?? root.height) - 24)
-        title: root.editing ? (root.network ? qsTr("Connect to a share") : qsTr("Unlock device"))
+        height: Math.min(root.openingPin && !root.prompting ? implicitHeight : 524, (parent?.height ?? root.height) - 24)
+        title: root.prompting ? (root.network ? qsTr("Connect to a share") : qsTr("Unlock device"))
+            : root.openingPin ? qsTr("Network shortcut")
             : root.network ? qsTr("Network") : qsTr("Devices")
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape
-        onOpened: locations.forceActiveFocus()
+        onOpened: {
+            if (!root.prompting)
+                (root.openingPin ? refresh : locations).forceActiveFocus();
+        }
         onClosed: {
             password.text = "";
             user.clear();
             domain.clear();
             address.clear();
             root.storage.close();
+            root.pinAddress = "";
         }
 
         contentItem: ColumnLayout {
             spacing: 10
             RowLayout {
                 Layout.fillWidth: true
-                visible: !root.editing && root.network
+                visible: !root.prompting && !root.openingPin && root.network
                 ShellTextField {
                     id: address
                     Layout.fillWidth: true
@@ -133,7 +171,7 @@ Item {
                 }
             }
             RowLayout {
-                visible: !root.editing && root.network && !!root.storage.server
+                visible: !root.prompting && !root.openingPin && root.network && !!root.storage.server
                 ShellButton {
                     text: qsTr("All servers")
                     enabled: !root.storage.busy
@@ -145,22 +183,32 @@ Item {
                 }
             }
             Line {
-                visible: !root.editing && !!text
+                visible: !root.prompting && root.openingPin
+                font.weight: Font.DemiBold
+                text: root.pinAddress
+                elide: Text.ElideMiddle
+            }
+            Line {
+                visible: !root.prompting && !!text
                 objectName: "storageError"
                 text: root.storage.error || root.warning
                 color: ShellTheme.error
                 Accessible.role: Accessible.AlertMessage
             }
             Line {
-                visible: !root.editing && root.storage.busy
-                text: qsTr("Looking for locations…")
+                visible: !root.prompting && root.storage.busy
+                text: root.openingPin ? qsTr("Connecting…") : qsTr("Looking for locations…")
                 color: ShellTheme.onSurfaceMuted
             }
 
+            Item {
+                visible: !root.prompting && root.openingPin
+                Layout.fillHeight: true
+            }
             ListView {
                 id: locations
                 objectName: "storageList"
-                visible: !root.editing
+                visible: !root.prompting && !root.openingPin
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -191,6 +239,7 @@ Item {
                     selectedOption: ListView.isCurrentItem
                     Accessible.name: modelData.name + " " + modelData.detail
                     onClicked: {
+                        address.clear();
                         locations.currentIndex = index;
                         locations.forceActiveFocus();
                     }
@@ -227,7 +276,7 @@ Item {
 
             ShellScrollView {
                 id: form
-                visible: root.editing
+                visible: root.prompting
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: availableWidth
@@ -328,21 +377,25 @@ Item {
             }
 
             Line {
-                visible: !root.editing && root.detaching && !!root.transfers.busy
+                visible: !root.prompting && root.detaching && !!root.transfers.busy
                 text: qsTr("Finish transfers before unmounting or ejecting a device.")
             }
 
             GridLayout {
                 Layout.fillWidth: true
-                visible: !root.editing
+                visible: !root.prompting
                 columns: panel.width >= 565 ? 5 : 2
                 ShellButton {
                     Layout.fillWidth: true
+                    id: refresh
                     objectName: "storageRefresh"
-                    text: root.storage.busy ? qsTr("Stop") : qsTr("Refresh")
+                    text: root.storage.busy ? qsTr("Stop") : root.openingPin ? qsTr("Retry") : qsTr("Refresh")
+                    highlighted: root.openingPin && !root.storage.busy
                     onClicked: {
                         if (root.storage.busy)
                             root.storage.cancel();
+                        else if (root.openingPin)
+                            root.storage.connectPin(root.pinAddress);
                         else if (!root.network)
                             root.storage.devices();
                         else if (root.storage.server)
@@ -350,6 +403,14 @@ Item {
                         else
                             root.storage.discover();
                     }
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    objectName: "storagePin"
+                    visible: !!root.candidate.address
+                    enabled: !root.storage.busy
+                    text: root.existingPin ? qsTr("Edit shortcut") : qsTr("Pin to sidebar")
+                    onClicked: editor.show(root.existingPin || root.candidate, !!root.existingPin)
                 }
                 ShellButton {
                     Layout.fillWidth: true
@@ -373,6 +434,7 @@ Item {
                 ShellButton {
                     Layout.fillWidth: true
                     objectName: "storageOpen"
+                    visible: !root.openingPin
                     highlighted: true
                     enabled: !root.storage.busy && !!root.current
                         && (root.network || !!root.current.mounted || !!root.current.canMount)
@@ -382,7 +444,7 @@ Item {
                 }
             }
             RowLayout {
-                visible: root.editing
+                visible: root.prompting
                 ShellButton {
                     Layout.fillWidth: true
                     text: qsTr("Cancel")
@@ -394,7 +456,7 @@ Item {
                     Layout.fillWidth: true
                     highlighted: true
                     text: root.reading ? qsTr("Connecting…") : root.network ? qsTr("Connect") : qsTr("Unlock")
-                    enabled: root.editing && !root.reading && (!user.visible || !!user.text.trim())
+                    enabled: root.prompting && !root.reading && (!user.visible || !!user.text.trim())
                         && (!lifetime.visible || lifetime.currentIndex === 0 || password.text.length > 0)
                     function submit() {
                         if (root.account) {
@@ -407,6 +469,98 @@ Item {
                         password.text = "";
                     }
                     onClicked: submit()
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: editor
+        objectName: "storagePinEditor"
+        property string address: ""
+        property bool existing: false
+        property string error: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, (parent?.width ?? root.width) - 24)
+        height: Math.min(implicitHeight, (parent?.height ?? root.height) - 24)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: existing ? qsTr("Edit network shortcut") : qsTr("Pin to sidebar")
+
+        function show(item, existingPin) {
+            editor.address = item.address;
+            name.text = item.label;
+            existing = existingPin;
+            error = "";
+            open();
+            name.forceActiveFocus();
+            name.selectAll();
+        }
+        function submit(remove) {
+            const saved = remove ? root.pins.remove(editor.address)
+                : existing ? root.pins.rename(editor.address, name.text) : root.pins.pin(editor.address, name.text);
+            if (saved)
+                close();
+            else
+                error = root.pins.error;
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 10
+            Line {
+                text: editor.address
+                font.weight: Font.DemiBold
+                elide: Text.ElideMiddle
+            }
+            ShellTextField {
+                id: name
+                objectName: "storagePinName"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: qsTr("Shortcut name")
+                placeholderText: Accessible.name
+                maximumLength: 160
+                onAccepted: if (save.enabled) editor.submit(false)
+            }
+            Line {
+                text: editor.existing
+                    ? qsTr("Removing this shortcut keeps the connection and any saved sign-ins.")
+                    : qsTr("Only the name and address are saved. Open the shortcut to connect.")
+                color: ShellTheme.onSurfaceMuted
+            }
+            Line {
+                visible: !!text
+                objectName: "storagePinError"
+                text: editor.error
+                color: ShellTheme.error
+                Accessible.role: Accessible.AlertMessage
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: editor.existing && editor.width < 420 ? 2 : 3
+                ShellButton {
+                    objectName: "storagePinRemove"
+                    Layout.fillWidth: true
+                    Layout.columnSpan: editor.width < 420 ? 2 : 1
+                    visible: editor.existing
+                    text: qsTr("Remove shortcut")
+                    onClicked: editor.submit(true)
+                }
+                ShellButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Cancel")
+                    onClicked: editor.close()
+                }
+                ShellButton {
+                    id: save
+                    objectName: "storagePinSave"
+                    Layout.fillWidth: true
+                    text: editor.existing ? qsTr("Rename") : qsTr("Pin")
+                    enabled: !!name.text.trim()
+                    highlighted: true
+                    onClicked: editor.submit(false)
                 }
             }
         }

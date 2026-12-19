@@ -15,9 +15,15 @@ Item {
     required property var transfers
     required property var recovery
     required property var opener
+    property var preferences: null
+    property var pins: null
+    property var session: null
+    property string initialFolder: ""
+    readonly property var options: preferences?.values ?? ({})
+    property var recentlyClosed: []
     property int current: 0
     readonly property int count: tabs.count
-    readonly property var tab: pages.count > current ? pages.itemAt(current) : null
+    readonly property var tab: pageAt(current)?.view ?? null
     readonly property var pane: tab?.activeView ?? null
     readonly property bool editing: tab?.editing ?? false
     readonly property bool blocked: editing || (tab?.writing ?? false)
@@ -26,12 +32,58 @@ Item {
     signal closeWindow()
 
     ListModel { id: tabs }
-    Component.onCompleted: addTab("")
+    Component.onCompleted: {
+        const saved = !initialFolder && session ? session.startup(options) : null;
+        if (saved?.tabs?.length) {
+            // Select before populating so only the foreground tab loads its panes.
+            current = saved.current;
+            for (const entry of saved.tabs)
+                append(entry, options.split, true);
+            select(current);
+        } else {
+            addTab(initialFolder);
+        }
+    }
+    function append(entry, split, restored = false) {
+        const other = entry.other || (split ? entry.location || "~" : "");
+        tabs.append({location: entry.location, other, secondary: !!entry.secondary, restored});
+    }
     function addTab(path) {
         if (blocked || tabs.count >= 48)
             return;
-        tabs.append({location: path});
+        append({location: path}, options.split);
         select(tabs.count - 1);
+    }
+    function pageAt(index): var {
+        return pages.count > index ? pages.itemAt(index) : null;
+    }
+    function snapshot(index) {
+        const page = pageAt(index);
+        if (page.view)
+            return page.view.snapshot();
+        return {location: page.location, other: page.other, secondary: page.secondary};
+    }
+    function saveSession() {
+        if (!session || options.startup !== "restore")
+            return true;
+        const entries = [];
+        for (let n = 0; n < tabs.count; ++n)
+            entries.push(snapshot(n));
+        return preferences.saveSession(entries, current);
+    }
+    function reopenTab() {
+        if (blocked || tabs.count >= 48)
+            return;
+        while (recentlyClosed.length) {
+            const entry = recentlyClosed[0];
+            recentlyClosed = recentlyClosed.slice(1);
+            const available = session ? session.available(entry) : entry;
+            if (available.location) {
+                append(available, false);
+                select(tabs.count - 1);
+                return;
+            }
+        }
     }
     function select(index) {
         if (!blocked && index >= 0 && index < tabs.count) {
@@ -51,6 +103,10 @@ Item {
             return;
         }
         const old = current;
+        const entry = snapshot(old);
+        const available = session ? session.available(entry) : entry;
+        if (available.location)
+            recentlyClosed = [available, ...recentlyClosed.slice(0, 15)];
         select(Math.max(0, old - 1));
         tabs.remove(old);
         select(current);
@@ -59,11 +115,18 @@ Item {
         if (tab && !blocked)
             tab.toggle();
     }
+    function switchPane() {
+        if (tab?.alternate && !blocked) {
+            tab.secondary = !tab.secondary;
+            tab.activeView.focusView();
+        }
+    }
     function cancelEdit() { pane?.cancelEdit(); }
     function reveal(path, names, properties) {
         if (blocked)
             return false;
-        if (pane?.files.path && pane.files.path !== path)
+        const previous = pane?.request?.path || pane?.files.path || pane?.initial;
+        if (previous && previous !== path)
             addTab(path);
         if (!pane || !path)
             return false;
@@ -71,6 +134,8 @@ Item {
         return true;
     }
     Shortcut { sequence: "Ctrl+T"; enabled: space.keys; onActivated: space.addTab(space.pane.files.path) }
+    Shortcut { sequence: "Ctrl+Shift+T"; enabled: space.keys && !!space.pane?.canReopenTab; onActivated: space.reopenTab() }
+    Shortcut { sequence: "Ctrl+F3"; enabled: space.keys && !!space.tab?.alternate; onActivated: space.switchPane() }
     Shortcut { sequence: "Ctrl+N"; enabled: space.keys; onActivated: space.newWindow(space.pane.files.path) }
     Shortcut { sequence: "Ctrl+W"; enabled: space.keys; onActivated: space.closeTab() }
     Shortcut { sequence: "F3"; enabled: space.keys; onActivated: space.split() }
@@ -92,8 +157,9 @@ Item {
             width: Math.max(160, Math.min(240, strip.width / tabs.count))
             height: strip.height
             spacing: 0
-            readonly property var pageItem: pages.count > index ? pages.itemAt(index) : null
-            readonly property string path: pageItem?.activeView?.files.path ?? ""
+            readonly property var pageItem: space.pageAt(index)
+            readonly property string path: pageItem?.view?.activeView?.files.path
+                || (pageItem?.secondary ? pageItem?.other : pageItem?.location) || ""
             ShellItemDelegate {
                 objectName: "tab-" + header.index
                 Layout.fillWidth: true
@@ -118,6 +184,9 @@ Item {
         id: panel
         required property string initial
         files: space.files.createPane(panel, initial)
+        preferences: space.preferences
+        pins: space.pins
+        canReopenTab: space.recentlyClosed.length > 0 && tabs.count < 48
         opener: space.opener
         actions: space.actions
         library: space.library
@@ -129,59 +198,93 @@ Item {
         onOpenWindow: path => space.newWindow(path)
         onSplit: space.split()
         onCloseTab: space.closeTab()
+        onReopenTab: space.reopenTab()
+        onSwitchPane: space.switchPane()
     }
 
     Repeater {
         id: pages
         model: tabs
-        delegate: SplitView {
-            id: page
+        delegate: Loader {
+            id: host
             required property int index
             required property string location
+            required property string other
+            required property bool secondary
+            required property bool restored
+            readonly property var view: item
             anchors.fill: parent
             anchors.topMargin: strip.height
             visible: index === space.current
-            orientation: width < 780 ? Qt.Vertical : Qt.Horizontal
-            property bool secondary: false
-            readonly property var alternate: secondLoader.item
-            readonly property var activeView: secondary && alternate ? alternate : primaryPane
-            readonly property bool editing: primaryPane.editing || !!alternate?.editing
-            readonly property bool writing: primaryPane.files.mutating || !!alternate?.files.mutating
-            handle: Rectangle {
-                implicitWidth: 5
-                implicitHeight: 5
-                color: SplitHandle.hovered ? ShellTheme.primary : ShellTheme.outline
+            active: index === space.current
+            onLoaded: {
+                // Keep each visited pane alive with its selection and history.
+                active = true;
+                view.secondary = !!view.start.secondary && !!view.alternate;
+                view.activeView.focusView();
             }
-            function toggle() {
-                secondary = false;
-                if (!secondLoader.active) secondLoader.folder = primaryPane.files.path;
-                secondLoader.active = !secondLoader.active;
-                secondary = secondLoader.active;
-                activeView.focusView();
-            }
-            Pane {
-                id: primaryPane
-                objectName: "leftPane"
-                initial: page.location
-                SplitView.preferredWidth: page.width / 2
-                SplitView.preferredHeight: page.height / 2
-                SplitView.minimumWidth: Math.min(330, page.width / 2)
-                SplitView.minimumHeight: Math.min(245, page.height / 2)
-                onActivated: page.secondary = false
-            }
-            Loader {
-                id: secondLoader
-                property string folder
-                visible: active
-                active: false
-                SplitView.fillWidth: true
-                SplitView.fillHeight: true
-                SplitView.minimumWidth: active ? Math.min(330, page.width / 2) : 0
-                SplitView.minimumHeight: active ? Math.min(245, page.height / 2) : 0
-                sourceComponent: Pane {
-                    objectName: "rightPane"
-                    initial: secondLoader.folder
-                    onActivated: page.secondary = true
+            sourceComponent: SplitView {
+                id: page
+                // Preserve toolbar space even with a forced side-by-side layout.
+                orientation: width < 665 || (height >= 495 && (space.options.splitOrientation === "vertical"
+                    || (space.options.splitOrientation !== "horizontal" && width < 780))) ? Qt.Vertical : Qt.Horizontal
+                property bool secondary: false
+                // An inactive restored tab may first open long after startup.
+                readonly property var start: {
+                    const entry = {location: host.location, other: host.other, secondary: host.secondary};
+                    return host.restored && space.session ? space.session.available(entry) : entry;
+                }
+                readonly property var alternate: secondLoader.item
+                readonly property var activeView: secondary && alternate ? alternate : primaryPane
+                readonly property bool editing: primaryPane.editing || !!alternate?.editing
+                readonly property bool writing: primaryPane.files.mutating || !!alternate?.files.mutating
+                handle: Rectangle {
+                    implicitWidth: 5
+                    implicitHeight: 5
+                    color: SplitHandle.hovered ? ShellTheme.primary : ShellTheme.outline
+                }
+                function snapshot() {
+                    return {location: primaryPane.files.path || primaryPane.initial,
+                            other: alternate?.files.path || alternate?.initial || "", secondary};
+                }
+                function toggle() {
+                    secondary = false;
+                    if (!secondLoader.active)
+                        secondLoader.folder = primaryPane.files.path || primaryPane.initial;
+                    secondLoader.active = !secondLoader.active;
+                    secondary = secondLoader.active;
+                    activeView.focusView();
+                }
+                Component.onCompleted: {
+                    if (start.other)
+                        secondLoader.active = true;
+                }
+                Pane {
+                    id: primaryPane
+                    objectName: "leftPane"
+                    initial: page.start.location || ""
+                    opposite: page.alternate?.files ?? null
+                    SplitView.preferredWidth: page.width / 2
+                    SplitView.preferredHeight: page.height / 2
+                    SplitView.minimumWidth: Math.min(330, page.width / 2)
+                    SplitView.minimumHeight: Math.min(245, page.height / 2)
+                    onActivated: page.secondary = false
+                }
+                Loader {
+                    id: secondLoader
+                    property string folder: page.start.other || ""
+                    visible: active
+                    active: false
+                    SplitView.fillWidth: true
+                    SplitView.fillHeight: true
+                    SplitView.minimumWidth: active ? Math.min(330, page.width / 2) : 0
+                    SplitView.minimumHeight: active ? Math.min(245, page.height / 2) : 0
+                    sourceComponent: Pane {
+                        objectName: "rightPane"
+                        initial: secondLoader.folder
+                        opposite: primaryPane.files
+                        onActivated: page.secondary = true
+                    }
                 }
             }
         }

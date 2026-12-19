@@ -11,6 +11,7 @@ ColumnLayout {
     required property int row
     required property var entry
     required property bool showContent
+    property int limitMiB: 0
     property bool compact: false
     property int offset: 0
     readonly property string path: entry ? (files.path === "/" ? "/" : files.path + "/") + entry.fileName : ""
@@ -49,6 +50,7 @@ ColumnLayout {
             kind: panel.entry?.kind ?? ""
             revision: panel.entry?.modified?.getTime() ?? 0
             offset: panel.offset
+            limitMiB: panel.limitMiB
         }
         ShellScrollView {
             id: textScroll

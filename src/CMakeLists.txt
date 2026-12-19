@@ -21,6 +21,15 @@ target_include_directories(hyprshelld-vcard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
 target_link_libraries(hyprshelld-vcard PUBLIC Qt6::Core PRIVATE Qt6::Gui)
 set_target_properties(hyprshelld-vcard PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_subdirectory(accountsd)
+qt_add_library(hyprshelld-files-preferences STATIC
+    files/file_preferences.cpp files/file_preferences.h
+    files/file_session.cpp files/file_session.h files/local_filesystem.h
+    files/share_pins.cpp files/share_pins.h)
+target_include_directories(hyprshelld-files-preferences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/files")
+target_compile_definitions(hyprshelld-files-preferences PRIVATE
+    HYPRSHELLD_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
+target_link_libraries(hyprshelld-files-preferences PUBLIC Qt6::Core)
+
 qt_add_library(hyprshelld-share-credentials STATIC network/share_credentials.cpp network/share_credentials.h)
 target_include_directories(hyprshelld-share-credentials PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(hyprshelld-share-credentials PUBLIC Qt6::Core PRIVATE PkgConfig::Secret)

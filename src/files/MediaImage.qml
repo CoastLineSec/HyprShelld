@@ -9,13 +9,14 @@ Image {
     required property double revision
     property bool thumbnail: false
     property int offset: 0
+    property int limitMiB: 0
     readonly property bool ready: status === Image.Ready && (sourceSize.width > 1 || sourceSize.height > 1)
     readonly property bool loading: settle.running || status === Image.Loading
     readonly property string request: {
         if (!path || !visible || !(kind === "image" || kind === "video" || (kind === "pdf" && !thumbnail)))
             return "";
         const key = encodeURIComponent(path).replace(/_/g, "%5F").replace(/%/g, "_");
-        return "image://filesmedia/" + (thumbnail ? "thumb/" : "preview/") + kind + "/" + offset + "/" + revision + "/" + key;
+        return "image://filesmedia/" + (thumbnail ? "thumb/" : "preview/") + kind + "/" + offset + "/" + revision + "/" + (limitMiB ? limitMiB + "/" : "") + key;
     }
     asynchronous: true
     cache: false

@@ -18,10 +18,28 @@ Item {
     property int hoveredFolder: -2
     property var dragItems: []
     readonly property var selected: row < 0 ? null : files.entry(row)
-    readonly property bool showDate: view.width >= 520
+    property var options: ({})
+    readonly property real zoom: (options.zoom ?? 100) / 100
+    readonly property bool showSize: options.size !== false && view.width >= 315
+    readonly property bool showDate: options.modified !== false && view.width >= (showSize ? 520 : 380)
+    readonly property int remaining: view.width - (showSize ? sizeWidth + 10 : 0) - (showDate ? dateWidth + 10 : 0)
+    readonly property bool showType: !!options.type && remaining >= 335
+    readonly property bool showOwner: !!options.owner && remaining >= 305 + (showType ? 130 : 0)
+    readonly property bool showPermissions: !!options.permissions && remaining >= 300 + (showType ? 130 : 0) + (showOwner ? 100 : 0)
+    function limit(kind) {
+        if (kind === "video")
+            return options.videos === false ? -1 : (options.videoLimit ?? 65536);
+        if (kind === "image")
+            return options.images === false ? -1 : (options.imageLimit ?? 96);
+        return 0;
+    }
+    function automatic(kind, size) {
+        const maximum = limit(kind);
+        return thumbnails && (maximum === 0 || (maximum > 0 && size >= 0 && size <= maximum * 1048576));
+    }
     readonly property int dateWidth: view.width >= 680 ? 210 : 164
     readonly property int sizeWidth: view.width >= 460 ? 108 : 78
-    readonly property int rowHeight: ControlMetrics.precise ? 38 : ControlMetrics.fluid ? 48 : 44
+    readonly property int rowHeight: Math.round((ControlMetrics.precise ? 38 : ControlMetrics.fluid ? 48 : 44) * zoom)
     signal contextRequested(real x, real y)
     property bool activePane: true
     property bool thumbnails: true
@@ -211,7 +229,8 @@ Item {
         entry: browser.selected
         row: browser.row
         compact: true
-        showContent: browser.thumbnails
+        showContent: browser.automatic(entry?.kind ?? "", entry?.byteSize ?? -1)
+        limitMiB: browser.limit(entry?.kind ?? "")
     }
 
     function focusView() { view.forceActiveFocus(); }
@@ -350,6 +369,16 @@ Item {
         }
     }
 
+    component ColumnLabel: Label {
+        required property int span
+        Layout.preferredWidth: span
+        Layout.minimumWidth: span
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: ShellTheme.onSurfaceMuted
+        font.pixelSize: 12
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: parentColumn.active ? parentColumn.width + 8 : 0
@@ -368,7 +397,8 @@ Item {
             entry: browser.selected
             row: browser.row
             compact: !browser.gallery || browser.height < 330
-            showContent: browser.thumbnails
+            showContent: browser.automatic(entry?.kind ?? "", entry?.byteSize ?? -1)
+            limitMiB: browser.limit(entry?.kind ?? "")
         }
         RowLayout {
             visible: !browser.tiled
@@ -379,6 +409,9 @@ Item {
             Layout.maximumHeight: 36
             spacing: 10
             SortHeader { Layout.fillWidth: true; keyName: "name"; title: qsTr("Name") }
+            ColumnLabel { visible: browser.showType; span: 120; text: qsTr("Type") }
+            ColumnLabel { visible: browser.showOwner; span: 90; text: qsTr("Owner") }
+            ColumnLabel { visible: browser.showPermissions; span: 92; text: qsTr("Permissions") }
             SortHeader {
                 visible: browser.showDate
                 Layout.preferredWidth: browser.dateWidth
@@ -386,7 +419,7 @@ Item {
                 title: qsTr("Modified")
             }
             SortHeader {
-                visible: view.width >= 315
+                visible: browser.showSize
                 Layout.preferredWidth: browser.sizeWidth
                 keyName: "size"
                 title: qsTr("Size")
@@ -399,7 +432,7 @@ Item {
             objectName: "fileItems"
             Layout.fillWidth: true
             Layout.fillHeight: !browser.gallery
-            Layout.preferredHeight: browser.gallery ? Math.min(108, browser.height * 0.4) : -1
+            Layout.preferredHeight: browser.gallery ? Math.min(108 * browser.zoom, browser.height * 0.5) : -1
             Layout.topMargin: 6
             clip: true
             activeFocusOnTab: true
@@ -407,8 +440,8 @@ Item {
             model: browser.files
             currentIndex: -1
             flow: browser.gallery ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
-            cellWidth: browser.gallery ? 114 : browser.tiled ? Math.floor(width / Math.max(1, Math.floor(width / 128))) : Math.max(1, width)
-            cellHeight: browser.gallery ? Math.max(1, height) : browser.tiled ? browser.rowHeight + 86 : browser.rowHeight
+            cellWidth: browser.gallery ? 114 * browser.zoom : browser.tiled ? Math.max(1, Math.floor(width / Math.max(1, Math.floor(width / (128 * browser.zoom))))) : Math.max(1, width)
+            cellHeight: browser.gallery ? Math.max(1, height) : browser.tiled ? browser.rowHeight + 86 * browser.zoom : browser.rowHeight
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: false
             Accessible.name: qsTr("Folder contents")
@@ -473,6 +506,10 @@ Item {
                 required property bool isFolder
                 required property bool isLink
                 required property string sizeText
+                required property string typeName
+                required property string ownerName
+                required property string permissions
+                required property double byteSize
                 required property date modified
                 required property string kind
 
@@ -497,10 +534,12 @@ Item {
                             browser.contextRequested(pos.x, pos.y);
                         } else {
                             browser.select(tile.index, mouse.modifiers);
+                            if (browser.options.singleClick && !mouse.modifiers)
+                                browser.files.activate(tile.index);
                         }
                     }
                     onDoubleClicked: mouse => {
-                        if (mouse.button === Qt.LeftButton && !mouse.modifiers)
+                        if (!browser.options.singleClick && mouse.button === Qt.LeftButton && !mouse.modifiers)
                             browser.files.activate(tile.index);
                     }
                 }
@@ -513,12 +552,12 @@ Item {
                 ToolTip.delay: 650
                 ToolTip.text: tile.fileName.replace(/&/g, "&amp;").replace(/</g, "&lt;")
                 contentItem: GridLayout {
-                    columns: browser.tiled ? 1 : 4
+                    columns: browser.tiled ? 1 : 7
                     columnSpacing: 10
                     rowSpacing: 4
                     Item {
                         Layout.alignment: Qt.AlignCenter
-                        Layout.preferredHeight: browser.tiled ? (browser.gallery ? 44 : 60) : 25
+                        Layout.preferredHeight: Math.round((browser.tiled ? (browser.gallery ? 44 : 60) : 25) * browser.zoom)
                         Layout.preferredWidth: Layout.preferredHeight
                         FileIcon {
                             anchors.fill: parent
@@ -535,7 +574,8 @@ Item {
                             thumbnail: true
                             kind: tile.kind
                             revision: tile.modified.getTime()
-                            path: browser.thumbnails && !tile.isLink && !tile.isFolder
+                            limitMiB: browser.limit(kind)
+                            path: browser.automatic(tile.kind, tile.byteSize) && !tile.isLink && !tile.isFolder
                                 && !tile.fileName.startsWith(".") && !browser.files.path.includes("/.")
                                 && tile.y < view.contentY + view.height && tile.y + tile.height > view.contentY
                                 && tile.x < view.contentX + view.width && tile.x + tile.width > view.contentX
@@ -547,10 +587,10 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.alignment: browser.tiled ? Qt.AlignTop : Qt.AlignVCenter
-                        Layout.preferredHeight: browser.tiled && !browser.gallery ? 40 : implicitHeight
+                        Layout.preferredHeight: browser.tiled && !browser.gallery ? 40 * browser.zoom : implicitHeight
                         text: tile.fileName
                         textFormat: Text.PlainText
-                        font.pixelSize: 14
+                        font.pixelSize: Math.round(14 * Math.min(1.5, browser.zoom))
                         font.weight: tile.selectedOption ? Font.DemiBold : Font.Normal
                         color: tile.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
                         maximumLineCount: browser.tiled && !browser.gallery ? 2 : 1
@@ -559,6 +599,9 @@ Item {
                         wrapMode: browser.tiled ? Text.WrapAnywhere : Text.NoWrap
                         elide: browser.tiled ? Text.ElideRight : Text.ElideMiddle
                     }
+                    ColumnLabel { visible: !browser.tiled && browser.showType; span: 120; text: tile.typeName }
+                    ColumnLabel { visible: !browser.tiled && browser.showOwner; span: 90; text: tile.ownerName }
+                    ColumnLabel { visible: !browser.tiled && browser.showPermissions; span: 92; text: tile.permissions }
                     Label {
                         visible: !browser.tiled && browser.showDate
                         Layout.preferredWidth: browser.dateWidth
@@ -569,7 +612,7 @@ Item {
                         font.pixelSize: 12
                     }
                     Label {
-                        visible: !browser.tiled && view.width >= 315
+                        visible: !browser.tiled && browser.showSize
                         Layout.preferredWidth: browser.sizeWidth
                         Layout.minimumWidth: browser.sizeWidth
                         text: tile.isFolder ? "—" : tile.sizeText
@@ -642,7 +685,7 @@ Item {
                 color: ShellTheme.onSurfaceMuted
                 font.pixelSize: 15
                 text: browser.files.busy ? qsTr("Loading…") : browser.files.valid
-                    ? qsTr("This folder is empty") : qsTr("Choose a folder from Places")
+                    ? browser.files.filter ? qsTr("No matching items") : qsTr("This folder is empty") : qsTr("Choose a folder from Places")
             }
         }
     }

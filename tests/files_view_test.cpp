@@ -1,5 +1,8 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/file_preferences.h"
+#include "files/file_session.h"
+#include "files/share_pins.h"
 #include "files/drive_client.h"
 #include "files/file_library.h"
 #include "files/media_preview.h"
@@ -741,6 +744,165 @@ private slots:
         QTest::keyClick(app, Qt::Key_W, Qt::ControlModifier);
         QTRY_COMPARE(workspace->property("count").toInt(), 1);
         QVERIFY(app->close());
+    }
+
+    void splitWorkspace()
+    {
+        window->hide();
+        const auto from = home.filePath("Workspace/From");
+        const auto to = home.filePath("Workspace/To");
+        QVERIFY(home.mkpath(from));
+        QVERIFY(home.mkpath(to));
+        QVERIFY(write(from + "/Copy.txt", "Copy"));
+        QVERIFY(write(from + "/Move.txt", "Move"));
+
+        FilePreferences preferences, settings;
+        files.setPreferences(&preferences);
+        SharePins pins;
+        FileSession session;
+        QVERIFY(preferences.apply({{"startup", "folder"}, {"startupFolder", from},
+                                   {"split", true}, {"splitOrientation", "horizontal"}}));
+        QQmlApplicationEngine windows;
+        MediaPreview::install(&windows);
+        windows.addImportPath(FILES_QML_PATH);
+        auto open = [&](const QString &initial = {}) -> QQuickWindow * {
+            const int before = windows.rootObjects().size();
+            windows.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)},
+                {"actions", QVariant::fromValue(&actions)}, {"details", QVariant::fromValue(&details)},
+                {"library", QVariant::fromValue(&library)}, {"recovery", QVariant::fromValue(&recovery)},
+                {"transfers", QVariant::fromValue(&transfers)}, {"preferences", QVariant::fromValue(&preferences)},
+                {"session", QVariant::fromValue(&session)}, {"pins", QVariant::fromValue(&pins)}, {"initialFolder", initial}});
+            windows.load(QUrl::fromLocalFile(FILES_MAIN));
+            return before < windows.rootObjects().size() ? qobject_cast<QQuickWindow *>(windows.rootObjects().last()) : nullptr;
+        };
+        auto *app = open();
+        QVERIFY(app && QTest::qWaitForWindowExposed(app));
+        app->requestActivate();
+        auto pane = [&](const QString &name) { return visibleItem(app->contentItem(), name); };
+        auto model = [&](const QString &name) -> FileModel * {
+            auto *page = pane(name);
+            return page ? qobject_cast<FileModel *>(page->property("files").value<QObject *>()) : nullptr;
+        };
+        auto *space = pane("workspace");
+        QVERIFY(space);
+        QTRY_VERIFY(model("leftPane") && model("rightPane"));
+        auto *left = model("leftPane");
+        auto *right = model("rightPane");
+        QTRY_VERIFY(left->path() == from && right->path() == from && !left->busy() && !right->busy());
+        QTRY_VERIFY(pane("leftPane")->property("activePane").toBool());
+        QTest::keyClick(app, Qt::Key_Slash);
+        QTRY_VERIFY(pane("folderFilter") && pane("folderFilter")->hasActiveFocus());
+        QTest::keyClick(app, Qt::Key_M);
+        QTRY_COMPARE(left->count(), 1);
+        QCOMPARE(left->entry(0)["fileName"], "Move.txt");
+        QCOMPARE(right->count(), 2);
+        QTest::keyClick(app, Qt::Key_Return);
+        QTRY_VERIFY(!pane("folderFilter")->hasActiveFocus());
+        QVERIFY(!pane("leftPane")->property("canTransfer").toBool());
+        QTest::keyClick(app, Qt::Key_Escape);
+        QTRY_COMPARE(left->count(), 2);
+        QTRY_VERIFY(!pane("folderFilter"));
+        QTest::keyClick(app, Qt::Key_F3, Qt::ControlModifier);
+        QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
+        right->navigate(to);
+        QTRY_VERIFY(right->path() == to && !right->busy());
+        QTest::keyClick(app, Qt::Key_F3, Qt::ControlModifier);
+        QTRY_VERIFY(pane("leftPane")->property("activePane").toBool());
+
+        auto select = [&](const QString &name) {
+            QTRY_VERIFY(visibleItem(pane("leftPane"), name));
+            auto *row = visibleItem(pane("leftPane"), name);
+            QTest::mouseClick(app, Qt::LeftButton, {}, row->mapToScene(row->boundingRect().center()).toPoint());
+            QTRY_VERIFY(pane("leftPane")->property("canTransfer").toBool());
+        };
+        select("file-0");
+        QTest::keyClick(app, Qt::Key_F5, Qt::ShiftModifier);
+        QTRY_VERIFY(home.exists(to + "/Copy.txt") && !transfers.busy() && !left->busy() && !right->busy());
+        QVERIFY(home.exists(from + "/Copy.txt"));
+        select("file-1");
+        QTest::keyClick(app, Qt::Key_F6, Qt::ShiftModifier);
+        QTRY_VERIFY(home.exists(to + "/Move.txt") && !transfers.busy() && !left->busy() && !right->busy());
+        QVERIFY(!home.exists(from + "/Move.txt"));
+
+        QTest::keyClick(app, Qt::Key_T, Qt::ControlModifier);
+        QTRY_COMPARE(space->property("count").toInt(), 2);
+        QTRY_VERIFY(model("rightPane") && model("rightPane") != right);
+        QTest::keyClick(app, Qt::Key_F3, Qt::ControlModifier);
+        QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
+        model("rightPane")->navigate(home.path());
+        QTRY_COMPARE(model("rightPane")->path(), home.path());
+        QTest::keyClick(app, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(space->property("count").toInt(), 1);
+        QTRY_COMPARE(model("rightPane"), right);
+        QTest::keyClick(app, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(space->property("count").toInt(), 2);
+        QTRY_VERIFY(model("rightPane") && model("rightPane")->path() == home.path());
+        QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
+
+        QVERIFY(preferences.apply({{"startup", "restore"}, {"split", false}}));
+        QVERIFY(app->close());
+        QCOMPARE(session.startup(preferences.values()).value("tabs").toList().size(), 2);
+        app = open();
+        QVERIFY(app && QTest::qWaitForWindowExposed(app));
+        QTRY_VERIFY(pane("workspace") && pane("workspace")->property("current").toInt() == 1);
+        QTRY_VERIFY(model("rightPane") && model("rightPane")->path() == home.path());
+        QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
+        QVERIFY(app->close());
+
+        app = open(to);
+        QVERIFY(app && QTest::qWaitForWindowExposed(app));
+        QTRY_VERIFY(model("leftPane") && model("leftPane")->path() == to);
+        QCOMPARE(pane("workspace")->property("count").toInt(), 1);
+        QVERIFY(!model("rightPane"));
+        app->requestActivate();
+        app->resize(1240, 760);
+        QVERIFY(settings.apply({{"view", "list"}, {"remember", true}, {"type", true},
+                                {"permissions", true}, {"owner", true}, {"images", false}}));
+        QVERIFY(pins.pin("smb://harbor.local/photos", "Studio photos"));
+        QTRY_VERIFY(pane("pin-smb://harbor.local/photos"));
+        QTRY_VERIFY(!model("leftPane")->busy() && pane("browser")->property("showOwner").toBool()
+                    && pane("browser")->property("showPermissions").toBool());
+        QTRY_VERIFY(!model("leftPane")->entry(0)["ownerName"].toString().isEmpty());
+        QTest::keyClick(app, Qt::Key_Equal, Qt::ControlModifier);
+        QTRY_COMPARE(preferences.forFolder(to)["zoom"], 125);
+        QCOMPARE(preferences.values()["zoom"], 100);
+        QTest::keyClick(app, Qt::Key_2, Qt::ControlModifier);
+        QTRY_COMPARE(preferences.forFolder(to)["view"], "grid");
+        QTest::keyClick(app, Qt::Key_1, Qt::ControlModifier);
+        QTRY_COMPARE(preferences.forFolder(to)["view"], "list");
+        const auto captureApp = [&](const QString &name) {
+            QTest::qWait(150);
+            if (const auto dir = qEnvironmentVariable("FILES_TEST_CAPTURES"); !dir.isEmpty())
+                QVERIFY(app->grabWindow().save(QDir(dir).filePath(name + ".png")));
+        };
+        model("leftPane")->navigate(home.filePath("Documents/Harbor study"));
+        QTRY_COMPARE(model("leftPane")->path(), home.filePath("Documents/Harbor study"));
+        QTRY_COMPARE(pane("leftPane")->property("zoom").toInt(), 100);
+        QTest::keyClick(app, Qt::Key_Slash);
+        QTRY_VERIFY(pane("folderFilter") && pane("folderFilter")->hasActiveFocus());
+        QTest::keyClick(app, Qt::Key_T);
+        captureApp("files-filter");
+        QTest::keyClick(app, Qt::Key_Escape);
+        QTRY_VERIFY(!pane("folderFilter"));
+        auto *button = pane("viewOptionsButton");
+        QVERIFY(button);
+        QTest::mouseClick(app, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+        QTRY_VERIFY(pane("resetThisFolder"));
+        captureApp("files-options");
+        QTest::keyClick(app, Qt::Key_Escape);
+        QTRY_VERIFY(!pane("resetThisFolder"));
+        QVERIFY(settings.apply({{"splitOrientation", "vertical"}}));
+        QTest::keyClick(app, Qt::Key_F3);
+        QTRY_VERIFY(model("rightPane") && model("rightPane")->valid());
+        QTRY_VERIFY(pane("rightPane")->mapToScene(QPointF()).y() > 200);
+        model("rightPane")->navigate(home.path());
+        QTRY_COMPARE(model("rightPane")->path(), home.path());
+        captureApp("files-stacked");
+        preferences.clearFolders();
+        preferences.reset();
+        QVERIFY(app->close());
+        files.setPreferences(nullptr);
+        QVERIFY(session.startup({{"startup", "restore"}}).isEmpty());
     }
 };
 

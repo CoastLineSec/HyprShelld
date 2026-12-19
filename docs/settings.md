@@ -64,6 +64,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
+| [Files startup, split views, sorting, search, previews and pinned shares](files.md#choose-how-files-opens) | **Components → Shell Applications → Files settings…** |
 | Passwords saved by Files for SMB servers and shares | **[Network → Saved network credentials](#manage-saved-network-credentials)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |

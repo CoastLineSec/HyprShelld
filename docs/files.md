@@ -3,10 +3,32 @@
 [User guide](index.md) · [Components](components.md) · [Appearance](appearance.md#choose-a-control-style)
 
 Open **Files** from the launcher or run `hyprshelld-files` in your HyprShelld
-session. It starts in **Home**. Launching it again brings the same window
+session. By default it starts in **Home** with a single pane. Launching it again brings the same window
 forward. If the app is unavailable, check **Settings → Components → Shell
 Applications → Files**. Finish or cancel any open edits and active transfers
 before turning it off.
+
+## Choose how Files opens
+
+Choose **More actions → Files settings…** or press **Ctrl+,**. You can also
+open **Settings → Components → Shell Applications → Files settings…**.
+Changes apply to open windows. Startup choices apply the next time you
+launch Files.
+
+- **Home** opens your home folder. **Choose a folder…** lets you select
+  another local folder. If that folder is unavailable, Files opens Home.
+- **Previous local tabs** saves the last window's local folders, active tab
+  and split panes on close. Restoring skips hidden locations, symbolic
+  links, network shares, extra mounts and unavailable folders. Opening
+  an explicit path takes priority. Switching away clears the saved tabs.
+- Turn on **Open in Split View** to start new tabs with two panes. Choose
+  **Automatic**, **Side by side** or **Top and bottom**. Files adjusts the
+  layout when the window is too narrow or short.
+- Turn on **Open with a single click** to open entries directly. Use
+  **Ctrl+click** for selection without opening.
+
+**Reset…** restores the common defaults and clears the saved tabs. It keeps
+individual folder settings and pinned shares.
 
 ## Find a folder
 
@@ -32,8 +54,25 @@ the current folder. Press **Escape** to leave the path unchanged.
 
 Use **List** for details or **Grid** for larger icons. In the list, select
 **Name**, **Modified** or **Size** to sort. Select the same heading again to
-reverse the order. Folders stay first. Widen the window to show **Modified**.
-The view, sort order and hidden file choice last until you close Files.
+reverse the order. **Folders first** is on by default. The hidden file
+choice lasts for the session.
+
+### Customize the view
+
+Choose **More actions → View options…** or click the zoom percentage in
+the status bar. Choose the layout, sorting and visible columns. Name always
+appears. Widen the pane to fit **Type**, **Owner**, **Permissions** (octal),
+**Modified** and **Size**. Press **Ctrl++** or **Ctrl+-** to zoom between
+75% and 200%. **Ctrl+0** returns to 100%.
+
+Changes update the common view by default. In Files settings, turn on
+**Remember individual folder views** to save changes for up to 256 local
+folders. Each folder inherits options you have not changed. Select **Reset
+this folder** in View options to return to the defaults. Hidden paths,
+links and mounted shares use a temporary view until you leave that folder.
+
+Switch off remembering to pause the overrides, or choose **Clear saved
+folder views** to remove them. These controls leave the files untouched.
 
 ## Create a folder or rename an item
 
@@ -168,10 +207,19 @@ Use **Ctrl+T** for a new tab and **Ctrl+N** for a new window. Right-click
 a folder to open that location in either. **Ctrl+Tab** and **Ctrl+Shift+Tab**
 switch tabs. **Ctrl+W** closes the current tab or the last tab's window.
 
-Press **F3** to split the current tab. Drag the divider to adjust the panes.
-Click a pane before using its shortcuts. Each pane has its own history,
-selection and view. Narrow windows stack the panes. Press **F3** again to
-close the second pane.
+Press **Ctrl+Shift+T** or choose **Reopen closed tab** to bring back a
+recently closed local tab. Files keeps up to 16 eligible tabs in memory
+for that window.
+
+Choose **Open Split View** in More actions or press **F3**. Drag the divider
+to adjust the panes. Each pane keeps its own history, selection and filter.
+Click a pane or press **Ctrl+F3** to activate it. The accent line marks the
+active pane. Press **F3** again to close the second pane.
+
+Select items in the active pane. Check the destination folder in the
+right-click menu, then choose **Copy to** (**Shift+F5**) or **Move to**
+(**Shift+F6**). Both commands use the transfer queue and its usual conflict
+handling. They require two available, distinct folders.
 
 Files is available as a handler for local directories. To choose it for
 folders, select **Files** for directories in your desktop's default application
@@ -193,13 +241,21 @@ columns and the inspector need room beside the listing. Widen the pane or
 use Space in a small window. Return to List or Grid with **Ctrl+1** or
 **Ctrl+2**.
 
-Choose **Hide thumbnails** in More actions to suppress automatic previews
-in the pane. Hidden paths, symbolic links and unsupported filesystems,
-including remote shares, are excluded from media decoding.
+Choose **Hide thumbnails** in More actions to turn off automatic previews.
+In Files settings, choose **Local files only** or **Never**. You can turn
+images and video frames on or off independently and lower their size limits
+from 96 MiB for images and 65,536 MiB for videos. **Space** still requests a
+quick preview within the built-in limits. Media decoding excludes hidden
+paths, symbolic links and unsupported filesystems, including remote shares.
 
 ## Find files and save locations
 
-Press **Ctrl+F** to search the current folder and its subfolders. Enter a
+Press **/** to filter the loaded names in the current pane. Type part of a
+name, then press **Enter** to return to the matching items. **Escape** clears
+the filter. Opening a different folder also clears it.
+
+In Files settings, **Filtering and search** controls the default type and
+date for recursive searches. Press **Ctrl+F** to search the current folder and its subfolders. Enter a
 name, choose **Type** or **Modified**, or combine all three. For example,
 leave the name blank and select **Images** and **Last 7 days**. Under
 **Custom dates**, enter a start date, an end date or both as YYYY-MM-DD.
@@ -242,6 +298,16 @@ choose **Connect**. If a server does not advertise, enter its host name,
 address or a location such as `smb://storage/photos`. The system needs
 GVfs and its SMB backend for browsing. A mounted share must provide a
 local path through the desktop's mount service.
+
+Select a share, or type its full SMB address, then choose **Pin to sidebar**
+and give it a name. A shortcut stores only its name and share address.
+Click it to connect. If the server is offline, choose **Retry** when it is
+available. Files never opens a connection just to display a shortcut.
+
+Use **…** beside the shortcut to rename or remove it. You can also manage
+shortcuts in **Files settings → Pinned shares**. Removing one leaves the
+connection and saved sign-in alone. Unmounting the share or forgetting its
+password keeps the shortcut.
 
 Choose **Devices** to see volumes and mounts. Select a volume to mount,
 unlock or open it. Finish active transfers before choosing **Unmount** or

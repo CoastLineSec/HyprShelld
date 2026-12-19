@@ -4038,6 +4038,22 @@ TestCase {
         }
     }
 
+    function test_filesSettingsNavigation() {
+        const main = createTemporaryObject(mainComponent, this, {visible: true});
+        verify(main !== null);
+        verify(main.openSettingsRoute("components", "files"));
+        compare(main.currentPage, "files");
+        verify(findChild(main, "filesSettingsPage") !== null);
+        compare(main.navigationItem("files").objectName, "componentsNavigationItem");
+        findChild(main, "filesBack").clicked();
+        compare(main.currentPage, "components");
+        const page = findChild(main, "componentsPage");
+        const button = findChild(page, "filesSettingsButton");
+        verify(button !== null && button.visible);
+        button.clicked();
+        compare(main.currentPage, "files");
+    }
+
     function test_notificationHistoryControl() {
         const main = createTemporaryObject(mainComponent, this);
         verify(main !== null);

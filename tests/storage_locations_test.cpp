@@ -1,8 +1,12 @@
 #include <gio/gio.h>
 
 #include "files/storage_locations.h"
+#include "files/share_pins.h"
 #include "settings/network_credentials.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUuid>
 
 #include <QSignalSpy>
@@ -19,6 +23,7 @@ namespace {
 // enumerate the real network, unlock storage or use actual credentials.
 QByteArray mountPath;
 std::atomic_bool listed{false};
+std::atomic_int scans{0};
 int mounts = 0;
 bool guest = false;
 bool mounted = false;
@@ -99,6 +104,7 @@ struct LocationClass { GObjectClass base; };
 void fileInterface(GFileIface *iface)
 {
     iface->enumerate_children = [](GFile *file, const char *, GFileQueryInfoFlags, GCancellable *, GError **error) {
+        ++scans;
         const auto network = reinterpret_cast<Location *>(file)->network;
         if (!network && !listed) {
             g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED, "Mount needed");
@@ -209,6 +215,7 @@ private slots:
     {
         QVERIFY(path.isValid());
         mountPath = QFile::encodeName(path.path());
+        qputenv("XDG_STATE_HOME", mountPath + "/state");
         qputenv("GIO_USE_VFS", "local");
         qputenv("GIO_USE_VOLUME_MONITOR", "fixture");
         qputenv("GIO_MODULE_DIR", mountPath);
@@ -222,6 +229,7 @@ private slots:
 
     void init()
     {
+        scans = 0;
         mounts = 0;
         expected.clear();
         alreadyMounted = false;
@@ -259,6 +267,7 @@ private slots:
         QCOMPARE(model.server(), "smb://home.local");
         const auto share = model.items().first().toMap();
         QCOMPARE(share.value("kind").toString(), "share");
+        QCOMPARE(share.value("address").toString(), "smb://home.local/Personal%20Files");
         model.activate(share.value("id").toInt(), "connect");
         QVERIFY(model.prompt().value("needsUser").toBool());
         model.authenticate("", "", "", false);
@@ -298,6 +307,126 @@ private slots:
         model.authenticate("person", "", "", false);
         QTest::qWait(40);
         QCOMPARE(opened.count(), 0);
+    }
+
+    void pinnedShares()
+    {
+        SharePins files(nullptr, false);
+        const QString key = "smb://home.local:1445/Personal%20Files";
+        const QString other = "smb://away.local/Personal%20Files";
+        const auto fileName = path.filePath("state/hyprshelld/files/share-pins.json");
+        QVERIFY(!files.pin(key, "Home"));
+        QVERIFY(!QFile::exists(fileName));
+        files.setEnabled(true);
+        SharePins settings;
+        QVERIFY(files.items().isEmpty());
+        for (const auto *input : {"nas", "smb://nas/", "file:///Photos", "smb://alex@nas/Photos",
+                                 "smb://a:b@nas/Photos", "smb://nas/one/two", "smb://nas/Photos?token",
+                                 "smb://nas/a#fragment", "nas/..", "nas/a%2fb", "nas/a%2F",
+                                 "nas/a%5Cb", "nas/%0A", "nas/%E2%80%AE"}) {
+            QVERIFY2(files.candidate(input).isEmpty(), input);
+            QVERIFY(!files.pin(input, "Home"));
+        }
+        QVERIFY(!files.pin(key, " "));
+        QVERIFY(!files.pin(key, "Line\nBreak"));
+        QVERIFY(!files.pin(key, QString(161, 'x')));
+        QVERIFY(!QFile::exists(fileName));
+        const auto candidate = files.candidate("Home.Local:1445/Personal Files/");
+        QCOMPARE(candidate.value("address").toString(), key);
+        QCOMPARE(candidate.value("label").toString(), "Personal Files on home.local:1445");
+        const auto special = files.candidate("nas.local/été %23%20%25");
+        QCOMPARE(special.value("label").toString(), "été # % on nas.local");
+        QCOMPARE(special.value("address").toString(), "smb://nas.local/%C3%A9t%C3%A9%20%23%20%25");
+        QVERIFY2(files.pin(key, " Home "), qPrintable(files.error()));
+        QCOMPARE(files.items().size(), 1);
+        QCOMPARE(files.items().first().toMap().value("label").toString(), "Home");
+        // Edit before the other window receives its first notification.
+        QVERIFY(settings.pin(other, "Remote"));
+        QTRY_COMPARE(files.items().size(), 2);
+        QCOMPARE(files.items(), settings.items());
+        QVERIFY(!files.pin("SMB://HOME.LOCAL:1445/Personal Files/", "Duplicate"));
+        QVERIFY(!files.error().isEmpty());
+        QVERIFY(settings.rename(key, "Home NAS"));
+        QTRY_COMPARE(files.items(), settings.items());
+        QVERIFY(files.error().isEmpty());
+        QFile saved(fileName);
+        QVERIFY(saved.open(QFile::ReadOnly));
+        QVERIFY(!(saved.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        const auto share = QJsonDocument::fromJson(saved.readAll()).object().value("shares").toArray().first().toObject();
+        QCOMPARE(share, QJsonObject({{"label", "Home NAS"}, {"address", key}}));
+        SharePins restarted;
+        QCOMPARE(restarted.items(), files.items());
+        files.setEnabled(false);
+        QVERIFY(files.items().isEmpty());
+        QVERIFY(settings.remove(key));
+        QVERIFY(!restarted.rename(key, "Stale"));
+        QTRY_COMPARE(restarted.items(), settings.items());
+        QVERIFY(files.items().isEmpty());
+        files.setEnabled(true);
+        QCOMPARE(files.items(), settings.items());
+        QVERIFY(files.remove(other));
+        QTRY_VERIFY(settings.items().isEmpty());
+        QCOMPARE(mounts, 0);
+        QCOMPARE(scans.load(), 0);
+    }
+
+    void damagedShortcutsArePreserved()
+    {
+        const auto fileName = path.filePath("state/hyprshelld/files/share-pins.json");
+        SharePins files;
+        const QString address = "smb://home.local/Photos";
+        QVERIFY(files.pin(address, "Photos"));
+        QFile file(fileName);
+        QVERIFY(file.open(QFile::ReadWrite));
+        const auto original = file.readAll();
+        const auto changed = QByteArray(original).replace("home.local", "user@home.local");
+        QVERIFY(file.seek(0));
+        QCOMPARE(file.write(changed), changed.size());
+        file.close();
+        files.refresh();
+        QVERIFY(!files.error().isEmpty());
+        QVERIFY(files.items().isEmpty());
+        QVERIFY(!files.pin(address, "New"));
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), changed);
+        file.close();
+        const auto target = fileName + ".backup";
+        QVERIFY(QFile::rename(fileName, target));
+        QVERIFY(QFile::link(target, fileName));
+        QVERIFY(!files.pin(address, "New"));
+        QVERIFY(QFileInfo(fileName).isSymLink());
+        QVERIFY(QFile::remove(fileName));
+        files.refresh();
+        QVERIFY(files.error().isEmpty());
+    }
+
+    void openShortcutWithoutDiscovery()
+    {
+        StorageLocations model;
+        const QString address = "smb://home.local/Personal%20Files";
+        model.connectPin(address);
+        QCOMPARE(mounts, 0);
+        model.setEnabled(true);
+        for (const auto *bad : {"smb://home.local", "smb://user@home.local/Photos", "other/Photos"}) {
+            model.connectPin(bad);
+            QVERIFY(!model.error().isEmpty());
+        }
+        QCOMPARE(mounts, 0);
+        QSignalSpy opened(&model, &StorageLocations::openRequested);
+        model.connectPin(address);
+        QCOMPARE(model.prompt().value("target").toString(), "smb://home.local/Personal Files");
+        reject = true;
+        model.authenticate("person", "", "", false);
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(!model.error().isEmpty());
+        QCOMPARE(opened.size(), 0);
+        reject = false;
+        model.connectPin(address);
+        model.authenticate("", "", "", true);
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), path.path());
+        QCOMPARE(scans.load(), 0);
+        QCOMPARE(mounts, 2);
     }
 
     void credentialValidation()

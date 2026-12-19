@@ -27,6 +27,7 @@ public:
     Q_INVOKABLE void devices();
     Q_INVOKABLE void discover();
     Q_INVOKABLE void connectAddress(const QString &address);
+    Q_INVOKABLE void connectPin(const QString &address);
     Q_INVOKABLE void activate(int id, const QString &action);
     Q_INVOKABLE void authenticate(const QString &user, const QString &domain,
                                   const QString &password, bool guest, const QString &lifetime = QStringLiteral("never"));

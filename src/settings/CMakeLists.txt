@@ -101,6 +101,7 @@ qt_add_qml_module(
         IncomingFirewallCard.qml
         FirewallPage.qml
         NetworkIpPage.qml
+        FilesSettingsPage.qml
         NetworkCredentialsPage.qml
         PowerSettingsPage.qml
         BluetoothSettingsPage.qml
@@ -193,6 +194,7 @@ target_link_libraries(
         Qt6::Concurrent
         Qt6::Gui
         hyprshelld-application-gate
+        hyprshelld-files-preferences
         hyprshelld-share-credentials
         PkgConfig::NetworkGio
         Qt6::Qml

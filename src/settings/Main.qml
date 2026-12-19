@@ -10,6 +10,8 @@ ApplicationWindow {
     id: root
     property var contactAccounts: null
     property var networkCredentials: null
+    property var filePreferences: null
+    property var sharePins: null
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
@@ -486,6 +488,10 @@ ApplicationWindow {
             root.currentPage = "advanced";
             return true;
         case "components":
+            if (anchor === "files") {
+                root.currentPage = "files";
+                return true;
+            }
             if (anchor && anchor !== "maps")
                 return false;
             root.currentPage = "components";
@@ -560,7 +566,7 @@ ApplicationWindow {
             return rulesNavigationItem;
         if (page === "advanced")
             return advancedNavigationItem;
-        if (page === "components")
+        if (page === "components" || page === "files")
             return componentsNavigationItem;
         return null;
     }
@@ -2025,7 +2031,7 @@ ApplicationWindow {
                             id: componentsNavigationItem
 
                             objectName: "componentsNavigationItem"
-                            checked: root.currentPage === "components"
+                            checked: root.currentPage === "components" || root.currentPage === "files"
                             Accessible.name: qsTr("Component settings")
 
                             onClicked: root.currentPage = "components"
@@ -2181,7 +2187,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : root.currentPage === "authentication" ? 24 : 0
+                currentIndex: root.currentPage === "launcher" ? 1 : root.currentPage === "appearance" ? 2 : root.currentPage === "input" ? 3 : root.currentPage === "displays" ? 4 : root.currentPage === "windows" ? 5 : root.currentPage === "workspaces" ? 6 : root.currentPage === "keyboard-shortcuts" ? 7 : root.currentPage === "rules" ? 8 : root.currentPage === "advanced" ? 9 : root.currentPage === "components" ? 10 : root.currentPage === "hyprland" ? 11 : root.currentPage === "wallpaper" ? 12 : root.currentPage === "colors" ? 13 : root.currentPage === "time" ? 14 : root.currentPage === "lock-login" ? 15 : root.currentPage === "online-accounts" ? 16 : (root.currentPage === "dock" || root.currentPage === "frame") ? 17 : root.currentPage === "notifications" ? 18 : root.currentPage === "audio" ? 19 : root.currentPage === "network" ? 20 : root.currentPage === "power" ? 21 : root.currentPage === "bluetooth" ? 22 : root.currentPage === "screen-sharing" ? 23 : root.currentPage === "authentication" ? 24 : root.currentPage === "files" ? 25 : 0
 
                 BarSettingsPage {
                     id: barPage
@@ -2917,6 +2923,7 @@ ApplicationWindow {
 
                 ComponentsPage {
                     id: componentsPage
+                    onFilesRequested: root.currentPage = "files"
                     objectName: "componentsPage"
                     mapSettings: ConfigClient
                     managerAvailable: ComponentManagerClient.available
@@ -3539,6 +3546,14 @@ ApplicationWindow {
                     active: root.visible && root.currentPage === "authentication"
                     sourceComponent: AuthenticationPage {
                         readiness: AuthenticationReadiness { active: SessionLockState.desktopVisible }
+                    }
+                }
+                Loader {
+                    active: root.visible && root.currentPage === "files"
+                    sourceComponent: FilesSettingsPage {
+                        preferences: root.filePreferences
+                        pins: root.sharePins
+                        onBackRequested: root.currentPage = "components"
                     }
                 }
             }

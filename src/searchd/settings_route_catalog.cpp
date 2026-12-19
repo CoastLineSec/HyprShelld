@@ -163,6 +163,8 @@ struct Candidate final {
     return u"traffic";
   case SettingsRouteAnchor::NetworkVpn:
     return u"vpn";
+  case SettingsRouteAnchor::ComponentsFiles:
+    return u"files";
   case SettingsRouteAnchor::ComponentsMaps:
     return u"maps";
   case SettingsRouteAnchor::NetworkHotspot:
@@ -297,7 +299,7 @@ struct Candidate final {
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
   case SettingsRouteDestination::Components:
-    return anchor == SettingsRouteAnchor::ComponentsMaps;
+    return anchor == SettingsRouteAnchor::ComponentsMaps || anchor == SettingsRouteAnchor::ComponentsFiles;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
   case SettingsRouteDestination::Authentication:
@@ -503,6 +505,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "health.",
       "applications-system", {"widgets", "extensions", "packages", "plugins"},
       D::Components);
+  add("settings.components.files", "files", "Files",
+      "Choose folder views, split panes, startup tabs and thumbnail limits.",
+      "system-file-manager", {"file manager", "split view", "file thumbnails", "folders", "network shares"},
+      D::Components, A::ComponentsFiles);
   add("settings.components.maps", "maps", "Maps",
       "Choose the map provider for addresses and directions across HyprShelld.",
       "mark-location", {"apple maps", "google maps", "directions", "locations"},

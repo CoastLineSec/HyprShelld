@@ -1,6 +1,7 @@
 #include <gio/gio.h>
 
 #include "storage_locations.h"
+#include "share_pins.h"
 #include "network/share_credentials.h"
 
 #include <QDir>
@@ -56,27 +57,6 @@ QString message(const GError *error)
     return StorageLocations::tr("Could not reach this location. Check the connection and try again.");
 }
 
-QUrl smbAddress(QString text)
-{
-    text = text.trimmed();
-    if (text.isEmpty() || text.size() > 1024 || text.contains('\\') || text.contains(QChar::Null))
-        return {};
-    if (!text.contains("://"))
-        text.prepend("smb://");
-    QUrl url(text);
-    if (!url.isValid() || url.scheme() != "smb" || url.host().isEmpty()
-        || url.authority().contains('@') || url.hasFragment() || url.hasQuery() || url.port() == 0)
-        return {};
-    auto path = url.path(QUrl::FullyDecoded);
-    if (path.endsWith('/'))
-        path.chop(1);
-    if (path.contains(QChar::Null) || path.contains('\\') || path.indexOf('/', 1) >= 0
-        || path == "/." || path == "/.." || path == "/")
-        return {};
-    url.setPath(path);
-    return url;
-}
-
 struct Entry {
     int id = 0;
     QString name;
@@ -90,6 +70,7 @@ struct Entry {
         const bool network = !address.isEmpty();
         const bool mounted = bool(mount);
         return {{"id", id}, {"name", name}, {"detail", detail},
+                {"address", address.toString(QUrl::FullyEncoded)},
                 {"kind", network ? (address.path().isEmpty() ? "server" : "share") : "device"},
                 {"mounted", mounted},
                 {"canMount", !mounted && volume && bool(g_volume_can_mount(volume.get()))},
@@ -129,7 +110,7 @@ Listing browse(const QUrl &server, const std::shared_ptr<GCancellable> &cancel)
             break;
         }
         const char *target = g_file_info_get_attribute_string(info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI);
-        auto url = target ? smbAddress(QString::fromUtf8(target)) : QUrl();
+        auto url = target ? Shares::smbAddress(QString::fromUtf8(target)) : QUrl();
         if (discovery) {
             if (!target || !g_str_has_prefix(target, "smb://") || url.isEmpty())
                 continue;
@@ -139,7 +120,7 @@ Listing browse(const QUrl &server, const std::shared_ptr<GCancellable> &cancel)
             if (!target && g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY) {
                 url = server;
                 url.setPath('/' + QString::fromUtf8(g_file_info_get_name(info)));
-                url = smbAddress(url.toString(QUrl::FullyEncoded));
+                url = Shares::smbAddress(url.toString(QUrl::FullyEncoded));
             }
             if (url.authority() != server.authority() || url.path().isEmpty()
                 || url.path().compare("/IPC$", Qt::CaseInsensitive) == 0)
@@ -633,7 +614,7 @@ void StorageLocations::connectAddress(const QString &address)
     if (!d->enabled || busy() || !d->showingNetwork)
         return;
     d->refresh.stop();
-    const auto url = smbAddress(address);
+    const auto url = Shares::smbAddress(address);
     if (url.isEmpty()) {
         d->error = tr("Enter a server name or smb://server/share without credentials.");
         emit changed();
@@ -642,6 +623,25 @@ void StorageLocations::connectAddress(const QString &address)
     } else {
         d->perform({}, State::Connect, url);
     }
+}
+
+void StorageLocations::connectPin(const QString &address)
+{
+    if (!d->enabled || busy())
+        return;
+    const auto url = Shares::smbAddress(address);
+    if (url.path().isEmpty() || url.toString(QUrl::FullyEncoded) != address) {
+        d->error = tr("This network shortcut is invalid.");
+        emit changed();
+        return;
+    }
+    // Opening a shortcut must not scan the network or enumerate the server.
+    d->showingDevices = false;
+    d->showingNetwork = true;
+    d->server.clear();
+    d->entries.clear();
+    d->rows.clear();
+    d->perform({}, State::Connect, url);
 }
 
 void StorageLocations::activate(int id, const QString &action)

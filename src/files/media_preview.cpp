@@ -12,12 +12,11 @@
 #include <QUrl>
 
 #include <fcntl.h>
-#include <linux/magic.h>
+#include "local_filesystem.h"
 #include <linux/openat2.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/vfs.h>
 #include <unistd.h>
 
 namespace HyprShelld {
@@ -29,28 +28,6 @@ constexpr int textLimit = 32768;
 
 // Only decode ordinary local files. A link anywhere in the path, a remote
 // mount, an unknown filesystem or a hidden component keeps the default icon.
-bool local(int fd)
-{
-    struct statfs fs{};
-    if (::fstatfs(fd, &fs) != 0)
-        return false;
-    switch (fs.f_type) {
-    case BTRFS_SUPER_MAGIC:
-    case EXT4_SUPER_MAGIC:
-    case EXFAT_SUPER_MAGIC:
-    case F2FS_SUPER_MAGIC:
-    case MSDOS_SUPER_MAGIC:
-    case OVERLAYFS_SUPER_MAGIC:
-    case TMPFS_MAGIC:
-    case XFS_SUPER_MAGIC:
-    case 0x5346544e: // NTFS
-    case 0x2fc12fc1: // ZFS
-        return true;
-    default:
-        return false;
-    }
-}
-
 int openItem(const QString &path, struct stat &st)
 {
     if (!path.startsWith('/') || path.size() > 4096 || path.contains("/.") || path.contains("//")
@@ -66,7 +43,7 @@ int openItem(const QString &path, struct stat &st)
     if (pinned < 0)
         return -1;
     const auto close = qScopeGuard([&] { ::close(pinned); });
-    if (::fstat(pinned, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || !local(pinned))
+    if (::fstat(pinned, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || !localFilesystem(pinned))
         return -1;
     return ::open(("/proc/self/fd/" + QByteArray::number(pinned)).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 }
@@ -183,7 +160,7 @@ private:
         if (id.size() > 20000)
             return {};
         const auto parts = id.split('/');
-        if (parts.size() != 5 || (parts[0] != "thumb" && parts[0] != "preview"))
+        if ((parts.size() != 5 && parts.size() != 6) || (parts[0] != "thumb" && parts[0] != "preview"))
             return {};
         const bool small = parts[0] == "thumb";
         const auto &kind = parts[1];
@@ -199,7 +176,9 @@ private:
         if (fd < 0)
             return {};
         const auto close = qScopeGuard([&] { ::close(fd); });
-        if (st.st_size > (kind == "video" ? 64LL << 30 : 96LL << 20))
+        const int maximum = kind == "video" ? 65536 : 96;
+        const int limit = parts.size() == 6 ? parts[4].toInt() : maximum;
+        if (limit <= 0 || limit > maximum || st.st_size > (qint64(limit) << 20))
             return {};
         const auto key = QString("%1:%2:%3:%4:%5:%6:%7:%8").arg(st.st_dev).arg(st.st_ino)
             .arg(st.st_ctim.tv_sec).arg(st.st_ctim.tv_nsec).arg(st.st_size).arg(kind).arg(small).arg(offset);

@@ -19,6 +19,7 @@ TestCase {
             visible: true
             property alias dialog: dialog
             property alias storage: storage
+            property alias shortcuts: shortcuts
             property string opened: ""
 
             QtObject {
@@ -34,7 +35,14 @@ TestCase {
                 signal openRequested(string path)
                 signal credentialWarning(string message)
 
-                function discover() {}
+                property int discoveries: 0
+                function discover() { ++discoveries; }
+                function connectPin(address) {
+                    calls = [...calls, ["connect", address]];
+                    error = calls.length === 1 ? "Offline" : "";
+                    if (!error)
+                        ask();
+                }
                 function devices() {}
                 function ask(network = true) {
                     busy = true;
@@ -65,6 +73,27 @@ TestCase {
                     prompt = {};
                 }
                 function close() { cancel(); }
+            }
+            QtObject {
+                id: shortcuts
+                property string target: "smb://nas.local/Photos"
+                property var items: []
+                property string error: ""
+                function refresh() {}
+                function candidate(address) {
+                    return address === target ? {address, label: "Photos on nas.local"} : {};
+                }
+                function pin(address, label) {
+                    if (error)
+                        return false;
+                    items = [{address, label}];
+                    return true;
+                }
+                function rename(address, label) { return pin(address, label); }
+                function remove(address) {
+                    items = items.filter(item => item.address !== address);
+                    return true;
+                }
             }
             Files.StorageDialog {
                 id: dialog
@@ -222,6 +251,83 @@ TestCase {
         compare(field.length, 0);
         compare(w.storage.cancellations, 1);
         compare(w.storage.calls, []);
+    }
+
+    function test_pinShareAndEditWithoutConnecting() {
+        const w = createTemporaryObject(fixture, null, {width: 360, height: 420});
+        w.dialog.pins = w.shortcuts;
+        verify(waitForRendering(w.contentItem));
+        w.dialog.showNetwork();
+        tryCompare(w.dialog, "active", true);
+        w.storage.items = [{id: 1, name: "Photos", detail: w.shortcuts.target, address: w.shortcuts.target, kind: "share"}];
+        const pin = findChild(w.dialog, "storagePin");
+        tryCompare(pin, "visible", true);
+        compare(pin.text, "Pin to sidebar");
+        mouseClick(pin);
+        const field = focusItem(w, "storagePinName");
+        compare(field.text, "Photos on nas.local");
+        field.text = "  ";
+        verify(!findChild(w.dialog, "storagePinSave").enabled);
+        field.text = "Home NAS";
+        w.shortcuts.error = "Save failed";
+        keyClick(Qt.Key_Return);
+        compare(findChild(w.dialog, "storagePinError").text, "Save failed");
+        verify(w.dialog.editing);
+        w.shortcuts.error = "";
+        keyClick(Qt.Key_Return);
+        tryCompare(w.dialog, "editing", false);
+        compare(w.shortcuts.items[0].label, "Home NAS");
+        compare(pin.text, "Edit shortcut");
+        keyClick(Qt.Key_Escape);
+        tryCompare(w.dialog, "active", false);
+        w.dialog.editPin(w.shortcuts.target);
+        tryCompare(w.dialog, "editing", true);
+        compare(field.text, "Home NAS");
+        field.text = "Local photos";
+        verify(waitForRendering(w.contentItem));
+        mouseClick(findChild(w.dialog, "storagePinSave"));
+        tryCompare(w.dialog, "active", false);
+        compare(w.shortcuts.items[0].label, "Local photos");
+        w.dialog.editPin(w.shortcuts.target);
+        focusItem(w, "storagePinRemove");
+        keyClick(Qt.Key_Space);
+        tryCompare(w.dialog, "active", false);
+        compare(w.shortcuts.items, []);
+        compare(w.storage.calls, []);
+    }
+
+    function test_manualPinAndRetry() {
+        const w = createTemporaryObject(fixture, null);
+        w.dialog.pins = w.shortcuts;
+        verify(waitForRendering(w.contentItem));
+        w.dialog.showNetwork();
+        const address = focusItem(w, "storageAddress");
+        const pin = findChild(w.dialog, "storagePin");
+        address.text = "smb://user@nas.local/Photos";
+        verify(!pin.visible);
+        address.text = w.shortcuts.target;
+        verify(pin.visible);
+        mouseClick(pin);
+        focusItem(w, "storagePinName");
+        keyClick(Qt.Key_Return);
+        tryCompare(w.dialog, "editing", false);
+        compare(w.shortcuts.items.length, 1);
+        keyClick(Qt.Key_Escape);
+        tryCompare(w.dialog, "active", false);
+        compare(w.storage.calls, []);
+        w.dialog.openPin(w.shortcuts.target);
+        const retry = focusItem(w, "storageRefresh");
+        compare(retry.text, "Retry");
+        compare(findChild(w.dialog, "storageError").text, "Offline");
+        verify(!address.visible);
+        keyClick(Qt.Key_Space);
+        tryCompare(w.dialog, "editing", true);
+        compare(w.storage.discoveries, 1);
+        compare(w.storage.calls, [["connect", w.shortcuts.target], ["connect", w.shortcuts.target]]);
+        compare(findChild(w.dialog, "storageLifetime").currentIndex, 0);
+        w.storage.openRequested("/tmp/photos");
+        tryCompare(w.dialog, "active", false);
+        compare(w.opened, "/tmp/photos");
     }
 
     function test_saveWarningSurvivesOpen() {

@@ -17,11 +17,11 @@ class FileMediaTest : public QObject {
     QQmlEngine engine;
     QTemporaryDir location;
 
-    QImage read(const QString &path, QString kind = "image", bool small = true, int offset = 0)
+    QImage read(const QString &path, QString kind = "image", bool small = true, int offset = 0, int limit = 0)
     {
         const auto encoded = QUrl::toPercentEncoding(path, {}, "_").replace('%', '_');
-        const auto id = QString("%1/%2/%3/1/%4").arg(small ? "thumb" : "preview", kind)
-            .arg(offset).arg(QString::fromLatin1(encoded));
+        const auto id = QString("%1/%2/%3/1/%4%5").arg(small ? "thumb" : "preview", kind)
+            .arg(offset).arg(limit ? QString::number(limit) + "/" : QString(), QString::fromLatin1(encoded));
         return static_cast<QQuickImageProvider *>(engine.imageProvider("filesmedia"))->requestImage(id, nullptr, {});
     }
     static bool write(const QString &path, const QByteArray &bytes)
@@ -87,6 +87,10 @@ private slots:
         const auto link = location.filePath("link.png");
         QVERIFY(QFile::link(path, link));
         QCOMPARE(read(link).size(), QSize(1, 1));
+        QVERIFY(QFile::resize(path, (1 << 20) + 1));
+        QCOMPARE(read(path, "image", true, 0, 2).size(), first.size());
+        QCOMPARE(read(path, "image", true, 0, 1).size(), QSize(1, 1));
+        QCOMPARE(read(path, "image", true, 0, 97).size(), QSize(1, 1));
         image.fill(Qt::green);
         QVERIFY(image.save(path));
         QVERIFY(read(path).pixelColor(2, 2).green() > 200);

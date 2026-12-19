@@ -11,6 +11,8 @@ Page {
 
     property var mapSettings: null
 
+    signal filesRequested()
+
     function revealMaps() {
         const section = categoriesRepeater.itemAt(categories.findIndex(item => item.type === "shell-application"));
         section?.mapSection?.item?.focusProvider();
@@ -721,6 +723,13 @@ Page {
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
+                    }
+
+                    ShellButton {
+                        visible: parent.modelData.type === "shell-application"
+                        objectName: parent.modelData.type === "shell-application" ? "filesSettingsButton" : ""
+                        text: qsTr("Files settings…")
+                        onClicked: root.filesRequested()
                     }
 
                     Loader {

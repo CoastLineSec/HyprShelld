@@ -15,6 +15,46 @@ Item {
     required property var library
     required property var details
     property bool activePane: true
+    property var preferences: null
+    property var pins: null
+    property var opposite: null
+    property bool canReopenTab: false
+    signal reopenTab()
+    signal switchPane()
+    readonly property string otherFolder: opposite?.path?.split("/").pop() || "/"
+    readonly property bool canTransfer: canEdit && operations.selected && !!opposite?.valid && !opposite.busy
+        && !!files.folderIdentity && !!opposite.folderIdentity && opposite.folderIdentity !== files.folderIdentity
+    function sendAcross(operation) {
+        if (!canTransfer)
+            return;
+        const destination = opposite.destination(-1);
+        if (destination.path)
+            operations.submit(operation, operations.currentSources(), destination);
+    }
+
+    property var transientOptions: ({})
+    readonly property var options: preferences ? files.viewOptions : transientOptions
+    function modify(changes) {
+        if (preferences)
+            files.modifyView(changes);
+        else
+            transientOptions = Object.assign({}, transientOptions, changes);
+    }
+    function zoomTo(percent) {
+        modify({zoom: Math.max(75, Math.min(200, percent))});
+    }
+    readonly property int zoom: options.zoom ?? 100
+    property bool filtering: false
+    function startFilter() {
+        filtering = true;
+        filterField.forceActiveFocus();
+        filterField.selectAll();
+    }
+    function stopFilter() {
+        filtering = false;
+        files.filter = "";
+        browser.focusView();
+    }
     signal activated()
     signal openTab(string path)
     signal openWindow(string path)
@@ -23,6 +63,7 @@ Item {
     property var request: null
     function focusView() { browser.focusView(); }
     function reveal(path, names, properties) {
+        if (filtering) stopFilter();
         request = {path, names: Array.from(names), properties};
         if (Array.from(names).some(name => name.startsWith(".")))
             files.showHidden = true;
@@ -40,13 +81,13 @@ Item {
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
-    property bool grid: false
+    readonly property bool grid: options.view === "grid"
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
     readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && !storageDialog.active && !driveDialog.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
-        && !enteringPath && !drawer.visible && !menu.visible
-    readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error || storageDialog.warning
+        && !enteringPath && !filterField.activeFocus && !drawer.visible && !menu.visible && !viewOptions.visible
+    readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error || storageDialog.warning || preferences?.error || pins?.error || ""
     readonly property var selection: browser.selected
     readonly property color chrome: ShellTheme.overlay(ShellTheme.primary, ShellTheme.isLight ? 0.05 : 0.025,
         ShellTheme.isLight ? ShellTheme.floating : ShellTheme.canvas)
@@ -72,10 +113,8 @@ Item {
         enteringPath = false;
         browser.focusView();
     }
-    function switchView(asGrid) {
-        browser.gallery = false;
-        browser.columns = false;
-        grid = asGrid;
+    function switchView(mode) {
+        modify({view: mode});
         browser.focusView();
     }
 
@@ -96,6 +135,7 @@ Item {
     Shortcut { sequence: "Ctrl+Shift+D"; enabled: root.shortcuts; onActivated: driveDialog.showDrives() }
     StorageDialog {
         id: storageDialog
+        pins: root.pins
         anchors.fill: parent
         files: root.files
         transfers: root.transfers
@@ -109,10 +149,20 @@ Item {
     Shortcut { sequence: "Ctrl+Shift+Z"; enabled: root.shortcuts && operations.selected; onActivated: archive.create() }
     LibraryDialog {
         id: collection
+        defaultSearchType: root.options.searchType ?? "any"
+        defaultSearchDate: root.options.searchDate ?? "any"
         library: root.library
         files: root.files
         onSelected: (path, names) => root.reveal(path, names, false)
     }
+    Shortcut { sequence: "/"; enabled: root.shortcuts && root.canEdit; onActivated: root.startFilter() }
+    Shortcut { sequence: "Escape"; enabled: root.shortcuts && root.filtering; onActivated: root.stopFilter() }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: root.shortcuts; onActivated: root.zoomTo(root.zoom + 25) }
+    Shortcut { sequence: "Ctrl+-"; enabled: root.shortcuts; onActivated: root.zoomTo(root.zoom - 25) }
+    Shortcut { sequence: "Ctrl+0"; enabled: root.shortcuts; onActivated: root.zoomTo(100) }
+    Shortcut { sequence: "Shift+F5"; autoRepeat: false; enabled: root.shortcuts && root.canTransfer; onActivated: root.sendAcross("copy") }
+    Shortcut { sequence: "Shift+F6"; autoRepeat: false; enabled: root.shortcuts && root.canTransfer; onActivated: root.sendAcross("move") }
+    Shortcut { sequence: "Ctrl+,"; enabled: root.shortcuts && !!root.preferences; onActivated: root.preferences.openSettings() }
     Shortcut { sequence: "Ctrl+F"; enabled: root.shortcuts; onActivated: collection.show(0) }
 
     FileDialogs {
@@ -155,10 +205,10 @@ Item {
     Shortcut { sequence: "Ctrl+L"; enabled: root.shortcuts; onActivated: root.enterPath() }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: root.shortcuts && root.canEdit; onActivated: dialogs.edit(-1) }
     Shortcut { sequence: "F2"; enabled: root.shortcuts && root.canEdit && (browser.multiple || !!root.selection?.canRename); onActivated: operations.rename() }
-    Shortcut { sequence: "Ctrl+1"; enabled: root.shortcuts; onActivated: root.switchView(false) }
-    Shortcut { sequence: "Ctrl+2"; enabled: root.shortcuts; onActivated: root.switchView(true) }
-    Shortcut { sequence: "Ctrl+3"; enabled: root.shortcuts; onActivated: { root.switchView(false); browser.columns = true; } }
-    Shortcut { sequence: "Ctrl+4"; enabled: root.shortcuts; onActivated: { root.switchView(false); browser.gallery = true; } }
+    Shortcut { sequence: "Ctrl+1"; enabled: root.shortcuts; onActivated: root.switchView("list") }
+    Shortcut { sequence: "Ctrl+2"; enabled: root.shortcuts; onActivated: root.switchView("grid") }
+    Shortcut { sequence: "Ctrl+3"; enabled: root.shortcuts; onActivated: { root.switchView("columns"); } }
+    Shortcut { sequence: "Ctrl+4"; enabled: root.shortcuts; onActivated: { root.switchView("gallery"); } }
     Shortcut { sequence: "Ctrl+I"; enabled: root.shortcuts; onActivated: browser.inspector = !browser.inspector }
     Shortcut { sequence: "Ctrl+H"; enabled: root.shortcuts && root.canEdit; onActivated: root.files.showHidden = !root.files.showHidden }
     Shortcut { sequences: ["F5", "Ctrl+R"]; enabled: root.shortcuts; onActivated: root.files.refresh() }
@@ -305,6 +355,45 @@ Item {
                 }
             }
             Repeater {
+                model: root.pins?.items ?? []
+                delegate: RowLayout {
+                    id: shortcut
+                    required property var modelData
+                    width: placeList.width
+                    spacing: 0
+                    ShellItemDelegate {
+                        objectName: "pin-" + shortcut.modelData.address
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: ControlMetrics.precise ? 34 : 40
+                        Accessible.name: shortcut.modelData.label
+                        Accessible.description: shortcut.modelData.address
+                        ToolTip.text: shortcut.modelData.address
+                        ToolTip.visible: hovered
+                        contentItem: Label {
+                            text: shortcut.modelData.label
+                            textFormat: Text.PlainText
+                            color: ShellTheme.onSurface
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideMiddle
+                        }
+                        onClicked: {
+                            drawer.close();
+                            storageDialog.openPin(shortcut.modelData.address);
+                        }
+                    }
+                    ShellToolButton {
+                        objectName: "editPin-" + shortcut.modelData.address
+                        text: "…"
+                        Accessible.name: qsTr("Edit %1").arg(shortcut.modelData.label)
+                        onClicked: {
+                            drawer.close();
+                            storageDialog.editPin(shortcut.modelData.address);
+                        }
+                    }
+                }
+            }
+            Repeater {
                 model: [qsTr("Find files"), qsTr("Favorites"), qsTr("Tags"), qsTr("Recent"), qsTr("Saved searches")]
                 delegate: ShellItemDelegate {
                     required property int index
@@ -352,10 +441,94 @@ Item {
     }
 
     Popup {
+        id: viewOptions
+        objectName: "viewOptions"
+        anchors.centerIn: parent
+        width: Math.min(340, root.width - 16)
+        height: Math.min(root.height - 16, viewFields.implicitHeight + 32)
+        padding: 16
+        modal: true
+        focus: true
+        background: ShellSectionBackground { radius: ControlMetrics.menuRadius; border.width: 1 }
+        contentItem: ShellScrollView {
+            id: viewScroll
+            clip: true
+            contentWidth: availableWidth
+            revealFocus: true
+            ColumnLayout {
+                id: viewFields
+                width: viewScroll.availableWidth
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.options.temporary ? qsTr("Temporary view")
+                            : root.options.remember ? qsTr("This folder") : qsTr("All folders")
+                        color: ShellTheme.onSurface
+                        font.weight: Font.DemiBold
+                    }
+                    ActionButton { glyph: "close"; label: qsTr("Close view options"); onClicked: viewOptions.close() }
+                }
+                RowLayout {
+                    ShellButton { text: "−"; Accessible.name: qsTr("Zoom out"); enabled: root.zoom > 75; onClicked: root.zoomTo(root.zoom - 25) }
+                    ShellButton { Layout.fillWidth: true; text: qsTr("%1%").arg(root.zoom); Accessible.name: qsTr("Reset zoom"); onClicked: root.zoomTo(100) }
+                    ShellButton { text: "+"; Accessible.name: qsTr("Zoom in"); enabled: root.zoom < 200; onClicked: root.zoomTo(root.zoom + 25) }
+                }
+                ShellChoice {
+                    Layout.fillWidth: true
+                    model: [qsTr("List"), qsTr("Grid"), qsTr("Columns"), qsTr("Gallery")]
+                    Accessible.name: qsTr("View")
+                    readonly property var modes: ["list", "grid", "columns", "gallery"]
+                    currentIndex: modes.indexOf(root.options.view ?? "list")
+                    onActivated: index => root.modify({view: modes[index]})
+                }
+                ShellChoice {
+                    Layout.fillWidth: true
+                    model: [qsTr("Name"), qsTr("Size"), qsTr("Modified")]
+                    Accessible.name: qsTr("Sort by")
+                    readonly property var keys: ["name", "size", "modified"]
+                    currentIndex: keys.indexOf(root.files.sortKey)
+                    onActivated: index => {
+                        if (root.files.sortKey !== keys[index])
+                            root.files.sortBy(keys[index]);
+                    }
+                }
+                Repeater {
+                    model: [
+                        ["descending", qsTr("Descending order"), false], ["foldersFirst", qsTr("Folders first"), true],
+                        ["modified", qsTr("Modified"), true], ["size", qsTr("Size"), true],
+                        ["type", qsTr("Type"), false], ["owner", qsTr("Owner"), false], ["permissions", qsTr("Permissions"), false]
+                    ]
+                    delegate: ShellSwitch {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData[1]
+                        checked: root.options[modelData[0]] ?? modelData[2]
+                        onClicked: {
+                            const patch = {};
+                            patch[modelData[0]] = checked;
+                            root.modify(patch);
+                            checked = Qt.binding(() => root.options[modelData[0]] ?? modelData[2]);
+                        }
+                    }
+                }
+                ShellButton {
+                    objectName: "resetThisFolder"
+                    visible: root.options.remember === true
+                    enabled: !!root.options.customized
+                    text: qsTr("Reset this folder")
+                    onClicked: root.files.resetView()
+                }
+            }
+        }
+    }
+
+    Popup {
         id: menu
         property bool contextual: false
         objectName: "actionsMenu"
-        width: 245
+        width: Math.min(root.width - 16, root.opposite ? 310 : 245)
         height: Math.min(root.height - 16, menuItems.implicitHeight + 12)
         padding: 6
         margins: 8
@@ -405,6 +578,22 @@ Item {
                     enabled: root.canEdit
                     text: qsTr("Cut")
                     onClicked: operations.copy(true)
+                }
+                MenuAction {
+                    objectName: "copyToPane"
+                    visible: !!root.opposite && operations.selected
+                    enabled: root.canTransfer
+                    text: qsTr("Copy to %1").arg(root.otherFolder)
+                    Accessible.description: root.opposite?.path || ""
+                    onClicked: root.sendAcross("copy")
+                }
+                MenuAction {
+                    objectName: "moveToPane"
+                    visible: !!root.opposite && operations.selected
+                    enabled: root.canTransfer
+                    text: qsTr("Move to %1").arg(root.otherFolder)
+                    Accessible.description: root.opposite?.path || ""
+                    onClicked: root.sendAcross("move")
                 }
                 MenuAction {
                     objectName: "menuPaste"
@@ -509,7 +698,17 @@ Item {
                     text: qsTr("Open in new window")
                     onClicked: root.openWindow(root.requestedPath())
                 }
-                MenuAction { visible: !menu.contextual; text: qsTr("Toggle split view"); onClicked: root.split() }
+                MenuAction { visible: !menu.contextual; text: root.opposite ? qsTr("Close split view") : qsTr("Open Split View"); onClicked: root.split() }
+                MenuAction { visible: !menu.contextual && !!root.opposite; text: qsTr("Switch pane"); onClicked: root.switchPane() }
+                MenuAction { visible: !menu.contextual && root.canReopenTab; text: qsTr("Reopen closed tab"); onClicked: root.reopenTab() }
+                MenuAction { visible: !menu.contextual; text: qsTr("Filter this folder"); onClicked: root.startFilter() }
+                MenuAction { visible: !menu.contextual; text: qsTr("View options…"); onClicked: viewOptions.open() }
+                MenuAction {
+                    objectName: "openFilesSettings"
+                    visible: !menu.contextual && !!root.preferences
+                    text: qsTr("Files settings…")
+                    onClicked: root.preferences.openSettings()
+                }
                 MenuAction { visible: !menu.contextual; text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
                 MenuAction {
                     visible: !browser.multiple && root.files.count > 0
@@ -520,13 +719,13 @@ Item {
                     visible: !menu.contextual
                     selectedOption: browser.columns
                     text: qsTr("Columns")
-                    onClicked: { root.switchView(false); browser.columns = true; }
+                    onClicked: { root.switchView("columns"); }
                 }
                 MenuAction {
                     visible: !menu.contextual
                     selectedOption: browser.gallery
                     text: qsTr("Gallery")
-                    onClicked: { root.switchView(false); browser.gallery = true; }
+                    onClicked: { root.switchView("gallery"); }
                 }
                 MenuAction {
                     visible: !menu.contextual
@@ -538,7 +737,12 @@ Item {
                     visible: !menu.contextual
                     selectedOption: browser.thumbnails
                     text: browser.thumbnails ? qsTr("Hide thumbnails") : qsTr("Show thumbnails")
-                    onClicked: browser.thumbnails = !browser.thumbnails
+                    onClicked: {
+                        if (root.preferences)
+                            root.preferences.apply({thumbnails: !browser.thumbnails});
+                        else
+                            root.modify({thumbnails: !browser.thumbnails});
+                    }
                 }
                 MenuAction { visible: !menu.contextual; text: qsTr("Go to folder…"); onClicked: root.enterPath() }
                 MenuAction { visible: !menu.contextual; text: qsTr("Refresh"); onClicked: root.files.refresh() }
@@ -581,7 +785,13 @@ Item {
                 recoveryDialogs.properties();
         }
         function onModelAboutToBeReset() { menu.close(); }
-        function onPathChanged() { root.opener.clearError(); root.actions.clearError(); root.recovery.clearError(); root.details.clearError(); }
+        function onPathChanged() {
+            root.filtering = false;
+            root.opener.clearError();
+            root.actions.clearError();
+            root.recovery.clearError();
+            root.details.clearError();
+        }
     }
 
     Rectangle { anchors.fill: parent; color: root.chrome }
@@ -594,6 +804,13 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: (ControlMetrics.precise ? 50 : 60) + (root.narrow ? 42 : 0)
             color: root.chrome
+            Rectangle {
+                visible: !!root.opposite && root.activePane
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2
+                color: ShellTheme.primary
+            }
             RowLayout {
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -634,8 +851,8 @@ Item {
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
                 }
-                ActionButton { glyph: "list"; label: qsTr("List view"); checked: !root.grid; onClicked: root.switchView(false) }
-                ActionButton { glyph: "grid"; label: qsTr("Grid view"); checked: root.grid; onClicked: root.switchView(true) }
+                ActionButton { glyph: "list"; label: qsTr("List view"); checked: !root.grid && !browser.columns && !browser.gallery; onClicked: root.switchView("list") }
+                ActionButton { glyph: "grid"; label: qsTr("Grid view"); checked: root.grid; onClicked: root.switchView("grid") }
                 ActionButton { glyph: "more"; label: qsTr("More actions"); onClicked: menu.present(this, width - menu.width, height + 4) }
             }
             Item {
@@ -769,6 +986,9 @@ Item {
                             label: qsTr("Dismiss")
                             onClicked: {
                                 storageDialog.warning = "";
+                                root.preferences?.clearError();
+                                if (root.pins?.error)
+                                    root.pins.refresh();
                                 root.files.clearError();
                                 root.opener.clearError();
                                 operations.clearError();
@@ -777,8 +997,34 @@ Item {
                             }
                         }
                     }
+                    RowLayout {
+                        visible: root.filtering
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 6
+                        ShellTextField {
+                            id: filterField
+                            objectName: "folderFilter"
+                            Layout.fillWidth: true
+                            maximumLength: 256
+                            placeholderText: qsTr("Filter this folder…")
+                            Accessible.name: qsTr("Filter this folder")
+                            text: root.files.filter
+                            onTextEdited: root.files.filter = text
+                            onAccepted: {
+                                if (root.files.count)
+                                    browser.select(0);
+                                browser.focusView();
+                            }
+                            Keys.onEscapePressed: root.stopFilter()
+                        }
+                        ActionButton { glyph: "close"; label: qsTr("Clear filter"); onClicked: root.stopFilter() }
+                    }
                     FileBrowser {
                         id: browser
+                        options: root.options
+                        columns: root.options.view === "columns"
+                        gallery: root.options.view === "gallery"
+                        thumbnails: root.options.thumbnails !== false
                         activePane: root.activePane
                         objectName: "browser"
                         Layout.fillWidth: true
@@ -820,6 +1066,14 @@ Item {
                     const count = root.files.count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(root.files.count);
                     return root.selection ? count + "  ·  " + root.selection.fileName : count;
                 }
+            }
+            ShellButton {
+                objectName: "viewOptionsButton"
+                visible: root.width >= 590 && (!operations.selected || root.width >= 850)
+                flat: true
+                text: qsTr("%1%").arg(root.zoom)
+                Accessible.name: qsTr("View options and zoom, %1%").arg(root.zoom)
+                onClicked: viewOptions.open()
             }
             ShellButton {
                 objectName: "undoTrash"

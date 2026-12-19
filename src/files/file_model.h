@@ -6,6 +6,8 @@
 
 namespace HyprShelld {
 
+class FilePreferences;
+
 class FileModel final : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
@@ -21,6 +23,9 @@ class FileModel final : public QAbstractListModel {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
+    Q_PROPERTY(QVariantMap viewOptions READ viewOptions NOTIFY viewOptionsChanged)
+    Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+    Q_PROPERTY(QString folderIdentity READ folderIdentity NOTIFY stateChanged)
     Q_PROPERTY(bool descending READ descending NOTIFY sortChanged)
 
 public:
@@ -46,6 +51,13 @@ public:
     bool descending() const;
     void setEnabled(bool enabled);
     void setShowHidden(bool show);
+    QString folderIdentity() const;
+    QString filter() const;
+    void setFilter(const QString &text);
+    void setPreferences(FilePreferences *preferences);
+    QVariantMap viewOptions() const;
+    Q_INVOKABLE void modifyView(const QVariantMap &changes);
+    Q_INVOKABLE void resetView();
 
     Q_INVOKABLE void start();
     Q_INVOKABLE QObject *archive(QObject *owner);
@@ -85,6 +97,8 @@ signals:
     void showHiddenChanged();
     void errorChanged();
     void sortChanged();
+    void filterChanged();
+    void viewOptionsChanged();
     void selectRow(int row);
     void documentRequested(const QString &path);
     void chooseApplication(const QString &path);

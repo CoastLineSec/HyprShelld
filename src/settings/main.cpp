@@ -1,6 +1,8 @@
 #include "settings_route_intent.h"
 #include "contact_accounts_client.h"
 #include "network_credentials.h"
+#include "files/file_preferences.h"
+#include "files/share_pins.h"
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -40,8 +42,12 @@ int main(int argc, char *argv[])
 
     HyprShelld::Settings::ContactAccountsClient contacts(QDBusConnection::sessionBus());
     HyprShelld::Settings::NetworkCredentials networkCredentials;
+    HyprShelld::FilePreferences filePreferences;
+    HyprShelld::SharePins sharePins;
     QQmlApplicationEngine engine;
     QVariantMap initial{{QStringLiteral("contactAccounts"), QVariant::fromValue(&contacts)}};
+    initial.insert(QStringLiteral("filePreferences"), QVariant::fromValue(&filePreferences));
+    initial.insert(QStringLiteral("sharePins"), QVariant::fromValue(&sharePins));
     initial.insert(QStringLiteral("networkCredentials"), QVariant::fromValue(&networkCredentials));
     QObject::connect(
         &engine,
