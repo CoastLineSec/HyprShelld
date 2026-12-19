@@ -786,7 +786,7 @@ void FileModel::cancelEdit()
 
 void FileModel::createFolder(const QString &name)
 {
-    submit({}, name);
+    submitNameChange({}, name);
 }
 
 void FileModel::renameItem(const QString &oldName, const QString &newName)
@@ -795,10 +795,10 @@ void FileModel::renameItem(const QString &oldName, const QString &newName)
         emit mutationFinished(changed());
         return;
     }
-    submit(oldName, newName);
+    submitNameChange(oldName, newName);
 }
 
-void FileModel::submit(const QString &oldName, const QString &newName)
+void FileModel::submitNameChange(const QString &oldName, const QString &newName)
 {
     if (!valid() || busy() || !d->edit || d->edit->source.name != oldName) {
         emit mutationFinished(changed());

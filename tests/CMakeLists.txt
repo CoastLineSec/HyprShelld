@@ -4510,6 +4510,11 @@ qt_add_executable(hyprshelld-files-opener-test document_opener_test.cpp)
 target_link_libraries(hyprshelld-files-opener-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-opener COMMAND hyprshelld-files-opener-test)
 
+qt_add_executable(hyprshelld-files-scale-test files_scale_test.cpp)
+target_link_libraries(hyprshelld-files-scale-test PRIVATE hyprshelld-files-core Qt6::Test)
+add_test(NAME files-scale COMMAND hyprshelld-files-scale-test)
+set_tests_properties(files-scale PROPERTIES TIMEOUT 150 LABELS "performance")
+
 qt_add_executable(hyprshelld-files-model-test file_model_test.cpp)
 target_link_libraries(hyprshelld-files-model-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-model COMMAND hyprshelld-files-model-test)

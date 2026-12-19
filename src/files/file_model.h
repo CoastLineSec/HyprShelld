@@ -98,7 +98,7 @@ private:
     void setError(const QString &message);
     void load(const QString &location, int historyIndex);
     void open(int row, bool choose);
-    void submit(const QString &oldName, const QString &newName);
+    void submitNameChange(const QString &oldName, const QString &newName);
 };
 
 } // namespace HyprShelld
