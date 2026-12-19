@@ -1,0 +1,23 @@
+#pragma once
+
+#include <QVariantMap>
+
+struct sqlite3;
+
+namespace HyprShelld::Contacts {
+
+// All requests are serialized on the owning engine thread.
+class ContactStore final {
+public:
+  explicit ContactStore(QString dataDir);
+  ~ContactStore();
+  ContactStore(const ContactStore &) = delete;
+  ContactStore &operator=(const ContactStore &) = delete;
+
+  [[nodiscard]] QVariantMap request(const QVariantMap &request);
+
+private:
+  QString dataDir_;
+  sqlite3 *db_ = nullptr;
+};
+} // namespace HyprShelld::Contacts

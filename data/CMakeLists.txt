@@ -38,6 +38,8 @@ set(
     hyprshelld-calendard.service.in
     hyprshelld-email.service.in
     hyprshelld-emaild.service.in
+    hyprshelld-contacts.service.in
+    hyprshelld-contactsd.service.in
     hyprshelld-notificationd.service.in
     hyprshelld-bard.service.in
     hyprshelld-launcherd.service.in
@@ -140,10 +142,14 @@ configure_file(dbus/org.hyprshelld.Accounts1.service.in
 configure_file(dbus/org.hyprshelld.Email1.service.in
     "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service" @ONLY)
 
+configure_file(dbus/org.hyprshelld.Contacts1.service.in
+    "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service" @ONLY)
+
 install(
     FILES
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Accounts1.service"
         "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Email1.service"
+        "${hyprshelld_dbus_binary_dir}/org.hyprshelld.Contacts1.service"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
 )
 
@@ -215,6 +221,8 @@ install(
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"
         "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.LoginPublication1.xml"
         "${PROJECT_SOURCE_DIR}/src/emaild/org.hyprshelld.Email1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Contacts1.xml"
+        "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.ContactsApp1.xml"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/dbus"
 )
 
@@ -342,6 +350,15 @@ install(FILES
     components/io.github.coastlinesec.hyprshelld.emaild/manifest.json
     components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json
     DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild")
+
+configure_file(applications/hyprshelld-contacts.desktop.in
+    "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Contacts.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.CoastLineSec.HyprShelld.Contacts.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES
+    components/io.github.coastlinesec.hyprshelld.contactsd/manifest.json
+    components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd")
 
 install(
     FILES "${CMAKE_CURRENT_SOURCE_DIR}/mime/org.hyprshelld.component.xml"

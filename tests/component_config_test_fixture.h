@@ -77,6 +77,12 @@ inline Components::ConfigurationCatalog configurationCatalog(
         QByteArrayView(readBytes(emaildSchemaPath))
     );
     Q_ASSERT(emaildSchema);
+    const auto contactsdSchemaPath = QDir(QFileInfo(schemaFile).absolutePath())
+        .filePath(QStringLiteral("../io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"));
+    const auto contactsdSchema = Components::parseSettingsSchema(
+        QByteArrayView(readBytes(contactsdSchemaPath))
+    );
+    Q_ASSERT(contactsdSchema);
 
     Components::ConfigurationCatalog catalog;
     catalog.digest = QString(64, QLatin1Char('a'));
@@ -96,6 +102,16 @@ inline Components::ConfigurationCatalog configurationCatalog(
         .type = Components::ComponentType::ShellApplication,
         .origin = Components::ComponentOrigin::System,
         .settingsSchema = *emaildSchema.value,
+        .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
+        .runtimeKind = Components::RuntimeKind::ProcessV1,
+        .activationSupported = true,
+    });
+    catalog.entries.insert(QString::fromLatin1(Components::contactsdComponentId), {
+        .packageDigest = desired.value(QString::fromLatin1(Components::contactsdComponentId))
+            .toObject().value(QStringLiteral("packageDigest")).toString(),
+        .type = Components::ComponentType::ShellApplication,
+        .origin = Components::ComponentOrigin::System,
+        .settingsSchema = *contactsdSchema.value,
         .componentApiVersion = QString::fromLatin1(Components::currentComponentApiVersion),
         .runtimeKind = Components::RuntimeKind::ProcessV1,
         .activationSupported = true,

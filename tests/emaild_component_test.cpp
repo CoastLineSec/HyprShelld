@@ -12,6 +12,10 @@ namespace {
 
 const QString emailComponentId =
     QString::fromLatin1(Components::emaildComponentId);
+const QString contactsComponentId =
+    QString::fromLatin1(Components::contactsdComponentId);
+const QString contactsDesktopId =
+    QString::fromLatin1(Searchd::contactsdDesktopId);
 const QString calendarDesktopId =
     QString::fromLatin1(Searchd::calendardDesktopId);
 const QString emailDesktopId =
@@ -105,6 +109,10 @@ public:
     {
         return QVector<Searchd::GioApplicationEntry>{
             Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
+                .desktopId = contactsDesktopId,
+                .name = QStringLiteral("Contactsd"),
+            })),
+            Searchd::GioApplicationEntry(Searchd::ApplicationRecord({
                 .desktopId = calendarDesktopId,
                 .name = QStringLiteral("Calendard"),
             })),
@@ -144,7 +152,7 @@ class EmaildComponentTest final : public QObject {
 private slots:
     void protectedCatalogIsClosedAndExact()
     {
-        QCOMPARE(firstPartyApplications().size(), std::size_t{2});
+        QCOMPARE(firstPartyApplications().size(), std::size_t{3});
         const auto &descriptor = firstPartyApplicationDescriptor(
             FirstPartyApplication::Emaild
         );
@@ -166,6 +174,39 @@ private slots:
         QCOMPARE(endpoints[1].path, "/org/hyprshelld/Email1");
         QVERIFY(endpoints[1].disableProtocol
                 == FirstPartyDisableProtocol::EmailEngineRetainedWorkV1);
+    }
+
+    void contactsHasSeparateProtectedWindowAndEngine()
+    {
+        constexpr auto app = FirstPartyApplication::Contactsd;
+        const auto &descriptor = firstPartyApplicationDescriptor(app);
+        QCOMPARE(descriptor.componentId, Components::contactsdComponentId);
+        QCOMPARE(descriptor.entrypoint, Components::contactsdComponentEntrypoint);
+        QCOMPARE(descriptor.systemdUnit, "hyprshelld-contacts.service");
+        QCOMPARE(descriptor.desktopId, Searchd::contactsdDesktopId);
+
+        const auto endpoints = firstPartyApplicationDisableEndpoints(app);
+        QCOMPARE(endpoints.size(), std::size_t{2});
+        QCOMPARE(endpoints[0].bus, "org.hyprshelld.ContactsApp1");
+        QCOMPARE(endpoints[1].bus, "org.hyprshelld.Contacts1");
+        for (const auto &endpoint : endpoints) {
+            QCOMPARE(endpoint.disableProtocol, FirstPartyDisableProtocol::ApplicationBooleanV1);
+        }
+
+        const auto loaded = Components::SystemCatalog::load(
+            QFileInfo(componentDirectory()).absolutePath());
+        QVERIFY2(loaded.ok(), qPrintable(loaded.error));
+        const auto *entry = loaded.catalog->find(contactsComponentId);
+        QVERIFY(entry);
+        QCOMPARE(entry->packageDigest,
+                 defaultState().components.value(contactsComponentId).packageDigest);
+        auto nearby = manifest();
+        nearby.id = contactsComponentId;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.runtime.entrypoint = QString::fromLatin1(Components::contactsdComponentEntrypoint);
+        QVERIFY(Components::validateCurrentHostSupport(nearby).isEmpty());
+        nearby.origin = Components::ComponentOrigin::User;
+        QVERIFY(!Components::validateCurrentHostSupport(nearby).isEmpty());
     }
 
     void exactProtectedManifestAndDigestAreSupported()
@@ -300,6 +341,35 @@ private slots:
         QCOMPARE(rejected.revision, quint64(0));
     }
 
+    void contactsDoesNotInheritMailAuthority()
+    {
+        constexpr auto app = FirstPartyApplication::Contactsd;
+        const auto state = defaultState();
+        const QVariantMap properties{
+            {QStringLiteral("Available"), true},
+            {QStringLiteral("CatalogAvailable"), true},
+            {QStringLiteral("Revision"), QVariant::fromValue<qulonglong>(state.revision)},
+            {QStringLiteral("CatalogDigest"), catalog().digest},
+        };
+        const auto snapshot = reply({
+            Components::serializeComponentConfiguration(state),
+            QVariant::fromValue<qulonglong>(state.revision),
+            catalog().digest,
+        });
+        auto fields = emaildComponentFields();
+        const auto available = [&] {
+            return decodeApplicationAvailability(app, properties, snapshot, reply(fields));
+        };
+        QVERIFY(!available().available);
+        fields[15] = QString::fromLatin1(Components::contactsdComponentEntrypoint);
+        QVERIFY(!available().available);
+        fields[22] = catalog().entries.value(contactsComponentId).packageDigest;
+        QVERIFY(available().available);
+        QVERIFY(available().enabled);
+        fields[16] = QStringList{QStringLiteral("--other")};
+        QVERIFY(!available().available);
+    }
+
     void legacyStateGainsOnlyEnabledEmaildAvailability()
     {
         auto previous = defaultState();
@@ -333,6 +403,32 @@ private slots:
         QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
     }
 
+    void legacyStateAddsOnlyContactsAndPreservesExistingChoices()
+    {
+        auto previous = defaultState();
+        previous.components.remove(contactsComponentId);
+        previous.components[emailComponentId].enabled = false;
+        previous.revision = 32;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto paths = Tests::componentPathsFor(root.path(), defaultsFile());
+        const auto bytes = Components::serializeComponentConfiguration(previous);
+        QVERIFY(Tests::writeBytes(paths.activeFile, bytes));
+        QVERIFY(Tests::writeBytes(paths.recoveryFile, bytes));
+        auto expected = previous;
+        expected.components.insert(contactsComponentId, defaultState().components.value(contactsComponentId));
+        ++expected.revision;
+        const auto loaded = ComponentStore(paths).load(catalog());
+        QVERIFY2(loaded.available && loaded.writable, qPrintable(loaded.error));
+        QCOMPARE(loaded.state, expected);
+        QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
+
+        expected.components[contactsComponentId].enabled = false;
+        ++expected.revision;
+        QVERIFY(Tests::writeBytes(paths.activeFile, Components::serializeComponentConfiguration(expected)));
+        QCOMPARE(ComponentStore(paths).load(catalog()).state, expected);
+    }
+
     void searchProjectionAndFreshActivationAuthorityAreIndependent()
     {
         CatalogLoader loader;
@@ -340,12 +436,14 @@ private slots:
         LaunchExecutor executor;
         bool calendarAuthorized = false;
         bool emailAuthorized = false;
+        bool contactsAuthorized = false;
         int checks = 0;
         Searchd::GioApplicationActivationBackend backend(
             source,
             executor,
             [&](const FirstPartyApplication application) {
                 ++checks;
+                if (application == FirstPartyApplication::Contactsd) return contactsAuthorized;
                 return application == FirstPartyApplication::Calendard
                     ? calendarAuthorized
                     : emailAuthorized;
@@ -397,6 +495,21 @@ private slots:
         QCOMPARE(backend.activate(calendarRequest).status(),
                  Searchd::ApplicationActivationStatus::Accepted);
         QCOMPARE(executor.calls, 2);
+
+        QVERIFY(!source.snapshot()->application(contactsDesktopId));
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Contactsd, true);
+        QVERIFY(source.snapshot()->application(contactsDesktopId));
+        const Searchd::ApplicationActivationRequest contactsRequest(generation, contactsDesktopId);
+        QCOMPARE(backend.activate(contactsRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        contactsAuthorized = true;
+        QCOMPARE(backend.activate(contactsRequest).status(),
+                 Searchd::ApplicationActivationStatus::Accepted);
+        source.setProtectedApplicationEnabled(FirstPartyApplication::Contactsd, false);
+        QVERIFY(!source.snapshot()->application(contactsDesktopId));
+        QCOMPARE(backend.activate(contactsRequest).status(),
+                 Searchd::ApplicationActivationStatus::EntryUnavailable);
+        QCOMPARE(executor.calls, 3);
     }
 };
 

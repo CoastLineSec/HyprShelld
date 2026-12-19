@@ -15,10 +15,14 @@ inline constexpr auto calendardPath = "/org/hyprshelld/Calendard1";
 inline constexpr auto emaildId = "io.github.coastlinesec.hyprshelld.emaild";
 inline constexpr auto emaildBus = "org.hyprshelld.EmailApp1";
 inline constexpr auto emaildPath = "/org/hyprshelld/EmailApp1";
+inline constexpr auto contactsdId = "io.github.coastlinesec.hyprshelld.contactsd";
+inline constexpr auto contactsdBus = "org.hyprshelld.ContactsApp1";
+inline constexpr auto contactsdPath = "/org/hyprshelld/ContactsApp1";
 
 enum class FirstPartyApplication {
     Calendard,
     Emaild,
+    Contactsd,
 };
 
 enum class FirstPartyDisableProtocol {

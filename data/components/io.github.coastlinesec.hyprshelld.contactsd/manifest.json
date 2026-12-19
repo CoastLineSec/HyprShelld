@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "id": "io.github.coastlinesec.hyprshelld.contactsd",
+  "version": "0.1.0",
+  "type": "shell-application",
+  "name": "Contactsd",
+  "description": "Manage people and organizations in a private address book.",
+  "authors": [
+    {
+      "name": "CoastLineSec",
+      "homepage": "https://github.com/CoastLineSec/HyprShelld"
+    }
+  ],
+  "license": "LicenseRef-HyprShelld",
+  "homepage": "https://github.com/CoastLineSec/HyprShelld",
+  "source": "https://github.com/CoastLineSec/HyprShelld",
+  "issues": "https://github.com/CoastLineSec/HyprShelld/issues",
+  "componentApiVersion": "1.0",
+  "runtime": {
+    "kind": "process-v1",
+    "entrypoint": "hyprshelld-contacts",
+    "arguments": ["--run-service"]
+  },
+  "settingsSchema": "settings.schema.json",
+  "requestedCapabilities": []
+}

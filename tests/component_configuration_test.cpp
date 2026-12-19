@@ -684,7 +684,7 @@ private slots:
         QVERIFY2(parsed, qPrintable(parsed.errors.isEmpty()
             ? QString() : parsed.errors.front().message));
         QCOMPARE(parsed.value->revision, quint64(0));
-        QCOMPARE(parsed.value->components.size(), 13);
+        QCOMPARE(parsed.value->components.size(), 14);
         QCOMPARE(parsed.value->instances.size(), 11);
         const auto tray = QString::fromLatin1(Components::systemTrayDefaultInstanceId);
         const auto trayId = QString::fromLatin1(Components::systemTrayComponentId);

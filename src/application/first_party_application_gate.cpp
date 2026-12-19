@@ -26,6 +26,7 @@ constexpr int timeout = 3000;
 constexpr std::array protectedApplications{
     FirstPartyApplication::Calendard,
     FirstPartyApplication::Emaild,
+    FirstPartyApplication::Contactsd,
 };
 constexpr std::array descriptors{
     FirstPartyApplicationDescriptor{
@@ -47,6 +48,16 @@ constexpr std::array descriptors{
         emaildBus,
         emaildPath,
         "io.github.CoastLineSec.HyprShelld.Email.desktop",
+    },
+    FirstPartyApplicationDescriptor{
+        FirstPartyApplication::Contactsd,
+        contactsdId,
+        "Contactsd",
+        Components::contactsdComponentEntrypoint,
+        "hyprshelld-contacts.service",
+        contactsdBus,
+        contactsdPath,
+        "io.github.CoastLineSec.HyprShelld.Contacts.desktop",
     },
 };
 constexpr std::array calendardDisableEndpoints{
@@ -72,6 +83,22 @@ constexpr std::array emaildDisableEndpoints{
         "org.hyprshelld.Email1",
         "Emaild engine",
         FirstPartyDisableProtocol::EmailEngineRetainedWorkV1,
+    },
+};
+constexpr std::array contactsdDisableEndpoints{
+    FirstPartyApplicationEndpoint{
+        contactsdBus,
+        contactsdPath,
+        contactsdBus,
+        "Contactsd application",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
+    },
+    FirstPartyApplicationEndpoint{
+        "org.hyprshelld.Contacts1",
+        "/org/hyprshelld/Contacts1",
+        "org.hyprshelld.Contacts1",
+        "Contactsd engine",
+        FirstPartyDisableProtocol::ApplicationBooleanV1,
     },
 };
 QDBusMessage propertiesCall(const QString &owner = QString::fromLatin1(configBus))
@@ -174,6 +201,8 @@ const FirstPartyApplicationDescriptor &firstPartyApplicationDescriptor(
         return descriptors[0];
     case FirstPartyApplication::Emaild:
         return descriptors[1];
+    case FirstPartyApplication::Contactsd:
+        return descriptors[2];
     }
     Q_UNREACHABLE_RETURN(descriptors[0]);
 }
@@ -191,6 +220,8 @@ std::span<const FirstPartyApplicationEndpoint> firstPartyApplicationDisableEndpo
         return calendardDisableEndpoints;
     case FirstPartyApplication::Emaild:
         return emaildDisableEndpoints;
+    case FirstPartyApplication::Contactsd:
+        return contactsdDisableEndpoints;
     }
     Q_UNREACHABLE_RETURN(std::span<const FirstPartyApplicationEndpoint>{});
 }
@@ -242,7 +273,9 @@ ApplicationAvailability decodeApplicationAvailability(const FirstPartyApplicatio
     if (found == parsed.value->components.cend() || found->packageDigest != c[22].toString()
         || (application == FirstPartyApplication::Calendard
                 ? !Components::isValidCalendardSettings(found->settings)
-                : !Components::isValidEmaildSettings(found->settings))) return result;
+                : application == FirstPartyApplication::Emaild
+                    ? !Components::isValidEmaildSettings(found->settings)
+                    : !found->settings.isEmpty())) return result;
     result.available = true;
     result.enabled = found->enabled;
     result.revision = parsed.value->revision;

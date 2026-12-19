@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Contactsd
+GenericName=Address Book
+Comment=Organize people and organizations
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-contacts
+Icon=x-office-address-book
+Terminal=false
+Categories=Office;ContactManagement;
+Keywords=contacts;people;organizations;
+StartupNotify=true

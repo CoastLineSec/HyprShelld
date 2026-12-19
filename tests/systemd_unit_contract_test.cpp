@@ -200,13 +200,28 @@ private slots:
         QCOMPARE(activation.words("D-BUS Service", "Exec"), QStringList{QStringLiteral(HYPRSHELLD_INSTALL_ACCOUNTSD)});
     }
 
-    void emaildHasSeparateOptionalApplicationAndEngineLifetimes()
+    void onDemandApplicationsHaveSeparateWindowAndEngineLifetimes_data()
     {
-        const IniFile application(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
-                                  + QStringLiteral("/hyprshelld-email.service"));
-        const IniFile engine(QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR)
-                             + QStringLiteral("/hyprshelld-emaild.service"));
-        const IniFile activation(QStringLiteral(HYPRSHELLD_EMAIL1_ACTIVATION_FILE));
+        QTest::addColumn<QString>("appName");
+        QTest::addColumn<QString>("busPrefix");
+        QTest::newRow("Emaild") << QStringLiteral("email") << QStringLiteral("Email");
+        QTest::newRow("Contactsd") << QStringLiteral("contacts") << QStringLiteral("Contacts");
+    }
+
+    void onDemandApplicationsHaveSeparateWindowAndEngineLifetimes()
+    {
+        QFETCH(QString, appName);
+        QFETCH(QString, busPrefix);
+        const auto unitName = QStringLiteral("hyprshelld-") + appName;
+        const auto service = QStringLiteral("org.hyprshelld.") + busPrefix;
+        const auto unitRoot = QStringLiteral(HYPRSHELLD_SYSTEMD_UNIT_DIR) + QLatin1Char('/');
+        const auto executable = QFileInfo(QStringLiteral(HYPRSHELLD_INSTALL_EMAIL)).path()
+            + QLatin1Char('/') + unitName;
+        const IniFile application(unitRoot + unitName + QStringLiteral(".service"));
+        const IniFile engine(unitRoot + unitName + QStringLiteral("d.service"));
+        const IniFile activation(
+            QFileInfo(QStringLiteral(HYPRSHELLD_EMAIL1_ACTIVATION_FILE)).path()
+                + QLatin1Char('/') + service + QStringLiteral("1.service"));
         QVERIFY2(application.error().isEmpty(), qPrintable(application.error()));
         QVERIFY2(engine.error().isEmpty(), qPrintable(engine.error()));
         QVERIFY2(activation.error().isEmpty(), qPrintable(activation.error()));
@@ -227,24 +242,23 @@ private slots:
         }
 
         QCOMPARE(application.words("Service", "BusName"),
-                 QStringList{"org.hyprshelld.EmailApp1"});
+                 QStringList{service + QStringLiteral("App1")});
         QCOMPARE(application.words("Service", "Restart"), QStringList{"no"});
         QCOMPARE(application.words("Service", "ExecStart"),
-                 (QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAIL),
-                              QStringLiteral("--run-service")}));
+                 (QStringList{executable, QStringLiteral("--run-service")}));
 
         QCOMPARE(engine.words("Service", "BusName"),
-                 QStringList{"org.hyprshelld.Email1"});
+                 QStringList{service + QStringLiteral("1")});
         QCOMPARE(engine.words("Service", "Restart"),
                  QStringList{"on-failure"});
         QCOMPARE(engine.words("Service", "ExecStart"),
-                 QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAILD)});
+                 QStringList{executable + QLatin1Char('d')});
         QCOMPARE(activation.values("D-BUS Service", "Name"),
-                 QStringList{"org.hyprshelld.Email1"});
+                 QStringList{service + QStringLiteral("1")});
         QCOMPARE(activation.values("D-BUS Service", "SystemdService"),
-                 QStringList{"hyprshelld-emaild.service"});
+                 QStringList{unitName + QStringLiteral("d.service")});
         QCOMPARE(activation.words("D-BUS Service", "Exec"),
-                 QStringList{QStringLiteral(HYPRSHELLD_INSTALL_EMAILD)});
+                 QStringList{executable + QLatin1Char('d')});
     }
 
     void initTestCase()

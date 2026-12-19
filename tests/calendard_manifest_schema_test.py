@@ -1,5 +1,6 @@
 """Keep the published structural schema aligned with the native exception."""
 from copy import deepcopy
+from itertools import permutations
 import json
 from pathlib import Path
 import unittest
@@ -13,6 +14,7 @@ SCHEMA = json.loads((ROOT / "interfaces/components/v1/manifest.schema.json").rea
 MANIFESTS = {
     "calendard": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.calendard/manifest.json").read_text()),
     "emaild": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.emaild/manifest.json").read_text()),
+    "contactsd": json.loads((COMPONENTS / "io.github.coastlinesec.hyprshelld.contactsd/manifest.json").read_text()),
 }
 
 
@@ -45,7 +47,7 @@ class CalendardManifestSchemaTest(unittest.TestCase):
 
     def test_protected_id_cannot_select_the_other_application_executable(self):
         validator = Draft202012Validator(SCHEMA)
-        for application, other in (("calendard", "emaild"), ("emaild", "calendard")):
+        for application, other in permutations(MANIFESTS, 2):
             manifest = deepcopy(MANIFESTS[application])
             manifest["id"] = MANIFESTS[other]["id"]
             with self.subTest(application=application, claimed_identity=other):

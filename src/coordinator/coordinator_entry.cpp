@@ -35,30 +35,25 @@ int HyprShelld::runCoordinator(int argc, char **argv, PluginPermissionService::A
 
     // This bounded coordinator command does not construct shell controllers or
     // start the shell target. systemd owns the independent application lifetime.
-    if (application.arguments() == QStringList{application.arguments().first(), QStringLiteral("--launch-calendard")}) {
-        QString error;
-        if (HyprShelld::launchFirstPartyApplication(
-                HyprShelld::FirstPartyApplication::Calendard,
-                QDBusConnection::sessionBus(),
-                error)) {
-            return EXIT_SUCCESS;
-        }
-        qCritical().noquote() << error;
-        return EXIT_FAILURE;
+    const auto arguments = application.arguments();
+    if (arguments.size() == 2) {
+        const auto launch = [](FirstPartyApplication app) {
+            QString error;
+            if (launchFirstPartyApplication(app, QDBusConnection::sessionBus(), error))
+                return EXIT_SUCCESS;
+            qCritical().noquote() << error;
+            return EXIT_FAILURE;
+        };
+        const auto &command = arguments.at(1);
+        if (command == QStringLiteral("--launch-calendard"))
+            return launch(FirstPartyApplication::Calendard);
+        if (command == QStringLiteral("--launch-email"))
+            return launch(FirstPartyApplication::Emaild);
+        if (command == QStringLiteral("--launch-contacts"))
+            return launch(FirstPartyApplication::Contactsd);
     }
-    if (application.arguments() == QStringList{application.arguments().first(), QStringLiteral("--launch-email")}) {
-        QString error;
-        if (HyprShelld::launchFirstPartyApplication(
-                HyprShelld::FirstPartyApplication::Emaild,
-                QDBusConnection::sessionBus(),
-                error)) {
-            return EXIT_SUCCESS;
-        }
-        qCritical().noquote() << error;
-        return EXIT_FAILURE;
-    }
-    if (application.arguments().size() != 1) {
-        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email]";
+    if (arguments.size() != 1) {
+        qCritical() << "Usage: hyprshelld [--launch-calendard|--launch-email|--launch-contacts]";
         return EXIT_FAILURE;
     }
 

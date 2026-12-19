@@ -15,7 +15,9 @@ foreach(required IN ITEMS
     ACCOUNTSD_EXECUTABLE
     CALENDARD_EXECUTABLE
     EMAIL_EXECUTABLE
+    CONTACTS_EXECUTABLE
     EMAILD_EXECUTABLE
+    CONTACTSD_EXECUTABLE
     WALLPAPER_IMAGE_EXECUTABLE
     HYPRPAPER_EXECUTABLE
     LOCK_EXECUTABLE
@@ -47,7 +49,9 @@ set(units
     hyprshelld-accountsd.service
     hyprshelld-calendard.service
     hyprshelld-email.service
+    hyprshelld-contacts.service
     hyprshelld-emaild.service
+    hyprshelld-contactsd.service
     hyprshelld-bard.service
     hyprshelld-launcherd.service
     hyprshelld-dockd.service
@@ -88,7 +92,9 @@ quoted_systemd_argument(colord "${COLORD_EXECUTABLE}")
 quoted_systemd_argument(accountsd "${ACCOUNTSD_EXECUTABLE}")
 quoted_systemd_argument(calendard "${CALENDARD_EXECUTABLE}")
 quoted_systemd_argument(email "${EMAIL_EXECUTABLE}")
+quoted_systemd_argument(contacts "${CONTACTS_EXECUTABLE}")
 quoted_systemd_argument(emaild "${EMAILD_EXECUTABLE}")
+quoted_systemd_argument(contactsd "${CONTACTSD_EXECUTABLE}")
 quoted_systemd_argument(wallpaper_image "${WALLPAPER_IMAGE_EXECUTABLE}")
 quoted_systemd_argument(hyprpaper "${HYPRPAPER_EXECUTABLE}")
 quoted_systemd_argument(lock "${LOCK_EXECUTABLE}")
@@ -110,7 +116,9 @@ foreach(service IN ITEMS
     hyprshelld-accountsd
     hyprshelld-calendard
     hyprshelld-email
+    hyprshelld-contacts
     hyprshelld-emaild
+    hyprshelld-contactsd
     hyprshelld-bard
     hyprshelld-launcherd
     hyprshelld-dockd
@@ -159,6 +167,10 @@ file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-email.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${email} --run-service\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-emaild.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${emaild}\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contacts.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${contacts} --run-service\n")
+file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-contactsd.service.d/verify.conf"
+    "[Service]\nExecStart=\nExecStart=${contactsd}\n")
 file(WRITE "${VERIFY_DIRECTORY}/hyprshelld-bard.service.d/verify.conf"
     "[Service]\nExecStart=\nExecStart=${quickshell} --path ${bard}\n"
 )

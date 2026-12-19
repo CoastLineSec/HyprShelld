@@ -3410,6 +3410,8 @@ add_test(
         "-DCALENDARD_EXECUTABLE=$<TARGET_FILE:hyprshelld-calendard>"
         "-DEMAIL_EXECUTABLE=$<TARGET_FILE:hyprshelld-email>"
         "-DEMAILD_EXECUTABLE=$<TARGET_FILE:hyprshelld-emaild>"
+        "-DCONTACTS_EXECUTABLE=$<TARGET_FILE:hyprshelld-contacts>"
+        "-DCONTACTSD_EXECUTABLE=$<TARGET_FILE:hyprshelld-contactsd>"
         "-DWALLPAPER_IMAGE_EXECUTABLE=$<TARGET_FILE:hyprshelld-wallpaper-image>"
         "-DLOCK_EXECUTABLE=$<TARGET_FILE:hyprshelld-lock>"
         "-DIDLE_EXECUTABLE=$<TARGET_FILE:hyprshelld-idle>"
@@ -4414,3 +4416,11 @@ add_test(NAME bluetooth-agent COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" --
     "$<TARGET_FILE:hyprshelld-bluetooth-agent-test>")
 set_tests_properties(bluetooth-agent PROPERTIES TIMEOUT 30)
+
+qt_add_executable(hyprshelld-contact-store-test contact_store_test.cpp)
+target_link_libraries(hyprshelld-contact-store-test PRIVATE
+    hyprshelld-contacts-store Qt6::Test SQLite3::SQLite3)
+add_test(NAME contact-store COMMAND hyprshelld-contact-store-test)
+hyprshelld_add_visual_capture_test(contactsd-visual tst_contacts_visual.qml 1)
+set_tests_properties(contactsd-visual PROPERTIES LABELS "contacts;visual"
+    ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic;QT_QPA_PLATFORMTHEME=generic")

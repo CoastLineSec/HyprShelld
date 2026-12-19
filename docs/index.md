@@ -75,6 +75,7 @@ packages, add a compatible widget to the bar, and update or remove it.
 
 - [Calendard](calendard.md) — local and connected calendars, event editing and
   preferences, with optional enablement and shared desktop appearance.
+- [Contactsd](contactsd.md) — create, find, edit and restore local contacts.
 - [Emaild](emaild.md) — enable mail accounts, combine inboxes, include alias
   folders, [schedule inbox checks](emaild.md#schedule-inbox-checks),
   [customize new mail alerts](emaild.md#new-mail-notifications),

@@ -10,8 +10,8 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "Could not list staged activation names: ${error}")
 endif()
 
-# These two descriptors confirm the bus loaded the staged service directory.
-foreach(name IN ITEMS org.hyprshelld.Accounts1 org.hyprshelld.Email1)
+# These descriptors confirm the bus loaded the staged service directory.
+foreach(name IN ITEMS org.hyprshelld.Accounts1 org.hyprshelld.Email1 org.hyprshelld.Contacts1)
     string(FIND "${activatable}" "\"${name}\"" name_position)
     if(name_position EQUAL -1)
         message(FATAL_ERROR "Independent application activation is missing: ${name}")

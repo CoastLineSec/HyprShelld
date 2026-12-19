@@ -179,6 +179,8 @@ int main(int argc, char *argv[]) {
       HyprShelld::FirstPartyApplication::Calendard, connection);
   HyprShelld::ApplicationAvailabilityObserver emaildAvailability(
       HyprShelld::FirstPartyApplication::Emaild, connection);
+  HyprShelld::ApplicationAvailabilityObserver contactsdAvailability(
+      HyprShelld::FirstPartyApplication::Contactsd, connection);
   const auto observeAvailability = [&](HyprShelld::ApplicationAvailabilityObserver &observer) {
     QObject::connect(&observer, &HyprShelld::ApplicationAvailabilityObserver::changed,
       &application, [&, observerPointer = &observer] {
@@ -191,6 +193,7 @@ int main(int argc, char *argv[]) {
   };
   observeAvailability(calendardAvailability);
   observeAvailability(emaildAvailability);
+  observeAvailability(contactsdAvailability);
 
   return application.exec();
 }

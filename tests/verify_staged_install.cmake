@@ -153,7 +153,9 @@ set(required_files
     "${libexec_root}/hyprshelld/hyprshelld-agenda-edit"
     "${bin_root}/hyprshelld-calendard"
     "${bin_root}/hyprshelld-email"
+    "${bin_root}/hyprshelld-contacts"
     "${bin_root}/hyprshelld-emaild"
+    "${bin_root}/hyprshelld-contactsd"
     "${bin_root}/hyprshelld-colors"
     "${bin_root}/hyprshelld-settings"
     "${bin_root}/hyprshelld-lock"
@@ -262,7 +264,9 @@ set(required_files
     "${systemd_root}/hyprshelld-accountsd.service"
     "${systemd_root}/hyprshelld-calendard.service"
     "${systemd_root}/hyprshelld-email.service"
+    "${systemd_root}/hyprshelld-contacts.service"
     "${systemd_root}/hyprshelld-emaild.service"
+    "${systemd_root}/hyprshelld-contactsd.service"
     "${systemd_root}/hyprshelld-notificationd.service"
     "${systemd_root}/hyprshelld-bard.service"
     "${systemd_root}/hyprshelld-launcherd.service"
@@ -274,13 +278,17 @@ set(required_files
     "${systemd_root}/hyprshelld-lock.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Accounts1.service"
     "${data_root}/dbus-1/services/org.hyprshelld.Email1.service"
+    "${data_root}/dbus-1/services/org.hyprshelld.Contacts1.service"
     "${data_root}/applications/${SETTINGS_DESKTOP_ID}.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Calendard.desktop"
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Email.desktop"
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Contacts.desktop"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.calendard/settings.schema.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/manifest.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.emaild/settings.schema.json"
+    "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.contactsd/settings.schema.json"
     "${data_root}/mime/packages/org.hyprshelld.component.xml"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.launcher/manifest.json"
     "${data_root}/hyprshelld/components/io.github.coastlinesec.hyprshelld.notifications/manifest.json"
@@ -325,6 +333,8 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Microphone1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Email1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
     "${data_root}/hyprshelld/hyprland/action-catalog-v2.json"
     "${data_root}/hyprshelld/hyprland/config-catalog-v1.json"
@@ -671,6 +681,27 @@ if(NOT result EQUAL 2 OR NOT error MATCHES "YYYY-MM-DD")
     message(FATAL_ERROR "Staged Calendard did not reject an invalid date\n${error}")
 endif()
 
+set(contacts_desktop_file
+    "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Contacts.desktop")
+execute_process(
+    COMMAND "${DESKTOP_FILE_VALIDATE}" "${contacts_desktop_file}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 10
+)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The staged Contactsd desktop entry is invalid\n${output}\n${error}")
+endif()
+
+execute_process(
+    COMMAND "${bin_root}/hyprshelld-contacts" --help
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10
+)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-contacts")
+    message(FATAL_ERROR "The staged Contacts help command failed\n${output}\n${error}")
+endif()
+
 set(email_desktop_file
     "${data_root}/applications/io.github.CoastLineSec.HyprShelld.Email.desktop")
 execute_process(
@@ -687,6 +718,14 @@ file(READ "${email_desktop_file}" email_desktop_contents)
 if(NOT email_desktop_contents MATCHES "/hyprshelld-email -- %u\n"
    OR NOT email_desktop_contents MATCHES "MimeType=message/rfc822;x-scheme-handler/mailto;\n")
     message(FATAL_ERROR "The staged Emaild desktop entry must accept a single file or mail link")
+endif()
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "${bin_root}/hyprshelld-contacts" "${bin_root}/hyprshelld-contactsd"
+    RESOLVED_DEPENDENCIES_VAR contacts_resolved_dependencies
+    UNRESOLVED_DEPENDENCIES_VAR contacts_unresolved_dependencies)
+if(contacts_unresolved_dependencies)
+    message(FATAL_ERROR
+        "The staged Contacts applications have unresolved dependencies: ${contacts_unresolved_dependencies}")
 endif()
 file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${bin_root}/hyprshelld-email" "${bin_root}/hyprshelld-emaild"

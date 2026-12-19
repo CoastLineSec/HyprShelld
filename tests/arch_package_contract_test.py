@@ -227,7 +227,7 @@ class ArchPackageContract(unittest.TestCase):
                       "caldav-provider", "mail-probe", "webdav-provider",
                       "proton-bridge-companion", "proton-drive-companion", "icloud-drive-adapter",
                       "email-credential-lease", "email-consumer-bridge-activation",
-                      "email-consumer-bridge-activation-failure", "emaild-component", "email-spelling",
+                      "email-consumer-bridge-activation-failure", "emaild-component", "contact-store", "email-spelling",
                       "emaild-storage", "emaild-search-performance",
                       "emaild-sync-conditions", "emaild-background-sync", "emaild-notifications", "emaild-authorization", "email-client",
                       "email-mailto-link", "email-drafts", "emaild-disable-lifecycle",

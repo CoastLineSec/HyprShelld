@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.hyprshelld.Contacts1
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hyprshelld-contactsd
+SystemdService=hyprshelld-contactsd.service

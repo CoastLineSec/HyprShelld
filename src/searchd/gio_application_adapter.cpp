@@ -261,7 +261,7 @@ namespace HyprShelld::Searchd {
 
 namespace {
 
-constexpr std::size_t protectedApplicationCount = 2;
+constexpr std::size_t protectedApplicationCount = 3;
 constexpr std::size_t protectedProjectionCount =
     std::size_t{1} << protectedApplicationCount;
 
@@ -272,6 +272,8 @@ constexpr std::size_t protectedProjectionCount =
     return 0;
   case FirstPartyApplication::Emaild:
     return 1;
+  case FirstPartyApplication::Contactsd:
+    return 2;
   }
   Q_UNREACHABLE_RETURN(0);
 }

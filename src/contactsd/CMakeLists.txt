@@ -1,0 +1,10 @@
+qt_add_library(hyprshelld-contacts-store STATIC contact_store.cpp contact_store.h)
+target_include_directories(hyprshelld-contacts-store PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-contacts-store PUBLIC Qt6::Core PRIVATE SQLite3::SQLite3)
+
+qt_add_executable(hyprshelld-contactsd main.cpp)
+target_compile_definitions(hyprshelld-contactsd PRIVATE
+    HYPRSHELLD_CONTACTS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts")
+target_link_libraries(hyprshelld-contactsd PRIVATE
+    hyprshelld-contacts-store hyprshelld-application-gate)
+install(TARGETS hyprshelld-contactsd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

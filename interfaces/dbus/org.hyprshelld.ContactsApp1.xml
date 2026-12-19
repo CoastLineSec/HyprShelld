@@ -1,0 +1,9 @@
+<node>
+  <interface name="org.hyprshelld.ContactsApp1">
+    <method name="Activate"/>
+    <method name="PrepareDisable">
+      <arg type="b" name="ready" direction="out"/>
+    </method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>

@@ -56,6 +56,9 @@ inline constexpr auto timeComponentFactory = "time";
 inline constexpr auto calendardComponentId =
     "io.github.coastlinesec.hyprshelld.calendard";
 inline constexpr auto calendardComponentEntrypoint = "hyprshelld-calendard";
+inline constexpr auto contactsdComponentId =
+    "io.github.coastlinesec.hyprshelld.contactsd";
+inline constexpr auto contactsdComponentEntrypoint = "hyprshelld-contacts";
 inline constexpr auto emaildComponentId =
     "io.github.coastlinesec.hyprshelld.emaild";
 inline constexpr auto emaildComponentEntrypoint = "hyprshelld-email";

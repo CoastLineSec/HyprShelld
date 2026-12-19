@@ -1,0 +1,12 @@
+<node>
+  <interface name="org.hyprshelld.Contacts1">
+    <method name="Request">
+      <arg type="ay" name="operation" direction="in"/>
+      <arg type="ay" name="result" direction="out"/>
+    </method>
+    <method name="PrepareDisable">
+      <arg type="b" name="ready" direction="out"/>
+    </method>
+    <method name="CancelDisable"/>
+  </interface>
+</node>
