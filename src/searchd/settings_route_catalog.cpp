@@ -163,6 +163,8 @@ struct Candidate final {
     return u"traffic";
   case SettingsRouteAnchor::NetworkVpn:
     return u"vpn";
+  case SettingsRouteAnchor::ComponentsMaps:
+    return u"maps";
   case SettingsRouteAnchor::NetworkHotspot:
     return u"hotspot";
   case SettingsRouteAnchor::SearchdExperience:
@@ -294,6 +296,8 @@ struct Candidate final {
   case SettingsRouteDestination::HyprlandCatalog:
     return anchor >= SettingsRouteAnchor::CatalogAppearance &&
            anchor <= SettingsRouteAnchor::CatalogSessionEcosystem;
+  case SettingsRouteDestination::Components:
+    return anchor == SettingsRouteAnchor::ComponentsMaps;
   case SettingsRouteDestination::Network:
     return anchor >= SettingsRouteAnchor::NetworkIp && anchor <= SettingsRouteAnchor::NetworkHotspot;
   case SettingsRouteDestination::Authentication:
@@ -311,7 +315,6 @@ struct Candidate final {
   case SettingsRouteDestination::OnlineAccounts:
   case SettingsRouteDestination::Displays:
   case SettingsRouteDestination::Advanced:
-  case SettingsRouteDestination::Components:
   case SettingsRouteDestination::HyprlandOverview:
   case SettingsRouteDestination::InputDevices:
   case SettingsRouteDestination::Environment:
@@ -500,6 +503,10 @@ entry(QString routeId, QString anchorId, QString title, QString subtitle,
       "health.",
       "applications-system", {"widgets", "extensions", "packages", "plugins"},
       D::Components);
+  add("settings.components.maps", "maps", "Maps",
+      "Choose the map provider for addresses and directions across HyprShelld.",
+      "mark-location", {"apple maps", "google maps", "directions", "locations"},
+      D::Components, A::ComponentsMaps);
   add("settings.hyprland", "", "Hyprland Settings",
       "Browse every reviewed Hyprland category and generated Lua setting.",
       "preferences-system", {"compositor", "lua config", "option catalog"},

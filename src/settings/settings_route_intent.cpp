@@ -90,6 +90,8 @@ anchorToken(const Searchd::SettingsRouteAnchor anchor) {
     return QStringLiteral("traffic");
   case Anchor::NetworkVpn:
     return QStringLiteral("vpn");
+  case Anchor::ComponentsMaps:
+    return QStringLiteral("maps");
   case Anchor::NetworkHotspot:
     return QStringLiteral("hotspot");
   case Anchor::SearchdExperience:

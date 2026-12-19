@@ -479,9 +479,11 @@ ApplicationWindow {
             root.currentPage = "advanced";
             return true;
         case "components":
-            if (anchor.length !== 0)
+            if (anchor && anchor !== "maps")
                 return false;
             root.currentPage = "components";
+            if (anchor === "maps")
+                Qt.callLater(componentsPage.revealMaps);
             return true;
         case "hyprland-overview":
             if (anchor.length !== 0)
@@ -2909,6 +2911,7 @@ ApplicationWindow {
                 ComponentsPage {
                     id: componentsPage
                     objectName: "componentsPage"
+                    mapSettings: ConfigClient
                     managerAvailable: ComponentManagerClient.available
                     managerBusy: ComponentManagerClient.busy
                     managerCatalogDigest: ComponentManagerClient.catalogDigest

@@ -488,6 +488,12 @@ client connected to an earlier Config1 with only the two-pin property can
 still add or remove up to two pins. Reordering requires `MaximumDockPins`
 and `DockPins`.
 
+Snapshot version 44 adds `MapProvider`. Older snapshots default to `ask`.
+`SetMapProvider(provider, expectedRevision)` accepts `ask`, `apple` or `google`.
+`ResetMapProvider(expectedRevision)` restores `ask`. Both reject stale revisions
+and return the saved revision. Only the preference is stored. The caller
+handles the destination locally and opens it on explicit user action.
+
 Snapshot version 43 adds two Night Light preferences. Existing profiles keep
 their schedule, with `NightLightBrightness` set to 100 and `NightLightTwilight`
 set to false. Config1 publishes both with the complete Night Light settings
@@ -763,7 +769,7 @@ media metadata is enabled. Matched excerpts are valid only when at least one
 extracted source is enabled.
 `ResetSearchFilesystem` restores both baseline and advanced defaults.
 
-The current snapshot format is version 43. Valid version-1 through version-42
+The current snapshot format is version 44. Valid version-1 through version-43
 snapshots migrate during loading without incrementing their revision. Version 1
 receives the established border migration; later versions retain their complete
 border tuple. Versions 1 and 2 receive inner 8, outer 12, and spacing

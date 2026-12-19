@@ -265,6 +265,11 @@ ShellAppDialog {
                         text: viewer.content.organizer || ""
                     }
                 }
+                LocationActions {
+                    objectName: "emailInvitationActions"
+                    destination: viewer.calendar ? viewer.content.location || "" : ""
+                    enabled: !viewer.loading && !viewer.saver.busy
+                }
                 Detail {
                     objectName: "emailInvitationDetails"
                     visible: !!text

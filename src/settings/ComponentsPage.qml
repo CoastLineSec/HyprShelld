@@ -9,6 +9,13 @@ import HyprShelld.UI
 Page {
     id: root
 
+    property var mapSettings: null
+
+    function revealMaps() {
+        const section = categoriesRepeater.itemAt(categories.findIndex(item => item.type === "shell-application"));
+        section?.mapSection?.item?.focusProvider();
+    }
+
     property bool managerAvailable: false
     property bool managerBusy: false
     property string managerCatalogDigest: ""
@@ -693,10 +700,12 @@ Page {
             }
 
             Repeater {
+                id: categoriesRepeater
                 model: root.categories
 
                 ColumnLayout {
                     required property var modelData
+                    property alias mapSection: mapLoader
 
                     Layout.fillWidth: true
                     spacing: 10
@@ -712,6 +721,16 @@ Page {
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
+                    }
+
+                    Loader {
+                        id: mapLoader
+                        active: parent.modelData.type === "shell-application" && !!root.mapSettings
+                        visible: active
+                        Layout.fillWidth: true
+                        sourceComponent: MapSettings {
+                            settings: root.mapSettings
+                        }
                     }
 
                     Label {

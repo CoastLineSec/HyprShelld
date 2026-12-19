@@ -352,6 +352,11 @@
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
     </property>
 
+    <!-- Map actions across applications use ask (default), apple, or google. -->
+    <property name="MapProvider" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
     <!-- Persisted automatic appearance configuration. -->
     <property name="AppearanceAutomationSource" type="s" access="read">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -818,6 +823,17 @@
       <arg name="revision" type="t" direction="out"/>
     </method>
     <method name="ResetControlStyle">
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+
+    <!-- Errors: InvalidMapProvider, RevisionConflict or PersistenceFailed. -->
+    <method name="SetMapProvider">
+      <arg name="provider" type="s" direction="in"/>
+      <arg name="expectedRevision" type="t" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
+    <method name="ResetMapProvider">
+      <arg name="expectedRevision" type="t" direction="in"/>
       <arg name="revision" type="t" direction="out"/>
     </method>
 

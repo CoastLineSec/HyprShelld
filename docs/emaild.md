@@ -570,6 +570,10 @@ use the provider's own mail application.
 
 ### Review a calendar invitation
 
+An invitation with a physical location offers **Copy**, **View map** and
+**Directions**. Check the actual destination and remove any private details
+before opening [Maps](settings.md#maps). Meeting links are not map destinations.
+
 Select **Download** and **Preview** next to an invitation. An unnamed calendar
 part can appear as **invitation.ics**. Where the provider supplies the file,
 Emaild can show a single event's start, organizer and location. Updates,

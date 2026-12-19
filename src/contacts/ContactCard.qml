@@ -21,6 +21,7 @@ ColumnLayout {
         id: group
         required property string heading
         required property var rows
+        property bool addresses: false
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: 7
@@ -92,6 +93,17 @@ ColumnLayout {
                             font.pixelSize: ControlMetrics.precise ? 14 : 15
                             font.family: ShellTheme.fontFamily
                             Accessible.name: row.modelData.label || group.heading
+                        }
+                        Loader {
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: 8
+                            active: group.addresses
+                            visible: active
+                            sourceComponent: LocationActions {
+                                objectName: "contactLocation" + row.index
+                                destination: row.modelData.value
+                                localAddress: true
+                            }
                         }
                     }
                 }
@@ -196,7 +208,7 @@ ColumnLayout {
             }
             Group { heading: qsTr("Email"); rows: root.card?.emails || [] }
             Group { heading: qsTr("Phone"); rows: root.card?.phones || [] }
-            Group { heading: qsTr("Addresses"); rows: root.card?.addresses || [] }
+            Group { heading: qsTr("Addresses"); addresses: true; rows: root.card?.addresses || [] }
             Group {
                 heading: qsTr("Notes")
                 rows: root.card?.notes ? [{label: "", value: root.card.notes}] : []

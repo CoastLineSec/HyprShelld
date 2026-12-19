@@ -26,7 +26,8 @@ namespace {
 constexpr auto batteryWarningsFormatVersion = 41;
 constexpr auto bluetoothAdapterFormatVersion = 42;
 constexpr auto sunsetRoutineFormatVersion = 43;
-constexpr auto formatVersion = sunsetRoutineFormatVersion;
+constexpr auto mapProviderFormatVersion = 44;
+constexpr auto formatVersion = mapProviderFormatVersion;
 constexpr auto trayFormatVersion = 40;
 constexpr auto controlStyleFormatVersion = 39;
 constexpr auto timeFormatSharingFormatVersion = 38;
@@ -286,6 +287,7 @@ QByteArray serialize(
                 state.syncHyprlandWindowSpacing);
   object.insert(QStringLiteral("appearanceMode"), state.appearanceMode);
   object.insert(QStringLiteral("controlStyle"), state.controlStyle);
+  object.insert(QStringLiteral("mapProvider"), state.mapProvider);
   object.insert(QStringLiteral("timeHourCycle"), state.timeHourCycle);
   object.insert(QStringLiteral("timeLocale"), state.timeLocale);
   object.insert(QStringLiteral("timeLeadingZero"), state.timeLeadingZero);
@@ -729,7 +731,8 @@ ReadResult readSnapshot(const QString &path) {
       version != automaticTimeZoneFormatVersion &&
       version != timeFormatSharingFormatVersion && version != controlStyleFormatVersion &&
       version != trayFormatVersion && version != batteryWarningsFormatVersion &&
-      version != bluetoothAdapterFormatVersion && version != sunsetRoutineFormatVersion) {
+      version != bluetoothAdapterFormatVersion && version != sunsetRoutineFormatVersion &&
+      version != mapProviderFormatVersion) {
     return {
         .status = FileStatus::Damaged,
         .error = QStringLiteral("Invalid format version in %1").arg(path),
@@ -1052,6 +1055,14 @@ ReadResult readSnapshot(const QString &path) {
       };
     }
     state.appearanceMode = appearanceModeValue.toString();
+  }
+
+  if (version >= mapProviderFormatVersion) {
+    const auto provider = object.value(QStringLiteral("mapProvider"));
+    if (!provider.isString() || !ConfigValues::isValidMapProvider(provider.toString()))
+      return {.status = FileStatus::Damaged,
+              .error = QStringLiteral("Invalid map provider in %1").arg(path)};
+    state.mapProvider = provider.toString();
   }
 
   if (version >= controlStyleFormatVersion) {
@@ -1447,6 +1458,11 @@ bool ConfigStore::persist(
     error = QStringLiteral("Invalid bar attachment mode");
     return false;
   }
+  if (!ConfigValues::isValidMapProvider(current.mapProvider) ||
+      !ConfigValues::isValidMapProvider(next.mapProvider)) {
+    error = QStringLiteral("Invalid map provider");
+    return false;
+  }
   if (!ConfigValues::isValidControlStyle(current.controlStyle) ||
       !ConfigValues::isValidControlStyle(next.controlStyle)) {
     error = QStringLiteral("Invalid control style");
@@ -1535,6 +1551,10 @@ bool ConfigStore::retireLegacyWorkspaceSettings(const ConfigState &state,
     return false;
   if (!ConfigValues::isValidBarAttachmentMode(state.barAttachmentMode)) {
     error = QStringLiteral("Invalid bar attachment mode");
+    return false;
+  }
+  if (!ConfigValues::isValidMapProvider(state.mapProvider)) {
+    error = QStringLiteral("Invalid map provider");
     return false;
   }
   if (!ConfigValues::isValidControlStyle(state.controlStyle)) {

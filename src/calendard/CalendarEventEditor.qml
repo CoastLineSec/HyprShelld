@@ -593,6 +593,11 @@ ShellAppDialog {
                 Accessible.name: qsTr("Event location")
                 onTextEdited: root.setField("location", text)
             }
+            LocationActions {
+                objectName: "calendarLocationActions"
+                destination: root.draft.location || ""
+                enabled: !root.lifecycleBlocked && !root.working
+            }
             FieldLabel { text: qsTr("Notes") }
             ShellTextArea {
                 objectName: "calendarEventNotes"

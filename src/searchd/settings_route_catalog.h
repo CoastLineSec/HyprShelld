@@ -67,6 +67,7 @@ enum class SettingsRouteAnchor : std::uint8_t {
   NetworkTraffic,
   NetworkVpn,
   NetworkHotspot,
+  ComponentsMaps,
   SearchdExperience,
   SearchdOpenFullLauncher,
   SearchdOpenSearchBar,

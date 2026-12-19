@@ -67,6 +67,7 @@ class ConfigService final : public QObject, protected QDBusContext {
   Q_PROPERTY(bool SyncHyprlandWindowSpacing READ syncHyprlandWindowSpacing)
   Q_PROPERTY(QString AppearanceMode READ appearanceMode)
   Q_PROPERTY(QString ControlStyle READ controlStyle)
+  Q_PROPERTY(QString MapProvider READ mapProvider)
   Q_PROPERTY(QString TimeHourCycle READ timeHourCycle)
   Q_PROPERTY(QString TimeLocale READ timeLocale)
   Q_PROPERTY(bool TimeLeadingZero READ timeLeadingZero)
@@ -203,6 +204,7 @@ public:
   [[nodiscard]] bool syncHyprlandWindowSpacing() const;
   [[nodiscard]] QString appearanceMode() const;
   [[nodiscard]] QString controlStyle() const;
+  [[nodiscard]] QString mapProvider() const;
   [[nodiscard]] QString timeHourCycle() const;
   [[nodiscard]] QString timeLocale() const;
   [[nodiscard]] bool timeLeadingZero() const;
@@ -346,6 +348,8 @@ public slots:
   qulonglong ResetAppearanceMode();
   qulonglong SetControlStyle(const QString &style);
   qulonglong ResetControlStyle();
+  qulonglong SetMapProvider(const QString &provider, qulonglong expectedRevision);
+  qulonglong ResetMapProvider(qulonglong expectedRevision);
   qulonglong SetTimePreferences(const QString &hourCycle, const QString &localeName,
                                bool leadingZero, bool showPeriod);
   QVariantMap GetTimeZoneStatus();

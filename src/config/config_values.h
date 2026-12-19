@@ -133,6 +133,13 @@ inline const QString darkAppearanceMode = QStringLiteral("dark");
 // Preserve the established dark presentation when upgrading snapshots that
 // predate the appearance-mode setting.
 inline const QString defaultAppearanceMode = darkAppearanceMode;
+inline const QString defaultMapProvider = QStringLiteral("ask");
+
+[[nodiscard]] inline bool isValidMapProvider(const QString &provider) {
+  return provider == defaultMapProvider || provider == QStringLiteral("apple") ||
+         provider == QStringLiteral("google");
+}
+
 inline const QString defaultControlStyle = QStringLiteral("simple");
 
 [[nodiscard]] inline bool isValidControlStyle(const QString &style) {

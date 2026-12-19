@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int expectedSnapshotVersion = 43;
+constexpr int expectedSnapshotVersion = 44;
 const QString busName = QStringLiteral("org.hyprshelld.Config1");
 const QString startupBusName = QStringLiteral("org.hyprshelld.Config1.Startup");
 const QString objectPath = QStringLiteral("/org/hyprshelld/Config1");
@@ -839,7 +839,8 @@ private slots:
     QVERIFY(!bytesSeenAtSignal_.isEmpty());
 
     const auto persisted = QJsonDocument::fromJson(bytesSeenAtSignal_).object();
-    QCOMPARE(persisted.size(), 53);
+    QCOMPARE(persisted.size(), 54);
+    QCOMPARE(persisted.value(QStringLiteral("mapProvider")).toString(), QStringLiteral("ask"));
     QCOMPARE(persisted.value(QStringLiteral("preferredBluetoothAdapter")), QJsonValue(QString()));
     QCOMPARE(persisted.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(persisted.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));
@@ -1770,6 +1771,9 @@ private slots:
     auto failedStyle = proxy.SetControlStyle(QStringLiteral("fluid"));
     failedStyle.waitForFinished();
 
+    auto failedMap = proxy.SetMapProvider(QStringLiteral("apple"), 0);
+    failedMap.waitForFinished();
+
     auto failedTray = proxy.SetTrayOrganization({"Mail"}, {"Mail"}, {}, {});
     failedTray.waitForFinished();
 
@@ -1806,6 +1810,9 @@ private slots:
     QCOMPARE(failedStyle.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
     QCOMPARE(proxy.controlStyle(), QStringLiteral("simple"));
+    QVERIFY(failedMap.isError());
+    QCOMPARE(failedMap.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
+    QCOMPARE(proxy.mapProvider(), QStringLiteral("ask"));
     QVERIFY(failedTray.isError());
     QCOMPARE(failedTray.error().name(),
              QStringLiteral("org.hyprshelld.Config1.Error.PersistenceFailed"));
@@ -2214,6 +2221,49 @@ private slots:
     }
     QTest::qWait(50);
     QCOMPARE(signalCount_, 4);
+  }
+
+  void mapChangesPersistAndRejectRacingFirstUseChoices() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QVERIFY(connectPropertiesSignal());
+    OrgHyprshelldConfig1Interface proxy(busName, objectPath, bus_);
+    QCOMPARE(proxy.mapProvider(), QStringLiteral("ask"));
+    const auto original = readFile(activeFile_);
+    for (const auto &provider : {QString(), QStringLiteral("Apple"), QStringLiteral("https://example.test")}) {
+      auto invalid = proxy.SetMapProvider(provider, 0);
+      invalid.waitForFinished();
+      QVERIFY(invalid.isError());
+      QCOMPARE(invalid.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidMapProvider"));
+    }
+    QCOMPARE(readFile(activeFile_), original);
+    qulonglong revision = 0;
+    for (const auto &provider : {QStringLiteral("apple"), QStringLiteral("google"), QStringLiteral("ask")}) {
+      auto change = provider == QStringLiteral("ask")
+          ? proxy.ResetMapProvider(revision) : proxy.SetMapProvider(provider, revision);
+      change.waitForFinished();
+      QVERIFY2(!change.isError(), qPrintable(change.error().message()));
+      QCOMPARE(change.value(), ++revision);
+      QTRY_COMPARE_WITH_TIMEOUT(signalCount_, static_cast<int>(revision), 1000);
+      QCOMPARE(lastChanged_, (QVariantMap{{"MapProvider", provider}, {"Revision", revision}}));
+      QVERIFY(lastInvalidated_.isEmpty());
+      auto expected = QJsonDocument::fromJson(original).object();
+      expected.insert("mapProvider", provider);
+      expected.insert("revision", QString::number(revision));
+      QCOMPARE(QJsonDocument::fromJson(bytesSeenAtSignal_).object(), expected);
+      QCOMPARE(readFile(recoveryFile_), bytesSeenAtSignal_);
+      auto stale = proxy.SetMapProvider(QStringLiteral("google"), revision - 1);
+      stale.waitForFinished();
+      QVERIFY(stale.isError());
+      QCOMPARE(stale.error().name(), QStringLiteral("org.hyprshelld.Config1.Error.RevisionConflict"));
+      auto unchanged = proxy.SetMapProvider(provider, revision);
+      unchanged.waitForFinished();
+      QVERIFY(!unchanged.isError());
+      QCOMPARE(unchanged.value(), revision);
+      QCOMPARE(proxy.mapProvider(), provider);
+    }
+    QTest::qWait(50);
+    QCOMPARE(signalCount_, 3);
   }
 
   void mutatesAppearanceModeWithStrictEnumValidation() {

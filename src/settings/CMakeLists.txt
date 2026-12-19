@@ -84,6 +84,7 @@ qt_add_qml_module(
         PluginPermissionRow.qml
         ComponentReviewDialog.qml
         ComponentsPage.qml
+        MapSettings.qml
         ColorsPage.qml
         ControlStylePicker.qml
         HyprtoolkitCard.qml

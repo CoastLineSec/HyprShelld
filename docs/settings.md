@@ -721,3 +721,22 @@ server can expose a desktop output and input using a PulseAudio JACK bridge
 or a PipeWire JACK tunnel. HyprShelld can control the endpoints and playback
 streams that the connected server exposes. Use a JACK patchbay for direct
 JACK client routing. [JACK bridge documentation](https://jackaudio.org/faq/pulseaudio_and_jack.html) · [PipeWire JACK tunnel](https://docs.pipewire.org/page_module_jack_tunnel.html)
+
+## Maps
+
+Search for **Maps** in the launcher or open **Settings → Components → Shell
+Applications → Maps**. Choose **Apple Maps** or **Google Maps**. Select **Ask
+on use** to clear a saved preference. The choice applies to all open Contacts,
+Calendar and Email windows for your desktop user.
+
+On your first **View map** or **Directions** action, review the destination and
+choose a service. Leave **Remember across HyprShelld** selected to save the
+choice. Clear it to use the service once. **Cancel** leaves the preference
+unchanged. If saving fails, you can still choose **Open once**.
+
+Opening a card or event makes no map request. **Copy** uses the clipboard.
+Opening a map passes the destination to your default web browser. The browser
+and provider may remember it. Check the destination for apartment numbers or
+entry instructions before sharing it. Directions omit your starting location.
+Your browser may separately ask to use your location. The offline time-zone
+map and location permissions are independent of this choice.

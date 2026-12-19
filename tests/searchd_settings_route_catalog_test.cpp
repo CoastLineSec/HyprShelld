@@ -99,6 +99,7 @@ private slots:
         QStringLiteral("settings.rules|"),
         QStringLiteral("settings.advanced|"),
         QStringLiteral("settings.components|"),
+        QStringLiteral("settings.components.maps|maps"),
         QStringLiteral("settings.hyprland|"),
         QStringLiteral("settings.hyprland.input-devices|"),
         QStringLiteral("settings.hyprland.environment|"),
@@ -175,7 +176,7 @@ private slots:
                        "catalog-session-ecosystem"),
     };
     QCOMPARE(routeManifest(catalog), expected);
-    QCOMPARE(catalog.entries().size(), 81);
+    QCOMPARE(catalog.entries().size(), 82);
 
     QSet<QString> ids;
     for (const auto &entry : catalog.entries()) {

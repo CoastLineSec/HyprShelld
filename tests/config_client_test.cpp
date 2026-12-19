@@ -1604,6 +1604,44 @@ private slots:
     QCOMPARE(client.revisionToken(), QStringLiteral("2"));
   }
 
+  void mapProviderIsSharedAcrossApplicationsAndSavesReportFailure() {
+    QTemporaryDir directory;
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    HyprShelld::ConfigClient settings(bus_, nullptr);
+    HyprShelld::ConfigClient app(bus_, nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(settings.mapProviderSupported() && app.mapProviderSupported(), 3000);
+    QCOMPARE(app.mapProvider(), QStringLiteral("ask"));
+    QSignalSpy changed(&app, &HyprShelld::ConfigClient::mapProviderChanged);
+    QSignalSpy saved(&settings, &HyprShelld::ConfigClient::mapProviderSaveFinished);
+    settings.setMapProvider(QStringLiteral("apple"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(app.mapProvider(), QStringLiteral("apple"), 3000);
+    QCOMPARE(changed.count(), 1);
+    settings.setMapProvider(QStringLiteral("unrecognized"));
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QCOMPARE(settings.lastErrorOperation(), QStringLiteral("map-provider"));
+    QCOMPARE(settings.lastErrorName(), QStringLiteral("org.hyprshelld.Config1.Error.InvalidMapProvider"));
+    QCOMPARE(settings.mapProvider(), QStringLiteral("apple"));
+
+    stopService();
+    QTRY_VERIFY_WITH_TIMEOUT(!app.available() && !settings.available(), 3000);
+    QVERIFY(!app.mapProviderSupported());
+    settings.resetMapProvider();
+    QCOMPARE(saved.count(), 1);
+    QVERIFY(!saved.takeFirst().at(0).toBool());
+    QVERIFY2(startService(directory.path()), qPrintable(processError_));
+    QTRY_VERIFY_WITH_TIMEOUT(settings.mapProviderSupported() && app.mapProviderSupported(), 3000);
+    QCOMPARE(app.mapProvider(), QStringLiteral("apple"));
+    QCOMPARE(changed.count(), 1);
+    settings.resetMapProvider();
+    QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, 3000);
+    QVERIFY(saved.takeFirst().at(0).toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(app.mapProvider(), QStringLiteral("ask"), 3000);
+    QCOMPARE(changed.count(), 2);
+  }
+
   void controlStyleFollowsOtherClientsAndSurvivesServiceRestart() {
     QTemporaryDir directory;
     QVERIFY2(startService(directory.path()), qPrintable(processError_));
@@ -1707,7 +1745,7 @@ private slots:
     const QDBusReply<QVariantMap> snapshot = properties.call(QStringLiteral("GetAll"), interfaceName);
     QVERIFY(snapshot.isValid());
     auto oldProperties = snapshot.value();
-    for (const auto &key : {QStringLiteral("ControlStyle"), QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
+    for (const auto &key : {QStringLiteral("MapProvider"), QStringLiteral("ControlStyle"), QStringLiteral("FontFamily"), QStringLiteral("IconTheme"),
                            QStringLiteral("TimeShowSeconds"), QStringLiteral("LockLoginSettingsJson"),
                            QStringLiteral("IdleLockSettingsJson"), QStringLiteral("BarAttachmentMode"),
                            QStringLiteral("DockPinnedDesktopId"), QStringLiteral("DockPinnedDesktopIds"),
@@ -1724,6 +1762,11 @@ private slots:
     HyprShelld::ConfigClient client(bus_, nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(client.available(), 3000);
     QVERIFY(client.timePreferencesSupported());
+    QVERIFY(!client.mapProviderSupported());
+    QCOMPARE(client.mapProvider(), QStringLiteral("ask"));
+    QSignalSpy saved(&client, &HyprShelld::ConfigClient::mapProviderSaveFinished);
+    client.setMapProvider(QStringLiteral("google"));
+    QVERIFY(!saved.takeFirst().at(0).toBool());
     QVERIFY(!client.controlStyleSupported());
     QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
     client.setControlStyle(QStringLiteral("fluid"));
@@ -1767,6 +1810,10 @@ private slots:
 
   void malformedSharedPresentationNeverReplacesClientProjection_data() {
     QTest::addColumn<QVariantMap>("properties");
+    QTest::newRow("map-no-revision") << QVariantMap{{"MapProvider", "apple"}};
+    QTest::newRow("map-wrong-type") << QVariantMap{{"MapProvider", true}, {"Revision", qulonglong(1)}};
+    QTest::newRow("map-invalid-id") << QVariantMap{{"MapProvider", "Apple"}, {"Revision", qulonglong(1)}};
+    QTest::newRow("map-reused-revision") << QVariantMap{{"MapProvider", "google"}, {"Revision", qulonglong(0)}};
     QTest::newRow("style-no-revision") << QVariantMap{{"ControlStyle", "fluid"}};
     QTest::newRow("style-wrong-type") << QVariantMap{{"ControlStyle", true}, {"Revision", qulonglong(1)}};
     QTest::newRow("style-invalid-id") << QVariantMap{{"ControlStyle", "Simple"}, {"Revision", qulonglong(1)}};
@@ -1880,6 +1927,7 @@ private slots:
     QVERIFY(!client.available());
     QVERIFY(client.fontFamily().isEmpty());
     QCOMPARE(client.controlStyle(), QStringLiteral("simple"));
+    QCOMPARE(client.mapProvider(), QStringLiteral("ask"));
     QVERIFY(!client.timeShowSeconds());
     QCOMPARE(client.dockIconSize(), 42U);
     QCOMPARE(client.standaloneDockEdge(), QStringLiteral("bottom"));

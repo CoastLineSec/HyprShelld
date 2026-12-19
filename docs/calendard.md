@@ -75,6 +75,10 @@ or your preferred calendar app to manage those events.
 
 ## Add and edit events
 
+Use **Copy**, **View map** or **Directions** below a physical event location.
+Review the destination before opening it. This works even for read-only events
+and uses the desktop [Maps preference](settings.md#maps).
+
 1. Select a day and choose **New event**, or press Ctrl+N.
 2. Choose a writable **Calendar** and enter a title, start and end, and optional
    location and notes. New events initially use the local calendar when it is

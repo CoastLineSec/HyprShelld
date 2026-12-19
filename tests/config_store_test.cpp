@@ -28,7 +28,7 @@ using HyprShelld::SearchFilesystemRoots;
 
 namespace {
 
-constexpr int currentConfigFormatVersion = 43;
+constexpr int currentConfigFormatVersion = 44;
 
 QByteArray futureSnapshot() {
   const QJsonObject snapshot{
@@ -363,6 +363,61 @@ private slots:
     for (const auto &value : {QJsonValue("unknown"), QJsonValue(1), QJsonValue(QJsonValue::Undefined)}) {
       auto profile = QJsonDocument::fromJson(bytes).object();
       profile.insert("controlStyle", value);
+      QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
+      const auto recovered = store.load();
+      QVERIFY2(recovered.success, qPrintable(recovered.error));
+      QCOMPARE(recovered.recoveryState, ConfigRecoveryState::Recovered);
+      QCOMPARE(recovered.state, saved);
+      QCOMPARE(readFile(paths.activeFile), bytes);
+    }
+  }
+
+  void version43StartsWithNoChosenMapProvider() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    auto original = store.load();
+    QVERIFY(original.success);
+    auto old = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    old.insert("formatVersion", 43);
+    old.remove("mapProvider");
+    old.insert("controlStyle", "structured");
+    old.insert("revision", "9007199254740993");
+    QVERIFY(writeFile(paths.activeFile, QJsonDocument(old).toJson()));
+    const auto migrated = store.load();
+    QVERIFY2(migrated.success, qPrintable(migrated.error));
+    original.state.controlStyle = QStringLiteral("structured");
+    original.state.revision = 9007199254740993ULL;
+    QCOMPARE(migrated.state, original.state);
+    const auto current = QJsonDocument::fromJson(readFile(paths.activeFile)).object();
+    QCOMPARE(current.value("formatVersion").toInt(), currentConfigFormatVersion);
+    QCOMPARE(current.value("mapProvider").toString(), QStringLiteral("ask"));
+    QCOMPARE(readFile(paths.activeFile), readFile(paths.recoveryFile));
+  }
+
+  void mapProviderRejectsInvalidWritesAndRecoversLastGoodChoice() {
+    QTemporaryDir directory;
+    const auto paths = pathsFor(directory.path());
+    const ConfigStore store(paths);
+    const auto initial = store.load();
+    QVERIFY(initial.success);
+    auto saved = initial.state;
+    saved.mapProvider = QStringLiteral("apple");
+    ++saved.revision;
+    QString error;
+    QVERIFY2(store.persist(initial.state, saved, std::nullopt, error), qPrintable(error));
+    QCOMPARE(store.load().state, saved);
+    const auto bytes = readFile(paths.activeFile);
+    auto invalid = saved;
+    invalid.mapProvider = QStringLiteral("Apple");
+    ++invalid.revision;
+    QVERIFY(!store.persist(saved, invalid, std::nullopt, error));
+    QVERIFY(!store.retireLegacyWorkspaceSettings(invalid, error));
+    QCOMPARE(readFile(paths.activeFile), bytes);
+    QCOMPARE(readFile(paths.recoveryFile), bytes);
+    for (const auto &value : {QJsonValue("unknown"), QJsonValue(1), QJsonValue(QJsonValue::Undefined)}) {
+      auto profile = QJsonDocument::fromJson(bytes).object();
+      profile.insert("mapProvider", value);
       QVERIFY(writeFile(paths.activeFile, QJsonDocument(profile).toJson()));
       const auto recovered = store.load();
       QVERIFY2(recovered.success, qPrintable(recovered.error));
@@ -2564,7 +2619,8 @@ private slots:
 
     const auto object =
         QJsonDocument::fromJson(readFile(paths.activeFile)).object();
-    QCOMPARE(object.size(), 53);
+    QCOMPARE(object.size(), 54);
+    QCOMPARE(object.value(QStringLiteral("mapProvider")).toString(), QStringLiteral("ask"));
     QCOMPARE(object.value(QStringLiteral("controlStyle")).toString(), QStringLiteral("simple"));
     QCOMPARE(object.value(QStringLiteral("automaticTimeZone")), QJsonValue(false));
     QCOMPARE(object.value(QStringLiteral("timeFormatSharing")), QJsonValue(false));

@@ -46,6 +46,7 @@ qt_add_qml_module(
         ShellScrollBar.qml
         ShellScrollView.qml
         ShellChoice.qml
+        LocationActions.qml
         ControlSurface.qml
         ChoiceIndicator.qml
         ShellSwitchIndicator.qml

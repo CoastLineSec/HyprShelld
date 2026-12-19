@@ -33,3 +33,11 @@ Local cards live in the user's private data directory under
 `hyprshelld/contactsd`. They work offline and do not require an online account.
 The application follows the desktop control style, palette and animation
 preferences.
+
+## Open a location
+
+Under an address choose **Copy**, **View map** or **Directions**. Ordinary street
+addresses can open directly with a saved provider. Review multi-line addresses
+and remove private instructions before opening them. The review changes only
+the destination sent to the browser. See [Maps](settings.md#maps) to change
+the provider for all applications.

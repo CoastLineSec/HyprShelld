@@ -186,6 +186,7 @@ bool ConfigService::syncHyprlandWindowSpacing() const {
 
 QString ConfigService::appearanceMode() const { return state_.appearanceMode; }
 QString ConfigService::controlStyle() const { return state_.controlStyle; }
+QString ConfigService::mapProvider() const { return state_.mapProvider; }
 
 QString ConfigService::timeHourCycle() const { return state_.timeHourCycle; }
 QString ConfigService::timeLocale() const { return state_.timeLocale; }
@@ -900,6 +901,25 @@ qulonglong ConfigService::SetAppearanceMode(const QString &mode) {
 
 qulonglong ConfigService::ResetAppearanceMode() {
   return setAppearanceMode(ConfigValues::defaultAppearanceMode);
+}
+
+qulonglong ConfigService::SetMapProvider(const QString &provider, const qulonglong expectedRevision) {
+  if (!ConfigValues::isValidMapProvider(provider)) {
+    reportError(QStringLiteral("org.hyprshelld.Config1.Error.InvalidMapProvider"),
+                QStringLiteral("Map provider must be ask, apple, or google"));
+    return state_.revision;
+  }
+  if (expectedRevision != state_.revision) {
+    reportError(revisionConflictError, QStringLiteral("Settings changed. Load the saved settings before retrying"));
+    return state_.revision;
+  }
+  auto next = state_;
+  next.mapProvider = provider;
+  return persistSharedPreferences(std::move(next));
+}
+
+qulonglong ConfigService::ResetMapProvider(const qulonglong expectedRevision) {
+  return SetMapProvider(ConfigValues::defaultMapProvider, expectedRevision);
 }
 
 qulonglong ConfigService::SetControlStyle(const QString &style) {
@@ -2341,6 +2361,8 @@ void ConfigService::publishChange(const ConfigState &previous) const {
   if (state_.appearanceMode != previous.appearanceMode) {
     changed.insert(QStringLiteral("AppearanceMode"), state_.appearanceMode);
   }
+  if (state_.mapProvider != previous.mapProvider)
+    changed.insert(QStringLiteral("MapProvider"), state_.mapProvider);
   if (state_.controlStyle != previous.controlStyle)
     changed.insert(QStringLiteral("ControlStyle"), state_.controlStyle);
   if (state_.timeHourCycle != previous.timeHourCycle ||

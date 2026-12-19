@@ -184,6 +184,8 @@ qt_add_qml_module(
         coordinator_client.h
         config_client.cpp
         config_client.h
+        maps.h
+        maps.cpp
         wallpaper_client.cpp
         wallpaper_client.h
         wallpaper_presentation_client.cpp

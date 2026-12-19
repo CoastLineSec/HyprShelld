@@ -565,6 +565,9 @@ private slots:
             QStringLiteral("property=ControlStyle:s:read"),
             QStringLiteral("annotation=property:ControlStyle:org.freedesktop."
                            "DBus.Property.EmitsChangedSignal:true"),
+            QStringLiteral("property=MapProvider:s:read"),
+            QStringLiteral("annotation=property:MapProvider:org.freedesktop."
+                           "DBus.Property.EmitsChangedSignal:true"),
             QStringLiteral("property=AppearanceAutomationSource:s:read"),
             QStringLiteral("annotation=property:AppearanceAutomationSource:org."
                            "freedesktop.DBus.Property.EmitsChangedSignal:true"),
@@ -926,6 +929,13 @@ private slots:
             QStringLiteral("arg=method:SetControlStyle:revision:t:out"),
             QStringLiteral("method=ResetControlStyle"),
             QStringLiteral("arg=method:ResetControlStyle:revision:t:out"),
+            QStringLiteral("method=SetMapProvider"),
+            QStringLiteral("arg=method:SetMapProvider:provider:s:in"),
+            QStringLiteral("arg=method:SetMapProvider:expectedRevision:t:in"),
+            QStringLiteral("arg=method:SetMapProvider:revision:t:out"),
+            QStringLiteral("method=ResetMapProvider"),
+            QStringLiteral("arg=method:ResetMapProvider:expectedRevision:t:in"),
+            QStringLiteral("arg=method:ResetMapProvider:revision:t:out"),
             QStringLiteral("method=SetAppearanceAutomation"),
             QStringLiteral("arg=method:SetAppearanceAutomation:source:s:in"),
             QStringLiteral(
