@@ -96,6 +96,7 @@ TestCase {
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "attachment-warning-" + style + "-" + layout, mode, state: "attachment-warning", style, layout});
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
+                rows.push({tag: "confirmation-" + style + "-" + layout, mode, state: "confirmation", style, layout});
                 rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "formatting-" + style + "-" + layout, mode, state: "formatting", style, layout});
@@ -492,7 +493,7 @@ TestCase {
         const withFiles = ["received", "attachment-warning", "invitation", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
-            height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
+            height: data.layout === "wide" ? 820 : withFiles || data.state === "confirmation" ? 760 : data.layout === "minimum" ? 480 : 620
         });
         verify(window !== null);
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
@@ -751,7 +752,7 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "links", "reply", "sender", "new-message", "compose-account"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "confirmation", "links", "reply", "sender", "new-message", "compose-account"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
             const compose = ["new-message", "compose-account"].includes(data.state);
@@ -779,7 +780,8 @@ TestCase {
             window.mail.canFetchOlder = true;
             window.mail.messages = messages().filter(message => unified || message.profileId === profileId)
                 .map(message => ({profileId, folderId, messageId: message.messageId,
-                    subject: withFiles && message.messageId === "design" ? "Saturday print workshop"
+                    subject: data.state === "confirmation" && message.messageId === "design" ? "Your event booking is confirmed"
+                        : withFiles && message.messageId === "design" ? "Saturday print workshop"
                         : message.profileId === "studio" ? "Color proofs for the exhibition" : message.subject,
                     senderName: sent ? "Me" : message.senderName,
                     senderAddress: sent ? message.profileId === "studio" ? "hello@studio.test" : "art@coastline.test" : message.senderAddress,
@@ -1006,6 +1008,24 @@ TestCase {
                     verify(point.x >= -0.5 && point.x + item.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + item.height <= window.height + 0.5);
                 }
+            } else if (data.state === "confirmation") {
+                window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
+                    replyReady: true, calendarEligible: true, calendarSuggestion: {title: "Saturday print workshop",
+                        when: "Saturday, January 16, 2027 · 10:00 AM – 12:00 PM · America/Detroit", location: "42 Main Street, Detroit, MI",
+                        external: false, estimatedEnd: false},
+                    plainText: "Hi Alex,\n\nYour booking is confirmed. We’ll bring the paper and ink.\n\nEvent: Saturday print workshop\nWhen: 16 Jan 2027, 10 AM – 12 PM America/Detroit\nLocation: 42 Main Street, Detroit, MI"};
+                const reader = findChild(window, window.view.compact ? "emailCompactReader" : "emailWideReader");
+                const card = findChild(reader, "emailCalendarSuggestion");
+                tryVerify(() => card.visible && card.enabled);
+                verify(waitForRendering(reader));
+                for (const key of ["Title", "Time", "Location", "Actions", "Add", "Dismiss"]) {
+                    const item = findChild(card, "emailCalendarSuggestion" + key);
+                    verify(item.visible && item.enabled, key);
+                    const p = item.mapToItem(window.captureRoot, 0, 0);
+                    verify(p.x >= -0.5 && p.x + item.width <= window.width + 0.5, key);
+                    verify(p.y >= -0.5 && p.y + item.height <= window.height + 0.5, key);
+                }
+                compare(window.mail.calendarRequests, 0);
             } else if (data.state === "invitation") {
                 const file = {id: "invitation", name: "Print workshop.ics", mimeType: "text/calendar",
                     size: 1271, downloadable: true};

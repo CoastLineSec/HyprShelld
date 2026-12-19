@@ -26,6 +26,9 @@ Item {
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
+    readonly property bool calendarReady: canRespond && !localBusy && !syncing && !messageList.selecting
+        && !!mail.reviewCalendarSuggestion && !!mail.dismissCalendarSuggestion && !mail.reading?.calendarBusy
+        && !!selectedMessage.messageId && mail.reading?.messageId === selectedMessage.messageId
     readonly property bool downloading: mail.transfer?.state === "downloading"
     readonly property bool unsavedChanges: preferencesDialog.dirty || drafts.unsavedChanges || !!preview?.busy
         || replyDialog.saving || !!mail.receivedStore?.exporting
@@ -332,6 +335,17 @@ Item {
         else if (!sideBySide)
             readingDialog.open();
         mail.selectMessage(messageId);
+    }
+
+    function handleCalendarSuggestion(messageId, dismiss) {
+        if (!calendarReady || selectedMessageId !== messageId || !mail.reading.calendarSuggestion?.title
+                || !mail.reading.calendarSuggestion.when || !(reader.visible || readingDialog.opened)
+                || mail.reading.calendarEligible !== true || !["loaded", "cached"].includes(mail.reading.state))
+            return;
+        if (dismiss)
+            mail.dismissCalendarSuggestion(messageId);
+        else
+            mail.reviewCalendarSuggestion(messageId);
     }
 
     function changeFlags(ids, action, reader) {
@@ -806,6 +820,8 @@ Item {
                 onRespondRequested: operation => replyDialog.show(operation)
                 onCheckAttachmentsRequested: root.mail.checkAttachments()
                 onLinkReviewRequested: source => linkReview.show(source)
+                calendarReady: root.calendarReady
+                onCalendarRequested: (messageId, dismiss) => root.handleCalendarSuggestion(messageId, dismiss)
                 contactsAvailable: !!root.activeContacts
                 onContactsRequested: () => contactDialog.show()
                 sourceAccount: root.selectedProfile.accountName || ""
@@ -1129,6 +1145,8 @@ Item {
             onRespondRequested: operation => replyDialog.show(operation)
             onCheckAttachmentsRequested: root.mail.checkAttachments()
             onLinkReviewRequested: source => linkReview.show(source)
+            calendarReady: root.calendarReady
+            onCalendarRequested: (messageId, dismiss) => root.handleCalendarSuggestion(messageId, dismiss)
             contactsAvailable: !!root.activeContacts
             onContactsRequested: () => contactDialog.show()
             sourceAccount: root.selectedProfile.accountName || ""

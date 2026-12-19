@@ -111,6 +111,11 @@ add_test(NAME emaild-authorization COMMAND
 set_tests_properties(emaild-authorization PROPERTIES TIMEOUT 45
     LABELS "email;dbus")
 
+qt_add_executable(hyprshelld-confirmation-event-test confirmation_event_test.cpp)
+target_link_libraries(hyprshelld-confirmation-event-test PRIVATE hyprshelld-email-client Qt6::Test)
+add_test(NAME confirmation-event COMMAND hyprshelld-confirmation-event-test)
+set_tests_properties(confirmation-event PROPERTIES TIMEOUT 30 LABELS email)
+
 foreach(kind IN ITEMS export pdf calendar)
     qt_add_executable(hyprshelld-email-attachment-${kind}-test attachment_${kind}_test.cpp)
     target_include_directories(hyprshelld-email-attachment-${kind}-test PRIVATE "${PROJECT_SOURCE_DIR}/src")

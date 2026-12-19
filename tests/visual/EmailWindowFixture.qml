@@ -201,6 +201,9 @@ ApplicationWindow {
             canFetchOlder = false;
         }
         property var reading: ({})
+        property int calendarRequests: 0
+        function reviewCalendarSuggestion(id) { ++calendarRequests; }
+        function dismissCalendarSuggestion(id) { ++calendarRequests; }
         property int openedLinks: 0
         function openMessageLink(messageId, index, url) {
             ++openedLinks;

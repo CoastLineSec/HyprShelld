@@ -16,6 +16,8 @@ ShellSectionBackground {
     property bool lifecycleBlocked: false
     property bool showBackButton: false
     property bool canRespond: false
+    property bool calendarReady: false
+    signal calendarRequested(string messageId, bool dismiss)
     property bool contactsAvailable: false
     signal contactsRequested()
     property bool canManage: false
@@ -34,6 +36,9 @@ ShellSectionBackground {
     readonly property bool hasMessage: !!message && !!message.messageId
     readonly property string readState: hasMessage && message.metadataOnly === true
         && reading.messageId === message.messageId ? reading.state || "" : ""
+    readonly property var suggestion: (readState === "loaded" || readState === "cached")
+        && reading.calendarEligible === true && reading.calendarSuggestion?.title && reading.calendarSuggestion.when
+        ? reading.calendarSuggestion : null
     readonly property bool headersOnly: message.metadataOnly === true && readState !== "loaded" && readState !== "cached"
     readonly property string plainText: !hasMessage || headersOnly ? ""
         : message.metadataOnly === true ? reading.plainText || "" : message.bodyText || ""
@@ -67,6 +72,14 @@ ShellSectionBackground {
         if (viewport)
             viewport.contentY = viewport.originY;
         body.deselect();
+    }
+
+    component EventDetail: Label {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        textFormat: Text.PlainText
+        color: ShellTheme.onSurface
+        wrapMode: Text.Wrap
     }
 
     component FlagAction: EmailButton {
@@ -415,6 +428,95 @@ ShellSectionBackground {
                             view.contentY = Math.max(view.originY,
                                 Math.min(attachmentArea.y, view.originY + view.contentHeight - view.height));
                             attachmentArea.forceActiveFocus(Qt.TabFocusReason);
+                        }
+                    }
+                }
+                ShellSectionBackground {
+                    id: eventCard
+                    objectName: "emailCalendarSuggestion"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !!root.suggestion
+                    enabled: visible && root.calendarReady && !root.lifecycleBlocked && !root.reading.calendarBusy
+                    implicitHeight: eventDetails.implicitHeight + eventDetails.anchors.margins * 2
+                    color: ShellTheme.well
+                    emphasis: ControlMetrics.highContrast ? ShellTheme.onSurface : Qt.alpha(ShellTheme.primary, 0.34)
+                    ColumnLayout {
+                        id: eventDetails
+                        anchors.fill: parent
+                        anchors.margins: ControlMetrics.precise || eventCard.width < 340 ? 10 : 14
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            EmailIcon { name: "snoozed"; color: ShellTheme.accentText }
+                            EventDetail {
+                                text: qsTr("Event detected")
+                                font.weight: Font.DemiBold
+                                font.pixelSize: 13
+                                color: ShellTheme.accentText
+                            }
+                            EmailButton {
+                                objectName: "emailCalendarSuggestionDismiss"
+                                flat: true
+                                text: qsTr("Dismiss")
+                                Accessible.name: qsTr("Dismiss this calendar suggestion")
+                                implicitHeight: ControlMetrics.precise ? 30 : 34
+                                implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
+                                horizontalPadding: 8
+                                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                                onClicked: root.calendarRequested(root.message.messageId, true)
+                            }
+                        }
+                        EventDetail {
+                            objectName: "emailCalendarSuggestionTitle"
+                            text: root.suggestion?.title || ""
+                            font.pixelSize: ControlMetrics.precise ? 16 : 18
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
+                        }
+                        EventDetail {
+                            objectName: "emailCalendarSuggestionTime"
+                            text: root.suggestion?.when || ""
+                        }
+                        EventDetail {
+                            objectName: "emailCalendarSuggestionEstimate"
+                            visible: root.suggestion?.estimatedEnd === true
+                            text: qsTr("Check the estimated end time before saving.")
+                            color: ShellTheme.onSurfaceMuted
+                            font.pixelSize: 12
+                        }
+                        EventDetail {
+                            objectName: "emailCalendarSuggestionLocation"
+                            visible: !!text
+                            text: root.suggestion?.location || ""
+                            color: ShellTheme.onSurfaceMuted
+                        }
+                        LocationActions {
+                            objectName: "emailCalendarSuggestionActions"
+                            destination: root.suggestion?.location || ""
+                        }
+                        EmailButton {
+                            objectName: "emailCalendarSuggestionAdd"
+                            Layout.topMargin: 4
+                            Layout.maximumWidth: eventDetails.width
+                            implicitHeight: ControlMetrics.precise ? 34 : 40
+                            implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
+                            highlighted: true
+                            text: root.reading.calendarBusy ? qsTr("Opening…")
+                                : root.suggestion?.external ? qsTr("Open in Default Calendar") : qsTr("Add to Calendar")
+                            Accessible.description: qsTr("Review event details before saving")
+                            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                            onClicked: root.calendarRequested(root.message.messageId, false)
+                        }
+                        EventDetail {
+                            objectName: "emailCalendarSuggestionError"
+                            visible: !!text
+                            text: root.suggestion ? root.reading.calendarError || "" : ""
+                            color: ShellTheme.error
+                            Accessible.role: Accessible.AlertMessage
                         }
                     }
                 }

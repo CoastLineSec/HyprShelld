@@ -568,6 +568,23 @@ Outlook items are unsupported. Fastmail files require a download method
 available on the authorized API host. If a file is unavailable or too large,
 use the provider's own mail application.
 
+### Add a confirmation to Calendar
+
+Open a received message to look for an **Event detected** card above the
+body. Choose **Add to Calendar**, check the dates, location and time zone,
+then save in Calendard. **Dismiss** hides a suggestion for this session.
+A physical address uses your desktop [Maps preference](settings.md#maps).
+An invitation file takes priority over a suggestion from the text.
+
+Emaild checks the readable text locally. It recognizes common English
+booking, appointment, meeting, ticket, delivery and travel confirmations
+with clear dates and times. For example, a dinner confirmation might say
+“Date: January 15, 2027” and “Time: 7:00 PM” on separate lines. With no
+specified zone, check the suggested local time, especially when travelling.
+A missing end time can produce a suggested one-hour duration. Ambiguous
+dates, unsupported zones, quoted replies and multiple schedules may yield
+no suggestion. Junk, Trash, Sent and drafts are excluded.
+
 ### Review a calendar invitation
 
 An invitation with a physical location offers **Copy**, **View map** and

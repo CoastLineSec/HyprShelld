@@ -8,6 +8,7 @@ qt_add_library(hyprshelld-email-client STATIC
     attachment_export.cpp attachment_export.h
     attachment_pdf.cpp attachment_pdf.h
     attachment_calendar.cpp attachment_calendar.h
+    confirmation_event.cpp confirmation_event.h
     draft_message.cpp draft_message.h
     local_file.cpp local_file.h
     message_import.cpp message_import.h

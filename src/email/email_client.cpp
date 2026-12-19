@@ -4,6 +4,12 @@
 #include "email_formatting.h"
 #include "email_spelling.h"
 #include "message_link.h"
+#include "confirmation_event.h"
+#include "application/mail_event.h"
+#include "application/calendar_app_preference.h"
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#include <QLocale>
 
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
@@ -1818,8 +1824,7 @@ bool EmailClient::calendarEligible(const MessageSource &source) const
         const auto folder = entry.toMap();
         if (folder.value(u"folderId"_s) == source.folder) {
             const auto role = folder.value(u"role"_s).toString();
-            return role == u"inbox" || role == u"archive" || role == u"folder" || role == u"label"
-                || role == u"all" || role == u"important" || role == u"flagged";
+            return Organization::allows(u"junk", role, u"junk");
         }
     }
     return false;
@@ -1828,7 +1833,7 @@ bool EmailClient::calendarEligible(const MessageSource &source) const
 QVariantMap EmailClient::reading() const
 {
     auto result = reading_;
-    if (result.contains(u"attachments"_s))
+    if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s))
         result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
     if (replySource_)
         result.insert(u"replyIdentityId"_s, replyIdentityId());
@@ -3036,6 +3041,8 @@ void EmailClient::clearReading()
 {
     setVisibleMessage({});
     replySource_.reset();
+    ++calendarGeneration_;
+    calendarDraft_.clear();
     cancelAttachment();
     if (draftCall_ && isResponse(draftOperation_))
         finishDraft({}, tr("The message changed. Check Local drafts before trying again."));
@@ -3403,6 +3410,108 @@ bool EmailClient::openMessageLink(const QString &messageId, int index, const QSt
     return openReviewedLink(reading_.value(u"links"_s).toList(), index, expectedUrl);
 }
 
+void EmailClient::detectCalendarSuggestion()
+{
+    const auto id = reading_.value(u"messageId"_s).toString();
+    const auto source = messageSources_.value(id);
+    if (!replySource_ || replySource_->sent || replySource_->plainBody.isEmpty()
+        || !calendarEligible(source) || dismissedSuggestions_.contains(id)
+        || reading_.value(u"moreAttachments"_s).toBool())
+        return;
+    // Prefer the actual invitation to a second guess from the mail text.
+    for (const auto &part : reading_.value(u"attachments"_s).toList()) {
+        const auto item = part.toMap();
+        if (item.value(u"mimeType"_s).toString().startsWith(u"text/calendar", Qt::CaseInsensitive)
+            || item.value(u"name"_s).toString().endsWith(u".ics", Qt::CaseInsensitive))
+            return;
+    }
+    const auto sender = EmailRecipients::mailbox(replySource_->sender).address;
+    if (sender.isEmpty())
+        return;
+    auto *job = new QFutureWatcher<QVariantMap>(this);
+    connect(job, &QFutureWatcher<QVariantMap>::finished, this,
+        [this, job, id, generation = calendarGeneration_] {
+            job->deleteLater();
+            if (calendarGeneration_ != generation || reading_.value(u"messageId"_s) != id
+                || !available() || !calendarEligible(messageSources_.value(id)))
+                return;
+            auto draft = job->result();
+            if (draft.isEmpty())
+                return;
+            const bool external = draft.take(u"external"_s).toBool();
+            const auto day = [](const QVariant &value) {
+                return QLocale().toString(QDate::fromString(value.toString(), Qt::ISODate), QLocale::LongFormat);
+            };
+            const auto time = [](const QVariant &value) {
+                return QLocale().toString(QTime::fromString(value.toString(), u"HH:mm"_s), QLocale::ShortFormat);
+            };
+            const bool allDay = draft.value(u"allDay"_s).toBool();
+            auto when = day(draft.value(u"startDate"_s));
+            if (!allDay)
+                when += u" · "_s + time(draft.value(u"startTime"_s));
+            if (draft.value(u"startDate"_s) != draft.value(u"endDate"_s))
+                when += u" – "_s + day(draft.value(u"endDate"_s)) + (allDay ? QString{} : u" · "_s);
+            else if (!allDay)
+                when += u" – "_s;
+            when += allDay ? tr(" · All day")
+                : time(draft.value(u"endTime"_s)) + u" · "_s + draft.value(u"timeZone"_s).toString();
+            reading_[u"calendarSuggestion"_s] = QVariantMap{
+                {u"title"_s, draft.value(u"title"_s)}, {u"location"_s, draft.value(u"location"_s)},
+                {u"when"_s, when}, {u"estimatedEnd"_s, draft.value(u"estimatedEnd"_s)}, {u"external"_s, external}};
+            calendarDraft_ = std::move(draft);
+            emit readingChanged();
+        });
+    job->setFuture(QtConcurrent::run([sender, subject = replySource_->subject, text = replySource_->plainBody] {
+        auto draft = confirmationEvent(sender, subject, text);
+        if (!validMailEvent(draft))
+            return QVariantMap{};
+        draft.insert(u"external"_s, !calendardIsDefault());
+        return draft;
+    }));
+}
+
+bool EmailClient::currentSuggestion(const QString &id) const
+{
+    return available() && !calendarDraft_.isEmpty() && !reading_.value(u"calendarBusy"_s).toBool()
+        && reading_.value(u"messageId"_s) == id && calendarEligible(messageSources_.value(id))
+        && draftBindings_.contains(mailboxScopes_.value(messageSources_.value(id).profile));
+}
+
+void EmailClient::dismissCalendarSuggestion(const QString &id)
+{
+    if (!currentSuggestion(id))
+        return;
+    if (dismissedSuggestions_.size() == 256)
+        dismissedSuggestions_.removeFirst();
+    dismissedSuggestions_.append(id);
+    calendarDraft_.clear();
+    reading_.remove(u"calendarError"_s);
+    reading_.remove(u"calendarSuggestion"_s);
+    emit readingChanged();
+}
+
+void EmailClient::reviewCalendarSuggestion(const QString &id)
+{
+    if (!currentSuggestion(id))
+        return;
+    const bool external = reading_.value(u"calendarSuggestion"_s).toMap().value(u"external"_s).toBool();
+    reading_[u"calendarBusy"_s] = true;
+    reading_.remove(u"calendarError"_s);
+    auto *job = new QFutureWatcher<QString>(this);
+    connect(job, &QFutureWatcher<QString>::finished, this, [this, job, generation = calendarGeneration_] {
+        job->deleteLater();
+        if (calendarGeneration_ != generation)
+            return;
+        reading_.remove(u"calendarBusy"_s);
+        reading_[u"calendarError"_s] = job->result();
+        emit readingChanged();
+    });
+    job->setFuture(QtConcurrent::run([draft = calendarDraft_, external, bus = connection_] {
+        return reviewMailEvent(bus, draft, external);
+    }));
+    emit readingChanged();
+}
+
 void EmailClient::checkAttachments()
 {
     if (reading_.value(u"checkAttachments"_s).toBool())
@@ -3459,11 +3568,15 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
             if (!previous.isEmpty() && reading_.value(u"state"_s) != u"loaded"_s
                 && reading_.value(u"state"_s) != u"cached"_s && !reading_.contains(u"attachments"_s)) {
                 reading_ = previous;
+                reading_.remove(u"calendarSuggestion"_s);
+                reading_.remove(u"calendarError"_s);
+                reading_.remove(u"calendarBusy"_s);
                 replySource_ = priorSource;
                 reading_.insert(u"checkFailed"_s, true);
             } else if (reading_.isEmpty()) {
                 reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"unavailable"_s}};
             }
+            detectCalendarSuggestion();
             emit readingChanged();
         });
     emit readingChanged();

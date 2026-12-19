@@ -172,6 +172,8 @@ public:
     Q_INVOKABLE void setVisibleMessage(const QString &messageId);
     Q_INVOKABLE bool openMessageLink(const QString &messageId, int index, const QString &expectedUrl);
     Q_INVOKABLE void checkAttachments();
+    Q_INVOKABLE void reviewCalendarSuggestion(const QString &messageId);
+    Q_INVOKABLE void dismissCalendarSuggestion(const QString &messageId);
     Q_INVOKABLE void downloadAttachment(const QString &id);
     Q_INVOKABLE void downloadAllAttachments();
     Q_INVOKABLE void cancelAttachment();
@@ -309,6 +311,11 @@ private:
         bool operator==(const MessageSource &) const = default;
     };
     bool calendarEligible(const MessageSource &source) const;
+    void detectCalendarSuggestion();
+    bool currentSuggestion(const QString &messageId) const;
+    QVariantMap calendarDraft_;
+    QStringList dismissedSuggestions_;
+    quint64 calendarGeneration_ = 0;
     QHash<QString, MessageSource> messageSources_;
     bool appendConversations(const QVariant &groups, const QString &selected,
                              const QHash<QString, QVariantList> &filing, QVariantList &headers,

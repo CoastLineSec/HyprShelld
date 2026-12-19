@@ -1814,6 +1814,81 @@ private slots:
         QCOMPARE(runtime.draftCalls, 2);
     }
 
+    void localConfirmationSuggestion_data()
+    {
+        QTest::addColumn<QString>("role");
+        QTest::addColumn<bool>("invitation");
+        QTest::addColumn<bool>("suggest");
+        QTest::newRow("inbox") << QString("inbox") << false << true;
+        QTest::newRow("junk") << QString("junk") << false << false;
+        QTest::newRow("structured-precedence") << QString("inbox") << true << false;
+        QTest::newRow("gmail-archive") << QString("gmailArchive") << false << true;
+    }
+
+    void localConfirmationSuggestion()
+    {
+        QFETCH(QString, role);
+        QFETCH(bool, invitation);
+        QFETCH(bool, suggest);
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        auto folders = filingChoices();
+        auto inbox = folders.first().toMap();
+        inbox["role"] = role;
+        folders[0] = inbox;
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, folders}};
+        const QVariantMap headers{{"sender", "Reservations <reservations@example.test>"},
+            {"subject", "Dinner reservation confirmed"}, {"messageId", "<dinner@example.test>"},
+            {"receivedAtUtcMs", 1725728376000LL}, {"sent", false}, {"to", QStringList{"me@example.test"}},
+            {"cc", QStringList{}}, {"replyTo", QStringList{}}, {"references", QStringList{}}};
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText",
+            "Your reservation is confirmed.\nDate: January 15, 2027\nTime: 7:00 PM\nLocation: The Oak Room"}};
+        if (invitation) {
+            using namespace HyprShelld::Emaild;
+            runtime.bodyOverrides["attachments"] = partList({receivedPart(u"cal", u"invite.ics", u"text/calendar", 320)});
+        }
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_COMPARE(client.messages().size(), 1);
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        if (suggest) {
+            // Invalidate the open reader before any queued worker result can
+            // be applied and ensure a new read has its own generation.
+            client.selectMessage({});
+            QVERIFY(client.reading().isEmpty());
+            bool switched = false;
+            const auto watch = connect(&client, &EmailClient::readingChanged, this, [&] {
+                if (!switched && client.reading().value("state") == QStringLiteral("loaded")) {
+                    switched = true;
+                    client.selectMessage({});
+                }
+            });
+            client.selectMessage(messageId);
+            QTRY_VERIFY(switched);
+            disconnect(watch);
+            QVERIFY(client.reading().isEmpty());
+            client.selectMessage(messageId);
+            QTRY_VERIFY(client.reading().contains("calendarSuggestion"));
+            const auto card = client.reading().value("calendarSuggestion").toMap();
+            QVERIFY(client.reading().value("calendarEligible").toBool());
+            QVERIFY(card.value("when").toString().contains("2027"));
+            QVERIFY(!card.contains("mailKey"));
+            client.reviewCalendarSuggestion(identityId);
+            client.dismissCalendarSuggestion(identityId);
+            QVERIFY(!client.reading().contains("calendarBusy"));
+            QVERIFY(client.reading().contains("calendarSuggestion"));
+            client.dismissCalendarSuggestion(messageId);
+            client.selectMessage(messageId);
+            QTRY_COMPARE(client.reading().value("state").toString(), "loaded");
+        }
+        QTest::qWait(60);
+        QVERIFY(!client.reading().contains("calendarSuggestion"));
+        QCOMPARE(runtime.downloads.size(), 0);
+        QCOMPARE(runtime.draftCalls, 0);
+    }
+
     void receivedFilesStayBoundToTheOpenMessage()
     {
         using namespace HyprShelld::Emaild;

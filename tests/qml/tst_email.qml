@@ -262,6 +262,15 @@ TestCase {
                 property var visibilityRequests: []
                 function setVisibleMessage(id) { visibilityRequests = visibilityRequests.concat([id]); }
                 property var reading: ({})
+                property var calendarRequests: []
+                function reviewCalendarSuggestion(id) {
+                    calendarRequests = [...calendarRequests, ["review", id]];
+                    reading = Object.assign({}, reading, {calendarBusy: true});
+                }
+                function dismissCalendarSuggestion(id) {
+                    calendarRequests = [...calendarRequests, ["dismiss", id]];
+                    reading = Object.assign({}, reading, {calendarSuggestion: {}});
+                }
                 property var linkRequests: []
                 property bool browserAvailable: false
                 function openMessageLink(id, index, url) {
@@ -5177,6 +5186,58 @@ TestCase {
         mail.reading = {};
         tryCompare(dialog, "visible", false);
         compare(mail.linkRequests.length, 2);
+    }
+
+    function test_calendarSuggestion_data() {
+        return [{tag: "wide", width: 900}, {tag: "compact", width: 480}, {tag: "dialog", width: 1160}];
+    }
+
+    function test_calendarSuggestion(data) {
+        const window = receivedWindow({width: data.width, height: 480}, data.tag === "dialog");
+        const mail = window.mail;
+        const reader = findChild(window, data.tag === "dialog" ? "emailDialogReader"
+            : window.view.compact ? "emailCompactReader" : "emailWideReader");
+        const field = name => findChild(reader, "emailCalendarSuggestion" + name);
+        verify(!field("").visible);
+        const calendarSuggestion = {title: "<b>Saturday workshop</b>", location: "42 Main St, Detroit",
+            when: "January 16, 2027 · 10:00 AM – 11:00 AM EST", estimatedEnd: true, external: false};
+        const reading = {messageId: "message-1", state: "loaded", calendarEligible: true, calendarSuggestion,
+            plainText: "Your registration is confirmed."};
+        for (const values of [{messageId: "previous"}, {state: "loading"}, {state: "unavailable"}, {calendarEligible: false}]) {
+            mail.reading = Object.assign({}, reading, values);
+            verify(!field("").visible);
+        }
+        mail.reading = reading;
+        const add = field("Add");
+        tryVerify(() => add.visible && add.enabled);
+        compare(field("Title").textFormat, Text.PlainText);
+        compare(field("Title").text, calendarSuggestion.title);
+        compare(field("Time").text, calendarSuggestion.when);
+        compare(field("Location").textFormat, Text.PlainText);
+        compare(field("Actions").destination, calendarSuggestion.location);
+        verify(field("Actions").visible && field("Estimate").visible);
+        compare(add.text, "Add to Calendar");
+        compare(mail.calendarRequests.length, 0);
+        window.view.lifecycleBlocked = true;
+        verify(!add.enabled && !field("Dismiss").enabled && !field("Actions").enabled);
+        reader.calendarRequested("message-1", false);
+        window.view.lifecycleBlocked = false;
+        reader.calendarRequested("previous", false);
+        compare(mail.calendarRequests.length, 0);
+        add.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        compare(mail.calendarRequests, [["review", "message-1"]]);
+        verify(!add.enabled && !field("Dismiss").enabled);
+        mail.reading = Object.assign({}, reading, {state: "cached", calendarError: "Calendar unavailable",
+            calendarSuggestion: Object.assign({}, calendarSuggestion, {external: true, estimatedEnd: false, location: ""})});
+        tryVerify(() => add.enabled && field("Error").visible);
+        compare(add.text, "Open in Default Calendar");
+        verify(!field("Actions").visible && !field("Estimate").visible);
+        compare(field("Error").text, "Calendar unavailable");
+        field("Dismiss").click();
+        compare(mail.calendarRequests, [["review", "message-1"], ["dismiss", "message-1"]]);
+        verify(!field("").visible);
+        compare(findChild(reader, "emailBody").text, reading.plainText);
     }
 
     function test_receivedInvitationIsExplicit() {
