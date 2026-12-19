@@ -1347,6 +1347,16 @@ If a file changes while you decide, Emaild may ask you to choose the
 destination again. If saving stops partway through a batch, check the
 reported count and the destination folder. Completed files remain there.
 
+After a successful save from a draft or a received message, use **Show in
+Folder** to locate the saved copies. Email checks that the files are still
+there and unchanged. A running file manager that handles desktop reveal
+requests can select the actual filenames, including numbered copies.
+Otherwise Email opens their folder with the default folder application.
+This action never opens the attachment itself.
+
+To attach a local file from [Files](files.md), drag it into the open
+draft and review the attachment list before sending.
+
 ### Attachment keyboard controls
 
 | Where | Keys | Action |

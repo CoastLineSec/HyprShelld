@@ -15,6 +15,13 @@ public:
         int saved = 0;
         int renamed = 0;
         QString error;
+        [[nodiscard]] bool canReveal() const { return bool(receipt); }
+        [[nodiscard]] QStringList savedUris() const;
+
+    private:
+        friend class AttachmentExport;
+        struct Receipt;
+        std::shared_ptr<const Receipt> receipt;
     };
 
     // Planning is read-only. Dropping the plan cancels the entire selection.

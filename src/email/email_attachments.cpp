@@ -12,7 +12,13 @@
 #include "email_thread.h"
 
 #include <QBuffer>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusReply>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
 #include <QPainter>
@@ -657,6 +663,8 @@ void EmailAttachments::startExport(const QVariantList &files, const QUrl &destin
     if (scope_.isEmpty() || importing_ || exporting_ || (!message && files.isEmpty()))
         return;
     const auto request = ++exportRequest_;
+    showing_ = false;
+    saved_ = {};
     exporting_ = true;
     messageExport_ = message.has_value();
     exportFailed_ = false;
@@ -716,20 +724,73 @@ void EmailAttachments::resolveConflict(bool replace)
         }
         if (!result.error.isEmpty())
             status = status.isEmpty() ? result.error : status + u" "_s + result.error;
-        finishExport(status, !result.error.isEmpty());
+        finishExport(status, !result.error.isEmpty(), result);
     });
     job->setFuture(QtConcurrent::run([plan, choice] { return plan.write(choice); }));
     emit exportChanged();
 }
 
-void EmailAttachments::finishExport(const QString &status, bool failed)
+void EmailAttachments::finishExport(const QString &status, bool failed, const AttachmentExport::Result &saved)
 {
     ++exportRequest_;
+    saved_ = saved;
+    showing_ = false;
     plan_.reset();
     exporting_ = false;
     writing_ = false;
     exportFailed_ = failed;
     exportStatus_ = status;
+    emit exportChanged();
+}
+
+void EmailAttachments::showInFolder()
+{
+    if (!canShowInFolder() || scope_.isEmpty())
+        return;
+    showing_ = true;
+    const auto request = exportRequest_;
+    using Target = std::pair<QStringList, QString>;
+    auto *job = new QFutureWatcher<Target>(this);
+    connect(job, &QFutureWatcher<Target>::finished, this, [this, job, request] {
+        job->deleteLater();
+        if (request != exportRequest_)
+            return;
+        const auto [uris, owner] = job->result();
+        if (uris.isEmpty()) {
+            finishExport(tr("Saved files moved or changed. Check the destination folder."), true);
+            return;
+        }
+        const auto complete = [this, request](bool ok) {
+            if (request != exportRequest_)
+                return;
+            if (!ok) {
+                finishExport(tr("Files saved. Couldn’t show the destination folder."), true);
+                return;
+            }
+            showing_ = false;
+            emit exportChanged();
+        };
+        if (owner.isEmpty()) {
+            // No running FileManager1. Open only the containing folder in the
+            // desktop default, never hand an attachment to a file handler.
+            const auto folder = QFileInfo(QUrl(uris.first()).toLocalFile()).absolutePath();
+            complete(QDesktopServices::openUrl(QUrl::fromLocalFile(folder)));
+            return;
+        }
+        auto message = QDBusMessage::createMethodCall(owner, u"/org/freedesktop/FileManager1"_s,
+            u"org.freedesktop.FileManager1"_s, u"ShowItems"_s);
+        message << uris << QString{};
+        auto *call = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
+        connect(call, &QDBusPendingCallWatcher::finished, this, [call, complete] {
+            call->deleteLater();
+            complete(!call->isError());
+        });
+    });
+    job->setFuture(QtConcurrent::run([saved = saved_] {
+        const auto *bus = QDBusConnection::sessionBus().interface();
+        const auto owner = bus ? bus->serviceOwner(u"org.freedesktop.FileManager1"_s).value() : QString{};
+        return Target{saved.savedUris(), owner};
+    }));
     emit exportChanged();
 }
 

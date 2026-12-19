@@ -18,6 +18,7 @@ class EmailAttachments final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     Q_PROPERTY(bool importing READ importing NOTIFY changed)
+    Q_PROPERTY(bool canShowInFolder READ canShowInFolder NOTIFY exportChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportChanged)
     Q_PROPERTY(bool calendarBusy READ calendarBusy NOTIFY calendarChanged)
     Q_PROPERTY(QString calendarError READ calendarError NOTIFY calendarChanged)
@@ -37,6 +38,7 @@ public:
     [[nodiscard]] int byteLimit() const;
     [[nodiscard]] int totalLimit() const;
     [[nodiscard]] bool importing() const { return importing_; }
+    [[nodiscard]] bool canShowInFolder() const { return saved_.canReveal() && !showing_; }
     [[nodiscard]] bool exporting() const { return exporting_; }
     [[nodiscard]] QString exportStatus() const { return exportStatus_; }
     [[nodiscard]] bool exportFailed() const { return exportFailed_; }
@@ -81,6 +83,7 @@ public:
                                  const QVariantMap &fields, const QUrl &destination);
     Q_INVOKABLE void resolveConflict(bool replace);
     Q_INVOKABLE void cancelExport();
+    Q_INVOKABLE void showInFolder();
 
 signals:
     void changed();
@@ -93,7 +96,8 @@ signals:
 private:
     void startExport(const QVariantList &files, const QUrl &destination, bool folder,
                      const std::optional<QVariantMap> &message = std::nullopt);
-    void finishExport(const QString &status = {}, bool failed = false);
+    void finishExport(const QString &status = {}, bool failed = false,
+                      const AttachmentExport::Result &saved = {});
     void resetExport();
 
     QString scope_;
@@ -120,6 +124,8 @@ private:
     bool calendarBusy_ = false;
     quint64 exportRequest_ = 0;
     std::optional<AttachmentExport> plan_;
+    AttachmentExport::Result saved_;
+    bool showing_ = false;
     bool exporting_ = false;
     bool messageExport_ = false;
     bool writing_ = false;

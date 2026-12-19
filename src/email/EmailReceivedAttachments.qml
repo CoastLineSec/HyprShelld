@@ -132,11 +132,22 @@ Item {
                 : root.overBudget ? qsTr("Download files individually. Remove local copies to stay within %1.")
                     .arg(Qt.locale().formattedDataSize(root.store.totalLimit, 0)) : ""
         }
-        Detail {
-            objectName: "emailReceivedSaveStatus"
-            text: exporter.status || (root.copies.length && !root.downloading
-                ? qsTr("Save a copy to keep it after leaving this message.") : "")
-            color: exporter.failed ? ShellTheme.error : exporter.status ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !!exporter.status || (!!root.copies.length && !root.downloading)
+            Detail {
+                objectName: "emailReceivedSaveStatus"
+                text: exporter.status || (root.copies.length && !root.downloading
+                    ? qsTr("Save a copy to keep it after leaving this message.") : "")
+                color: exporter.failed ? ShellTheme.error : exporter.status ? ShellTheme.accentText : ShellTheme.onSurfaceMuted
+            }
+            Action {
+                objectName: "emailReceivedShowInFolder"
+                text: qsTr("Show in Folder")
+                visible: !!root.store?.canShowInFolder
+                enabled: !root.modal && !root.downloading
+                onClicked: root.store.showInFolder()
+            }
         }
 
         Repeater {

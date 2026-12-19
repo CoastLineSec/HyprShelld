@@ -3,6 +3,7 @@
 #include "email_attachment.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QScopeGuard>
 #include <QSet>
@@ -73,7 +74,8 @@ QString destinationChanged()
     return QCoreApplication::translate("AttachmentExport", "The destination changed. Choose it again.");
 }
 
-QString publish(int dir, const QString &name, const QByteArray &data, const struct stat &expected)
+QString publish(int dir, const QString &name, const QByteArray &data, const struct stat &expected,
+                struct stat &written)
 {
     const auto failed = QCoreApplication::translate("AttachmentExport",
         "Couldn’t save %1. Check folder permissions and free space.").arg(name);
@@ -82,7 +84,6 @@ QString publish(int dir, const QString &name, const QByteArray &data, const stru
     if (fd < 0)
         return failed;
     auto cleanup = qScopeGuard([&] { ::unlinkat(dir, temporary.constData(), 0); });
-    struct stat written{};
     QFile file;
     if (!file.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle)) {
         ::close(fd);
@@ -230,6 +231,32 @@ AttachmentExport AttachmentExport::prepare(const QVariantList &files, const QUrl
     return plan;
 }
 
+// Keep only destination identities for the current save, never the payload or
+// an open directory handle. File names reflect the user's conflict choices.
+struct AttachmentExport::Result::Receipt {
+    QString directory;
+    struct stat parent{};
+    QList<std::pair<QString, struct stat>> files;
+};
+
+QStringList AttachmentExport::Result::savedUris() const
+{
+    if (!receipt)
+        return {};
+    struct stat parent{};
+    const auto directory = QFile::encodeName(receipt->directory);
+    if (::lstat(directory.constData(), &parent) != 0 || !sameFile(parent, receipt->parent))
+        return {};
+    QStringList uris;
+    for (const auto &[name, identity] : receipt->files) {
+        const auto path = QDir(receipt->directory).filePath(name);
+        if (!unchanged(AT_FDCWD, QFile::encodeName(path), identity))
+            return {};
+        uris.append(QString::fromLatin1(QUrl::fromLocalFile(path).toEncoded()));
+    }
+    return uris;
+}
+
 AttachmentExport::Result AttachmentExport::write(Choice choice) const
 {
     Result result;
@@ -256,15 +283,27 @@ AttachmentExport::Result AttachmentExport::write(Choice choice) const
             return result;
         }
     }
+    auto receipt = std::make_shared<Result::Receipt>();
+    receipt->directory = QFile::decodeName(data_->directory);
     for (const auto &entry : std::as_const(entries)) {
-        result.error = data_->current() ? publish(data_->fd, entry.name, entry.data, entry.original)
-                                        : destinationChanged();
+        struct stat written{};
+        result.error = data_->current()
+            ? publish(data_->fd, entry.name, entry.data, entry.original, written) : destinationChanged();
         if (!result.error.isEmpty())
             break;
+        struct stat published{};
+        const auto name = QFile::encodeName(entry.name);
+        if (::fstatat(data_->fd, name.constData(), &published, AT_SYMLINK_NOFOLLOW) == 0
+            && sameFile(written, published) && unchanged(data_->fd, name, written, true))
+            receipt->files.emplaceBack(entry.name, published);
         ++result.saved;
         if (entry.numbered)
             ++result.renamed;
     }
+    if (result.error.isEmpty() && receipt->files.size() == entries.size()
+        && QDir::cleanPath(receipt->directory) == receipt->directory
+        && ::fstat(data_->fd, &receipt->parent) == 0 && data_->current())
+        result.receipt = std::move(receipt);
     return result;
 }
 

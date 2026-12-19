@@ -804,24 +804,35 @@ Item {
                 compact: root.small
                 onEdited: root.edited()
             }
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                objectName: "emailDraftNotice"
-                text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
-                    : root.error || root.actionError || attachments.status || (sender.missing
-                    ? sender.verificationHelp || qsTr("This From address is unavailable. Sync the account or choose another address.")
-                    : root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
-                    : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
-                    : (root.session.draft.fresh === "reply" || root.session.draft.fresh === "replyAll")
-                        && !root.session.draft.to && !toField.length ? qsTr("No reply address was available. Enter a recipient in To.")
-                    : sender.verificationHelp || (root.profile.sendingProvider
-                    ? qsTr("Drafts stay on this device. Review and send from the Outbox.")
-                    : qsTr("Drafts stay on this device. Sending is unavailable for this account.")))
-                textFormat: Text.PlainText
-                color: !root.available || root.error || root.actionError || attachments.failed || sender.missing
-                    ? ShellTheme.error : ShellTheme.onSurfaceMuted
-                wrapMode: Text.Wrap
-                font.pixelSize: 13
+                Label {
+                    Layout.fillWidth: true
+                    objectName: "emailDraftNotice"
+                    text: !root.available ? qsTr("This account is unavailable. Copy your text before leaving or reconnect the account.")
+                        : root.error || root.actionError || attachments.status || (sender.missing
+                        ? sender.verificationHelp || qsTr("This From address is unavailable. Sync the account or choose another address.")
+                        : root.editingCopy ? qsTr("Editing a separate copy. The original is still in Local drafts.")
+                        : root.recovered ? qsTr("Restored the last autosave from an interrupted session.")
+                        : (root.session.draft.fresh === "reply" || root.session.draft.fresh === "replyAll")
+                            && !root.session.draft.to && !toField.length ? qsTr("No reply address was available. Enter a recipient in To.")
+                        : sender.verificationHelp || (root.profile.sendingProvider
+                        ? qsTr("Drafts stay on this device. Review and send from the Outbox.")
+                        : qsTr("Drafts stay on this device. Sending is unavailable for this account.")))
+                    textFormat: Text.PlainText
+                    color: !root.available || root.error || root.actionError || attachments.failed || sender.missing
+                        ? ShellTheme.error : ShellTheme.onSurfaceMuted
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
+                }
+                EmailButton {
+                    objectName: "emailDraftShowInFolder"
+                    text: qsTr("Show in Folder")
+                    implicitHeight: 34
+                    visible: !!attachments.store?.canShowInFolder && !!attachments.status
+                    enabled: root.available && !attachments.locked && !attachments.busy
+                    onClicked: attachments.store.showInFolder()
+                }
             }
             RowLayout {
                 Layout.fillWidth: true

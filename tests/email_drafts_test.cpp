@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDBusConnection>
+#include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QFile>
 #include <QGuiApplication>
@@ -49,6 +50,23 @@ QQuickItem *visualChild(QQuickItem *root, QStringView name)
 }
 
 } // namespace
+
+class RevealProbe final : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.FileManager1")
+public:
+    QStringList uris;
+    QUrl folder;
+    int requests = 0;
+    Q_INVOKABLE void openFolder(const QUrl &url) { folder = url; }
+
+public slots:
+    void ShowItems(const QStringList &items, const QString &)
+    {
+        uris = items;
+        ++requests;
+    }
+};
 
 class ContactReviewProbe final : public QObject {
     Q_OBJECT
@@ -100,6 +118,7 @@ private slots:
     void previewIntake();
     void attachmentIntake();
     void attachmentSaving();
+    void showSavedAttachments();
     void replyThroughReader_data();
     void replyThroughReader();
     void mailtoThroughWindow_data()
@@ -292,6 +311,69 @@ void EmailDraftsTest::attachmentIntake()
     }
     files.clear();
     QVERIFY(files.items().isEmpty());
+}
+
+void EmailDraftsTest::showSavedAttachments()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto service = u"org.freedesktop.FileManager1"_s;
+    const auto path = u"/org/freedesktop/FileManager1"_s;
+    auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"attachments-probe"_s);
+    RevealProbe probe;
+    QVERIFY(bus.registerObject(path, &probe, QDBusConnection::ExportAllSlots));
+    QDesktopServices::setUrlHandler("file", &probe, "openFolder");
+    const auto cleanup = qScopeGuard([&] {
+        QDesktopServices::unsetUrlHandler("file");
+        bus.unregisterService(service);
+        bus.unregisterObject(path);
+    });
+    QVERIFY(bus.registerService(service));
+
+    const auto name = u"100% ☕.txt"_s;
+    const auto duplicate = u"100% ☕ (2).txt"_s;
+    const auto destination = QUrl::fromLocalFile(folder.path());
+    const auto first = id();
+    const QVariantList copies{
+        QVariantMap{{u"id"_s, first}, {u"name"_s, name}, {u"data"_s, QByteArray("first")}},
+        QVariantMap{{u"id"_s, id()}, {u"name"_s, name}, {u"data"_s, QByteArray("second")}}};
+    EmailAttachments files;
+    QVERIFY(files.restore(id(), id(), copies));
+    QVERIFY(!files.canShowInFolder());
+    files.saveAll(destination);
+    QTRY_VERIFY(files.canShowInFolder());
+    QCOMPARE(probe.requests, 0);
+    files.showInFolder();
+    files.showInFolder();
+    QTRY_COMPARE(probe.requests, 1);
+    QTRY_VERIFY(files.canShowInFolder());
+    const auto uri = [&](const QString &file) {
+        return QString::fromLatin1(QUrl::fromLocalFile(folder.filePath(file)).toEncoded());
+    };
+    QCOMPARE(probe.uris, (QStringList{uri(name), uri(duplicate)}));
+    QVERIFY(probe.folder.isEmpty());
+
+    // Replacing one saved name invalidates the entire selection.
+    QVERIFY(QFile::remove(folder.filePath(duplicate)));
+    QVERIFY(QFile::link(folder.filePath(name), folder.filePath(duplicate)));
+    files.showInFolder();
+    QTRY_VERIFY(files.exportFailed());
+    QVERIFY(!files.canShowInFolder());
+    QCOMPARE(probe.requests, 1);
+    QVERIFY(probe.folder.isEmpty());
+
+    QVERIFY(bus.unregisterService(service));
+    files.saveFile(first, QUrl::fromLocalFile(folder.filePath(u"another.txt"_s)));
+    QTRY_VERIFY(files.canShowInFolder());
+    files.showInFolder();
+    QTRY_COMPARE(probe.folder, destination);
+    QTRY_VERIFY(files.canShowInFolder());
+    probe.folder.clear();
+    files.showInFolder();
+    files.clear();
+    QVERIFY(!files.canShowInFolder());
+    QCoreApplication::processEvents();
+    QVERIFY(probe.folder.isEmpty());
 }
 
 void EmailDraftsTest::attachmentSaving()
@@ -1347,9 +1429,12 @@ void EmailDraftsTest::recoverAcrossWindows()
             QCOMPARE(files->items().size(), 2);
             QTemporaryDir exports;
             QVERIFY(exports.isValid());
+            auto *reveal = control("emailDraftShowInFolder");
+            QVERIFY(reveal && !reveal->isVisible());
             files->saveAll(QUrl::fromLocalFile(exports.path()));
             QTRY_VERIFY(!files->exporting());
             QVERIFY(!files->exportFailed());
+            QTRY_VERIFY(reveal->isVisible() && reveal->isEnabled());
             QCOMPARE(QImage(exports.filePath(u"picture.png"_s)).pixelColor(0, 0), QColor(Qt::cyan));
             QFile exported(exports.filePath(u"notes.txt"_s));
             QVERIFY(exported.open(QFile::ReadOnly));
@@ -1363,6 +1448,7 @@ void EmailDraftsTest::recoverAcrossWindows()
             const auto pixels = QImage::fromData(QByteArray::fromBase64(data.section(u',', 1).toLatin1()));
             QCOMPARE(pixels.pixelColor(0, 0), QColor(Qt::cyan));
             files->remove(files->items()[1].toMap().value(u"id"_s).toString());
+            QVERIFY(!reveal->isVisible());
             QVERIFY(body->setProperty("text", u"Completed edit"_s));
             QVERIFY(QMetaObject::invokeMethod(control("emailDraftDone"), "click"));
             QTRY_VERIFY(compose->isVisible() && !mail.busy());
