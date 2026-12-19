@@ -30,6 +30,9 @@ class AccountsClient final : public QObject {
     Q_PROPERTY(int serviceModelVersion READ serviceModelVersion NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
+    Q_PROPERTY(QVariantMap driveAccess READ driveAccess NOTIFY driveAccessChanged)
+    Q_PROPERTY(bool savingDriveAccess READ savingDriveAccess NOTIFY driveAccessChanged)
+    Q_PROPERTY(QString driveAccessError READ driveAccessError NOTIFY driveAccessChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     Q_PROPERTY(QString operation READ operation NOTIFY changed)
@@ -56,6 +59,10 @@ public:
     int serviceModelVersion() const { return serviceModelVersion_; }
     bool busy() const { return serverBusy_ || !requestId_.isEmpty(); }
     QVariantList accounts() const { return accounts_; }
+    QVariantMap driveAccess() const { return driveAccess_; }
+    bool savingDriveAccess() const { return savingDriveAccess_; }
+    QString driveAccessError() const { return driveAccessError_; }
+    Q_INVOKABLE void setDriveVisible(const QString &accountId, const QString &revision, bool enabled);
     // Native-only, validated non-secret EDS descriptors. Not a credential API.
     QVariantList calendarSources() const { return calendarSources_; }
     QString errorMessage() const { return error_; }
@@ -110,7 +117,9 @@ public:
     Q_INVOKABLE void cancel();
 signals:
     void changed();
+    void driveAccessChanged();
 private slots:
+    void refreshDriveAccess();
     void snapshotChanged(const QString &json, const QDBusMessage &message);
     void authorizationRequired(const QString &requestId, const QString &url, const QDBusMessage &message);
     void icloudDriveChallengeRequired(const QString &requestId, const QString &challenge,
@@ -149,6 +158,10 @@ private:
     bool cancellationRequested_ = false;
     QString cancellationError_;
     QVariantList accounts_;
+    quint64 driveObservation_ = 0;
+    bool savingDriveAccess_ = false;
+    QString driveAccessError_;
+    QVariantMap driveAccess_;
     QVariantList calendarSources_;
     QString requestId_;
     QString operation_;

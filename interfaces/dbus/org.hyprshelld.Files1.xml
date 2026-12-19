@@ -4,5 +4,14 @@
       <arg type="b" name="ready" direction="out"/>
     </method>
     <method name="CancelDisable"/>
+    <method name="Wake"/>
+    <method name="Drive">
+      <arg type="s" name="requestId" direction="in"/>
+      <arg type="ay" name="request" direction="in"/>
+      <arg type="ay" name="response" direction="out"/>
+    </method>
+    <method name="CancelDrive">
+      <arg type="s" name="requestId" direction="in"/>
+    </method>
   </interface>
 </node>

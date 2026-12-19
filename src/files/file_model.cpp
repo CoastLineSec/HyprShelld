@@ -1,4 +1,5 @@
 #include "file_model.h"
+#include "drive_client.h"
 #include "storage_locations.h"
 #include "file_archive.h"
 #include "media_preview.h"
@@ -548,6 +549,14 @@ QObject *FileModel::storage(QObject *owner)
 {
     auto *service = new StorageLocations(owner);
     connect(this, &FileModel::enabledChanged, service, &StorageLocations::setEnabled);
+    service->setEnabled(d->enabled);
+    return service;
+}
+
+QObject *FileModel::drives(QObject *owner)
+{
+    auto *service = new DriveClient(owner);
+    connect(this, &FileModel::enabledChanged, service, &DriveClient::setEnabled);
     service->setEnabled(d->enabled);
     return service;
 }

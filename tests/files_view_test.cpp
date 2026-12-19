@@ -1,5 +1,6 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/drive_client.h"
 #include "files/file_library.h"
 #include "files/media_preview.h"
 #include "files/folder_requests.h"
@@ -619,6 +620,34 @@ private slots:
         QTRY_VERIFY(item("archiveEntry-0"));
         capture("archive");
         click("archiveCancel");
+    }
+
+    void onlineDrive()
+    {
+        auto *dialog = window->findChild<QObject *>("driveDialog");
+        QVERIFY(dialog);
+        const auto original = dialog->property("client");
+        DriveClient client(this, [](const QString &, const QVariantMap &, const QVariantMap &request) {
+            const auto op = request.value("operation").toString();
+            QVariantList entries;
+            if (op == "authorized")
+                entries.append(QVariantMap{{"name", "Studio"}, {"provider", "nextcloud"}, {"adapter", "webdav"}});
+            else if (op == "list")
+                entries = {QVariantMap{{"name", "Photos"}, {"folder", true}, {"path", "/Photos"}},
+                           QVariantMap{{"name", "Itinerary.pdf"}, {"folder", false}, {"path", "/Itinerary.pdf"}, {"size", 242721}}};
+            return QVariantMap{{"ok", true}, {"items", entries}};
+        });
+        client.setEnabled(true);
+        QVERIFY(dialog->setProperty("client", QVariant::fromValue(&client)));
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        click("driveEntry-0");
+        QTRY_VERIFY(!client.busy() && item("driveEntry-1"));
+        click("driveEntry-1");
+        capture("online");
+        client.setEnabled(false);
+        QTRY_VERIFY(!item("driveEntry-0"));
+        click("driveClose");
+        QVERIFY(dialog->setProperty("client", original));
     }
 
     void folderRouting()

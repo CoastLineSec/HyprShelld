@@ -1,0 +1,27 @@
+<node name="/org/hyprshelld/Accounts1/Files">
+  <interface name="org.hyprshelld.Accounts.Files1">
+    <!-- Settings only. Changes require the receipt of the displayed state. -->
+    <method name="Status">
+      <arg name="result" type="ay" direction="out"/>
+    </method>
+    <method name="SetVisible">
+      <arg name="accountId" type="s" direction="in"/>
+      <arg name="revision" type="s" direction="in"/>
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="saved" type="b" direction="out"/>
+    </method>
+    <!-- Files and Filesd only. No endpoint or credential information. -->
+    <method name="List">
+      <arg name="drives" type="ay" direction="out"/>
+    </method>
+    <!-- Filesd only. The worker passes a private write-only socket endpoint. -->
+    <method name="Acquire">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="generation" type="s" direction="in"/>
+      <arg name="operation" type="s" direction="in"/>
+      <arg name="channel" type="h" direction="in"/>
+      <arg name="granted" type="b" direction="out"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+</node>

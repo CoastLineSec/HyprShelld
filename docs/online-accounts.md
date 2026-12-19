@@ -44,9 +44,8 @@ the configured WebDAV root's metadata. Provider API checks read bounded account,
 mailbox, calendar-root, drive-root or cursor metadata. None automatically
 enables a consumer: no events or mail are downloaded, no message is sent, no
 files are listed or transferred, and no mount, offline sync or Searchd indexing
-is started. Calendar sharing and Emaild access each require a separate explicit
-choice. The
-**Security & connection** card identifies the sign-in method, server, local
+is started. Calendar sharing, Emaild access and **Show in Files** each require
+a separate choice. The **Security & connection** card identifies the sign-in method, server, local
 secret-storage state and last successful check.
 
 Google, Microsoft, Fastmail and Dropbox browser authorization require the
@@ -77,7 +76,7 @@ HyprShelld cloud account.
 | Contacts | [Contactsd](contactsd.md) syncs saved Google contacts, Microsoft contact folders and selected Fastmail, Nextcloud, iCloud, mailbox.org, Synology and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
-| Files | The connection check validates only the provider resource or WebDAV root described on its service card. | The local [Files application](files.md) does not list, mount or synchronize connected drives. |
+| Files | The connection check validates only the provider resource or WebDAV root described on its service card. | Enable **Show in Files** separately for each supported drive. The [Files application](files.md) lists folders when you open the drive. |
 | Experimental iCloud Drive | No file access is published. The current adapter validates only its protected service session. | Root discovery, listing, download and every write operation need separate qualification before a Files consumer may offer them. |
 
 Disabling Calendard does not pause calendar sharing. Disabling Emaild safely
@@ -85,6 +84,21 @@ quiesces its engine and retains its profiles; it does not remove an account or
 disconnect Email. Use the service card's own sharing, Emaild access or
 disconnect control when you intend to change account access. Searchd does not
 index cloud account metadata or content merely because a connection is saved.
+
+## Show a drive in Files
+
+1. Select a Nextcloud account and choose **Connect Files**. Wait for the
+   connection check to finish.
+2. Enable **Show in Files** on its Files card. If the option is disabled,
+   check **Settings → Components → Shell Applications → Files**.
+3. Open the drive in Files. It can read and change items within the connected
+   collection as permitted by the server. Showing the drive does not enable
+   offline synchronization or indexing.
+
+Turn off **Show in Files** to withdraw access without disconnecting the
+provider. The next connection or replacement credential needs a new approval.
+Keep any pending local work before disconnecting. Choosing a different account
+does not transfer permission to it.
 
 ## Connect an address book
 

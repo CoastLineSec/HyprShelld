@@ -121,7 +121,10 @@ int main(int argc, char **argv)
         auto start = QDBusMessage::createMethodCall("org.freedesktop.systemd1",
             "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit");
         start << QStringLiteral("hyprshelld-filesd.service") << QStringLiteral("fail");
-        return QDBusReply<QDBusObjectPath>(bus.call(start, QDBus::Block, 1000)).isValid();
+        if (!QDBusReply<QDBusObjectPath>(bus.call(start, QDBus::Block, 1000)).isValid())
+            return false;
+        bus.asyncCall(QDBusMessage::createMethodCall(filesEngineBus, filesEnginePath, filesEngineBus, "Wake"));
+        return true;
     });
     QObject::connect(&opener, &DocumentOpener::opened, &library, &FileLibrary::opened);
     details.observe(&files, &recovery, &transfers);

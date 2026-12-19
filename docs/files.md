@@ -231,3 +231,28 @@ Choose **Devices** to see volumes and mounts. Select a volume to mount,
 unlock or open it. Finish active transfers before choosing **Unmount** or
 **Eject**. Available actions depend on the device and installed services.
 If the device is busy, close files using it and try again.
+
+## Browse an online drive
+
+1. In **Settings → Online Accounts**, connect Files for a supported account
+   and turn on **Show in Files** for that drive. This is a separate choice
+   for every connection. Replacing a connection can require fresh approval.
+2. Open the local folder where you want to save a copy. For an upload,
+   select a local file first.
+3. Choose **Online drives** or press **Ctrl+Shift+D**. Choose a drive and
+   then open a folder. **Up** returns to the previous folder or drive list.
+4. **Save a copy** downloads a file into the current local folder.
+   **Open** saves a separate copy before opening it. **Upload selection**
+   sends the selected local file to the displayed drive folder.
+   Use an unused destination name. Individual transfers are limited to
+   256 MiB.
+
+To move or copy within the drive, include the name in the full destination
+path, such as `/Projects/Brief.pdf`. **Delete** affects the original on
+the named drive. Check the confirmation carefully. Deleting a folder
+can remove its entire contents. Some operations depend on provider
+support for a reliable file revision or a writable folder.
+
+To revoke access, turn off **Show in Files**. Locally saved copies remain.
+After an interruption, refresh and check both locations before repeating
+a change. See [Online Accounts](online-accounts.md) for provider limits.

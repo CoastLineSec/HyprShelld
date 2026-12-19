@@ -157,7 +157,7 @@ class OnlineAccountsCoverage(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(f"|{suite}|", recipe.replace("'^(", "|"))
 
-    def test_user_docs_bound_emaild_and_keep_files_consumer_off(self):
+    def test_user_docs_bound_emaild_and_separate_files_consent(self):
         guide = (ROOT / "docs/online-accounts.md").read_text()
         self.assertIn("## What applications can use today", guide)
         self.assertIn(
@@ -170,7 +170,8 @@ class OnlineAccountsCoverage(unittest.TestCase):
         self.assertIn("profile access (`User.Read`)", guide)
         self.assertIn("emaild.md#send-with-microsoft", guide)
         self.assertIn("[Send with SMTP](emaild.md#send-with-smtp)", guide)
-        self.assertIn("The local [Files application](files.md) does not list, mount or synchronize connected drives", guide)
+        self.assertIn("Enable **Show in Files** separately for each supported drive", guide)
+        self.assertIn("Turn off **Show in Files** to withdraw access", guide)
         self.assertRegex(
             guide, r"Searchd\s+does\s+not\s+index cloud account metadata or content"
         )

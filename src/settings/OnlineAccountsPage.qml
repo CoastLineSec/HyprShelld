@@ -11,6 +11,12 @@ Page {
     font.family: ShellTheme.fontFamily
     property bool serviceAvailable: false
     property var contactAccounts: null
+    property var driveAccess: ({})
+    property bool savingDriveAccess: false
+    property string driveAccessError: ""
+    property bool filesEnabled: false
+    readonly property var selectedDrive: selectedAccount?.files && driveAccess[selectedAccountId]
+    signal driveVisibilityRequested(string accountId, string revision, bool enabled)
     readonly property var contactAccount: contactsDialog.accounts.find(row => row.id === selectedAccountId)
     readonly property bool canLinkContacts: !!contactAccounts && !!selectedAccount
         && contactsDialog.providerIndex(selectedAccount.provider) >= 0
@@ -422,6 +428,12 @@ Page {
                 return qsTr("Microsoft returned no OneDrive for this account. Try again when a drive is available.");
             if (driveIssue === "drive-changed")
                 return qsTr("Microsoft returned a different drive. Disconnect Files and reconnect to use it. Disconnecting leaves remote files untouched.");
+            if (selectedDrive) {
+                if (!filesEnabled) return qsTr("Enable Files under Components to browse this drive. You can still turn off access here.");
+                return selectedDrive.visible
+                    ? qsTr("Open this drive in Files to browse it. Hiding it stops access and leaves your files in place.")
+                    : qsTr("Allow Files to browse and change this drive. Showing it does not start synchronization or indexing.");
+            }
             if (account && providerApi(account.files))
                 return qsTr("Provider Files access was verified with a bounded metadata check. No files were listed, downloaded, mounted, synchronized or indexed.");
             return service.authorization === "not-authorized"
@@ -1314,6 +1326,28 @@ Page {
                                 textFormat: Text.PlainText
                                 color: ShellTheme.onSurfaceMuted
                                 font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                            ShellCheckBox {
+                                objectName: "onlineAccountsShowDrive"
+                                Layout.fillWidth: true
+                                visible: !!root.selectedDrive
+                                enabled: root.selectedUsable && !root.savingDriveAccess
+                                    && (checked || (root.filesEnabled && !root.driveIssue))
+                                text: qsTr("Show in Files")
+                                checked: !!root.selectedDrive?.visible
+                                nextCheckState: function() { return checkState; }
+                                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                onClicked: if (enabled && root.selectedDrive)
+                                    root.driveVisibilityRequested(root.selectedAccountId,
+                                        root.selectedDrive.revision, !root.selectedDrive.visible)
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: root.driveAccessError.length > 0
+                                text: root.driveAccessError
+                                textFormat: Text.PlainText
+                                color: ShellTheme.error
                                 wrapMode: Text.Wrap
                             }
                             Flow {

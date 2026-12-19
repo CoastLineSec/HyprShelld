@@ -1586,6 +1586,22 @@ private slots:
         QCOMPARE(resolved(attached, 0).credentialGeneration, generation);
         QCOMPARE(vault_->size(), 1);
 
+        QList<QByteArray> delivered;
+        auto accept = [&](const QByteArray &secret) { delivered.append(secret); };
+        QVERIFY(!service_->requestDriveCredential(account.id, accept));
+        QVERIFY(service_->requestDriveCredential(files->id, accept));
+        QTRY_COMPARE(delivered.size(), 1);
+        QVERIFY(delivered.takeFirst() == "sentinel-account-secret");
+        QVERIFY(!vault_->lastReadAllowedPrompt);
+        QVERIFY(!service_->GetSnapshot().contains("sentinel-account-secret"));
+        vault_->state = VaultStatus::Locked;
+        QVERIFY(service_->requestDriveCredential(files->id, accept));
+        QTRY_COMPARE(delivered.size(), 1);
+        QVERIFY(delivered.takeFirst().isEmpty());
+        QVERIFY(!vault_->lastReadAllowedPrompt);
+        vault_->state = VaultStatus::Ready;
+        QCOMPARE(connected.size(), 1);
+
         QSignalSpy disconnected(service_.get(), &AccountsService::operationCompleted);
         QVERIFY(service_->DisconnectFiles(requestId(), account.id));
         QTRY_COMPARE(disconnected.size(), 1);

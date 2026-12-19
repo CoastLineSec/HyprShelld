@@ -60,7 +60,9 @@ public:
     // Private in-process handoff to the AF_UNIX lease server. This snapshot
     // contains no credential bytes; the lease resolver separately reads the
     // exact authorized generation from Secret Service.
-    Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const;
+    Accounts::AccountSnapshot credentialLeaseSnapshot() const;
+    Accounts::AccountSnapshot emailCredentialLeaseSnapshot() const { return credentialLeaseSnapshot(); }
+    bool requestDriveCredential(const QString &connectionId, std::function<void(QByteArray)> completed);
     bool requestEmailApiLease(const EmailCredentialLease::Request &request,
                               Accounts::EmailApiLeaseCompletion completed);
 

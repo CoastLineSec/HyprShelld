@@ -311,6 +311,8 @@ class FakeAccounts final : public QDBusVirtualObject {
 public:
     QString current = snapshot();
     int snapshotCalls = 0;
+    QByteArray driveStatus;
+    QVariantList driveMutation;
     QStringList methods;
     QString requestId;
     QString owner;
@@ -339,6 +341,17 @@ public:
         signal.setArguments({requestId, code, accountId}); return bus.send(signal);
     }
     bool handleMessage(const QDBusMessage &message, const QDBusConnection &bus) override {
+        if (message.interface() == "org.hyprshelld.Accounts.Files1") {
+            if (message.member() == "Status") {
+                bus.send(message.createReply(QVariantList{driveStatus}));
+                return true;
+            }
+            if (message.member() == "SetVisible") {
+                driveMutation = message.arguments();
+                bus.send(message.createReply(QVariantList{false}));
+                return true;
+            }
+        }
         if (message.interface() != name) return false;
         if (message.member() == "GetSnapshot") {
             ++snapshotCalls; bus.send(message.createReply(QVariantList{current})); return true;
@@ -458,6 +471,34 @@ private slots:
         QCOMPARE(projected.value("calendar").toMap().value("syncHealth").toString(), QString("unknown"));
         QVERIFY(!QJsonDocument::fromVariant(client.accounts()).toJson().contains("PRIVATE_SENTINEL"));
         QVERIFY(service_.methods.isEmpty()); QVERIFY(opened_.isEmpty());
+    }
+    void filesAuthorizationRemainsSeparateFromVersionSix()
+    {
+        const auto id = v6EmailAccount().value("id").toString();
+        QVERIFY(!id.isEmpty());
+        const auto revision = QString(64, 'a');
+        service_.current = v6Snapshot();
+        service_.driveStatus = encoded({{id, QJsonObject{{"visible", false}, {"revision", revision}}}}).toUtf8();
+        QVERIFY(server_.registerVirtualObject(path + "/Files", &service_));
+        AccountsClient client(bus_, [this](const QUrl &url) { return open(url); });
+        client.setActive(true);
+        QTRY_VERIFY(client.driveAccess().contains(id));
+        QCOMPARE(client.serviceModelVersion(), 6);
+        QVERIFY(client.available());
+        client.setDriveVisible(id, "stale", true);
+        QVERIFY(!client.savingDriveAccess());
+        client.setDriveVisible(id, revision, true);
+        QVERIFY(client.savingDriveAccess());
+        QTRY_VERIFY(!client.savingDriveAccess());
+        QCOMPARE(service_.driveMutation, (QVariantList{id, revision, true}));
+        QVERIFY(!client.driveAccessError().isEmpty());
+        QVERIFY(!client.driveAccess().value(id).toMap().value("visible").toBool());
+        service_.driveStatus = R"({"untrusted":{"visible":true}})";
+        client.refresh();
+        QTRY_VERIFY(client.driveAccess().isEmpty());
+        QVERIFY(client.available());
+        QCOMPARE(client.serviceModelVersion(), 6);
+        server_.unregisterObject(path + "/Files");
     }
     void emailConsumerV6IsStrictProjectedAndDispatchesOnlyPolicy() {
         service_.current = v6Snapshot();

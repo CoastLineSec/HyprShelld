@@ -4514,6 +4514,15 @@ qt_add_executable(hyprshelld-files-model-test file_model_test.cpp)
 target_link_libraries(hyprshelld-files-model-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-model COMMAND hyprshelld-files-model-test)
 
+qt_add_executable(hyprshelld-drive-authorization-test drive_authorization_test.cpp ../src/files/drive_authorization.cpp)
+target_link_libraries(hyprshelld-drive-authorization-test PRIVATE Qt6::Test hyprshelld-accounts-core hyprshelld-application-gate)
+add_test(NAME drive-authorization COMMAND hyprshelld-drive-authorization-test)
+
+qt_add_executable(hyprshelld-dav-drive-test dav_drive_test.cpp ../src/files/dav_drive.cpp)
+target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network)
+target_include_directories(hyprshelld-dav-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME dav-drive COMMAND hyprshelld-dav-drive-test)
+
 qt_add_executable(hyprshelld-files-media-test file_media_test.cpp)
 target_link_libraries(hyprshelld-files-media-test PRIVATE hyprshelld-files-core Qt6::Test Qt6::Quick)
 add_test(NAME files-media COMMAND hyprshelld-files-media-test)

@@ -55,6 +55,7 @@ configure_file(dropbox_registration.h.in dropbox_registration.h @ONLY)
 add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/jwt-cpp" "${CMAKE_CURRENT_BINARY_DIR}/jwt-cpp")
 qt_add_library(hyprshelld-accounts-core STATIC
     account_store.cpp account_store.h credential_vault.cpp credential_vault.h
+    drive_accounts.cpp drive_accounts.h
     contact_accounts.cpp contact_accounts.h contact_accounts_service.cpp contact_accounts_service.h
     carddav_provider.cpp carddav_provider.h jmap_contacts.cpp jmap_contacts.h
     google_contacts.cpp google_contacts.h microsoft_contacts.cpp microsoft_contacts.h
@@ -74,6 +75,8 @@ qt_add_library(hyprshelld-accounts-core STATIC
     email_consumer_bridge.cpp email_consumer_bridge.h
     email_credential_lease_server.cpp email_credential_lease_server.h)
 target_compile_definitions(hyprshelld-accounts-core PRIVATE
+    HYPRSHELLD_FILES_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-files"
+    HYPRSHELLD_FILESD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-filesd"
     HYPRSHELLD_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings"
     HYPRSHELLD_CONTACTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contactsd")
 set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_CODE ON)

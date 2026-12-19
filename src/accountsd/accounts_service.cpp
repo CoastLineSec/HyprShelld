@@ -712,6 +712,7 @@ struct AccountsService::Operation {
     QList<Credential> serviceCredentials;
     EmailCredentialLease::Granted apiLease;
     EmailApiLeaseCompletion apiLeaseCompleted;
+    std::function<void(QByteArray)> driveCompleted;
     bool staged = false;
     bool committed = false;
     bool cancelled = false;
@@ -919,9 +920,33 @@ AccountsService::~AccountsService() {
     workers_.waitForDone();
 }
 
-AccountSnapshot AccountsService::emailCredentialLeaseSnapshot() const
+AccountSnapshot AccountsService::credentialLeaseSnapshot() const
 {
     return storeReady_ ? saved_ : AccountSnapshot{};
+}
+
+bool AccountsService::requestDriveCredential(const QString &connectionId,
+                                             std::function<void(QByteArray)> completed)
+{
+    if (!completed || !storeReady_ || operation_ || queuedRemoval_)
+        return false;
+    const auto *connection = findServiceConnection(saved_, connectionId);
+    if (!connection || connection->kind != "files" || connection->grantIds.size() != 1)
+        return false;
+    const auto *record = findAccount(saved_, connection->accountId);
+    const auto *grant = findGrant(saved_, connection->grantIds.first());
+    if (!record || record->removalPending || !grant || grant->renewalPending
+        || grant->accountId != record->id || !connection->files)
+        return false;
+    if (!admit(uuid(), "check-files", record->id))
+        return false;
+    operation_->driveCompleted = std::move(completed);
+    const auto &endpoint = connection->files->endpoint;
+    operation_->server = endpoint.server;
+    operation_->reusePrimary = grant->authType == "nextcloud-login";
+    operation_->readReferences = {grant->credential};
+    readFilesCredential();
+    return true;
 }
 
 bool AccountsService::requestEmailApiLease(const EmailCredentialLease::Request &request,
@@ -1960,8 +1985,8 @@ void AccountsService::readICloudSessionCredential() {
 void AccountsService::readFilesCredential() {
     if (!operation_ || operation_->readReferences.size() != 1) { finish("storage-error"); return; }
     const auto reference = operation_->readReferences.constFirst();
-    vaultWork([reference](CredentialVault &vault, GCancellable *cancel) {
-        return vault.read(reference, true, cancel);
+    vaultWork([reference, prompt = !operation_->driveCompleted](CredentialVault &vault, GCancellable *cancel) {
+        return vault.read(reference, prompt, cancel);
     }, [this](VaultResult value) mutable {
         if (operation_->cancelled || operation_->timedOut) {
             finish(operation_->timedOut ? "timed-out" : "cancelled"); return;
@@ -1994,6 +2019,16 @@ void AccountsService::readFilesCredential() {
             value.credential.password.fill('\0');
             filesStatus_[operation_->accountId] = QStringLiteral("invalid-credentials");
             finish("invalid-credentials"); return;
+        }
+        if (operation_->driveCompleted) {
+            if (account->files->details.endpoint.loginName != value.credential.loginName) {
+                value.credential.password.fill('\0');
+                finish("invalid-credentials");
+                return;
+            }
+            operation_->filesCredential = std::move(value.credential);
+            finish({});
+            return;
         }
         operation_->filesCredential = std::move(value.credential);
         beginFilesDiscovery(*account, operation_->filesCredential, operation_->reusePrimary);
@@ -3569,7 +3604,11 @@ void AccountsService::finish(const QString &code) {
     sharingDeadline_.stop();
     const auto finished = std::move(operation_);
     publish();
-    if (finished->apiLeaseCompleted) {
+    if (finished->driveCompleted) {
+        const bool ready = code.isEmpty() && storeReady_ && !queuedRemoval_
+            && !finished->cancelled && !finished->timedOut;
+        finished->driveCompleted(ready ? std::move(finished->filesCredential.password) : QByteArray{});
+    } else if (finished->apiLeaseCompleted) {
         EmailCredentialLeaseResolution result;
         result.lease.requestId = finished->id;
         if (code.isEmpty() && finished->committed && storeReady_

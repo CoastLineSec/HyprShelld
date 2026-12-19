@@ -36,7 +36,7 @@ Item {
         onPressedChanged: if (pressed) root.activated()
     }
     onActiveFocusChanged: if (activeFocus && visible) activated()
-    readonly property bool editing: storageDialog.editing || archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
+    readonly property bool editing: driveDialog.locked || storageDialog.editing || archive.busy || dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
     readonly property int rail: ControlMetrics.precise ? 182 : 198
@@ -44,7 +44,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && !storageDialog.active && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && !storageDialog.active && !driveDialog.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -85,6 +85,14 @@ Item {
     }
     onCompactChanged: if (!compact) drawer.close()
 
+    DriveDialog {
+        id: driveDialog
+        client: root.files.drives(driveDialog)
+        files: root.files
+        opener: root.opener
+        listing: browser
+    }
+    Shortcut { sequence: "Ctrl+Shift+D"; enabled: root.shortcuts; onActivated: driveDialog.showDrives() }
     StorageDialog {
         id: storageDialog
         anchors.fill: parent
@@ -279,18 +287,19 @@ Item {
                 }
             }
             Repeater {
-                model: [qsTr("Devices"), qsTr("Network")]
+                model: [qsTr("Devices"), qsTr("Network"), qsTr("Online drives")]
                 delegate: ShellItemDelegate {
                     required property int index
                     required property string modelData
                     width: placeList.width
-                    objectName: index === 0 ? "devices" : "network"
+                    objectName: index === 0 ? "devices" : index === 1 ? "network" : "drives"
                     text: modelData
                     height: ControlMetrics.precise ? 33 : 37
                     onClicked: {
                         drawer.close();
                         if (index === 0) storageDialog.showDevices();
-                        else storageDialog.showNetwork();
+                        else if (index === 1) storageDialog.showNetwork();
+                        else driveDialog.showDrives();
                     }
                 }
             }

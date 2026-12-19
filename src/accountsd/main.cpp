@@ -1,5 +1,6 @@
 #include "accounts_service.h"
 #include "contact_accounts_service.h"
+#include "drive_accounts.h"
 #include "accounts1_adaptor.h"
 #include "email_credential_lease_server.h"
 #include <QCoreApplication>
@@ -23,6 +24,11 @@ int main(int argc, char **argv) {
         return contacts.dependsOn(account);
     });
     if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1/Contacts"), &contacts,
+                            QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals))
+        return 1;
+    HyprShelld::Accounts::DriveAccountsService drives(
+        bus, HyprShelld::Accounts::AccountStore::defaultPath(), service);
+    if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1/Files"), &drives,
                             QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals))
         return 1;
     const Accounts1Adaptor adaptor(&service);

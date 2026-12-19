@@ -18,6 +18,8 @@ namespace HyprShelld {
 namespace {
 const QString name = QStringLiteral("org.hyprshelld.Accounts1");
 const QString path = QStringLiteral("/org/hyprshelld/Accounts1");
+const QString drivePath = path + "/Files";
+const QString driveInterface = QStringLiteral("org.hyprshelld.Accounts.Files1");
 // The normalized v8+ account registry is capped at 2 MiB. Accounts1 projects its
 // variable-sized values at most once, then adds bounded state for at most 32
 // accounts and 256 sources. A second registry-sized budget is a conservative
@@ -593,6 +595,11 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
             cancellationRequested_ = false; cancellationError_.clear();
             icloudDriveChallenge_.clear(); icloudDriveChallengeHint_.clear();
             owner_ = owner; available_ = false; storeReady_ = false; serverBusy_ = false;
+            ++driveObservation_;
+            driveAccess_.clear();
+            driveAccessError_.clear();
+            savingDriveAccess_ = false;
+            emit driveAccessChanged();
             notice_.clear();
             if (interrupted || active_) error_ = errorMessageFor("service-unavailable");
             emit changed();
@@ -603,6 +610,7 @@ AccountsClient::AccountsClient(QDBusConnection connection, std::function<bool(co
     connection_.connect(name, path, name, QStringLiteral("ICloudDriveChallenge"), this,
         SLOT(icloudDriveChallengeRequired(QString,QString,QString,QDBusMessage)));
     connection_.connect(name, path, name, QStringLiteral("OperationFinished"), this, SLOT(operationFinished(QString,QString,QString,QDBusMessage)));
+    connection_.connect(name, drivePath, driveInterface, "Changed", this, SLOT(refreshDriveAccess()));
     deadline_.setParent(this);
     deadline_.setObjectName(QStringLiteral("accountOperationDeadline"));
     deadline_.setSingleShot(true);
@@ -930,6 +938,7 @@ void AccountsClient::refreshSnapshot(bool preserveError) {
             error_ = errorMessageFor(reply.isError() ? "service-unavailable" : "incompatible");
         } else {
             owner_ = requestedOwner.isEmpty() ? sender : requestedOwner;
+            refreshDriveAccess();
             if (storeReady_ && requestId_.isEmpty() && !preserveError) error_.clear();
         }
         emit changed();
@@ -945,6 +954,64 @@ void AccountsClient::snapshotChanged(const QString &json, const QDBusMessage &me
         if (!persistentOperation(operation_)) { cancelRemote(); deadline_.stop(); requestId_.clear(); operation_.clear(); operationProvider_.clear(); }
     }
     emit changed();
+}
+
+void AccountsClient::refreshDriveAccess()
+{
+    // This interface is optional on a mixed installation. An unavailable
+    // Files consumer never invalidates the version 6 accounts snapshot.
+    if (!active_ || !available_ || !storeReady_ || owner_.isEmpty() || savingDriveAccess_)
+        return;
+    const auto serial = ++driveObservation_;
+    const auto request = QDBusMessage::createMethodCall(owner_, drivePath, driveInterface, "Status");
+    auto *watch = new QDBusPendingCallWatcher(connection_.asyncCall(request, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, serial](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<QByteArray> reply = *call;
+        call->deleteLater();
+        if (serial != driveObservation_ || !active_)
+            return;
+        QVariantMap rows;
+        const auto data = reply.isError() ? QByteArray{} : reply.value();
+        const auto object = data.size() <= 32768 ? QJsonDocument::fromJson(data).object() : QJsonObject{};
+        static const QRegularExpression revision("^[0-9a-f]{64}$");
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            const auto row = it.value().toObject();
+            if (object.size() > 32 || !canonicalUuid(it.key()) || row.size() != 2
+                || !row.value("visible").isBool()
+                || !revision.match(row.value("revision").toString()).hasMatch()) {
+                rows.clear();
+                break;
+            }
+            rows.insert(it.key(), row.toVariantMap());
+        }
+        driveAccess_ = rows;
+        emit driveAccessChanged();
+    });
+}
+
+void AccountsClient::setDriveVisible(const QString &accountId, const QString &revision, bool enabled)
+{
+    const auto state = driveAccess_.value(accountId).toMap();
+    if (!canOperate() || !hasAccount(accountId, false) || savingDriveAccess_ || revision.isEmpty()
+        || state.value("revision").toString() != revision || state.value("visible").toBool() == enabled)
+        return;
+    auto request = QDBusMessage::createMethodCall(owner_, drivePath, driveInterface, "SetVisible");
+    request << accountId << revision << enabled;
+    savingDriveAccess_ = true;
+    driveAccessError_.clear();
+    const auto serial = ++driveObservation_;
+    emit driveAccessChanged();
+    auto *watch = new QDBusPendingCallWatcher(connection_.asyncCall(request, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, serial](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<bool> reply = *call;
+        call->deleteLater();
+        if (serial != driveObservation_) return;
+        savingDriveAccess_ = false;
+        if (reply.isError() || !reply.value())
+            driveAccessError_ = tr("Drive access could not be confirmed. Check the account and try again.");
+        emit driveAccessChanged();
+        refreshDriveAccess();
+    });
 }
 
 bool AccountsClient::canOperate() const { return active_ && available_ && storeReady_ && !busy() && !owner_.isEmpty(); }
