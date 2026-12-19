@@ -110,6 +110,16 @@ directory, normally `~/.local/state/hyprshelld/files/transfers`. It retains
 up to 12 recent completed or cancelled records. Choose **Dismiss** to remove
 a finished record without affecting your files.
 
+## Share a file with Email
+
+Open a draft in [Email](emaild.md#save-attachments-to-a-folder) and drag
+the local files into the draft. For a file on an online drive, save a
+local copy first. Review the attachments in Email before sending.
+
+After saving attachments from Email, choose **Show in Folder**. When Files
+is running and handles the desktop reveal request, it selects the saved
+copies in their destination folder.
+
 ## Open a document
 
 Double-click a document or press **Enter** to use its associated application.
@@ -256,6 +266,23 @@ support for a reliable file revision or a writable folder.
 To revoke access, turn off **Show in Files**. Locally saved copies remain.
 After an interruption, refresh and check both locations before repeating
 a change. See [Online Accounts](online-accounts.md) for provider limits.
+
+### What each drive supports
+
+| Connection | What to expect |
+|---|---|
+| Nextcloud, Fastmail, mailbox.org, Synology, custom WebDAV | Browse the connected collection. The server determines available actions. Offline sync needs reliable file revisions. |
+| OneDrive | Browse the connected drive. Shared shortcuts to other drives are skipped. |
+| Dropbox | Downloadable items can be saved locally. Folder deletion is unavailable because the service cannot check a folder revision for this action. |
+| Google Drive | Work in My Drive. IDs distinguish same-name entries. Save Docs, Sheets, Slides and Drawings as PDFs up to 10 MiB. Only individual files can be copied. **Move to Trash** places the original in Google Drive Trash. |
+
+OneDrive, Dropbox and Google Drive require a build configured for the
+corresponding sign-in service. These drives support on-demand transfers.
+Files can resume some interrupted uploads during the same operation.
+After a restart, check the destination before retrying.
+
+Proton Drive and experimental iCloud Drive connection checks do not give
+Files permission to browse those drives.
 
 ## Keep a WebDAV file or folder offline
 

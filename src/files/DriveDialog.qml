@@ -25,7 +25,7 @@ ShellAppDialog {
     readonly property var current: stack[stack.length - 1] ?? ({path: "/", id: ""})
     readonly property var selected: entries[list.currentIndex] ?? null
     readonly property bool locked: client.busy
-    readonly property string label: drive ? drive.name + "  ·  " + drive.provider : qsTr("Online drives")
+    readonly property string label: drive ? drive.name + "  ·  " + providerName(drive.provider) : qsTr("Online drives")
     objectName: "driveDialog"
     title: label
     width: Math.min(760, parent.width - 20)
@@ -35,6 +35,12 @@ ShellAppDialog {
     focus: true
     closePolicy: locked ? Popup.NoAutoClose : Popup.CloseOnEscape
 
+    function providerName(provider) {
+        const names = {"google": "Google Drive", "microsoft": "OneDrive", "dropbox": "Dropbox",
+            "nextcloud": "Nextcloud", "fastmail": "Fastmail", "mailbox": "mailbox.org",
+            "synology": "Synology", "webdav": "WebDAV", "custom": "WebDAV"};
+        return names[provider] ?? provider;
+    }
     function describe(entry, fullPath) {
         if (!entry)
             return "";
@@ -255,7 +261,12 @@ ShellAppDialog {
                     }
                     Label {
                         visible: panel.width > 435
-                        text: row.modelData.provider || (row.modelData.folder ? qsTr("Folder") : (Number(row.modelData.size ?? 0).toLocaleString(Qt.locale(), "f", 0) + qsTr(" bytes")))
+                        text: row.modelData.provider ? panel.providerName(row.modelData.provider)
+                            : row.modelData.folder ? qsTr("Folder")
+                            : row.modelData.exportExtension ? qsTr("PDF export")
+                            : row.modelData.downloadable === false ? qsTr("Online only")
+                            : row.modelData.size >= 0 ? qsTr("%1 bytes").arg(Number(row.modelData.size).toLocaleString(Qt.locale(), "f", 0))
+                            : qsTr("File")
                         color: ShellTheme.onSurfaceMuted
                         textFormat: Text.PlainText
                     }
@@ -267,9 +278,9 @@ ShellAppDialog {
             spacing: 5
             visible: !!panel.drive && panel.loaded && !panel.action
             enabled: !panel.locked
-            ShellButton { text: qsTr("New folder"); onClicked: panel.prepare("mkdir") }
+            ShellButton { objectName: "driveCreate"; text: qsTr("New folder"); onClicked: panel.prepare("mkdir") }
             ShellButton { text: qsTr("Upload selection"); enabled: !!panel.listing.selected && !panel.listing.selected.isFolder && !panel.listing.selected.isLink; onClicked: panel.prepare("upload") }
-            ShellButton { text: qsTr("Open"); enabled: !!panel.selected && panel.selected.downloadable !== false; onClicked: panel.visit(panel.selected) }
+            ShellButton { objectName: "driveOpen"; text: qsTr("Open"); enabled: !!panel.selected && panel.selected.downloadable !== false; onClicked: panel.visit(panel.selected) }
             ShellButton { text: qsTr("Save a copy"); enabled: !!panel.selected && !panel.selected.folder && panel.selected.downloadable !== false; onClicked: panel.prepare("download") }
             ShellButton { text: qsTr("Rename"); enabled: !!panel.selected; onClicked: panel.prepare("rename") }
             ShellButton { text: qsTr("Move"); enabled: !!panel.selected; onClicked: panel.prepare("move") }

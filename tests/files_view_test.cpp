@@ -651,6 +651,8 @@ private slots:
             QVariantList entries;
             if (op == "authorized")
                 entries.append(QVariantMap{{"name", "Studio"}, {"provider", "nextcloud"}, {"adapter", "webdav"}});
+            else if (op == "list" && request.value("path") == "/Photos")
+                return QVariantMap{{"ok", false}, {"error", "Folder removed"}};
             else if (op == "list")
                 entries = {QVariantMap{{"name", "Photos"}, {"folder", true}, {"path", "/Photos"}},
                            QVariantMap{{"name", "Itinerary.pdf"}, {"folder", false}, {"path", "/Itinerary.pdf"}, {"size", 242721}}};
@@ -663,6 +665,21 @@ private slots:
         QTRY_VERIFY(!client.busy() && item("driveEntry-1"));
         click("driveEntry-1");
         capture("online");
+        QVERIFY(item("driveCreate"));
+        QCOMPARE(dialog->property("title").toString(), QStringLiteral("Studio  ·  Nextcloud"));
+        const auto *folder = item("driveEntry-0");
+        QVERIFY(folder);
+        const auto center = folder->mapToScene(folder->boundingRect().center()).toPoint();
+        QTest::mouseDClick(window, Qt::LeftButton, {}, center);
+        QTRY_COMPARE(client.error(), QStringLiteral("Folder removed"));
+        QVERIFY(!item("driveCreate"));
+        click("driveRefresh");
+        QTRY_VERIFY(!client.busy() && item("driveEntry-1") && item("driveCreate"));
+        click("driveEntry-1");
+        click("driveOpen");
+        QTRY_VERIFY(item("driveName"));
+        QCOMPARE(item("driveName")->property("text").toString(), "Itinerary.pdf");
+        click("driveClose");
         client.setEnabled(false);
         QTRY_VERIFY(!item("driveEntry-0"));
         click("driveClose");
