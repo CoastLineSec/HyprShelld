@@ -8,6 +8,9 @@
 #include "attachment_calendar.h"
 #include "email_rsvp.h"
 #include "application/mail_event.h"
+#include "application/mail_calendar_preferences.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "application/mail_event_history.h"
 #include <QGuiApplication>
 #include "application/calendar_app_preference.h"
@@ -680,6 +683,32 @@ QVariantMap identityDirectory(const QVariant &value, const QString &profile)
             {u"identities"_s, rows}, {u"defaultIdentityId"_s, chosen}, {u"suggestedIdentityId"_s, suggested}};
 }
 
+QString writeLocalConfirmation(const QVariantMap &event)
+{
+    if (!automaticMailCalendarAllowed() || !calendardIsDefault())
+        return EmailClient::tr("Check your calendar preferences before adding this event.");
+    const auto request = QJsonDocument(QJsonObject{{u"action"_s, u"addMail"_s},
+        {u"event"_s, QJsonObject::fromVariantMap(event)}}).toJson(QJsonDocument::Compact);
+    QProcess writer;
+    writer.setStandardErrorFile(QProcess::nullDevice());
+    writer.start(QStringLiteral(HYPRSHELLD_AGENDA_EDITOR), QStringList{});
+    if (!writer.waitForStarted(3000))
+        return EmailClient::tr("The calendar editor could not start. Review the event in Calendard.");
+    writer.write(request);
+    writer.closeWriteChannel();
+    const auto uncertain = EmailClient::tr("Couldn’t confirm the addition. Check Calendard before trying again.");
+    if (!writer.waitForFinished(20000)) {
+        writer.kill();
+        writer.waitForFinished(1000);
+        return uncertain;
+    }
+    const auto result = QJsonDocument::fromJson(writer.read(4096)).object();
+    if (writer.exitStatus() != QProcess::NormalExit || writer.exitCode() != 0 || !result.value(u"ok"_s).isBool())
+        return uncertain;
+    const auto error = result.value(u"error"_s).toString();
+    return result.value(u"ok"_s).toBool() ? QString{} : error.isEmpty() ? uncertain : error;
+}
+
 bool isResponse(QStringView operation)
 {
     return operation == u"reply" || operation == u"replyAll" || operation == u"forward" || operation == u"calendarReply";
@@ -1156,9 +1185,13 @@ EmailClient::EmailClient(QObject *parent)
 {
 }
 
-EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine)
+EmailClient::EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine,
+                         CalendarWriter calendarWriter)
     : QObject(parent), connection_(std::move(connection)), verifyEngine_(std::move(verifyEngine))
 {
+    calendarPreferences_ = mailCalendarPreferences();
+    calendarWriter_ = calendarWriter ? std::move(calendarWriter) : writeLocalConfirmation;
+    setCalendarDestinations({});
     received_.setReplyIdentities([this](const QString &message, const QVariantMap &options) {
         return invitedIdentities(message, options);
     });
@@ -1838,6 +1871,45 @@ QString EmailClient::replyIdentityId() const
                      directory.value(u"suggestedIdentityId"_s).toString());
 }
 
+void EmailClient::setCalendarDestinations(const QVariantList &sources)
+{
+    QVariantList destinations{QVariantMap{{u"id"_s, u"local"_s}, {u"name"_s, tr("On this computer")}}};
+    for (const auto &item : sources) {
+        const auto source = item.toMap();
+        const auto id = source.value(u"sourceId"_s).toString();
+        if (!validUuid(id) || source.value(u"retained"_s).toBool() || source.value(u"status"_s) != u"online"_s)
+            continue;
+        const auto name = tr("%1 · %2").arg(source.value(u"accountName"_s).toString(), source.value(u"name"_s).toString());
+        destinations.append(QVariantMap{{u"id"_s, id}, {u"name"_s, name}});
+    }
+    if (destinations != calendarDestinations_) {
+        calendarDestinations_ = std::move(destinations);
+        emit calendarDestinationsChanged();
+    }
+}
+
+bool EmailClient::saveCalendarPreferences(const QVariantMap &options)
+{
+    const auto id = options.value(u"destination"_s);
+    if (!available() || (id != calendarPreferences_.value(u"destination"_s)
+        && std::ranges::none_of(calendarDestinations_, [&](const QVariant &row) {
+            return row.toMap().value(u"id"_s) == id;
+        })) || !saveMailCalendarPreferences(options))
+        return false;
+    calendarPreferences_ = options;
+    ++calendarGeneration_;
+    calendarDraft_.clear();
+    reading_.remove(u"calendarSuggestion"_s);
+    reading_.remove(u"calendarBusy"_s);
+    reading_.remove(u"calendarError"_s);
+    reading_.remove(u"calendarStatus"_s);
+    emit calendarPreferencesChanged();
+    emit readingChanged();
+    // Enabling automatic additions never acts on the message behind Preferences.
+    detectCalendarSuggestion(false);
+    return true;
+}
+
 bool EmailClient::calendarEligible(const MessageSource &source) const
 {
     const auto folders = filingFolders_.value(source.profile);
@@ -1854,7 +1926,7 @@ bool EmailClient::calendarEligible(const MessageSource &source) const
 QVariantMap EmailClient::reading() const
 {
     auto result = reading_;
-    if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s))
+    if (result.contains(u"attachments"_s) || result.contains(u"calendarSuggestion"_s) || result.contains(u"calendarStatus"_s))
         result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
     if (result.contains(u"calendarSuggestion"_s)) {
         auto card = result.value(u"calendarSuggestion"_s).toMap();
@@ -3506,7 +3578,9 @@ QVariantMap EmailClient::bindCalendarProposal(const QVariantMap &proposal, const
     const auto source = messageSources_.value(id);
     const auto scope = mailboxScopes_.value(source.profile);
     if (!available() || id != reading_.value(u"messageId"_s) || !calendarEligible(source)
-        || !draftBindings_.contains(scope) || !validMailEvent(proposal))
+        || !draftBindings_.contains(scope) || !validMailEvent(proposal)
+        || (proposal.contains(u"action"_s) && (!calendarPreferences_.value(u"detect"_s).toBool()
+            || !calendarPreferences_.value(u"changes"_s).toBool())))
         return {};
     if (external)
         return proposal.contains(u"action"_s) ? QVariantMap{} : proposal;
@@ -3553,11 +3627,15 @@ bool EmailClient::openCalendarMail(const QString &key)
     return true;
 }
 
-void EmailClient::detectCalendarSuggestion()
+void EmailClient::detectCalendarSuggestion(bool allowAutomatic)
 {
     const auto id = reading_.value(u"messageId"_s).toString();
     const auto source = messageSources_.value(id);
-    if (!replySource_ || replySource_->sent || replySource_->plainBody.isEmpty()
+    const bool automatic = allowAutomatic && calendarPreferences_.value(u"automatic"_s).toBool();
+    const bool changes = calendarPreferences_.value(u"changes"_s).toBool();
+    const bool suggest = calendarPreferences_.value(u"suggest"_s).toBool();
+    if (!calendarPreferences_.value(u"detect"_s).toBool() || (!suggest && !automatic)
+        || !replySource_ || replySource_->sent || replySource_->plainBody.isEmpty()
         || !calendarEligible(source) || dismissedSuggestions_.contains(id)
         || reading_.value(u"moreAttachments"_s).toBool())
         return;
@@ -3582,6 +3660,15 @@ void EmailClient::detectCalendarSuggestion()
             if (draft.isEmpty())
                 return;
             const bool external = draft.take(u"external"_s).toBool();
+            const bool automatic = draft.take(u"automatic"_s).toBool() && visibleMessageId_ == id
+                && !automaticInFlight_ && !knownMailEvent(draft.value(u"mailKey"_s).toString());
+            if (!calendarPreferences_.value(u"suggest"_s).toBool()) {
+                if (automatic) {
+                    calendarDraft_ = std::move(draft);
+                    addConfirmedEvent(id);
+                }
+                return;
+            }
             const auto day = [](const QVariant &value) {
                 return QLocale().toString(QDate::fromString(value.toString(), Qt::ISODate), QLocale::LongFormat);
             };
@@ -3606,20 +3693,56 @@ void EmailClient::detectCalendarSuggestion()
                 {u"action"_s, action}, {u"title"_s, title}, {u"location"_s, draft.value(u"location"_s).toString()},
                 {u"when"_s, when}, {u"estimatedEnd"_s, draft.value(u"estimatedEnd"_s)}, {u"external"_s, external}};
             calendarDraft_ = std::move(draft);
+            if (automatic)
+                addConfirmedEvent(id);
             emit readingChanged();
         });
-    job->setFuture(QtConcurrent::run([sender, subject = replySource_->subject, text = replySource_->plainBody] {
-        auto draft = confirmationEvent(sender, subject, text);
-        if (draft.isEmpty())
+    job->setFuture(QtConcurrent::run([sender, subject = replySource_->subject, text = replySource_->plainBody,
+                                     automatic, changes, suggest] {
+        bool eligible = false;
+        auto draft = confirmationEvent(sender, subject, text, automatic ? &eligible : nullptr);
+        if (draft.isEmpty() && changes && suggest)
             draft = confirmationChange(sender, subject, text);
         if (!validMailEvent(draft))
             return QVariantMap{};
         const bool external = !calendardIsDefault();
         if (external && draft.contains(u"action"_s))
             return QVariantMap{};
+        draft.insert(u"automatic"_s, automatic && eligible && !external && !draft.contains(u"action"_s));
         draft.insert(u"external"_s, external);
         return draft;
     }));
+}
+
+void EmailClient::addConfirmedEvent(const QString &id)
+{
+    if (!currentSuggestion(id) || !verifyOwner() || !automaticMailCalendarAllowed())
+        return;
+    const auto event = bindCalendarProposal(calendarDraft_, id, false);
+    if (event.isEmpty() || event.contains(u"action"_s) || event.value(u"estimatedEnd"_s).toBool()
+        || !event.value(u"invitationUid"_s).toString().isEmpty())
+        return;
+    automaticInFlight_ = true;
+    reading_[u"calendarBusy"_s] = true;
+    reading_[u"calendarStatus"_s] = tr("Checking the local calendar…");
+    auto *job = new QFutureWatcher<QString>(this);
+    connect(job, &QFutureWatcher<QString>::finished, this, [this, job, generation = calendarGeneration_] {
+        job->deleteLater();
+        automaticInFlight_ = false;
+        if (generation != calendarGeneration_)
+            return;
+        reading_.remove(u"calendarBusy"_s);
+        reading_.remove(u"calendarStatus"_s);
+        if (!reading_.contains(u"calendarSuggestion"_s)) {
+            reading_[u"calendarStatus"_s] = job->result().isEmpty() ? tr("Added to the local calendar.") : job->result();
+            calendarDraft_.clear();
+        } else {
+            reading_[u"calendarError"_s] = job->result();
+        }
+        emit readingChanged();
+    });
+    job->setFuture(QtConcurrent::run(calendarWriter_, event));
+    emit readingChanged();
 }
 
 bool EmailClient::currentSuggestion(const QString &id) const
@@ -3726,12 +3849,13 @@ void EmailClient::requestMessage(const QString &messageId, bool check)
                 reading_.remove(u"calendarSuggestion"_s);
                 reading_.remove(u"calendarError"_s);
                 reading_.remove(u"calendarBusy"_s);
+                reading_.remove(u"calendarStatus"_s);
                 replySource_ = priorSource;
                 reading_.insert(u"checkFailed"_s, true);
             } else if (reading_.isEmpty()) {
                 reading_ = {{u"messageId"_s, messageId}, {u"state"_s, u"unavailable"_s}};
             }
-            detectCalendarSuggestion();
+            detectCalendarSuggestion(previous.isEmpty());
             emit readingChanged();
         });
     emit readingChanged();

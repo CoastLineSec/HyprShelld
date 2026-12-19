@@ -1,6 +1,8 @@
 #include "email_client.h"
 #include "../src/application/mail_event_history.h"
 #include "../src/application/mail_event.h"
+#include "../src/application/mail_calendar_preferences.h"
+#include <atomic>
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
@@ -852,6 +854,7 @@ private slots:
     {
         QVERIFY(state_.isValid());
         QVERIFY(qputenv("XDG_STATE_HOME", QFile::encodeName(state_.path())));
+        QVERIFY(qputenv("XDG_CONFIG_HOME", QFile::encodeName(state_.path())));
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.isConnected());
         const auto names = bus.interface()->activatableServiceNames();
@@ -1895,6 +1898,124 @@ private slots:
         QCOMPARE(runtime.draftCalls, 1);
     }
 
+    void calendarChoicesPersistAndFailClosed()
+    {
+        using namespace HyprShelld;
+        const auto defaults = mailCalendarPreferences();
+        QCOMPARE(defaults, (QVariantMap{{"detect", true}, {"suggest", true}, {"changes", true},
+                                      {"automatic", false}, {"destination", "local"}}));
+        const auto reset = qScopeGuard([&] { saveMailCalendarPreferences(defaults); });
+        FakeEmailRuntime runtime(imapSnapshot());
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        auto options = defaults;
+        options["destination"] = accountId;
+        QVERIFY(!client.saveCalendarPreferences(options));
+        const QVariantMap source{{"sourceId", accountId}, {"accountName", "Studio"}, {"name", "Team"},
+                                 {"status", "online"}, {"retained", false}, {"loginName", "private@example.test"}};
+        auto paused = source;
+        paused["status"] = "paused";
+        auto retained = source;
+        retained["retained"] = true;
+        client.setCalendarDestinations({paused, retained, source});
+        const auto choices = client.calendarDestinations();
+        QCOMPARE(choices.size(), 2);
+        QCOMPARE(choices.last().toMap(), (QVariantMap{{"id", accountId}, {"name", "Studio · Team"}}));
+        QVERIFY(client.saveCalendarPreferences(options));
+        client.setCalendarDestinations({});
+        options["detect"] = false;
+        QVERIFY(client.saveCalendarPreferences(options));
+        EmailClient restarted(draftBus(), nullptr, testEngine);
+        QCOMPARE(restarted.calendarPreferences(), options);
+        options["automatic"] = true;
+        QVERIFY(!client.saveCalendarPreferences(options));
+        options["detect"] = true;
+        QVERIFY(!client.saveCalendarPreferences(options));
+        options["destination"] = "local";
+        QVERIFY(client.saveCalendarPreferences(options));
+        QVERIFY(automaticMailCalendarAllowed());
+        for (const auto &invalid : {QVariant("yes"), QVariant(1), QVariant()}) {
+            options["automatic"] = invalid;
+            QVERIFY(!client.saveCalendarPreferences(options));
+        }
+        QVERIFY(automaticMailCalendarAllowed());
+        QFile file(state_.filePath("hyprshelld/email-calendar.json"));
+        QVERIFY(!(file.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther)));
+        QVERIFY(file.open(QFile::WriteOnly | QFile::Truncate));
+        file.write("{\"automatic\":true}");
+        file.close();
+        QVERIFY(!automaticMailCalendarAllowed());
+        QVERIFY(!mailCalendarPreferences().value("detect").toBool());
+    }
+
+    void automaticConfirmationRequiresVisibleMail()
+    {
+        using namespace HyprShelld;
+        const auto defaults = mailCalendarPreferences();
+        const auto reset = qScopeGuard([&] { saveMailCalendarPreferences(defaults); });
+        FakeEmailRuntime runtime(imapSnapshot());
+        runtime.mailbox = cachedMailbox();
+        runtime.mailbox["filingFolders"] = QVariantMap{{profileId, filingChoices()}};
+        const QVariantMap headers{{"sender", "reservations@example.test"}, {"subject", "Dinner reservation confirmed"},
+            {"messageId", "<booking@example.test>"}, {"receivedAtUtcMs", 1725728376000LL}, {"sent", false},
+            {"to", QStringList{"guest@example.test"}}, {"cc", QStringList{}},
+            {"replyTo", QStringList{}}, {"references", QStringList{}}};
+        const auto body = QStringLiteral("Your reservation is confirmed.\nBooking #ABC123\nDate: January 15, 2090\n"
+                                         "Time: 7:00 PM – 8:30 PM America/New_York\nLocation: The Oak Room");
+        runtime.bodyOverrides = {{"replyHeaders", headers}, {"plainText", body}};
+        QVERIFY(runtime.start());
+        auto writes = std::make_shared<std::atomic<int>>(0);
+        EmailClient client(draftBus(), nullptr, testEngine, [writes](const QVariantMap &event) {
+            if (!validMailEvent(event) || event.size() != 12 || !event.contains("mailRevision")
+                || event.value("timeZone") != "America/New_York")
+                return QStringLiteral("Unexpected proposal");
+            if (++*writes == 1)
+                return QStringLiteral("Local calendar conflict");
+            return recordMailEvent(event, false) ? QString{} : QStringLiteral("No receipt");
+        });
+        client.start();
+        QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().contains("calendarSuggestion"));
+        auto options = defaults;
+        options["detect"] = false;
+        QVERIFY(client.saveCalendarPreferences(options));
+        QVERIFY(!client.reading().contains("calendarSuggestion"));
+        options["detect"] = true;
+        options["automatic"] = true;
+        QVERIFY(client.saveCalendarPreferences(options));
+        QTRY_VERIFY(client.reading().contains("calendarSuggestion"));
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().contains("calendarSuggestion"));
+        QCOMPARE(writes->load(), 0);
+        connect(&client, &EmailClient::readingChanged, this, [&] {
+            if (client.reading().value("state") == "loaded")
+                client.setVisibleMessage(messageId);
+        });
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("calendarError").toString(), "Local calendar conflict");
+        QCOMPARE(writes->load(), 1);
+        QVERIFY(!client.reading().value("calendarSuggestion").toMap().value("added").toBool());
+        options["suggest"] = false;
+        QVERIFY(client.saveCalendarPreferences(options));
+        client.selectMessage(messageId);
+        QTRY_COMPARE(client.reading().value("calendarStatus").toString(), "Added to the local calendar.");
+        QVERIFY(client.reading().value("calendarEligible").toBool());
+        QVERIFY(!client.reading().contains("calendarSuggestion"));
+        QCOMPARE(writes->load(), 2);
+        options["suggest"] = true;
+        QVERIFY(client.saveCalendarPreferences(options));
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("calendarSuggestion").toMap().value("added").toBool());
+        QCOMPARE(writes->load(), 2);
+        runtime.bodyOverrides["plainText"] = "Date: January 15, 2090\nTime: 7:00 PM";
+        client.selectMessage(messageId);
+        QTRY_VERIFY(client.reading().value("calendarSuggestion").toMap().value("estimatedEnd").toBool());
+        QCOMPARE(writes->load(), 2);
+    }
+
     void reviewedCalendarChangesNeedMatchingReferences()
     {
         FakeEmailRuntime runtime(imapSnapshot());
@@ -1911,6 +2032,15 @@ private slots:
         QTRY_VERIFY(!client.busy() && client.messages().size() == 1);
         client.selectMessage(messageId);
         QTRY_COMPARE(client.reading().value("calendarSuggestion").toMap().value("action").toString(), "cancel");
+        const auto defaults = client.calendarPreferences();
+        const auto reset = qScopeGuard([&] { HyprShelld::saveMailCalendarPreferences(defaults); });
+        auto options = defaults;
+        options["changes"] = false;
+        QVERIFY(client.saveCalendarPreferences(options));
+        QVERIFY(!client.reading().contains("calendarSuggestion"));
+        QTest::qWait(75);
+        QVERIFY(!client.reading().contains("calendarSuggestion"));
+        QVERIFY(client.saveCalendarPreferences(defaults));
         client.selectMessage({});
         headers["subject"] = "Your appointment was rescheduled";
         runtime.bodyOverrides = {{"replyHeaders", headers},

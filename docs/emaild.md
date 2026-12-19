@@ -60,7 +60,7 @@ credentials in the mailbox database.
 
 ## Schedule inbox checks
 
-In **Emaild → Preferences → Background sync**, select an account, choose
+In **Emaild → Preferences → Sync**, select an account, choose
 **Check mail** every 5, 15, 30 or 60 minutes, then save. Each account starts
 on **Manual**, including accounts that already allowed background access.
 If the interval is unavailable, use **Open Online Accounts** to grant access
@@ -122,7 +122,7 @@ Save or discard your changes before switching accounts.
 
 ## New mail notifications
 
-In **Emaild → Preferences → Background sync**, select an account with a
+In **Emaild → Preferences → Sync**, select an account with a
 check interval, turn on **New mail notifications**, choose a preview and
 save. Each account starts with alerts off. Turning off notifications keeps
 your schedule. Switching to **Manual** turns off both.
@@ -584,6 +584,40 @@ specified zone, check the suggested local time, especially when travelling.
 A missing end time can produce a suggested one-hour duration. Ambiguous
 dates, unsupported zones, quoted replies and multiple schedules may yield
 no suggestion. Junk, Trash, Sent and drafts are excluded.
+
+### Choose which emails become calendar events
+
+Open **Emaild → Preferences → Calendar** and select **Save** after making
+changes. The first three switches are on by default.
+
+- **Detect events in emails** checks confirmations when you open mail.
+  Turning it off leaves manual invitation previews and replies available.
+- **Show event suggestions** displays cards above the message. You can hide
+  these and still see the outcome of an automatic addition.
+- **Detect reservation changes and cancellations** offers a review when
+  a message or an invitation file identifies an existing booking. Keep
+  suggestions on to see these notices in ordinary email text.
+- **Default destination calendar** starts at **On this computer**. Choose
+  an active shared calendar to preselect it in Calendard. Saving to it can
+  share event details with its provider. If the selected calendar is
+  unavailable or read-only, choose another destination in the editor.
+- **Automatically add confirmed events** is off by default. Enable it only
+  if you want opening a qualifying email to create a local event. This
+  setting requires **On this computer** and turns off if you change to a
+  connected destination or disable detection.
+
+Automatic additions require Calendard as the enabled default and an existing,
+selected local calendar. Emaild checks for a clear English confirmation,
+a booking reference and a complete future schedule. Timed events require
+an explicit time zone and an end time within 24 hours. Explicit all-day
+events can span up to 31 days. Automatic additions check the local calendar
+for conflicts. Connected calendars are excluded from that check. For
+uncertain dates or overlaps, review the event manually.
+
+Opening a message never sends a reply, imports an invitation attachment
+automatically, reschedules an event or removes one. Automatic additions
+do not scan unopened messages. The sender and booking reference are
+claims in the message. Check unexpected bookings before relying on them.
 
 ### Review a reschedule or cancellation
 

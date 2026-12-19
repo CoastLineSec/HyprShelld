@@ -22,6 +22,7 @@ public:
     QString errorMessage() const;
     Q_INVOKABLE void save(const QString &weekStart, int defaultDurationMinutes);
     Q_INVOKABLE void save(const QString &weekStart, int defaultDurationMinutes, const QString &defaultView);
+    Q_INVOKABLE QString mailCalendarDestination() const;
     Q_INVOKABLE void openTimeSettings();
     Q_INVOKABLE void openAccountsSettings();
 signals:

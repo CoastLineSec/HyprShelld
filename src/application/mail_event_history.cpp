@@ -83,6 +83,11 @@ bool validMailKey(const QString &key)
     return digest.match(key).hasMatch();
 }
 
+bool knownMailEvent(const QString &key)
+{
+    return validMailKey(key) && readIndex(false).contains(key);
+}
+
 bool savedMailEvent(const QString &key)
 {
     return validMailKey(key) && readIndex(false).value(key).toMap().value(u"saved"_s).toBool();

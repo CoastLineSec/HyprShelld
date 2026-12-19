@@ -1,6 +1,7 @@
 #include "application_lifecycle.h"
 #include "email_client.h"
 #include "email_contacts.h"
+#include "qml/HyprShelld/Client/accounts_client.h"
 #ifdef HYPRSHELLD_MAIL_WEBENGINE
 #include "mail_profile.h"
 #endif
@@ -68,6 +69,13 @@ int main(int argc, char **argv)
         HyprShelld::FirstPartyApplication::Emaild, connection);
     HyprShelld::EmailContacts contactBook(connection);
     HyprShelld::EmailClient email(connection, &application);
+    HyprShelld::AccountsClient accounts;
+    QObject::connect(&email, &HyprShelld::EmailClient::calendarChoicesActive,
+        &accounts, &HyprShelld::AccountsClient::setActive);
+    QObject::connect(&accounts, &HyprShelld::AccountsClient::changed, &email, [&] {
+        email.setCalendarDestinations(accounts.active() && accounts.available() && accounts.storeReady()
+            ? accounts.calendarSources() : QVariantList{});
+    });
     HyprShelld::EmailApplicationLifecycle lifecycle(&availability);
     lifecycle.setBusyProbe([&email] { return email.busy(); });
     QObject::connect(&email, &HyprShelld::EmailClient::changed,

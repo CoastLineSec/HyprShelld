@@ -97,6 +97,7 @@ TestCase {
                 rows.push({tag: "attachment-warning-" + style + "-" + layout, mode, state: "attachment-warning", style, layout});
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
                 rows.push({tag: "rsvp-" + style + "-" + layout, mode, state: "rsvp", style, layout});
+                rows.push({tag: "calendar-prefs-" + style + "-" + layout, mode, state: "calendar-prefs", style, layout});
                 rows.push({tag: "confirmation-" + style + "-" + layout, mode, state: "confirmation", style, layout});
                 rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
@@ -494,7 +495,7 @@ TestCase {
         const withFiles = ["received", "attachment-warning", "invitation", "rsvp", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
-            height: data.layout === "wide" ? 820 : withFiles || data.state === "confirmation" ? 760 : data.layout === "minimum" ? 480 : 620
+            height: data.layout === "wide" ? 820 : withFiles || ["confirmation", "calendar-prefs"].includes(data.state) ? 760 : data.layout === "minimum" ? 480 : 620
         });
         verify(window !== null);
         window.view.LayoutMirroring.enabled = data.layout === "rtl";
@@ -559,6 +560,33 @@ TestCase {
             const point = control.mapToItem(window.captureRoot, 0, 0);
             verify(point.y + control.height <= window.height);
             verify(point.x >= 0 && point.x + control.width <= window.width);
+        } else if (data.state === "calendar-prefs") {
+            window.mail.profiles = profiles();
+            window.mail.folders = folders();
+            window.mail.messages = messages();
+            tryCompare(window.view, "selectedProfileId", "coastline");
+            const dialog = window.view.preferencesEditor;
+            dialog.showPreferences();
+            tryCompare(dialog, "opened", true);
+            const field = key => findChild(dialog.contentItem, "emailCalendar" + key);
+            field("Tab").click();
+            verify(!field("-automatic").checked);
+            if (data.layout === "wide")
+                field("-automatic").click();
+            else
+                field("Destination").activated(1);
+            compare(field("-automatic").checked, data.layout === "wide");
+            compare(field("-automatic").enabled, data.layout === "wide");
+            verify(waitForRendering(dialog.contentItem));
+            wait(ControlMetrics.popupDuration);
+            for (const key of ["Tab", "-detect", "-suggest", "-changes", "Destination", "-automatic", "AutomationHint"]) {
+                const item = field(key);
+                verify(item.visible, key);
+                const p = item.mapToItem(dialog.contentItem, 0, 0);
+                verify(p.x >= -0.5 && p.x + item.width <= dialog.contentItem.width + 0.5, key);
+                verify(p.y >= -0.5 && p.y + item.height <= dialog.contentItem.height + 0.5, key);
+            }
+            verify(findChild(dialog, "emailPreferencesSave").enabled);
         } else if (["undo-prefs", "reminder-prefs"].includes(data.state)) {
             window.mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {sendingProvider: "Fastmail"})));
             window.mail.folders = folders();

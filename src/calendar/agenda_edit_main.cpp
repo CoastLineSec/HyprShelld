@@ -1,6 +1,7 @@
 #include "calendar_controller.h"
 #include "application/calendar_app_preference.h"
 #include "application/first_party_application_gate.h"
+#include "application/mail_calendar_preferences.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -20,9 +21,12 @@ int main(int argc, char **argv) {
     const auto request = QJsonDocument::fromJson(QByteArray::fromRawData(input.data(), qsizetype(length)));
     if (!request.isObject()) return 2;
 
-    const auto error = HyprShelld::CalendarController::applyLocalAgendaAction(request.object().toVariantMap(), [] {
+    const auto action = request.object().toVariantMap();
+    const bool automatic = action.value(QStringLiteral("action")).toString() == QStringLiteral("addMail");
+    const auto error = HyprShelld::CalendarController::applyLocalAgendaAction(action, [automatic] {
         const auto availability = HyprShelld::readCalendardAvailability(QDBusConnection::sessionBus());
-        return availability.available && availability.enabled && HyprShelld::calendardIsDefault();
+        return availability.available && availability.enabled && HyprShelld::calendardIsDefault()
+            && (!automatic || HyprShelld::automaticMailCalendarAllowed());
     });
     const auto response = QJsonDocument(QJsonObject{{"ok", error.isEmpty()}, {"error", error}}).toJson(QJsonDocument::Compact);
     return std::puts(response.constData()) == EOF ? 1 : 0;

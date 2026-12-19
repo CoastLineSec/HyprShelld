@@ -203,7 +203,7 @@ ShellAppDialog {
         showDraft();
         return true;
     }
-    function reviewMailEvent(event, existing) {
+    function reviewMailEvent(event, existing, destination = "local") {
         if (visible)
             return;
         if (event.action && (existing.uid !== "hs-mail-" + event.mailKey || existing.editable === false || existing.recurring))
@@ -229,11 +229,11 @@ ShellAppDialog {
             }
             return;
         }
-        // If the local calendar is unavailable, require a deliberate choice
-        // before copying mail details to an online calendar.
-        const local = sources.find(candidate => candidate.local);
+        // If the selected calendar disappeared, require a new choice.
+        const target = sources.find(candidate => destination === "local" ? candidate.local
+            : !candidate.local && candidate.online === true && candidate.sourceId === destination);
         original = {};
-        draft = {sourceId: local ? local.sourceId : "", title: event.title, location: event.location, notes: "",
+        draft = {sourceId: target ? target.sourceId : "", title: event.title, location: event.location, notes: "",
             allDay: event.allDay, startDate: event.startDate, endDate: event.endDate,
             startTime: event.startTime || "09:00", endTime: event.endTime || "10:00",
             timeZone: event.timeZone || calendar.systemTimeZone || "", editScope: "series",

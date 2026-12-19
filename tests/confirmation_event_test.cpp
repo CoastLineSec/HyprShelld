@@ -74,6 +74,75 @@ private slots:
         QCOMPARE(event.value("allDay"), allDay);
     }
 
+    void completeConfirmations()
+    {
+        for (const auto &message : {
+                 u"Your reservation is confirmed.\nBooking #ABC123\nDate: January 15, 2028\n"
+                 "Time: 7:00 PM – 8:30 PM America/New_York\nLocation: The Oak Room"_s,
+                 u"Confirmation code: A-1234\nWhen: 2028-01-15 19:00–20:00 UTC"_s,
+                 u"Reservation ID: ABCD12\nStart: 2028-01-15 19:00\nEnd: 2028-01-15 20:00\nTime zone: UTC"_s,
+                 u"Booking reference: 123456\nDate: 2028-01-15\nTime: All day"_s}) {
+            bool eligible = false;
+            const auto event = confirmationEvent(fromAddress, subject, message, &eligible);
+            QVERIFY(!event.isEmpty());
+            QVERIFY(!event.value("estimatedEnd").toBool());
+            QVERIFY(eligible);
+            QCOMPARE(event, confirmationEvent(fromAddress, subject, message));
+        }
+    }
+
+    void incompleteConfirmationsStayManual()
+    {
+        const auto code = u"Booking #ABC123\n"_s;
+        const auto schedule = u"When: 2028-01-15 19:00–20:00 UTC"_s;
+        const auto complete = code + schedule;
+        for (const auto &message : {
+                 schedule, code + body,
+                 code + u"When: 2028-01-15 19:00 UTC",
+                 code + u"When: 2028-01-15 19:00–20:00",
+                 code + u"2028-01-15 19:00–20:00 UTC",
+                 code + u"Your reservation is confirmed for 2028-01-15 at 19:00–20:00 UTC.",
+                 code + u"Date: 2028-01-15\n19:00–20:00 UTC",
+                 code + u"Check-in: 2028-01-15\nCheck-out: 2028-01-16",
+                 code + complete, u"Confirmation: Received\n" + schedule, u"Confirmation : Received\n" + schedule,
+                 complete + u"\nPayment required to secure your table",
+                 complete + u"\nTitle: Action required",
+                 complete + u"\nLocation: https://example.test/private",
+                 complete + u"\nOn Friday, Sam wrote:\n> Keep this private",
+                 complete + u"\nCancellation policy: ask us",
+                 complete + u"\nLocation: Code ABC123"}) {
+            bool eligible = true;
+            const auto event = confirmationEvent(fromAddress, subject, message, &eligible);
+            QVERIFY2(!event.isEmpty(), qPrintable(message));
+            QVERIFY2(!eligible, qPrintable(message));
+            QCOMPARE(event, confirmationEvent(fromAddress, subject, message));
+        }
+        for (const auto &topic : {u"Your dinner is scheduled"_s, u"Reservation confirmed?"_s,
+                                  u"Action needed – reservation confirmed"_s, u"Reservation confirmed unless revoked"_s}) {
+            bool eligible = true;
+            const auto event = confirmationEvent(fromAddress, topic, complete, &eligible);
+            QVERIFY(!event.isEmpty());
+            QVERIFY(!eligible);
+        }
+    }
+
+    void resetsAutomaticEligibility()
+    {
+        const auto schedule = u"Booking #AB1234\nDate: 2028-01-15\nTime: 19:00–20:00 UTC"_s;
+        for (const auto &topic : {u"Re: Reservation confirmed"_s, u"Appointment pending"_s,
+                                  u"Booking canceled"_s, u"Appointment rescheduled"_s}) {
+            bool eligible = true;
+            QVERIFY(confirmationEvent(fromAddress, topic, schedule, &eligible).isEmpty());
+            QVERIFY(!eligible);
+        }
+        bool eligible = true;
+        QVERIFY(confirmationEvent(fromAddress, subject, schedule + u"\nTime: 21:00", &eligible).isEmpty());
+        QVERIFY(!eligible);
+        eligible = true;
+        QVERIFY(confirmationEvent(u"bad sender"_s, subject, schedule, &eligible).isEmpty());
+        QVERIFY(!eligible);
+    }
+
     void stableReferences()
     {
         const auto key = [](const QString &from, const QString &message) {

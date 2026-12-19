@@ -80,6 +80,11 @@ Calendard checks the available calendars before opening an editor. Finish any
 open edit first. Review the suggested calendar, times and location, then
 choose **Save** to add your personal copy or **Cancel** to leave it out.
 
+Choose a [default destination in Emaild](emaild.md#choose-which-emails-become-calendar-events)
+to preselect a calendar for new events. Automatic additions are optional
+and limited to the local calendar. If the local calendar is missing, save
+a local event manually first.
+
 When [reviewing a schedule change](emaild.md#review-a-reschedule-or-cancellation),
 compare the original and proposed details. Overlap warnings cover the proposed
 times in available calendar caches. Check your schedule again after changing

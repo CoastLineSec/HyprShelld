@@ -296,6 +296,9 @@ ApplicationWindow {
         property string readingPane: "right"
         property int undoSendSeconds: 10
         property bool attachmentReminders: true
+        property var calendarPreferences: ({})
+        property var calendarDestinations: [{id: "local", name: "On this computer"},
+            {id: "team", name: "Design studio"}]
         signal saved()
         signal saveFailed()
         function save(density, readingPane, changes, seconds, reminders) {}

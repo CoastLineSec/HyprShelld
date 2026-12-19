@@ -1,4 +1,5 @@
 #include "application_preferences.h"
+#include "application/mail_calendar_preferences.h"
 #include <QProcess>
 
 namespace HyprShelld {
@@ -66,6 +67,11 @@ void CalendarApplicationPreferences::save(const QString &weekStart, int duration
     checkSaved();
     emit changed();
 }
+QString CalendarApplicationPreferences::mailCalendarDestination() const
+{
+    return mailCalendarPreferences().value(QStringLiteral("destination")).toString();
+}
+
 void CalendarApplicationPreferences::openTimeSettings()
 {
     if (!QProcess::startDetached(QStringLiteral(HYPRSHELLD_SETTINGS_EXECUTABLE_PATH), {QStringLiteral("--route"), QStringLiteral("settings.time")})) {

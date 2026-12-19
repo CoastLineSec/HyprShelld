@@ -4,6 +4,7 @@
 namespace HyprShelld {
 
 bool validMailKey(const QString &key);
+bool knownMailEvent(const QString &key);
 bool savedMailEvent(const QString &key);
 bool staleMailChange(const QVariantMap &event);
 bool recordMailEvent(const QVariantMap &event, bool removed);

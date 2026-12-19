@@ -68,6 +68,8 @@ ApplicationWindow {
         property bool busy: false
         property string errorMessage: ""
         property string weekStart: "monday"
+        property string mailDestination: "local"
+        function mailCalendarDestination() { return mailDestination; }
         property string defaultView: "month"
         property int defaultDurationMinutes: 60
         signal saved()

@@ -244,6 +244,29 @@ TestCase {
         compare(calendar.deletedEvent.uid, saved.uid);
         verify(!calendar.deletedEvent.mailKey);
     }
+    function test_mailDestination_data() {
+        return [{tag: "writable", online: true, writable: true, expected: "shared"},
+            {tag: "offline", online: false, writable: true, expected: ""},
+            {tag: "read-only", online: true, writable: false, expected: ""},
+            {tag: "removed", online: true, writable: true, missing: true, expected: ""}];
+    }
+    function test_mailDestination(data) {
+        const window = openWindow();
+        const calendar = window.calendar;
+        const editor = window.view.eventEditor;
+        window.preferences.mailDestination = "shared";
+        const local = calendar.calendars[0];
+        calendar.calendars = data.missing ? [local] : [local, Object.assign({}, local, {
+            sourceId: "shared", local: false, name: "Family", accountName: "Example", accountId: "example",
+            writable: data.writable, online: data.online, status: data.online ? "online" : "offline"})];
+        window.view.requestedMailEvent = window.mailEvent({});
+        tryCompare(calendar, "reviewCount", 1);
+        calendar.finishMailReview();
+        tryCompare(editor, "opened", true);
+        compare(editor.draft.sourceId, data.expected);
+        compare(editor.canSave, data.expected !== "");
+        compare(calendar.saveCount, 0);
+    }
     function test_mailReviewAllDayAndExplicitRemoteDestination() {
         const window = openWindow();
         const calendar = window.calendar;

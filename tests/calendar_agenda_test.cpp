@@ -1,5 +1,7 @@
 #include <libecal/libecal.h>
 
+#include "application/mail_calendar_preferences.h"
+#include "application/mail_event_history.h"
 #include "calendar/calendar_event.h"
 #include "calendar/calendar_controller.h"
 #include "calendar/calendar_read.h"
@@ -38,6 +40,20 @@ QJsonObject readAgenda(const QStringList &args, int expectedExit = 0, bool unava
     return QJsonDocument::fromJson(process.readAllStandardOutput()).object();
 }
 
+QVariantMap confirmation(QDate date, QChar key) {
+    const auto day = date.toString(Qt::ISODate);
+    return {{"mailKey", QString(64, key)}, {"mailRevision", QString::number(QDateTime::currentMSecsSinceEpoch())},
+            {"title", "Appointment"}, {"location", "Studio"}, {"timeZone", "UTC"}, {"invitationUid", ""},
+            {"allDay", false}, {"estimatedEnd", false}, {"startDate", day}, {"endDate", day},
+            {"startTime", "17:00"}, {"endTime", "18:00"}};
+}
+
+QVariantMap mailRequest(const QVariantMap &event) {
+    // Exercise the same variant types as the helper's stdin JSON.
+    const QJsonObject action{{"action", "addMail"}, {"event", QJsonObject::fromVariantMap(event)}};
+    return QJsonDocument::fromJson(QJsonDocument(action).toJson()).object().toVariantMap();
+}
+
 bool insert(ECalClient *client, const QByteArray &fields) {
     const auto text = QByteArray("BEGIN:VEVENT\r\n") + fields + "END:VEVENT\r\n";
     g_autoptr(ICalComponent) component = i_cal_component_new_from_string(text.constData());
@@ -48,6 +64,83 @@ bool insert(ECalClient *client, const QByteArray &fields) {
 
 class CalendarAgendaTest final : public QObject {
     Q_OBJECT
+
+    void automaticMail(const QVariantMap &event) {
+        using namespace HyprShelld;
+        const auto write = &CalendarController::applyLocalAgendaAction;
+        const auto request = mailRequest(event);
+        const auto key = event.value("mailKey").toString();
+        const auto day = event.value("startDate").toString();
+        const auto date = QDate::fromString(day, Qt::ISODate);
+        const auto events = [&] {
+            return readAgenda({day, day, day, "--editable"})["events"].toArray();
+        };
+        auto settings = mailCalendarPreferences();
+        QVERIFY(!automaticMailCalendarAllowed());
+        QVERIFY(!write(request, automaticMailCalendarAllowed).isEmpty());
+        settings["automatic"] = true;
+        QVERIFY(saveMailCalendarPreferences(settings));
+        int checks = 0;
+        const auto revoke = [&] {
+            if (++checks == 2) {
+                settings["automatic"] = false;
+                if (!saveMailCalendarPreferences(settings)) return false;
+            }
+            return automaticMailCalendarAllowed();
+        };
+        QVERIFY(!write(request, revoke).isEmpty());
+        QCOMPARE(checks, 2);
+        QVERIFY(!automaticMailCalendarAllowed());
+        QVERIFY(!knownMailEvent(key));
+        QVERIFY(events().isEmpty());
+        settings["automatic"] = true;
+        QVERIFY(saveMailCalendarPreferences(settings));
+
+        const auto nextDay = date.addDays(1).toString(Qt::ISODate);
+        for (const auto &overrides : {QVariantMap{{"estimatedEnd", true}},
+                 QVariantMap{{"mailRevision", "0"}}, QVariantMap{{"invitationUid", "meeting"}},
+                 QVariantMap{{"sourceId", "other"}}, QVariantMap{{"uid", "unrelated"}},
+                 QVariantMap{{"action", "update"}, {"sequence", 1}},
+                 QVariantMap{{"endDate", nextDay}},
+                 QVariantMap{{"startDate", "2001-01-02"}, {"endDate", "2001-01-02"}}}) {
+            auto invalid = event;
+            invalid.insert(overrides);
+            QVERIFY(!write(mailRequest(invalid), automaticMailCalendarAllowed).isEmpty());
+        }
+        QVERIFY(!knownMailEvent(key));
+        QCOMPARE(write(request, automaticMailCalendarAllowed), QString{});
+        QVERIFY(savedMailEvent(key));
+        QVERIFY(!write(request, automaticMailCalendarAllowed).isEmpty());
+        const auto overlap = confirmation(date, QLatin1Char('b'));
+        QVERIFY(write(mailRequest(overlap), automaticMailCalendarAllowed).contains("free"));
+        QVERIFY(!knownMailEvent(overlap.value("mailKey").toString()));
+        const auto rows = events();
+        QCOMPARE(rows.size(), 1);
+        const auto saved = rows.first().toObject();
+        QCOMPARE(saved["start"].toString(), day + "T17:00:00Z");
+        QCOMPARE(saved["end"].toString(), day + "T18:00:00Z");
+        const QVariantMap remove{{"operation", "delete"}, {"day", day}, {"scope", "series"},
+                                 {"token", saved["deleteToken"].toString()}};
+        QCOMPARE(write(remove, [] { return true; }), QString{});
+        QVERIFY(!savedMailEvent(key));
+        QVERIFY(knownMailEvent(key));
+        QVERIFY(!write(request, automaticMailCalendarAllowed).isEmpty());
+        QVERIFY(events().isEmpty());
+
+        auto stay = overlap;
+        stay["allDay"] = true;
+        stay["startTime"] = "00:00";
+        stay["endTime"] = "00:00";
+        stay["endDate"] = date.addDays(31).toString(Qt::ISODate);
+        QVERIFY(!write(mailRequest(stay), automaticMailCalendarAllowed).isEmpty());
+        stay["endDate"] = date.addDays(30).toString(Qt::ISODate);
+        QCOMPARE(write(mailRequest(stay), automaticMailCalendarAllowed), QString{});
+        const auto days = events();
+        QCOMPARE(days.size(), 1);
+        QVERIFY(days.first().toObject()["allDay"].toBool());
+        QCOMPARE(days.first().toObject()["end"].toString(), date.addDays(31).toString(Qt::ISODate));
+    }
+
 private slots:
     void quickActions() {
         if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != QStringLiteral("1"))
@@ -67,6 +160,9 @@ private slots:
         const auto empty = read(day);
         QCOMPARE(empty["status"].toString(), "no-source");
         QVERIFY(empty["writable"].toBool());
+        const auto future = confirmation(QDate::currentDate().addDays(30), QLatin1Char('a'));
+        QVERIFY(!write(mailRequest(future), allow).isEmpty());
+        QCOMPARE(read(day)["status"].toString(), "no-source");
         auto timed = add("Time change", false);
         g_autoptr(ESourceRegistry) parentRegistry = e_source_registry_new_sync(nullptr, nullptr);
         QVERIFY(parentRegistry);
@@ -178,9 +274,11 @@ private slots:
         QVERIFY(e_source_write_sync(source, nullptr, nullptr));
         QVERIFY(!read(day)["writable"].toBool());
         QVERIFY(!write(add("Hidden", true), allow).isEmpty());
+        QVERIFY(!write(mailRequest(future), allow).isEmpty());
         e_source_selectable_set_selected(extension, true);
         QVERIFY(e_source_write_sync(source, nullptr, nullptr));
         QCOMPARE(read(day)["events"].toArray().size(), 1);
+        automaticMail(future);
     }
     void visibleLocalSource() {
         if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != QStringLiteral("1"))

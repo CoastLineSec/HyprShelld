@@ -3,6 +3,7 @@
 #include "calendar_controller.h"
 #include "calendar_event.h"
 #include "calendar_read.h"
+#include "application/mail_event.h"
 #include "application/mail_event_history.h"
 
 #include <QSet>
@@ -192,6 +193,16 @@ int mailConflictCount(const MailCalendars &calendars, const QVariantMap &event, 
     return conflicts;
 }
 
+QVariantMap mailFields(QVariantMap draft) {
+    // The editor presents the last included day. EDS stores the first excluded day.
+    draft.insert(QStringLiteral("notes"), QString());
+    if (draft.value(QStringLiteral("allDay")).toBool()) {
+        const auto end = QDate::fromString(draft.value(QStringLiteral("endDate")).toString(), Qt::ISODate);
+        draft.insert(QStringLiteral("endDate"), end.addDays(1).toString(Qt::ISODate));
+    }
+    return draft;
+}
+
 QString prepareMailReview(QVariantMap &draft, const QVariantMap &existing, const QString &uid,
                           const MailCalendars &calendars, const QTimeZone &zone, GCancellable *cancellable) {
     const auto action = draft.value(QStringLiteral("action")).toString();
@@ -211,16 +222,8 @@ QString prepareMailReview(QVariantMap &draft, const QVariantMap &existing, const
         }
         preserveMailDuration(draft, existing);
     }
-    // The editor presents the last included day. EDS stores the first
-    // excluded day, so validate the same range that Save will use.
-    auto fields = draft;
-    fields.insert(QStringLiteral("notes"), QString());
-    if (fields.value(QStringLiteral("allDay")).toBool()) {
-        const auto end = QDate::fromString(fields.value(QStringLiteral("endDate")).toString(), Qt::ISODate);
-        fields.insert(QStringLiteral("endDate"), end.addDays(1).toString(Qt::ISODate));
-    }
     QString error;
-    auto candidate = owned(Calendar::buildEvent(fields, nullptr, zone, &error));
+    auto candidate = owned(Calendar::buildEvent(mailFields(draft), nullptr, zone, &error));
     if (!candidate) return error;
     const auto projected = Calendar::projectEvent(candidate.get(), zone);
     if (!projected.error.isEmpty()) return projected.error;
@@ -259,6 +262,7 @@ struct CalendarController::Request {
     std::function<bool()> agendaAuthority = {};
     QString agendaCreateUid = {};
     QSet<QString> attached = {};
+    QVariantMap automaticMailEvent = {};
 };
 struct CalendarController::Result {
     int operation = Read;
@@ -323,7 +327,17 @@ CalendarController::~CalendarController() {
 }
 
 QString CalendarController::applyLocalAgendaAction(const QVariantMap &action, const std::function<bool()> &authorized) {
-    const auto dayText = action.value(QStringLiteral("day")).toString();
+    const bool automatic = action.value(QStringLiteral("action")).toString() == QStringLiteral("addMail");
+    const auto proposal = action.value(QStringLiteral("event")).toMap();
+    if (action.contains(QStringLiteral("action"))) {
+        const auto revision = proposal.value(QStringLiteral("mailRevision"));
+        if (!automatic || action.size() != 2 || !validMailEvent(proposal)
+            || proposal.contains(QStringLiteral("action")) || !proposal.value(QStringLiteral("invitationUid")).toString().isEmpty()
+            || proposal.value(QStringLiteral("estimatedEnd")).toBool()
+            || revision.typeId() != QMetaType::QString || revision.toLongLong() <= 0)
+            return QStringLiteral("Review this event in Calendard before adding it.");
+    }
+    const auto dayText = (automatic ? proposal.value(QStringLiteral("startDate")) : action.value(QStringLiteral("day"))).toString();
     const auto day = QDate::fromString(dayText, Qt::ISODate);
     if (!day.isValid() || day.year() < 1900 || day.toString(Qt::ISODate) != dayText)
         return QStringLiteral("Select a valid calendar day.");
@@ -335,7 +349,31 @@ QString CalendarController::applyLocalAgendaAction(const QVariantMap &action, co
     const auto denied = QStringLiteral("Calendard must be enabled and selected as your default calendar to change events here.");
     if (!authorized || !authorized()) return denied;
 
-    if (operation == QStringLiteral("add")) {
+    if (automatic) {
+        const auto key = proposal.value(QStringLiteral("mailKey")).toString();
+        if (knownMailEvent(key)) return QStringLiteral("This email event has already been handled.");
+        const auto local = QString::fromLatin1(Calendar::LocalSourceUid);
+        request.operation = Save;
+        request.attached.insert(local);
+        request.draft = mailFields(proposal);
+        request.draft.insert(QStringLiteral("sourceId"), local);
+        QString error;
+        auto component = owned(Calendar::buildEvent(request.draft, nullptr, request.zone, &error));
+        if (!component) return error;
+        request.automaticMailEvent = Calendar::projectEvent(component.get(), request.zone).event;
+        const auto first = request.automaticMailEvent.value(QStringLiteral("start")).toDateTime();
+        const auto last = request.automaticMailEvent.value(QStringLiteral("end")).toDateTime();
+        const bool allDay = proposal.value(QStringLiteral("allDay")).toBool();
+        if (!first.isValid() || !last.isValid() || first <= QDateTime::currentDateTimeUtc() || last <= first
+            || (allDay ? first.date().daysTo(last.date()) > 31
+                || proposal.value(QStringLiteral("startTime")).toString() != QStringLiteral("00:00")
+                || proposal.value(QStringLiteral("endTime")).toString() != QStringLiteral("00:00")
+                : first.secsTo(last) > 24 * 60 * 60))
+            return QStringLiteral("Review these dates and times in Calendard.");
+        request.agendaAuthority = [authorized, key, first] {
+            return authorized() && first > QDateTime::currentDateTimeUtc() && !knownMailEvent(key);
+        };
+    } else if (operation == QStringLiteral("add")) {
         const auto id = action.value(QStringLiteral("requestId")).toString();
         const auto uuid = QUuid(id);
         if (uuid.isNull() || uuid.toString(QUuid::WithoutBraces) != id)
@@ -376,7 +414,11 @@ QString CalendarController::applyLocalAgendaAction(const QVariantMap &action, co
         request.operation = Remove;
     } else return QStringLiteral("Unknown calendar action.");
     const auto result = execute(request, &cancellation, &state);
-    return result.mutated ? QString{} : (result.error.isEmpty() ? QStringLiteral("The calendar change could not be confirmed.") : result.error);
+    if (!result.mutated)
+        return result.error.isEmpty() ? QStringLiteral("The calendar change could not be confirmed.") : result.error;
+    if (!result.mailChange.isEmpty() && !recordMailEvent(result.mailChange, request.operation == Remove))
+        return QStringLiteral("The calendar changed, but the email link could not be saved. Check Calendard.");
+    return {};
 }
 
 void CalendarController::initialize() {
@@ -663,6 +705,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
     result.end = request.end;
     result.sourcesGeneration = request.sourcesGeneration;
     const bool review = request.operation == ReviewMail;
+    const bool automaticMail = !request.automaticMailEvent.isEmpty();
     result.keepProjection = review;
     GError *error = nullptr;
     if (!state->registry) state->registry = owned(e_source_registry_new_sync(cancellation->value, &error));
@@ -694,6 +737,15 @@ CalendarController::Result CalendarController::execute(const Request &request, C
             result.error = QStringLiteral("This event could not be identified. Reopen it from Emaild.");
             return result;
         }
+        if (automaticMail) {
+            // An absent source might have been deliberately removed. Never
+            // provision it or open a hidden or redirected calendar for mail.
+            auto local = owned(e_source_registry_ref_source(state->registry.get(), Calendar::LocalSourceUid));
+            if (!Calendar::isSelectedLocalCalendar(state->registry.get(), local.get())) {
+                result.error = QStringLiteral("Select your local calendar in Calendard before adding events automatically.");
+                return result;
+            }
+        }
         MailCalendars calendars;
         result.error = findMailEvent(state->registry.get(), request.sources, request.attached, request.accountsAvailable,
                                      mailUid, request.draft.value(QStringLiteral("invitationUid")).toString(),
@@ -713,6 +765,11 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         }
         if (!request.draft.value(QStringLiteral("action")).toString().isEmpty()) {
             result.error = QStringLiteral("Changes require a matching saved event. Reopen the message in Emaild.");
+            return result;
+        }
+        if (automaticMail && (calendars.size() != 1
+            || mailConflictCount(calendars, request.automaticMailEvent, {}, request.zone, cancellation->value) != 0)) {
+            result.error = QStringLiteral("Calendard could not confirm that this time is free. Review the event first.");
             return result;
         }
         for (const auto &key : {QStringLiteral("mailKey"), QStringLiteral("sequence"), QStringLiteral("mailRevision")}) {
@@ -749,6 +806,9 @@ CalendarController::Result CalendarController::execute(const Request &request, C
         };
         state->dispatch();
         auto source = owned(e_source_registry_ref_source(state->registry.get(), sourceId.toUtf8().constData()));
+        if (automaticMail && !source) {
+            fail(QStringLiteral("Your local calendar is no longer available.")); continue;
+        }
         if (!source && local && request.agendaAuthority && request.operation == Save) {
             if (!request.agendaAuthority()) {
                 fail(QStringLiteral("The default calendar changed. Refresh before adding the event.")); continue;
@@ -896,7 +956,7 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 if (!request.agendaAuthority()) return false;
                 state->dispatch();
                 auto current = owned(e_source_registry_ref_source(state->registry.get(), Calendar::LocalSourceUid));
-                return Calendar::isSelectedLocalCalendar(state->registry.get(), current.get())
+                return current.get() == source.get() && Calendar::isSelectedLocalCalendar(state->registry.get(), current.get())
                     && !e_client_is_readonly(E_CLIENT(client.get()));
             };
             if (request.operation == Remove) {
@@ -955,6 +1015,9 @@ CalendarController::Result CalendarController::execute(const Request &request, C
                 const auto tzid = draft.value(QStringLiteral("timeZone")).toString();
                 if (!draft.value(QStringLiteral("allDay")).toBool() && !tzid.isEmpty()
                     && tzid != QStringLiteral("UTC") && tzid != QStringLiteral("floating")) {
+                    if (automaticMail && !agendaWriteAllowed()) {
+                        fail(QStringLiteral("Calendar access changed. Review the event before adding it.")); continue;
+                    }
                     auto *timezone = i_cal_timezone_get_builtin_timezone(tzid.toUtf8().constData());
                     if (!timezone || !e_cal_client_add_timezone_sync(client.get(), timezone, cancellation->value, &error)) {
                         fail(QStringLiteral("The calendar could not retain the event's time-zone definition. Your draft has been kept.")); continue;

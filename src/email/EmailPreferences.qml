@@ -18,6 +18,8 @@ ShellAppDialog {
     property string originalReadingPane: "right"
     property int originalUndoSendSeconds: 10
     property bool originalAttachmentReminders: true
+    property var originalCalendar: calendarChoices({})
+    property var draftCalendar: originalCalendar
     property string draftDensity: "comfortable"
     property string draftReadingPane: "right"
     property int draftUndoSendSeconds: 10
@@ -37,7 +39,8 @@ ShellAppDialog {
     readonly property bool generalChanged: draftDensity !== originalDensity || draftReadingPane !== originalReadingPane
         || draftUndoSendSeconds !== originalUndoSendSeconds || draftAttachmentReminders !== originalAttachmentReminders
         || Object.keys(conversationChanges).length > 0
-    readonly property bool dirty: visible && (generalChanged || syncPanel.dirty || mailboxDialog.dirty
+    readonly property bool calendarChanged: Object.keys(draftCalendar).some(key => draftCalendar[key] !== originalCalendar[key])
+    readonly property bool dirty: visible && (generalChanged || calendarChanged || syncPanel.dirty || mailboxDialog.dirty
         || signaturePanel.dirty || Object.keys(senderChanges).length > 0)
     readonly property var densityIds: ["comfortable", "compact"]
     readonly property var readingPaneIds: ["right", "hidden"]
@@ -58,6 +61,13 @@ ShellAppDialog {
     readonly property string savedPane: preferences.readingPane
     readonly property int savedUndoSendSeconds: preferences.undoSendSeconds
     readonly property bool savedAttachmentReminders: preferences.attachmentReminders
+    readonly property var savedCalendar: calendarChoices(preferences.calendarPreferences)
+    readonly property var calendars: Array.from(preferences.calendarDestinations
+        || [{id: "local", name: qsTr("On this computer")}]).map(item => ({
+            id: item.id, name: item.name.replace(/</g, "＜")
+        }))
+    readonly property var selectedCalendar: calendars.find(item => item.id === draftCalendar.destination)
+    onVisibleChanged: preferences.setCalendarChoicesActive?.(visible)
     onClosed: {
         recipientDialog.close();
         mailboxDialog.close();
@@ -66,7 +76,24 @@ ShellAppDialog {
     onSavedPaneChanged: Qt.callLater(refreshChoices)
     onSavedUndoSendSecondsChanged: Qt.callLater(refreshChoices)
     onSavedAttachmentRemindersChanged: Qt.callLater(refreshChoices)
+    onSavedCalendarChanged: Qt.callLater(refreshChoices)
     onEditableChanged: if (editable) Qt.callLater(refreshChoices)
+
+    function calendarChoices(settings) {
+        const detect = settings?.detect ?? true;
+        const destination = settings?.destination || "local";
+        return {detect, destination, suggest: settings?.suggest ?? true, changes: settings?.changes ?? true,
+            automatic: detect && destination === "local" && settings?.automatic === true};
+    }
+
+    function editCalendar(key, value) {
+        if (!editable)
+            return;
+        const next = Object.assign({}, draftCalendar);
+        next[key] = value;
+        draftCalendar = calendarChoices(next);
+        senderError = "";
+    }
 
     function refreshChoices() {
         if (!visible || !editable)
@@ -81,6 +108,13 @@ ShellAppDialog {
             draftUndoSendSeconds = savedUndoSendSeconds;
         if (draftAttachmentReminders === originalAttachmentReminders)
             draftAttachmentReminders = savedAttachmentReminders;
+        const next = Object.assign({}, savedCalendar);
+        for (const key of Object.keys(draftCalendar)) {
+            if (draftCalendar[key] !== originalCalendar[key])
+                next[key] = draftCalendar[key];
+        }
+        draftCalendar = calendarChoices(next);
+        originalCalendar = savedCalendar;
         originalDensity = preferences.density;
         originalReadingPane = preferences.readingPane;
         originalUndoSendSeconds = savedUndoSendSeconds;
@@ -98,6 +132,8 @@ ShellAppDialog {
         draftUndoSendSeconds = originalUndoSendSeconds;
         originalAttachmentReminders = savedAttachmentReminders;
         draftAttachmentReminders = originalAttachmentReminders;
+        originalCalendar = savedCalendar;
+        draftCalendar = originalCalendar;
         senderChanges = {};
         conversationChanges = {};
         syncPanel.reset(preferredProfileId);
@@ -181,6 +217,16 @@ ShellAppDialog {
             savingSyncScope = key;
             mail.saveSyncSettings(profile.profileId, edit.syncInterval, edit.allowMetered, edit.pauseOnBattery,
                 edit.notificationsEnabled, edit.notificationPreview);
+        } else if (calendarChanged) {
+            if ((!selectedCalendar && draftCalendar.destination !== originalCalendar.destination)
+                    || !preferences.saveCalendarPreferences?.(draftCalendar)) {
+                awaitingSave = false;
+                tabs.currentIndex = 3;
+                senderError = qsTr("Calendar preferences could not be saved. Check the destination and try again.");
+                return;
+            }
+            originalCalendar = draftCalendar;
+            saveNext();
         } else if (generalChanged) {
             const scopes = Object.keys(conversationChanges);
             if (scopes.some(key => !conversationAccounts.some(profile => profile.draftScope === key))) {
@@ -260,6 +306,37 @@ ShellAppDialog {
         }
     }
 
+    component CalendarToggle: RowLayout {
+        id: row
+        required property string option
+        required property string label
+        property string hint: ""
+        Layout.fillWidth: true
+        spacing: 12
+        Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: row.label
+            wrapMode: Text.Wrap
+            color: enabled ? ShellTheme.onSurface : ShellTheme.onSurfaceDisabled
+        }
+        ShellSwitch {
+            objectName: "emailCalendar-" + row.option
+            Accessible.name: row.label
+            Accessible.description: row.hint
+            checked: root.draftCalendar[row.option]
+            onClicked: root.editCalendar(row.option, checked)
+        }
+    }
+
+    component CalendarHint: Label {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        wrapMode: Text.Wrap
+        color: ShellTheme.onSurfaceMuted
+        font.pixelSize: 13
+    }
+
     contentItem: ShellScrollView {
         stableGutter: true
         revealFocus: true
@@ -283,11 +360,16 @@ ShellAppDialog {
                 }
                 ShellTabButton {
                     objectName: "emailBackgroundTab"
-                    text: qsTr("Background sync")
+                    text: qsTr("Sync")
+                    Accessible.name: qsTr("Background sync")
                 }
                 ShellTabButton {
                     objectName: "emailSignaturesTab"
                     text: qsTr("Signatures")
+                }
+                ShellTabButton {
+                    objectName: "emailCalendarTab"
+                    text: qsTr("Calendar")
                 }
                 onCurrentIndexChanged: {
                     const viewport = scroll.contentItem as Flickable;
@@ -310,6 +392,82 @@ ShellAppDialog {
                 visible: tabs.currentIndex === 1
                 editable: root.editable
                 mail: root.mail
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 3
+                enabled: root.editable
+                spacing: 4
+
+                CalendarToggle {
+                    option: "detect"
+                    label: qsTr("Detect events in emails")
+                    hint: detectionHint.text
+                }
+                CalendarHint {
+                    id: detectionHint
+                    text: qsTr("Emaild checks messages you open on this device for booking confirmations.")
+                }
+                CalendarToggle {
+                    option: "suggest"
+                    label: qsTr("Show event suggestions")
+                    enabled: root.draftCalendar.detect
+                }
+                CalendarToggle {
+                    option: "changes"
+                    label: qsTr("Detect reservation changes and cancellations")
+                    enabled: root.draftCalendar.detect
+                }
+                Label {
+                    id: destinationLabel
+                    Layout.fillWidth: true
+                    topPadding: 6
+                    text: qsTr("Default destination calendar")
+                    font.weight: Font.DemiBold
+                    color: ShellTheme.onSurface
+                    wrapMode: Text.Wrap
+                }
+                ShellComboBox {
+                    id: calendarDestination
+                    objectName: "emailCalendarDestination"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    implicitHeight: 44
+                    Accessible.name: destinationLabel.text
+                    Accessible.description: displayText
+                    enabled: root.draftCalendar.detect && count > 0
+                    textRole: "name"
+                    valueRole: "id"
+                    model: root.calendars
+                    currentValue: root.draftCalendar.destination
+                    displayText: root.selectedCalendar?.name || qsTr("Unavailable calendar")
+                    onModelChanged: if (popup?.visible) popup.close()
+                    onActivated: index => {
+                        if (enabled && model[index])
+                            root.editCalendar("destination", model[index].id);
+                    }
+                }
+                CalendarHint {
+                    objectName: "emailCalendarMissing"
+                    visible: !root.selectedCalendar
+                    text: qsTr("This calendar is unavailable. Reconnect the account or choose another calendar.")
+                    color: ShellTheme.error
+                    Accessible.role: Accessible.AlertMessage
+                }
+                CalendarToggle {
+                    option: "automatic"
+                    label: qsTr("Automatically add confirmed events")
+                    enabled: root.draftCalendar.detect && root.selectedCalendar?.id === "local"
+                    hint: automaticHint.text
+                }
+                CalendarHint {
+                    id: automaticHint
+                    objectName: "emailCalendarAutomationHint"
+                    text: root.draftCalendar.destination === "local"
+                        ? qsTr("When you open a clear confirmation with a booking reference, Emaild can add a future event if your local calendar is free. Changes, cancellations and replies always need your approval.")
+                        : qsTr("Review each event before saving it to a connected calendar. Automatic additions are available only on this computer.")
+                }
             }
 
             ColumnLayout {
@@ -598,6 +756,7 @@ ShellAppDialog {
 
     footer: ColumnLayout {
         Label {
+            objectName: "emailPreferencesError"
             Layout.fillWidth: true
             Layout.leftMargin: 20
             Layout.rightMargin: 20
@@ -605,7 +764,7 @@ ShellAppDialog {
             text: root.senderError || signaturePanel.problem || root.preferences.errorMessage || (!root.preferences.available
                 ? qsTr("Preferences are unavailable. Your choices have not been saved.")
                 : syncPanel.waiting && (tabs.currentIndex !== 1 || syncPanel.waiting !== syncPanel.profile)
-                    ? qsTr("Retry loading %1 in Background sync before saving.").arg(syncPanel.waiting.accountName) : "")
+                    ? qsTr("Retry loading %1 in Sync before saving.").arg(syncPanel.waiting.accountName) : "")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             maximumLineCount: 4
@@ -643,7 +802,7 @@ ShellAppDialog {
     Shortcut {
         sequence: "Escape"
         enabled: root.visible && !root.lifecycleBlocked && !root.confirmingDiscard
-            && !signaturePanel.popupOpen && !undoSeconds.popup.visible
+            && !signaturePanel.popupOpen && !undoSeconds.popup.visible && !calendarDestination.popup.visible
         onActivated: root.requestClose()
     }
 

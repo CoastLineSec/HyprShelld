@@ -23,6 +23,7 @@ target_include_directories(hyprshelld-email-client PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(hyprshelld-email-client PUBLIC Qt6::Core Qt6::DBus
     PRIVATE PkgConfig::EmailIcal PkgConfig::Enchant hyprshelld-email-html hyprshelld-email-mime hyprshelld-application-gate hyprshelld-calendar-app-preference Qt6::Concurrent Qt6::Gui Qt6::Quick PkgConfig::PopplerCpp PkgConfig::ACCOUNTS_CAMEL)
 target_compile_definitions(hyprshelld-email-client PRIVATE
+    HYPRSHELLD_AGENDA_EDITOR="${CMAKE_INSTALL_FULL_LIBEXECDIR}/hyprshelld/hyprshelld-agenda-edit"
     HYPRSHELLD_CONTACTS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contacts"
     HYPRSHELLD_CONTACTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contactsd"
     HYPRSHELLD_EMAILD_INSTALL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-emaild"

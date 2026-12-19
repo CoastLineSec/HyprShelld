@@ -546,6 +546,20 @@ TestCase {
                 property string readingPane: "right"
                 property int undoSendSeconds: 10
                 property bool attachmentReminders: true
+                property var calendarPreferences: ({})
+                property var calendarDestinations: [{id: "local", name: "On this computer"},
+                    {id: "work", name: "Team calendar"}]
+                property bool calendarChoicesActive: false
+                property bool rejectCalendar: false
+                property int calendarSaves: 0
+                function setCalendarChoicesActive(active) { calendarChoicesActive = active; }
+                function saveCalendarPreferences(next) {
+                    ++calendarSaves;
+                    if (rejectCalendar)
+                        return false;
+                    calendarPreferences = Object.assign({}, next);
+                    return true;
+                }
                 property string lastDensity: ""
                 property string lastReadingPane: ""
                 property int lastUndoSendSeconds: -1
@@ -5209,12 +5223,29 @@ TestCase {
             when: "January 16, 2027 · 10:00 AM – 11:00 AM EST", estimatedEnd: true, external: false};
         const reading = {messageId: "message-1", state: "loaded", calendarEligible: true, calendarSuggestion,
             plainText: "Your registration is confirmed."};
+        const status = findChild(reader, "emailCalendarStatus");
+        const automatic = Object.assign({}, reading, {calendarSuggestion: null, calendarBusy: true,
+            calendarStatus: "Checking the local calendar…"});
         for (const values of [{messageId: "previous"}, {state: "loading"}, {state: "unavailable"}, {calendarEligible: false}]) {
             mail.reading = Object.assign({}, reading, values);
             verify(!field("").visible);
+            mail.reading = Object.assign({}, automatic, values);
+            verify(!status.visible);
         }
-        mail.reading = reading;
+        mail.reading = automatic;
+        verify(status.visible && !field("").visible);
+        compare(status.text, automatic.calendarStatus);
+        window.view.lifecycleBlocked = true;
+        verify(!status.visible);
+        window.view.lifecycleBlocked = false;
+        mail.reading = Object.assign({}, automatic, {calendarBusy: false, state: "cached", calendarStatus: "Added to the local calendar."});
+        compare(status.text, "Added to the local calendar.");
+        compare(status.textFormat, Text.PlainText);
+        mail.reading = Object.assign({}, automatic, {calendarSuggestion});
         const add = field("Add");
+        verify(!status.visible && add.visible && !add.enabled);
+        compare(add.text, "Checking…");
+        mail.reading = reading;
         tryVerify(() => add.visible && add.enabled);
         compare(field("Title").textFormat, Text.PlainText);
         compare(field("Title").text, calendarSuggestion.title);
@@ -5240,6 +5271,7 @@ TestCase {
         keyClick(Qt.Key_Return);
         compare(mail.calendarRequests, [["review", "message-1"]]);
         verify(!add.enabled && !field("Dismiss").enabled);
+        compare(add.text, "Opening…");
         mail.reading = Object.assign({}, reading, {state: "cached", calendarError: "Calendar unavailable",
             calendarSuggestion: Object.assign({}, calendarSuggestion, {external: true, estimatedEnd: false, location: ""})});
         tryVerify(() => add.enabled && field("Error").visible);
@@ -6469,6 +6501,129 @@ TestCase {
         tryCompare(dialog, "opened", true);
         compare(delay.currentText, "5 seconds");
         verify(!dialog.dirty && !save.enabled);
+    }
+
+    function showCalendarPreferences(window) {
+        const dialog = window.view.preferencesEditor;
+        dialog.showPreferences();
+        tryCompare(dialog, "opened", true);
+        verify(window.preferences.calendarChoicesActive);
+        findChild(dialog.contentItem, "emailCalendarTab").click();
+        const field = key => findChild(dialog.contentItem, "emailCalendar" + key);
+        const detect = field("-detect");
+        tryVerify(() => detect.visible && detect.enabled);
+        return {dialog, detect, suggest: field("-suggest"), changes: field("-changes"),
+            automatic: field("-automatic"), destination: field("Destination"), missing: field("Missing"),
+            hint: field("AutomationHint"), save: findChild(dialog, "emailPreferencesSave")};
+    }
+
+    function test_calendarPreferences() {
+        const window = openWindow({width: 480, height: 480});
+        const prefs = window.preferences;
+        const {dialog, detect, suggest, changes, automatic, destination, missing, hint, save} = showCalendarPreferences(window);
+        verify(detect.checked && suggest.checked && changes.checked && !automatic.checked);
+        compare(destination.displayText, "On this computer");
+        verify(hint.text.includes("booking reference"));
+        verify(!missing.visible && !dialog.dirty && !save.enabled);
+        suggest.click();
+        verify(changes.enabled && changes.checked && automatic.enabled);
+        suggest.click();
+        verify(changes.enabled && !dialog.dirty);
+        automatic.forceActiveFocus(Qt.TabFocusReason);
+        tryVerify(() => automatic.mapToItem(dialog.contentItem, 0, automatic.height).y <= dialog.contentItem.height + 1);
+        keyClick(Qt.Key_Space);
+        verify(automatic.checked && save.enabled && window.view.unsavedChanges);
+        detect.click();
+        verify(!automatic.checked && !automatic.enabled && !changes.enabled && !suggest.enabled && !destination.enabled);
+        detect.click();
+        verify(!automatic.checked && automatic.enabled && !dialog.dirty);
+        automatic.click();
+        destination.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Space);
+        tryCompare(destination.popup, "opened", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(destination.popup, "visible", false);
+        verify(dialog.opened && !dialog.confirmingDiscard);
+        destination.activated(1);
+        compare(destination.displayText, "Team calendar");
+        verify(!automatic.checked && !automatic.enabled && hint.text.includes("connected calendar"));
+        destination.activated(0);
+        verify(!automatic.checked && automatic.enabled && !dialog.dirty);
+        automatic.click();
+        changes.click();
+        save.click();
+        tryCompare(dialog, "visible", false);
+        verify(!prefs.calendarChoicesActive && !prefs.busy);
+        compare(prefs.calendarSaves, 1);
+        compare(prefs.calendarPreferences, {detect: true, suggest: true, changes: false, automatic: true, destination: "local"});
+        showCalendarPreferences(window);
+        verify(automatic.checked && !changes.checked && !dialog.dirty);
+        detect.click();
+        save.click();
+        tryCompare(dialog, "visible", false);
+        verify(!prefs.calendarPreferences.detect && !prefs.calendarPreferences.automatic);
+    }
+
+    function test_calendarPreferencesReconnectAndDiscard() {
+        const window = openWindow();
+        const prefs = window.preferences;
+        const {dialog, suggest, changes, automatic, destination, missing, save} = showCalendarPreferences(window);
+        suggest.click();
+        automatic.click();
+        prefs.available = false;
+        verify(!save.enabled);
+        prefs.calendarPreferences = {destination: "work", changes: false};
+        prefs.calendarDestinations = [prefs.calendarDestinations[0]];
+        prefs.available = true;
+        tryCompare(destination, "displayText", "Unavailable calendar");
+        verify(!changes.checked && !suggest.checked && !automatic.checked && !automatic.enabled);
+        verify(missing.visible && save.enabled);
+        destination.activated(0);
+        verify(!missing.visible && automatic.enabled && !automatic.checked);
+        findChild(dialog, "emailPreferencesCancel").click();
+        const discard = findChild(window, "emailDiscardPreferences");
+        tryCompare(discard, "opened", true);
+        discard.standardButton(Dialog.Discard).click();
+        tryCompare(dialog, "visible", false);
+        verify(!prefs.calendarChoicesActive);
+        showCalendarPreferences(window);
+        verify(missing.visible && suggest.checked && !dialog.dirty);
+        prefs.calendarDestinations = [...prefs.calendarDestinations, {id: "work", name: "Team calendar"}];
+        tryCompare(destination, "displayText", "Team calendar");
+        verify(!missing.visible && !dialog.dirty && !automatic.enabled);
+        compare(prefs.calendarSaves, 0);
+    }
+
+    function test_calendarPreferencesSaveRetry() {
+        const window = openWindow();
+        const prefs = window.preferences;
+        const {dialog, destination, save} = showCalendarPreferences(window);
+        destination.activated(1);
+        findChild(dialog.contentItem, "emailGeneralTab").click();
+        dialog.draftDensity = "compact";
+        prefs.rejectCalendar = true;
+        save.click();
+        verify(dialog.opened && dialog.dirty && destination.visible && save.enabled);
+        const error = findChild(dialog, "emailPreferencesError");
+        verify(error.visible && error.text.includes("could not be saved"));
+        compare(prefs.calendarSaves, 1);
+        compare(prefs.lastDensity, "");
+        prefs.rejectCalendar = false;
+        save.click();
+        compare(prefs.calendarSaves, 2);
+        compare(prefs.calendarPreferences.destination, "work");
+        compare(prefs.lastDensity, "compact");
+        verify(dialog.awaitingSave && !save.enabled);
+        prefs.busy = false;
+        prefs.saveFailed();
+        tryCompare(save, "enabled", true);
+        save.click();
+        compare(prefs.calendarSaves, 2);
+        prefs.density = "compact";
+        prefs.busy = false;
+        prefs.saved();
+        tryCompare(dialog, "visible", false);
+        verify(!prefs.calendarChoicesActive);
     }
 
     function test_attachmentReminderPreferences() {

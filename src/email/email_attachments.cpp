@@ -2,6 +2,7 @@
 #include "attachment_pdf.h"
 #include "attachment_calendar.h"
 #include "application/mail_event.h"
+#include "application/mail_calendar_preferences.h"
 #include "application/mail_event_history.h"
 #include "application/calendar_app_preference.h"
 #include "application/first_party_application_gate.h"
@@ -188,8 +189,11 @@ QVariantMap makePreview(QByteArray data, int page)
     if (auto invitation = calendarPreview(data); !invitation.isEmpty()) {
         invitation.insert(u"response"_s, calendarReplyOptions(data));
         auto draft = calendarMailDraft(data);
-        if (draft.isEmpty())
-            draft = calendarMailChange(data);
+        if (draft.isEmpty()) {
+            const auto settings = mailCalendarPreferences();
+            if (settings.value(u"detect"_s).toBool() && settings.value(u"changes"_s).toBool())
+                draft = calendarMailChange(data);
+        }
         if (validMailEvent(draft)) {
             const bool external = !calendardIsDefault();
             if (!external || !draft.contains(u"action"_s)) {

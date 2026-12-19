@@ -67,6 +67,8 @@ class EmailClient final : public QObject {
     Q_PROPERTY(QString density READ density NOTIFY changed)
     Q_PROPERTY(QString readingPane READ readingPane NOTIFY changed)
     Q_PROPERTY(int undoSendSeconds READ undoSendSeconds NOTIFY changed)
+    Q_PROPERTY(QVariantMap calendarPreferences READ calendarPreferences NOTIFY calendarPreferencesChanged)
+    Q_PROPERTY(QVariantList calendarDestinations READ calendarDestinations NOTIFY calendarDestinationsChanged)
     Q_PROPERTY(bool attachmentReminders READ attachmentReminders NOTIFY changed)
     Q_PROPERTY(int sendCountdown READ sendCountdown NOTIFY sendCountdownChanged)
     Q_PROPERTY(QStringList sendTimeZones READ sendTimeZones CONSTANT)
@@ -75,7 +77,9 @@ public:
     explicit EmailClient(QObject *parent = nullptr);
     QObject *spelling();
     using EngineVerifier = std::function<bool(const QDBusConnection &, const QString &)>;
-    EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine = {});
+    using CalendarWriter = std::function<QString(const QVariantMap &)>;
+    EmailClient(QDBusConnection connection, QObject *parent, EngineVerifier verifyEngine = {},
+                CalendarWriter calendarWriter = {});
 
     [[nodiscard]] bool ready() const { return available_ && state_ == QStringLiteral("ready"); }
     [[nodiscard]] bool available() const { return ready() && authorityAvailable_; }
@@ -129,6 +133,11 @@ public:
     [[nodiscard]] QString readingPane() const;
     [[nodiscard]] int undoSendSeconds() const;
     [[nodiscard]] bool attachmentReminders() const;
+    [[nodiscard]] QVariantMap calendarPreferences() const { return calendarPreferences_; }
+    [[nodiscard]] QVariantList calendarDestinations() const { return calendarDestinations_; }
+    void setCalendarDestinations(const QVariantList &sources);
+    Q_INVOKABLE void setCalendarChoicesActive(bool active) { emit calendarChoicesActive(active); }
+    Q_INVOKABLE bool saveCalendarPreferences(const QVariantMap &options);
     [[nodiscard]] int sendCountdown() const { return sendCountdown_; }
     Q_INVOKABLE bool stopPendingSend();
     [[nodiscard]] QStringList sendTimeZones() const;
@@ -186,6 +195,9 @@ public:
     Q_INVOKABLE void openOnlineAccounts();
 
 signals:
+    void calendarChoicesActive(bool active);
+    void calendarPreferencesChanged();
+    void calendarDestinationsChanged();
     void calendarMailReady(const QString &profile, const QString &folder, const QString &message);
     void changed();
     void notificationRequested(const QString &profileId, const QString &scope,
@@ -317,7 +329,12 @@ private:
     };
     bool calendarEligible(const MessageSource &source) const;
     QVariantMap bindCalendarProposal(const QVariantMap &event, const QString &id, bool external) const;
-    void detectCalendarSuggestion();
+    void detectCalendarSuggestion(bool allowAutomatic);
+    void addConfirmedEvent(const QString &messageId);
+    QVariantMap calendarPreferences_;
+    QVariantList calendarDestinations_;
+    CalendarWriter calendarWriter_;
+    bool automaticInFlight_ = false;
     bool currentSuggestion(const QString &messageId) const;
     QVariantMap calendarDraft_;
     QStringList dismissedSuggestions_;

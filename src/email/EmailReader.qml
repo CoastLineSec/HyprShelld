@@ -36,8 +36,9 @@ ShellSectionBackground {
     readonly property bool hasMessage: !!message && !!message.messageId
     readonly property string readState: hasMessage && message.metadataOnly === true
         && reading.messageId === message.messageId ? reading.state || "" : ""
-    readonly property var suggestion: (readState === "loaded" || readState === "cached")
-        && reading.calendarEligible === true && reading.calendarSuggestion?.title && reading.calendarSuggestion.when
+    readonly property bool calendarEligible: (readState === "loaded" || readState === "cached")
+        && reading.calendarEligible === true
+    readonly property var suggestion: calendarEligible && reading.calendarSuggestion?.title && reading.calendarSuggestion.when
         ? reading.calendarSuggestion : null
     readonly property bool headersOnly: message.metadataOnly === true && readState !== "loaded" && readState !== "cached"
     readonly property string plainText: !hasMessage || headersOnly ? ""
@@ -431,6 +432,14 @@ ShellSectionBackground {
                         }
                     }
                 }
+                EventDetail {
+                    objectName: "emailCalendarStatus"
+                    text: root.calendarEligible && !root.suggestion && !root.lifecycleBlocked
+                        ? root.reading.calendarStatus || "" : ""
+                    visible: !!text
+                    color: ShellTheme.accentText
+                    font.weight: Font.DemiBold
+                }
                 ShellSectionBackground {
                     id: eventCard
                     objectName: "emailCalendarSuggestion"
@@ -506,7 +515,7 @@ ShellSectionBackground {
                             implicitHeight: ControlMetrics.precise ? 34 : 40
                             implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
                             highlighted: true
-                            text: root.reading.calendarBusy ? qsTr("Opening…")
+                            text: root.reading.calendarBusy ? (root.reading.calendarStatus ? qsTr("Checking…") : qsTr("Opening…"))
                                 : root.suggestion?.action === "update" ? qsTr("Review Changes")
                                 : root.suggestion?.action === "cancel" ? qsTr("Review Cancellation")
                                 : root.suggestion?.added ? qsTr("View Event")
