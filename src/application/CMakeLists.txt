@@ -1,6 +1,8 @@
 qt_add_library(hyprshelld-application-gate STATIC
     first_party_application_gate.cpp first_party_application_gate.h
-    session_bus_peer.cpp session_bus_peer.h)
+    session_bus_peer.cpp session_bus_peer.h mail_event.cpp mail_event.h)
+target_compile_definitions(hyprshelld-application-gate PRIVATE
+    HYPRSHELLD_CALENDARD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-calendard")
 set_target_properties(hyprshelld-application-gate PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-application-gate PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(hyprshelld-application-gate PUBLIC Qt6::Core Qt6::DBus hyprshelld-component-core PRIVATE PkgConfig::Systemd)

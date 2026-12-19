@@ -8,6 +8,7 @@ import HyprShelld.UI
 ShellAppDialog {
     id: viewer
 
+    property bool calendarEligible: false
     property var contactBook: null
     property string contactStatus: ""
     readonly property bool contact: content.kind === "vcard"
@@ -280,8 +281,23 @@ ShellAppDialog {
                     visible: !!text
                     text: viewer.content.description || ""
                 }
+                EmailButton {
+                    objectName: "emailInvitationAdd"
+                    visible: viewer.calendarEligible && viewer.content.canAdd === true && !!viewer.store?.addCalendarEvent
+                    enabled: visible && !viewer.loading && !viewer.saver.busy && !viewer.store.calendarBusy
+                    highlighted: true
+                    text: viewer.content.external ? qsTr("Open in Default Calendar") : qsTr("Add to Calendar")
+                    Layout.maximumWidth: invitation.availableWidth
+                    implicitWidth: contentItem.implicitWidth + 2 * horizontalPadding + 2
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: viewer.store.addCalendarEvent(viewer.file.id)
+                }
                 Detail {
-                    text: viewer.day
+                    text: viewer.calendarEligible && viewer.content.canAdd
+                        ? (viewer.content.estimatedEnd ? qsTr("The end time is estimated. ") : "")
+                          + qsTr("Review a personal copy. This does not send a reply.")
+                        : viewer.day
                         ? qsTr("Calendard receives only the date. Viewing the day adds no event and sends no reply.")
                         : qsTr("The local date could not be determined. No event was added or reply sent.")
                     color: ShellTheme.onSurfaceMuted

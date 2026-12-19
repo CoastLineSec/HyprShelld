@@ -17,6 +17,12 @@ Item {
     property string viewMode: preferences.defaultView || "month"
     property string searchQuery: ""
     property string requestedDate: ""
+    property var requestedMailEvent: ({})
+    property bool reviewingMailEvent: false
+    readonly property bool mailEditorAvailable: calendar.ready && preferences.available && !preferences.busy
+        && !lifecycleBlocked && !editor.visible && !preferencesDialog.visible && !closeDialog.visible
+    readonly property bool mailReviewReady: !!requestedMailEvent?.mailKey && !reviewingMailEvent
+        && mailEditorAvailable && !calendar.busy
     readonly property var modes: ["month", "week", "day", "agenda"]
     readonly property var viewLabels: [qsTr("Month"), qsTr("Week"), qsTr("Day"), qsTr("Agenda")]
     readonly property int viewIndex: modes.indexOf(viewMode)
@@ -116,6 +122,32 @@ Item {
     onRequestedDateChanged: applyRequestedDate()
     onLifecycleBlockedChanged: if (!lifecycleBlocked) Qt.callLater(applyRequestedDate)
 
+    // Keep the request pending while a user works on another draft. Check
+    // the saved calendars only when we are ready to present the result.
+    onMailReviewReadyChanged: if (mailReviewReady) Qt.callLater(reviewMailEvent)
+    function reviewMailEvent() {
+        if (!mailReviewReady)
+            return;
+        reviewingMailEvent = true;
+        calendar.reviewMailEvent(requestedMailEvent);
+    }
+    function presentMailEvent(draft, existing) {
+        if (!reviewingMailEvent)
+            return;
+        reviewingMailEvent = false;
+        if (!draft.mailKey) {
+            requestedMailEvent = {};
+            return;
+        }
+        // A dialog may have opened during the lookup. Recheck after it
+        // closes so we never replace edits or open a stale event.
+        if (!mailEditorAvailable || draft.mailKey !== requestedMailEvent.mailKey)
+            return;
+        requestedMailEvent = {};
+        requestedDate = existing.uid ? existing.startDate : draft.displayDate;
+        editor.reviewMailEvent(draft, existing);
+    }
+
     function moveMonth(offset) {
         const date = new Date(displayedMonth);
         date.setDate(1);
@@ -171,6 +203,7 @@ Item {
     Connections {
         target: root.calendar
         function onReadyChanged() { if (root.calendar.ready) root.refresh(); }
+        function onMailEventReviewed(draft, existing) { root.presentMailEvent(draft, existing); }
     }
     Timer {
         interval: 30000

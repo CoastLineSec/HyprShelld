@@ -36,6 +36,7 @@ public:
 
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void refreshRange(QDate start, QDate exclusiveEnd);
+    Q_INVOKABLE void reviewMailEvent(const QVariantMap &draft);
     Q_INVOKABLE void saveEvent(const QVariantMap &draft);
     Q_INVOKABLE void deleteEvent(const QString &uid, const QString &expectedRevision);
     Q_INVOKABLE void deleteEvent(const QString &sourceId, const QString &uid, const QString &expectedRevision);
@@ -58,6 +59,8 @@ signals:
     void noticeChanged();
     void eventsChanged();
     void calendarsChanged();
+    // A failed lookup emits two empty maps, with the reason in errorMessage.
+    void mailEventReviewed(const QVariantMap &draft, const QVariantMap &existing);
     void eventSaved(const QString &uid);
     void eventDeleted(const QString &uid);
 

@@ -348,13 +348,15 @@ TestCase {
                     function cancelImport() { importing = false; }
                     function copyTo(draftId) {}
                     property int dayRequests: 0
+                    property string eventRequest: ""
+                    function addCalendarEvent(id) { eventRequest = id; }
                     property bool calendarBusy: false
                     property string calendarError: ""
                     function openCalendarDay() { ++dayRequests; }
                     function preview(id, page) {
                         if (id === "calendar") {
                             previewReady(id, {kind: "calendar", title: "<b>Workshop</b>", method: "Invitation",
-                                time: "Friday, December 18", date: "2026-12-18", organizer: "team@example.test"});
+                                canAdd: true, time: "Friday, December 18", date: "2026-12-18", organizer: "team@example.test"});
                             return;
                         }
                         previewReady(id, id === "pdf" ? {page: page || 0, pageCount: 3}
@@ -5181,7 +5183,7 @@ TestCase {
         const window = receivedWindow({width: 480, height: 480});
         const mail = window.mail;
         const file = {id: "calendar", mimeType: "text/calendar", name: "invite.ics", downloadable: true, size: 206};
-        mail.reading = Object.assign({}, mail.reading, {attachments: [file]});
+        mail.reading = Object.assign({}, mail.reading, {calendarEligible: true, attachments: [file]});
         const store = mail.receivedStore;
         store.items = [file];
         const panel = findChild(window, "emailReceivedAttachments");
@@ -5190,6 +5192,12 @@ TestCase {
         const viewer = findChild(panel, "emailAttachmentDialog");
         tryCompare(viewer, "opened", true);
         compare(store.dayRequests, 0);
+        compare(store.eventRequest, "");
+        const add = findChild(viewer, "emailInvitationAdd");
+        verify(add.visible && add.enabled);
+        add.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        compare(store.eventRequest, "calendar");
         const title = findChild(viewer, "emailInvitationTitle");
         compare(title.textFormat, Text.PlainText);
         compare(title.text, "<b>Workshop</b>");

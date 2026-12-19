@@ -1,4 +1,6 @@
 #include "first_party_application_gate.h"
+#include "mail_event.h"
+#include "session_bus_peer.h"
 #include "component/component_configuration.h"
 #include "component/builtin_component_defaults.h"
 #include "component/settings_schema.h"
@@ -352,9 +354,10 @@ bool isCalendardDate(const QString &date)
     return parsed.isValid() && parsed.year() >= 1900 && parsed.toString(Qt::ISODate) == date;
 }
 
-bool launchCalendardDate(const QDBusConnection &connection, const QString &date, QString &error)
+static bool launchCalendarRequest(const QDBusConnection &connection, const QString &date,
+                                  const QVariantMap &draft, QString &error)
 {
-    if (!isCalendardDate(date)) {
+    if (draft.isEmpty() && !isCalendardDate(date)) {
         error = QStringLiteral("Choose a calendar date between 1900-01-01 and 9999-12-31.");
         return false;
     }
@@ -388,13 +391,38 @@ bool launchCalendardDate(const QDBusConnection &connection, const QString &date,
         error = QStringLiteral("Calendard did not become available in time.");
         return false;
     }
-    auto call = QDBusMessage::createMethodCall(owner.value(), QString::fromLatin1(calendardPath), bus, QStringLiteral("OpenDate"));
-    call << date;
+    const bool review = !draft.isEmpty();
+    if (review && !isSessionBusPeer(connection, owner.value(),
+            firstPartyApplicationDescriptor(FirstPartyApplication::Calendard).systemdUnit, HYPRSHELLD_CALENDARD_PATH)) {
+        error = QStringLiteral("Cannot verify the Calendar application. No event details were shared.");
+        return false;
+    }
+    auto call = QDBusMessage::createMethodCall(owner.value(), QString::fromLatin1(calendardPath), bus,
+        review ? QStringLiteral("ReviewMailEvent") : QStringLiteral("OpenDate"));
+    if (review)
+        call << QJsonDocument::fromVariant(draft).toJson(QJsonDocument::Compact);
+    else
+        call << date;
     const QDBusReply<bool> reply = connection.call(call, QDBus::Block, 5000);
     if (reply.isValid() && reply.value())
         return true;
-    error = QStringLiteral("Calendard could not open the selected day.");
+    error = review ? QStringLiteral("Check Calendard for an existing review before trying again.")
+                   : QStringLiteral("Calendard could not open the selected day.");
     return false;
+}
+
+bool launchCalendardDate(const QDBusConnection &connection, const QString &date, QString &error)
+{
+    return launchCalendarRequest(connection, date, {}, error);
+}
+
+bool launchMailEvent(const QDBusConnection &connection, const QVariantMap &draft, QString &error)
+{
+    if (!validMailEvent(draft)) {
+        error = QStringLiteral("This event cannot be reviewed.");
+        return false;
+    }
+    return launchCalendarRequest(connection, {}, draft, error);
 }
 
 ApplicationAvailabilityObserver::ApplicationAvailabilityObserver(QDBusConnection connection, QObject *parent)

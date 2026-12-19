@@ -79,6 +79,115 @@ TestCase {
         compare(view.viewMode, "day");
         compare(view.rangeDays, 1);
     }
+    function test_mailReviewWaitsForDraftAndCalendarThenSavesOnlyOnRequest() {
+        const window = openWindow();
+        const view = window.view;
+        const calendar = window.calendar;
+        const editor = view.eventEditor;
+        view.newEvent();
+        tryCompare(editor, "opened", true);
+        editor.setField("title", "Keep this draft");
+        const message = window.mailEvent({startDate: "2026-09-25", endDate: "2026-09-25",
+            startTime: "00:30", endTime: "01:30", timeZone: "UTC", estimatedEnd: true});
+        view.requestedMailEvent = message;
+        waitForRendering(view);
+        compare(calendar.reviewCount, 0);
+        compare(editor.draft.title, "Keep this draft");
+        verify(editor.dirty);
+        calendar.busy = true;
+        editor.close();
+        tryCompare(editor, "visible", false);
+        window.preferences.available = false;
+        calendar.busy = false;
+        waitForRendering(view);
+        compare(calendar.reviewCount, 0);
+        window.preferences.available = true;
+        tryCompare(calendar, "reviewCount", 1);
+        compare(calendar.pendingReview.mailKey, message.mailKey);
+        calendar.finishMailReview();
+        tryCompare(editor, "opened", true);
+        verify(!view.requestedMailEvent.mailKey);
+        compare(view.viewMode, "day");
+        compare(view.selectedDate, message.displayDate);
+        compare(editor.draft.title, message.title);
+        compare(editor.draft.location, message.location);
+        compare(editor.draft.sourceId, "local");
+        compare(editor.draft.startDate, message.startDate);
+        compare(editor.draft.startTime, "00:30");
+        compare(editor.draft.endTime, "01:30");
+        compare(editor.draft.timeZone, "UTC");
+        verify(editor.stagedMessage.includes("estimated"));
+        verify(!editor.dirty && editor.valid);
+        compare(calendar.saveCount, 0);
+        editor.setField("title", "Dinner with friends");
+        editor.save();
+        compare(calendar.saveCount, 1);
+        compare(calendar.savedDraft.title, "Dinner with friends");
+        compare(calendar.savedDraft.mailKey, message.mailKey);
+        compare(calendar.savedDraft.invitationUid, message.invitationUid);
+        compare(calendar.savedDraft.uid, "");
+        calendar.eventSaved("personal-copy");
+        calendar.busy = false;
+        tryCompare(editor, "visible", false);
+        compare(calendar.reviewCount, 1);
+    }
+    function test_mailReviewExistingEventKeepsSavedDetails() {
+        const window = openWindow();
+        const editor = window.view.eventEditor;
+        window.view.requestedMailEvent = window.mailEvent();
+        tryCompare(window.calendar, "reviewCount", 1);
+        const existing = window.event({title: "My edited appointment", editable: false});
+        window.calendar.finishMailReview(existing);
+        tryCompare(editor, "opened", true);
+        compare(editor.original.uid, existing.uid);
+        compare(editor.draft.title, existing.title);
+        verify(editor.readOnly);
+        verify(editor.stagedMessage.includes("already"));
+        editor.save();
+        compare(window.calendar.saveCount, 0);
+    }
+    function test_mailReviewAllDayAndExplicitRemoteDestination() {
+        const window = openWindow();
+        const calendar = window.calendar;
+        const editor = window.view.eventEditor;
+        calendar.calendars = [Object.assign({}, calendar.calendars[0], {local: false, sourceId: "shared",
+            name: "Family", accountName: "Example", accountId: "example", status: "online"})];
+        window.view.requestedMailEvent = window.mailEvent({allDay: true, endDate: "2026-09-26"});
+        tryCompare(calendar, "reviewCount", 1);
+        calendar.finishMailReview();
+        tryCompare(editor, "opened", true);
+        compare(editor.draft.endDate, "2026-09-26");
+        compare(editor.draft.sourceId, "");
+        editor.save();
+        compare(calendar.saveCount, 0);
+        editor.setField("sourceId", "shared");
+        editor.save();
+        compare(calendar.saveCount, 1);
+        compare(calendar.savedDraft.sourceId, "shared");
+        compare(calendar.savedDraft.endDate, "2026-09-27");
+    }
+    function test_mailReviewRechecksAfterModalAndReleasesFailedRequest() {
+        const window = openWindow();
+        const view = window.view;
+        const calendar = window.calendar;
+        view.lifecycleBlocked = true;
+        view.requestedMailEvent = window.mailEvent();
+        waitForRendering(view);
+        compare(calendar.reviewCount, 0);
+        view.lifecycleBlocked = false;
+        tryCompare(calendar, "reviewCount", 1);
+        view.preferencesEditor.showPreferences();
+        tryCompare(view.preferencesEditor, "opened", true);
+        calendar.finishMailReview();
+        verify(!view.editorOpen && !!view.requestedMailEvent.mailKey);
+        view.preferencesEditor.close();
+        tryCompare(calendar, "reviewCount", 2);
+        calendar.finishMailReview({}, "Could not check your calendars.");
+        verify(!view.requestedMailEvent.mailKey);
+        verify(!view.editorOpen);
+        compare(findChild(window, "calendarStatusText").text, calendar.errorMessage);
+        compare(calendar.saveCount, 0);
+    }
     function test_weekStartAndDefaultView() {
         const window = openWindow();
         window.preferences.defaultView = "week";

@@ -1014,6 +1014,7 @@ target_compile_definitions(hyprshelld-calendard-activation-test PRIVATE
     HYPRSHELLD_COMPONENT_DEFAULTS_FILE="${HYPRSHELLD_COMPONENT_DEFAULTS_FILE}"
     HYPRSHELLD_WORKSPACE_SCHEMA_FILE="${HYPRSHELLD_WORKSPACE_SCHEMA_FILE}"
     CALENDARD_EXECUTABLE="$<TARGET_FILE:hyprshelld-calendard>"
+    HYPRSHELLD_EMAIL_PATH="/unverified-test-peer"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="/not-used-by-test")
 target_link_libraries(hyprshelld-calendard-activation-test PRIVATE Qt6::Core Qt6::DBus Qt6::Quick Qt6::Test
     hyprshelld-application-lifecycle hyprshelld-configd-core hyprshelld-client)

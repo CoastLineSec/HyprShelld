@@ -44,6 +44,7 @@ TestCase {
                 property var rangeEnd: null
                 signal eventSaved(string uid)
                 signal eventDeleted(string uid)
+                signal mailEventReviewed(var draft, var existing)
                 function clearError() { errorMessage = ""; }
                 function initialize() { initializeCount += 1; }
                 function refreshRange(start, end) { refreshCount += 1; rangeStart = start; rangeEnd = end; }

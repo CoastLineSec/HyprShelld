@@ -308,6 +308,7 @@ private:
         QString folder;
         bool operator==(const MessageSource &) const = default;
     };
+    bool calendarEligible(const MessageSource &source) const;
     QHash<QString, MessageSource> messageSources_;
     bool appendConversations(const QVariant &groups, const QString &selected,
                              const QHash<QString, QVariantList> &filing, QVariantList &headers,

@@ -2,6 +2,7 @@
 #include "email_identity.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QLocale>
 #include <QTimeZone>
@@ -59,6 +60,23 @@ QByteArray calendarInput(QByteArray data)
         } else if (stack.isEmpty() || line.startsWith(' ') || line.startsWith('\t') || !line.contains(':')
                    || token.startsWith("BEGIN") || token.startsWith("END")) {
             return {};
+        } else if (stack.last() == "VEVENT") {
+            // libical can wrap an out-of-range SEQUENCE to zero or truncate a
+            // duration before we see it. Reject those inputs before conversion.
+            const auto name = line.left(8).toUpper();
+            if (name == "SEQUENCE") {
+                bool valid = false;
+                const auto sequence = line.mid(line.lastIndexOf(':') + 1).toInt(&valid);
+                if (!valid || sequence < 0)
+                    return {};
+            } else if (name == "DURATION") {
+                unsigned digits = 0;
+                for (const auto c : QByteArrayView(line).sliced(line.lastIndexOf(':') + 1)) {
+                    digits = c >= '0' && c <= '9' ? digits + 1 : 0;
+                    if (digits > 9)
+                        return {};
+                }
+            }
         }
     }
     return stack.isEmpty() ? data : QByteArray{};
@@ -72,60 +90,134 @@ QString label(const char *value)
     return EmailIdentity::safeText(text, 256) ? text : QString{};
 }
 
+struct EventTime {
+    QDate day;
+    QTime time;
+    QTimeZone zone;
+    bool allDay = false;
+    bool floating = false;
+
+    QDateTime instant() const
+    {
+        return QDateTime(day, time, zone, QDateTime::TransitionResolution::Reject);
+    }
+};
+
+EventTime eventTime(icalproperty *property)
+{
+    // Read wall-clock fields directly. Never load sender-supplied timezone
+    // definitions, follow a TZURL or use an attachment string as a file path.
+    const auto value = icalproperty_isa(property) == ICAL_DTSTART_PROPERTY
+        ? icalproperty_get_dtstart(property) : icalproperty_get_dtend(property);
+    const QDate day(value.year, value.month, value.day);
+    if (!day.isValid() || day.year() < 1900 || day.year() > 9999)
+        return {};
+    const auto *parameter = icalproperty_get_first_parameter(property, ICAL_TZID_PARAMETER);
+    if (icaltime_is_date(value)) {
+        if (parameter)
+            return {};
+        // Date-only arithmetic is independent of local midnight transitions.
+        return {day, QTime(0, 0), QTimeZone::UTC, true};
+    }
+    const QTime time(value.hour, value.minute, value.second);
+    if (!time.isValid())
+        return {};
+    if (!parameter && !icaltime_is_utc(value))
+        return {day, time, QTimeZone::systemTimeZone(), false, true};
+    if (!parameter)
+        return {day, time, QTimeZone::UTC};
+    if (icaltime_is_utc(value) || icalproperty_get_next_parameter(property, ICAL_TZID_PARAMETER))
+        return {};
+    const QByteArray id(icalparameter_get_tzid(parameter));
+    if (id.isEmpty() || id.size() > 128 || id.startsWith('/') || id.contains("..") || id.contains(':'))
+        return {};
+    if (id != "UTC" && !QTimeZone::availableTimeZoneIds().contains(id))
+        return {day, time, {}};
+    return {day, time, QTimeZone(id)};
+}
+
 struct Start {
     QString date;
     QString time;
 };
 
-Start eventStart(icalproperty *property)
+Start eventStart(const EventTime &start)
 {
-    // Read wall-clock fields directly. Never load sender-supplied timezone
-    // definitions, follow a TZURL or use an attachment string as a file path.
-    const auto start = icalproperty_get_dtstart(property);
-    const QDate day(start.year, start.month, start.day);
-    if (!day.isValid() || day.year() < 1900 || day.year() > 9999)
+    if (!start.day.isValid())
         return {};
-    const auto *parameter = icalproperty_get_first_parameter(property, ICAL_TZID_PARAMETER);
     const QLocale locale;
-    if (icaltime_is_date(start)) {
-        if (parameter)
-            return {};
-        return {day.toString(Qt::ISODate), tr("%1 · All day").arg(locale.toString(day, QLocale::LongFormat))};
-    }
-
-    const QTime time(start.hour, start.minute, start.second);
-    if (!time.isValid())
-        return {};
+    if (start.allDay)
+        return {start.day.toString(Qt::ISODate), tr("%1 · All day").arg(locale.toString(start.day, QLocale::LongFormat))};
     const auto format = [&](const QDate &date, const QTime &clock) {
         return tr("%1 · %2").arg(locale.toString(date, QLocale::LongFormat),
                                  locale.toString(clock, QLocale::ShortFormat));
     };
-    if (!parameter && !icaltime_is_utc(start))
-        return {day.toString(Qt::ISODate), tr("%1 · Floating time").arg(format(day, time))};
-
-    QTimeZone zone = QTimeZone::UTC;
-    if (parameter) {
-        if (icaltime_is_utc(start) || icalproperty_get_next_parameter(property, ICAL_TZID_PARAMETER))
-            return {};
-        const QByteArray id(icalparameter_get_tzid(parameter));
-        if (id.isEmpty() || id.size() > 128 || id.startsWith('/') || id.contains("..") || id.contains(':'))
-            return {};
-        if (id != "UTC" && !QTimeZone::availableTimeZoneIds().contains(id))
-            return {{}, tr("%1 · Unknown time zone").arg(format(day, time))};
-        zone = QTimeZone(id);
-    }
-    const QDateTime instant(day, time, zone, QDateTime::TransitionResolution::Reject);
+    const auto wall = format(start.day, start.time);
+    if (start.floating)
+        return {start.day.toString(Qt::ISODate), tr("%1 · Floating time").arg(wall)};
+    if (!start.zone.isValid())
+        return {{}, tr("%1 · Unknown time zone").arg(wall)};
+    const auto instant = start.instant();
     if (!instant.isValid())
-        return {{}, tr("%1 · Unresolved local time").arg(format(day, time))};
+        return {{}, tr("%1 · Unresolved local time").arg(wall)};
     const auto local = instant.toLocalTime();
     if (!local.isValid() || local.date().year() < 1900 || local.date().year() > 9999)
         return {};
     return {local.date().toString(Qt::ISODate), tr("%1 · Local time").arg(format(local.date(), local.time()))};
 }
 
-} // namespace
+QVariantMap eventDraft(icalcomponent *event, const EventTime &start, const QString &title,
+                       const QString &location, const QString &organizer)
+{
+    const auto count = [event](icalproperty_kind field) { return icalcomponent_count_properties(event, field); };
+    for (const auto field : {ICAL_RRULE_PROPERTY, ICAL_RDATE_PROPERTY, ICAL_RECURRENCEID_PROPERTY,
+                             ICAL_EXDATE_PROPERTY, ICAL_EXRULE_PROPERTY}) {
+        if (count(field))
+            return {};
+    }
+    const auto uid = QString::fromUtf8(icalcomponent_get_uid(event));
+    if (uid.trimmed().isEmpty() || !EmailIdentity::safeText(uid, 512)
+        || (count(ICAL_ORGANIZER_PROPERTY) && organizer.isEmpty())
+        || count(ICAL_DTEND_PROPERTY) + count(ICAL_DURATION_PROPERTY) > 1)
+        return {};
 
-QVariantMap calendarPreview(const QByteArray &bytes)
+    const auto first = start.instant();
+    if (!first.isValid() || start.time.second())
+        return {};
+    QDateTime last;
+    bool estimated = false;
+    if (auto *property = icalcomponent_get_first_property(event, ICAL_DTEND_PROPERTY)) {
+        const auto end = eventTime(property);
+        if (end.allDay != start.allDay || end.floating != start.floating || !end.instant().isValid())
+            return {};
+        last = end.instant().toTimeZone(start.zone);
+    } else if (auto *duration = icalcomponent_get_first_property(event, ICAL_DURATION_PROPERTY)) {
+        const auto span = icalproperty_get_duration(duration);
+        if (span.is_neg || icaldurationtype_is_bad_duration(span) || (start.allDay && (span.hours || span.minutes || span.seconds)))
+            return {};
+        // Calendar days precede elapsed hours. A nominal day can span 23 or 25 hours.
+        const auto day = start.day.addDays(qint64(span.weeks) * 7 + span.days);
+        const auto base = QDateTime(day, start.time, start.zone, QDateTime::TransitionResolution::Reject);
+        last = base.addSecs(qint64(span.hours) * 3600 + qint64(span.minutes) * 60 + span.seconds);
+    } else {
+        estimated = !start.allDay;
+        last = start.allDay ? first.addDays(1) : first.addSecs(3600);
+    }
+    // Do not flatten a repeated wall time or sub-minute precision into editor fields.
+    if (!last.isValid() || last <= first || last.date().year() > 9999 || last.time().second()
+        || !QDateTime(last.date(), last.time(), start.zone, QDateTime::TransitionResolution::Reject).isValid())
+        return {};
+    const auto key = QCryptographicHash::hash(organizer.toUtf8() + '\0' + uid.toUtf8(), QCryptographicHash::Sha256);
+    return {{u"mailKey"_s, QString::fromLatin1(key.toHex())}, {u"invitationUid"_s, uid},
+            {u"title"_s, title}, {u"location"_s, location}, {u"allDay"_s, start.allDay},
+            {u"timeZone"_s, QString::fromUtf8(start.allDay ? QTimeZone::systemTimeZoneId() : start.zone.id())},
+            {u"startDate"_s, start.day.toString(Qt::ISODate)},
+            {u"endDate"_s, (start.allDay ? last.date().addDays(-1) : last.date()).toString(Qt::ISODate)},
+            {u"startTime"_s, start.time.toString(u"HH:mm")}, {u"endTime"_s, last.time().toString(u"HH:mm")},
+            {u"estimatedEnd"_s, estimated}};
+}
+
+QVariantMap readCalendar(const QByteArray &bytes, bool draft)
 {
     const auto input = calendarInput(bytes);
     if (input.isEmpty() || icalerror_get_errors_are_fatal())
@@ -158,7 +250,8 @@ QVariantMap calendarPreview(const QByteArray &bytes)
         if (count(field) > 1)
             return {};
     }
-    const auto when = eventStart(icalcomponent_get_first_property(event, ICAL_DTSTART_PROPERTY));
+    const auto start = eventTime(icalcomponent_get_first_property(event, ICAL_DTSTART_PROPERTY));
+    const auto when = eventStart(start);
     if (when.time.isEmpty())
         return {};
 
@@ -187,6 +280,13 @@ QVariantMap calendarPreview(const QByteArray &bytes)
         if (uri.startsWith(u"mailto:", Qt::CaseInsensitive) && EmailIdentity::validAddress(QStringView(uri).mid(7)))
             organizer = uri.mid(7);
     }
+    if (draft) {
+        const auto status = icalcomponent_get_status(event);
+        if (method == ICAL_METHOD_CANCEL || sequence != 0
+            || (status != ICAL_STATUS_NONE && status != ICAL_STATUS_CONFIRMED && status != ICAL_STATUS_TENTATIVE))
+            return {};
+        return eventDraft(event, start, title, location, organizer);
+    }
     QStringList lines{kind, title, when.time};
     if (!location.isEmpty())
         lines.append(tr("Location · %1").arg(location));
@@ -195,6 +295,18 @@ QVariantMap calendarPreview(const QByteArray &bytes)
     return {{u"kind"_s, u"calendar"_s}, {u"method"_s, kind}, {u"title"_s, title},
             {u"time"_s, when.time}, {u"date"_s, when.date}, {u"location"_s, location},
             {u"organizer"_s, organizer}, {u"text"_s, lines.join(u'\n')}};
+}
+
+} // namespace
+
+QVariantMap calendarPreview(const QByteArray &bytes)
+{
+    return readCalendar(bytes, false);
+}
+
+QVariantMap calendarMailDraft(const QByteArray &bytes)
+{
+    return readCalendar(bytes, true);
 }
 
 } // namespace HyprShelld

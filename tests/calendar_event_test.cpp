@@ -542,6 +542,134 @@ private slots:
             QCOMPARE(controller.events().size(), 0);
         }
     }
+    void mailDraftLookupAndReplay() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")
+            QSKIP("Run through the isolated EDS test wrapper.");
+        auto message = draft();
+        message.remove("notes");
+        message["timeZone"] = "America/New_York";
+        message["mailKey"] = QString(64, QLatin1Char('b'));
+        message["invitationUid"] = "sample-42@example.invalid";
+        const auto expectedUid = QStringLiteral("hs-mail-") + message.value("mailKey").toString();
+        {
+            CalendarController controller;
+            controller.refreshRange({2026, 9, 1}, {2026, 10, 1});
+            controller.initialize();
+            QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+            QSignalSpy reviewed(&controller, &CalendarController::mailEventReviewed);
+            QSignalSpy saved(&controller, &CalendarController::eventSaved);
+            controller.reviewMailEvent(message);
+            QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 1, 25000);
+            QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+            QCOMPARE(reviewed.first().at(0).toMap().value("displayDate").toString(), "2026-09-25");
+            QVERIFY(reviewed.first().at(1).toMap().isEmpty());
+            QVERIFY(controller.events().isEmpty());
+            auto copy = message;
+            copy["notes"] = QStringLiteral("Private note");
+            controller.saveEvent(copy);
+            QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, 25000);
+            QCOMPARE(saved.first().first().toString(), expectedUid);
+            QCOMPARE(controller.events().size(), 1);
+            const auto stored = controller.events().first().toMap();
+            QCOMPARE(stored.value("uid").toString(), expectedUid);
+            QCOMPARE(stored.value("notes").toString(), "Private note");
+            QVERIFY(!stored.contains("invitationUid"));
+            QVERIFY(!stored.contains("mailKey"));
+
+            copy["title"] = "Changed during review";
+            controller.saveEvent(copy);
+            QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+            QVERIFY(controller.errorMessage().contains("already"));
+            QCOMPARE(saved.size(), 1);
+            QCOMPARE(controller.events().size(), 1);
+            QCOMPARE(controller.events().first().toMap(), stored);
+        }
+        // Search by UID, including when the event is outside the current range.
+        CalendarController reopened;
+        reopened.refreshRange({2027, 3, 1}, {2027, 4, 1});
+        reopened.initialize();
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.busy(), 25000);
+        QVERIFY(reopened.events().isEmpty());
+        QSignalSpy reviewed(&reopened, &CalendarController::mailEventReviewed);
+        reopened.reviewMailEvent(message);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 1, 25000);
+        QVERIFY2(reopened.errorMessage().isEmpty(), qPrintable(reopened.errorMessage()));
+        auto match = reviewed.last().at(1).toMap();
+        QCOMPARE(match.value("uid").toString(), expectedUid);
+        QVERIFY(match.value("editable").toBool());
+        QCOMPARE(match.value("notes").toString(), "Private note");
+        QVERIFY(reopened.events().isEmpty());
+
+        // A UID supplied by an unrelated invitation may match a pre-existing
+        // calendar object. This must not be treated as its own editable copy.
+        auto other = message;
+        other["mailKey"] = QString(64, QLatin1Char('c'));
+        other["invitationUid"] = expectedUid;
+        reopened.reviewMailEvent(other);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 2, 25000);
+        const auto original = reviewed.last().at(1).toMap();
+        QCOMPARE(original.value("uid").toString(), expectedUid);
+        QVERIFY(!original.value("editable").toBool());
+
+        other["invitationUid"] = QStringLiteral("a'\") (uid? \"") + expectedUid;
+        reopened.reviewMailEvent(other);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 3, 25000);
+        QVERIFY2(reopened.errorMessage().isEmpty(), qPrintable(reopened.errorMessage()));
+        QVERIFY(reviewed.last().at(1).toMap().isEmpty());
+
+        QSignalSpy edited(&reopened, &CalendarController::eventSaved);
+        match["title"] = QStringLiteral("Updated by user");
+        reopened.saveEvent(match);
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.busy(), 25000);
+        QVERIFY2(reopened.errorMessage().isEmpty(), qPrintable(reopened.errorMessage()));
+        QCOMPARE(edited.size(), 1);
+        reopened.reviewMailEvent(message);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 4, 25000);
+        match = reviewed.last().at(1).toMap();
+        QCOMPARE(match.value("title").toString(), "Updated by user");
+        QSignalSpy removed(&reopened, &CalendarController::eventDeleted);
+        reopened.deleteEvent(match);
+        QTRY_COMPARE_WITH_TIMEOUT(removed.size(), 1, 25000);
+        reopened.reviewMailEvent(message);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 5, 25000);
+        QVERIFY(reviewed.last().at(1).toMap().isEmpty());
+    }
+    void mailDraftBoundaries() {
+        if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1")
+            QSKIP("Run through the isolated EDS test wrapper.");
+        CalendarController controller;
+        controller.refreshRange({2026, 9, 1}, {2026, 10, 1});
+        controller.initialize();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QSignalSpy reviewed(&controller, &CalendarController::mailEventReviewed);
+        auto singleDay = draft(true);
+        singleDay["endDate"] = singleDay["startDate"];
+        singleDay["mailKey"] = QString(64, QLatin1Char('a'));
+        singleDay["invitationUid"] = QString();
+        controller.reviewMailEvent(singleDay);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 1, 25000);
+        QVERIFY2(controller.errorMessage().isEmpty(), qPrintable(controller.errorMessage()));
+        QCOMPARE(reviewed.first().at(0).toMap().value("endDate").toString(), "2026-09-24");
+        QCOMPARE(reviewed.first().at(0).toMap().value("displayDate").toString(), "2026-09-24");
+
+        auto invalid = singleDay;
+        invalid["mailKey"] = "not-an-event-key";
+        controller.reviewMailEvent(invalid);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 2, 25000);
+        QVERIFY(!controller.errorMessage().isEmpty());
+        QVERIFY(reviewed.last().first().toMap().isEmpty());
+        controller.saveEvent(invalid);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 25000);
+        QVERIFY(controller.errorMessage().contains("identified"));
+
+        controller.reviewMailEvent(singleDay);
+        controller.setMutationsAllowed(false);
+        controller.setMutationsAllowed(true);
+        QTRY_COMPARE_WITH_TIMEOUT(reviewed.size(), 3, 25000);
+        QVERIFY(!controller.errorMessage().isEmpty());
+        QVERIFY(reviewed.last().first().toMap().isEmpty());
+        QVERIFY(controller.events().isEmpty());
+    }
     void localServiceRestartPersistence() {
         const auto phase = qEnvironmentVariable("HYPRSHELLD_CALENDAR_RESTART_PHASE");
         if (qEnvironmentVariable("HYPRSHELLD_CALENDAR_ISOLATED_TEST") != "1" || phase.isEmpty())

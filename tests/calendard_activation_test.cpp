@@ -392,6 +392,8 @@ private slots:
         QCOMPARE(starts().size(), before.size() + 1);
         QVERIFY(!affirmative(call(calendarBus, QString::fromLatin1(calendardPath), calendarBus,
             QStringLiteral("OpenDate"), {QStringLiteral("2026-13-01")})));
+        QVERIFY(!affirmative(call(calendarBus, QString::fromLatin1(calendardPath), calendarBus,
+            QStringLiteral("ReviewMailEvent"), {QByteArray("{}")})));
         QCOMPARE(requested(), QStringLiteral("2026-11-01"));
         QCOMPARE(control(QStringLiteral("CatalogAvailable"), {false}).type(), QDBusMessage::ReplyMessage);
         const QDBusReply<bool> unavailable = call(calendarBus, QString::fromLatin1(calendardPath), calendarBus,

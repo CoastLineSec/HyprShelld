@@ -580,14 +580,27 @@ Emaild can show a single event's start, organizer and location. Updates,
 cancellations and recurring events have labels. Treat the organizer as a
 claim in the file and check the sender before acting on it.
 
+For a new, single, non-repeating invitation in a received message, choose
+**Add to Calendar**. Check the time zone and end time, choose a calendar
+and select **Save** in Calendard. If no end was supplied for a timed event,
+the editor suggests one hour. This creates a personal copy without sending
+a response. Opening the same invitation again checks available calendar
+caches for the invitation or its saved copy. If found, Calendard shows
+the existing event. Unavailable calendars and changes still in transit
+cannot be checked.
+
+With another default calendar, **Open in Default Calendar** hands it a
+temporary personal .ics file with the title, location and dates. This omits
+the participants, attachments and alarms. The other app controls import
+and duplicate handling. Save the original separately if needed.
+
 **View day in Calendard** opens that day using the local time zone. Only
 the date goes to Calendard. The preview leaves your calendar untouched and
 sends no reply. An all-day event or a floating time keeps its original
 date. An ambiguous time or an unknown time zone disables the date button.
 
 The card supports single-event iCalendar files up to 128 KiB. Multi-event
-calendars and unsupported formats may show only text. If you use another
-calendar app or Calendard is unavailable, choose **Save as…** and review
+calendars and unsupported formats may show only text. If the event cannot be opened, choose **Save as…** and review
 the saved file in your preferred app. Meeting requests that the provider
 does not expose as files may have no attachment to preview.
 

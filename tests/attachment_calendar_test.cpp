@@ -1,6 +1,8 @@
 #include "attachment_calendar.h"
+#include "application/mail_event.h"
 #include "email_attachments.h"
 
+#include <QCryptographicHash>
 #include <QSignalSpy>
 #include <QUuid>
 
@@ -41,9 +43,35 @@ private slots:
         const auto content = ready.first().last().toMap();
         QCOMPARE(content.value("date"), u"2027-12-23"_s);
         QVERIFY(!files.calendarBusy() && files.calendarError().isEmpty());
+        QVERIFY(content.value("canAdd").toBool());
+        QVERIFY(!content.contains("proposal"));
+        files.addCalendarEvent(u"another"_s);
+        QVERIFY(!files.calendarBusy());
         files.clear();
+        files.addCalendarEvent(id);
         files.openCalendarDay();
         QVERIFY(!files.calendarBusy() && files.calendarError().isEmpty());
+    }
+
+    void projectedCalendarFile()
+    {
+        auto event = calendarMailDraft(fixtureEvent("DTSTART;VALUE=DATE:20270205\r\n"
+            "DTEND;VALUE=DATE:20270207\r\nSUMMARY:Meet\\, greet\r\n"
+            "ORGANIZER:mailto:private@example.test\r\nATTENDEE:mailto:guest@example.test"));
+        QVERIFY(validMailEvent(event));
+        event["location"] = QString(85, QChar(0x65e5));
+        const auto file = personalCalendarFile(event);
+        QVERIFY(file.contains("DTEND;VALUE=DATE:20270207"));
+        QVERIFY(!file.contains("ATTENDEE") && !file.contains("private") && !file.contains("METHOD:"));
+        const auto copy = calendarMailDraft(file);
+        QCOMPARE(copy.value("location"), event.value("location"));
+        QCOMPARE(copy.value("title"), event.value("title"));
+        event["location"] = u"Place\r\nATTACH:somewhere"_s;
+        QVERIFY(personalCalendarFile(event).isEmpty());
+        event = calendarMailDraft(fixtureEvent("DTSTART;TZID=America/New_York:20270407T150000"));
+        QVERIFY(personalCalendarFile(event).contains("DTSTART:20270407T190000Z"));
+        event["sourceId"] = u"unapproved"_s;
+        QVERIFY(!validMailEvent(event));
     }
 
     void displaysOnlyEventDetails()
@@ -70,6 +98,81 @@ private slots:
         QVERIFY(!text.contains(u"event@example.test"));
     }
 
+    void privateDraftHasOnlyReviewedFields()
+    {
+        const auto draft = calendarMailDraft(fixtureEvent(
+            "SUMMARY:Plan\\, review and re\r\n lease\r\n"
+            "DTSTART;TZID=America/New_York:20271231T233000\r\nDTEND:20280101T060000Z\r\n"
+            "LOCATION:Room 2\r\nORGANIZER;CN=Host:mailto:host@example.test\r\n"
+            "ATTENDEE:mailto:private@example.test\r\nDESCRIPTION:Private message\r\n"
+            "URL:https://private.example.test/\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n"
+            "TRIGGER:-PT10M\r\nDESCRIPTION:Private reminder\r\nEND:VALARM"));
+        const auto key = QCryptographicHash::hash("host@example.test\0event@example.test"_ba, QCryptographicHash::Sha256);
+        const QVariantMap expected{
+            {"title", "Plan, review and release"}, {"location", "Room 2"}, {"allDay", false},
+            {"startDate", "2027-12-31"}, {"startTime", "23:30"}, {"endDate", "2028-01-01"}, {"endTime", "01:00"},
+            {"timeZone", "America/New_York"}, {"estimatedEnd", false}, {"mailKey", QString::fromLatin1(key.toHex())},
+            {"invitationUid", "event@example.test"}};
+        QCOMPARE(draft, expected);
+        const auto rescheduled = calendarMailDraft(fixtureEvent(
+            "DTSTART:20271231T233000Z\r\nORGANIZER:mailto:host@example.test"));
+        QCOMPARE(rescheduled.value("mailKey"), draft.value("mailKey"));
+        const auto unrelated = calendarMailDraft(fixtureEvent(
+            "DTSTART:20271231T233000Z\r\nORGANIZER:mailto:another@example.test"));
+        QVERIFY(unrelated.value("mailKey") != draft.value("mailKey"));
+    }
+
+    void allDayDraftUsesInclusiveLastDate()
+    {
+        const auto draft = calendarMailDraft(fixtureEvent(
+            "DTSTART;VALUE=DATE:20280228\r\nDTEND;VALUE=DATE:20280301", "PUBLISH"));
+        QCOMPARE(draft.value("startDate"), u"2028-02-28"_s);
+        QCOMPARE(draft.value("endDate"), u"2028-02-29"_s);
+        QCOMPARE(draft.value("startTime"), u"00:00"_s);
+        QCOMPARE(draft.value("endTime"), u"00:00"_s);
+        QCOMPARE(draft.value("allDay"), true);
+        const auto single = calendarMailDraft(fixtureEvent("DTSTART;VALUE=DATE:20280228", {}));
+        QCOMPARE(single.value("endDate"), u"2028-02-28"_s);
+        QCOMPARE(single.value("estimatedEnd"), false);
+    }
+
+    void durationAndEstimate()
+    {
+        const auto timed = calendarMailDraft(fixtureEvent("DTSTART:20271231T233000Z"));
+        QCOMPARE(timed.value("estimatedEnd"), true);
+        QCOMPARE(timed.value("timeZone"), u"UTC"_s);
+        QCOMPARE(timed.value("endDate"), u"2028-01-01"_s);
+        QCOMPARE(timed.value("endTime"), u"00:30"_s);
+        const auto floating = calendarMailDraft(fixtureEvent("DTSTART:20271231T120000\r\nDURATION:PT45M"));
+        QCOMPARE(floating.value("timeZone"), QString::fromUtf8(QTimeZone::systemTimeZoneId()));
+        QCOMPARE(floating.value("endTime"), u"12:45"_s);
+        QCOMPARE(floating.value("estimatedEnd"), false);
+        const auto overnight = calendarMailDraft(fixtureEvent(
+            "DTSTART;TZID=America/New_York:20260307T100000\r\nDURATION:P1D"));
+        QCOMPARE(overnight.value("endDate"), u"2026-03-08"_s);
+        QCOMPARE(overnight.value("endTime"), u"10:00"_s);
+    }
+
+    void unsupportedEventsStayPreviewOnly()
+    {
+        const QByteArray start = "DTSTART:20270601T120000Z";
+        for (const auto field : {"STATUS:CANCELLED", "SEQUENCE:1", "RRULE:FREQ=DAILY", "RDATE:20270605T123000Z",
+                                 "EXDATE:20270605T123000Z", "RECURRENCE-ID:20270605T123000Z",
+                                 "DTEND:20270601T120000Z", "DTEND:20270531T130000Z", "DTEND:20270601T120100",
+                                 "DTEND;VALUE=DATE:20270602", "DTEND:20270601T130001Z", "DTEND:20270601T130000Z\r\nDURATION:PT1H",
+                                 "DTEND;TZID=Unknown/Zone:20270601T153000", "DTEND;TZID=America/New_York:20271107T013000",
+                                 "DURATION:-PT1H", "DURATION:PT0H", "ORGANIZER:https://example.test/"}) {
+            const auto data = fixtureEvent(start + "\r\n" + field);
+            QVERIFY2(!calendarPreview(data).isEmpty(), field);
+            QVERIFY2(calendarMailDraft(data).isEmpty(), field);
+        }
+        QVERIFY(calendarMailDraft(fixtureEvent(start, "CANCEL")).isEmpty());
+        QVERIFY(calendarMailDraft(fixtureEvent("DTSTART;VALUE=DATE:20280228\r\nDURATION:PT1H")).isEmpty());
+        QVERIFY(calendarMailDraft(fixtureEvent("DTSTART:20270601T120001Z")).isEmpty());
+        QVERIFY(calendarMailDraft(fixtureEvent(start).replace("event@example.test", QByteArray(513, 'a'))).isEmpty());
+        QVERIFY(calendarMailDraft(fixtureEvent(start).replace("event@example.test", "bad\\nuid")).isEmpty());
+    }
+
     void preservesWallDatesAndConvertsInstants()
     {
         const auto floating = calendarPreview(fixtureEvent("DTSTART:20261231T235900", {}));
@@ -92,6 +195,7 @@ private slots:
             const auto item = calendarPreview(fixtureEvent(fields));
             QVERIFY(!item.value(u"time"_s).toString().isEmpty());
             QVERIFY(item.value(u"date"_s).toString().isEmpty());
+            QVERIFY(calendarMailDraft(fixtureEvent(fields)).isEmpty());
         }
     }
 
@@ -124,6 +228,8 @@ private slots:
             {}, "Ordinary text", valid + valid, valid.left(valid.size() - 15),
             fixtureEvent(start, "REPLY"), fixtureEvent("SUMMARY:Missing start"), fixtureEvent("DTSTART;VALUE=DATE:20270229"),
             fixtureEvent("DTSTART:20261001T246000Z"), fixtureEvent("DTSTART;TZID=../system:20261101T120000"),
+            fixtureEvent(start + "\r\nSEQUENCE:4294967296"), fixtureEvent(start + "\r\nSEQUENCE:0abc"),
+            fixtureEvent(start + "\r\nDURATION:PT4294967297H"),
             fixtureEvent(start + "\r\n" + start), fixtureEvent(start + "\r\nSUMMARY:A\r\nSUMMARY:B"),
             fixtureEvent(start + "\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:second\r\n" + start),
             fixtureEvent(start + "\r\nBEGIN:VALARM\r\nBEGIN:VALARM\r\nEND:VALARM\r\nEND:VALARM"),
@@ -131,8 +237,10 @@ private slots:
             fixtureEvent(start + "\r\nSUMMARY:" + QByteArray(1, char(0xff))),
             fixtureEvent(start + "\r\nSUMMARY:" + QByteArray(9000, 'a')),
             valid + QByteArray(129 * 1024, 'a')};
-        for (const auto &input : unsupported)
+        for (const auto &input : unsupported) {
             QVERIFY(calendarPreview(input).isEmpty());
+            QVERIFY(calendarMailDraft(input).isEmpty());
+        }
     }
 };
 

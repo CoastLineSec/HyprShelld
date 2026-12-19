@@ -316,6 +316,7 @@ Item {
     }
     EmailAttachmentViewer {
         id: viewer
+        calendarEligible: root.mail.reading?.calendarEligible === true
         contactBook: root.contactBook
         store: root.store
         saver: exporter

@@ -1,4 +1,7 @@
 #include "application_lifecycle.h"
+#include "application/mail_event.h"
+#include "application/session_bus_peer.h"
+#include <QJsonDocument>
 
 #include <utility>
 
@@ -8,24 +11,50 @@ CalendarApplicationLifecycle::CalendarApplicationLifecycle(ApplicationAvailabili
           availability, parent)
 {
     requestDeadline_.setSingleShot(true);
-    connect(&requestDeadline_, &QTimer::timeout, this, [this] { finishDateRequest(false); });
+    connect(&requestDeadline_, &QTimer::timeout, this, [this] { finishRequest(false); });
     connect(this, &FirstPartyApplicationLifecycle::activationReady, this, [this](QObject *window) {
         if (pendingDate_.isEmpty())
             return;
-        window->setProperty("requestedDate", pendingDate_);
-        finishDateRequest(true);
+        if (!pendingEvent_.isEmpty()) {
+            if (window->property("mailEventPending").toBool()
+                || !window->setProperty("requestedMailEvent", pendingEvent_)) {
+                finishRequest(false);
+                return;
+            }
+        } else {
+            window->setProperty("requestedDate", pendingDate_);
+        }
+        finishRequest(true);
     });
     connect(availability, &ApplicationAvailabilityObserver::changed, this, [this, availability] {
         if (availability->state().available && !availability->state().enabled)
-            finishDateRequest(false);
+            finishRequest(false);
     });
 }
 
 bool CalendarApplicationLifecycle::OpenDate(const QString &date)
 {
-    if (!isCalendardDate(date))
+    if (!isCalendardDate(date) || !pendingEvent_.isEmpty())
         return false;
-    finishDateRequest(false);
+    return beginRequest(date, {});
+}
+
+bool CalendarApplicationLifecycle::ReviewMailEvent(const QByteArray &payload)
+{
+    if (!calledFromDBus() || !pendingDate_.isEmpty() || payload.size() > 16384
+        || !isSessionBusPeer(connection(), message().service(),
+              firstPartyApplicationDescriptor(FirstPartyApplication::Emaild).systemdUnit, HYPRSHELLD_EMAIL_PATH))
+        return false;
+    const auto event = QJsonDocument::fromJson(payload).toVariant().toMap();
+    if (!validMailEvent(event))
+        return false;
+    return beginRequest(event.value(QStringLiteral("startDate")).toString(), event);
+}
+
+bool CalendarApplicationLifecycle::beginRequest(const QString &date, const QVariantMap &event)
+{
+    finishRequest(false);
+    pendingEvent_ = event;
     if (calledFromDBus()) {
         setDelayedReply(true);
         reply_ = [bus = connection(), call = message()](bool accepted) {
@@ -38,11 +67,12 @@ bool CalendarApplicationLifecycle::OpenDate(const QString &date)
     return true;
 }
 
-void CalendarApplicationLifecycle::finishDateRequest(bool accepted)
+void CalendarApplicationLifecycle::finishRequest(bool accepted)
 {
     if (pendingDate_.isEmpty())
         return;
     pendingDate_.clear();
+    pendingEvent_.clear();
     requestDeadline_.stop();
     if (!accepted)
         cancelPendingActivation();

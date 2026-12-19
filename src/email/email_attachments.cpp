@@ -1,6 +1,8 @@
 #include "email_attachments.h"
 #include "attachment_pdf.h"
 #include "attachment_calendar.h"
+#include "application/mail_event.h"
+#include "application/calendar_app_preference.h"
 #include "application/first_party_application_gate.h"
 #include "draft_message.h"
 #include "local_file.h"
@@ -182,8 +184,14 @@ QVariantMap makePreview(QByteArray data, int page)
         return {};
     }
 
-    if (const auto invitation = calendarPreview(data); !invitation.isEmpty())
+    if (auto invitation = calendarPreview(data); !invitation.isEmpty()) {
+        const auto draft = calendarMailDraft(data);
+        if (validMailEvent(draft)) {
+            invitation.insert(u"proposal"_s, draft);
+            invitation.insert(u"external"_s, !calendardIsDefault());
+        }
         return invitation;
+    }
 
     const bool contact = contactEnvelope(data);
     constexpr qsizetype maxPreview = 16 * 1024;
@@ -289,6 +297,8 @@ bool EmailAttachments::restore(const QString &scope, const QString &draftId, con
     }
     ++generation_;
     calendarDate_.clear();
+    calendarDraft_.clear();
+    calendarId_.clear();
     importing_ = false;
     scope_ = scope;
     draftId_ = draftId;
@@ -337,6 +347,8 @@ void EmailAttachments::clear()
 {
     ++generation_;
     calendarDate_.clear();
+    calendarDraft_.clear();
+    calendarId_.clear();
     importing_ = false;
     scope_.clear();
     draftId_.clear();
@@ -370,6 +382,8 @@ void EmailAttachments::copyTo(const QString &draftId)
     resetExport();
     ++generation_;
     calendarDate_.clear();
+    calendarDraft_.clear();
+    calendarId_.clear();
     importing_ = false;
     draftId_ = draftId;
     retained_.clear();
@@ -413,6 +427,8 @@ void EmailAttachments::cancelImport()
 {
     ++generation_;
     calendarDate_.clear();
+    calendarDraft_.clear();
+    calendarId_.clear();
     importing_ = false;
     emit changed();
 }
@@ -439,6 +455,8 @@ void EmailAttachments::preview(const QString &id, int page)
     const auto request = ++previewRequest_;
     contactId_.clear();
     calendarDate_.clear();
+    calendarDraft_.clear();
+    calendarId_.clear();
     calendarError_.clear();
     emit calendarChanged();
     for (const auto &file : files_) {
@@ -451,10 +469,15 @@ void EmailAttachments::preview(const QString &id, int page)
             job->deleteLater();
             if (generation != generation_ || request != previewRequest_)
                 return;
-            const auto content = job->result();
+            auto content = job->result();
             if (content.value(u"kind"_s) == u"calendar"_s) {
                 calendarGeneration_ = generation;
                 calendarDate_ = content.value(u"date"_s).toString();
+                calendarDraft_ = content.take(u"proposal"_s).toMap();
+                calendarExternal_ = content.value(u"external"_s).toBool();
+                calendarId_ = id;
+                content.insert(u"canAdd"_s, !calendarDraft_.isEmpty());
+                content.insert(u"estimatedEnd"_s, calendarDraft_.value(u"estimatedEnd"_s).toBool());
             }
             if (content.value(u"kind"_s) == u"vcard"_s) {
                 contactId_ = id;
@@ -494,6 +517,18 @@ void EmailAttachments::openCalendarDay()
     // cannot supply an alternate destination or pass attachment contents.
     if (calendarBusy_ || calendarGeneration_ != generation_ || !isCalendardDate(calendarDate_))
         return;
+    openCalendar({}, false);
+}
+
+void EmailAttachments::addCalendarEvent(const QString &id)
+{
+    if (calendarBusy_ || exporting_ || calendarGeneration_ != generation_ || id != calendarId_ || calendarDraft_.isEmpty())
+        return;
+    openCalendar(calendarDraft_, calendarExternal_);
+}
+
+void EmailAttachments::openCalendar(const QVariantMap &draft, bool external)
+{
     calendarBusy_ = true;
     calendarError_.clear();
     const auto date = calendarDate_;
@@ -506,7 +541,9 @@ void EmailAttachments::openCalendarDay()
             calendarError_ = job->result();
         emit calendarChanged();
     });
-    job->setFuture(QtConcurrent::run([date] {
+    job->setFuture(QtConcurrent::run([date, draft, external] {
+        if (!draft.isEmpty())
+            return reviewMailEvent(QDBusConnection::sessionBus(), draft, external);
         QString error;
         if (!launchCalendardDate(QDBusConnection::sessionBus(), date, error) && error.isEmpty())
             return tr("Could not open Calendard. You can still save the invitation.");

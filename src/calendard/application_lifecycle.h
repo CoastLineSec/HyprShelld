@@ -10,10 +10,13 @@ public:
     CalendarApplicationLifecycle(ApplicationAvailabilityObserver *availability, QObject *parent = nullptr);
 
 public slots:
+    bool ReviewMailEvent(const QByteArray &payload);
     bool OpenDate(const QString &date);
 
 private:
-    void finishDateRequest(bool accepted);
+    bool beginRequest(const QString &date, const QVariantMap &event);
+    void finishRequest(bool accepted);
+    QVariantMap pendingEvent_;
     QString pendingDate_;
     std::function<void(bool)> reply_;
     QTimer requestDeadline_;

@@ -1,5 +1,9 @@
 #include <gio/gdesktopappinfo.h>
 #include "calendar_app_preference.h"
+#include "mail_event.h"
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QTimer>
 #include "first_party_application_gate.h"
 #include "config/launcher_favorites.h"
 
@@ -145,6 +149,38 @@ CalendarAppPreference resolveCalendarApp(bool calendardEnabled)
 bool calendardIsDefault()
 {
     return resolveCalendarApp(true).desktopId == nativeId;
+}
+
+QString reviewMailEvent(const QDBusConnection &bus, const QVariantMap &event, bool external)
+{
+    const auto id = resolveCalendarApp(true).desktopId;
+    if (id.isEmpty() || (id == nativeId) == external)
+        return QStringLiteral("Check your default calendar and reopen the message.");
+    if (!external) {
+        QString error;
+        launchMailEvent(bus, event, error);
+        return error;
+    }
+
+    // Hand the selected application a personal copy, never the original
+    // invitation, meeting participants, alarms or untrusted attachments.
+    const auto bytes = personalCalendarFile(event);
+    const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    g_autoptr(GDesktopAppInfo) desktop = loadDesktop(id);
+    if (!desktop || bytes.isEmpty() || runtime.isEmpty()
+        || (!g_app_info_supports_files(G_APP_INFO(desktop)) && !g_app_info_supports_uris(G_APP_INFO(desktop))))
+        return QStringLiteral("This calendar cannot open the event. Save the invitation instead.");
+    QTemporaryFile file(QDir(runtime).filePath(QStringLiteral("hyprshelld-event-XXXXXX.ics")));
+    if (!file.open() || file.write(bytes) != bytes.size() || !file.flush())
+        return QStringLiteral("Cannot prepare a temporary calendar file.");
+    file.close();
+    g_autoptr(GFile) entry = g_file_new_for_path(QFile::encodeName(file.fileName()).constData());
+    GList files{entry, nullptr, nullptr};
+    if (!g_app_info_launch(G_APP_INFO(desktop), &files, nullptr, nullptr))
+        return QStringLiteral("Cannot open this event in your default calendar.");
+    file.setAutoRemove(false);
+    QTimer::singleShot(120000, QCoreApplication::instance(), [path = file.fileName()] { QFile::remove(path); });
+    return {};
 }
 
 QString saveCalendarAppPreference(const QString &id)

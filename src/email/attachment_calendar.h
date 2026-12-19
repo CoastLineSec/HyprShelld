@@ -6,5 +6,7 @@
 namespace HyprShelld {
 
 [[nodiscard]] QVariantMap calendarPreview(const QByteArray &bytes);
+// A personal copy for the Calendar editor. An empty draft leaves the preview available.
+[[nodiscard]] QVariantMap calendarMailDraft(const QByteArray &bytes);
 
 } // namespace HyprShelld

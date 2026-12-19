@@ -181,6 +181,28 @@ ShellAppDialog {
         showDraft();
         return true;
     }
+    function reviewMailEvent(event, existing) {
+        if (visible)
+            return;
+        if (existing.uid) {
+            edit(existing);
+            stagedMessage = qsTr("This event is already in your calendar. You’re viewing the saved event.");
+            return;
+        }
+        // If the local calendar is unavailable, require a deliberate choice
+        // before copying mail details to an online calendar.
+        const local = sources.find(candidate => candidate.local);
+        original = {};
+        draft = {sourceId: local ? local.sourceId : "", title: event.title, location: event.location, notes: "",
+            allDay: event.allDay, startDate: event.startDate, endDate: event.endDate,
+            startTime: event.startTime || "09:00", endTime: event.endTime || "10:00",
+            timeZone: event.timeZone || calendar.systemTimeZone || "", editScope: "series",
+            recurrence: defaultRecurrence(event.startDate), mailKey: event.mailKey, invitationUid: event.invitationUid};
+        showDraft();
+        stagedMessage = event.estimatedEnd
+            ? qsTr("Check the estimated end time. Save adds a personal copy without sending a reply.")
+            : qsTr("Review the details from Emaild. Save adds a personal copy without sending a reply.");
+    }
     function recordDraft(event, scope) {
         const first = event.eventStartDate || event.startDate;
         const last = event.eventEndDate || event.endDate;
@@ -366,6 +388,7 @@ ShellAppDialog {
                 Layout.fillWidth: true
                 visible: root.stagedMessage.length > 0
                 text: root.stagedMessage
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: ShellTheme.accentText
             }

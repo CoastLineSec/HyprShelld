@@ -1010,7 +1010,7 @@ TestCase {
                 const file = {id: "invitation", name: "Print workshop.ics", mimeType: "text/calendar",
                     size: 1271, downloadable: true};
                 window.mail.reading = {messageId: "design", state: "loaded", sourceScope: "coastline",
-                    replyReady: true, attachments: [file], plainText: "We’ll be in Room 203 on Saturday. See you there!"};
+                    replyReady: true, calendarEligible: true, attachments: [file], plainText: "We’ll be in Room 203 on Saturday. See you there!"};
                 window.mail.receivedStore.items = [file];
                 const panel = findChild(window, "emailReceivedAttachments");
                 tryVerify(() => !!findChild(panel, "emailReceivedPreview-0")?.enabled);
@@ -1018,11 +1018,11 @@ TestCase {
                 const dialog = findChild(panel, "emailAttachmentDialog");
                 tryCompare(dialog, "opened", true);
                 compare(findChild(dialog, "emailInvitationTitle").text, "Saturday print workshop");
-                compare(findChild(dialog, "emailInvitationMethod").text, "Invitation update");
+                compare(findChild(dialog, "emailInvitationMethod").text, "Invitation");
                 verify(!findChild(dialog, "emailAttachmentText").visible);
                 verify(waitForRendering(dialog.contentItem));
                 for (const name of ["emailInvitationTitle", "emailInvitationTime", "emailInvitationLocation",
-                                    "emailInvitationOrganizer", "emailInvitationOpenDay", "emailAttachmentSaveAs",
+                                    "emailInvitationOrganizer", "emailInvitationAdd", "emailInvitationOpenDay", "emailAttachmentSaveAs",
                                     "emailAttachmentClose"]) {
                     const item = findChild(dialog, name);
                     verify(item.visible && item.enabled);

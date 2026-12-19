@@ -46,6 +46,7 @@ TestCase {
                 property var events: []
                 signal eventSaved(string uid)
                 signal eventDeleted(string uid)
+                signal mailEventReviewed(var draft, var existing)
                 function clearError() { errorMessage = ""; }
                 function initialize() {}
                 function refreshRange(start, end) {}

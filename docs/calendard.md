@@ -75,6 +75,11 @@ or your preferred calendar app to manage those events.
 
 ## Add and edit events
 
+When you [add an invitation from Emaild](emaild.md#review-a-calendar-invitation),
+Calendard checks the available calendars before opening an editor. Finish any
+open edit first. Review the suggested calendar, times and location, then
+choose **Save** to add your personal copy or **Cancel** to leave it out.
+
 Use **Copy**, **View map** or **Directions** below a physical event location.
 Review the destination before opening it. This works even for read-only events
 and uses the desktop [Maps preference](settings.md#maps).

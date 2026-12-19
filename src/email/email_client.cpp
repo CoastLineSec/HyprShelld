@@ -1811,9 +1811,25 @@ QString EmailClient::replyIdentityId() const
                      directory.value(u"suggestedIdentityId"_s).toString());
 }
 
+bool EmailClient::calendarEligible(const MessageSource &source) const
+{
+    const auto folders = filingFolders_.value(source.profile);
+    for (const auto &entry : folders) {
+        const auto folder = entry.toMap();
+        if (folder.value(u"folderId"_s) == source.folder) {
+            const auto role = folder.value(u"role"_s).toString();
+            return role == u"inbox" || role == u"archive" || role == u"folder" || role == u"label"
+                || role == u"all" || role == u"important" || role == u"flagged";
+        }
+    }
+    return false;
+}
+
 QVariantMap EmailClient::reading() const
 {
     auto result = reading_;
+    if (result.contains(u"attachments"_s))
+        result.insert(u"calendarEligible"_s, calendarEligible(messageSources_.value(result.value(u"messageId"_s).toString())));
     if (replySource_)
         result.insert(u"replyIdentityId"_s, replyIdentityId());
     return result;

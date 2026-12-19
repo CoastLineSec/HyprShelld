@@ -6,6 +6,7 @@ qt_add_qml_module(hyprshelld-calendard URI HyprShelld.Calendard
 target_link_libraries(hyprshelld-calendard PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick
     Qt6::QuickControls2 hyprshelld-calendar hyprshelld-application-lifecycle hyprshelld-client hyprshelld-ui)
 target_compile_definitions(hyprshelld-calendard PRIVATE
+    HYPRSHELLD_EMAIL_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-email"
     HYPRSHELLD_SETTINGS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
 file(RELATIVE_PATH calendard_library_path "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
 set_target_properties(hyprshelld-calendard PROPERTIES INSTALL_RPATH "\$ORIGIN/${calendard_library_path}")

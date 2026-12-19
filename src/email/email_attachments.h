@@ -63,6 +63,7 @@ public:
     [[nodiscard]] bool calendarBusy() const { return calendarBusy_; }
     [[nodiscard]] QString calendarError() const { return calendarError_; }
     Q_INVOKABLE void openCalendarDay();
+    Q_INVOKABLE void addCalendarEvent(const QString &id);
     Q_INVOKABLE QUrl suggestedFile(const QString &id) const;
     Q_INVOKABLE QUrl suggestedMessage(const QString &subject) const;
     Q_INVOKABLE void saveFile(const QString &id, const QUrl &destination);
@@ -98,7 +99,11 @@ private:
     QString contactId_;
     quint64 contactGeneration_ = 0;
     quint64 calendarGeneration_ = 0;
+    void openCalendar(const QVariantMap &draft, bool external);
     QString calendarDate_;
+    QString calendarId_;
+    QVariantMap calendarDraft_;
+    bool calendarExternal_ = false;
     QString calendarError_;
     bool calendarBusy_ = false;
     quint64 exportRequest_ = 0;

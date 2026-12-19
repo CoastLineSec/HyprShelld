@@ -30,10 +30,24 @@ ApplicationWindow {
         property var savedDraft: ({})
         property int saveCount: 0
         property int refreshCount: 0
+        property int reviewCount: 0
+        property var pendingReview: ({})
         property var rangeStart: null
         property var rangeEnd: null
         signal eventSaved(string uid)
         signal eventDeleted(string uid)
+        signal mailEventReviewed(var draft, var existing)
+        function reviewMailEvent(draft) {
+            ++reviewCount;
+            pendingReview = draft;
+            busy = true;
+        }
+        function finishMailReview(existing, error) {
+            errorMessage = error || "";
+            mailEventReviewed(error ? {} : pendingReview, existing || {});
+            pendingReview = {};
+            busy = false;
+        }
         function clearError() { errorMessage = ""; }
         function initialize() {}
         function refreshRange(start, end) { refreshCount++; rangeStart = start; rangeEnd = end; }
@@ -77,6 +91,12 @@ ApplicationWindow {
             title: "A planning session", location: "Studio", notes: "Keep the exact notes.", allDay: false,
             startDate: "2026-09-24", endDate: "2026-09-24", startTime: "09:00", endTime: "10:00",
             start: new Date(2026, 8, 24, 9), end: new Date(2026, 8, 24, 10), editable: true, timeZone: "America/New_York"}, fields || {});
+    }
+    function mailEvent(fields) {
+        return Object.assign({title: "Dinner reservation", location: "The Oak Room", allDay: false,
+            startDate: "2026-09-24", endDate: "2026-09-24", displayDate: "2026-09-24",
+            startTime: "19:00", endTime: "20:00", timeZone: "America/New_York", estimatedEnd: false,
+            mailKey: "a".repeat(64), invitationUid: "dinner@example.invalid"}, fields || {});
     }
     function sampleEvents() {
         return [event({title: "Design review", end: new Date(2026, 8, 24, 11)}),
