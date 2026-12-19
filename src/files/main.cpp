@@ -230,11 +230,20 @@ int main(int argc, char **argv)
         lifecycle.open = [&](const QString &path, const QStringList &names, bool properties, bool fresh) {
             if (!authority.state().enabled || !authority.state().available || !path.startsWith('/'))
                 return;
-            auto *win = fresh || windows.isEmpty() || windows.last()->property("writing").toBool()
-                      ? createWindow(path) : windows.last();
-            if (!win || win->property("lifecycleBlocked").toBool())
+            const auto reveal = [&](QWindow *window) {
+                QVariant accepted;
+                return window && QMetaObject::invokeMethod(window, "reveal", Q_RETURN_ARG(QVariant, accepted),
+                    Q_ARG(QVariant, path), Q_ARG(QVariant, names), Q_ARG(QVariant, properties)) && accepted.toBool();
+            };
+            auto *win = fresh || windows.isEmpty() ? nullptr : windows.last();
+            if (win && win->property("lifecycleBlocked").toBool())
                 return;
-            QMetaObject::invokeMethod(win, "reveal", Q_ARG(QVariant, path), Q_ARG(QVariant, names), Q_ARG(QVariant, properties));
+            // A busy or full workspace must keep its existing tabs intact.
+            if (!reveal(win)) {
+                win = createWindow(path);
+                if (!reveal(win))
+                    return;
+            }
             win->show();
             win->requestActivate();
         };

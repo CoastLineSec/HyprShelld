@@ -64,6 +64,92 @@ private slots:
         QVERIFY(QFile::exists(file));
     }
 
+    void brokenHistoryIsPreserved()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("XDG_STATE_HOME", tmp.filePath("state").toUtf8());
+        const auto folder = tmp.filePath("state/hyprshelld/files");
+        QVERIFY(QDir().mkpath(folder));
+        QFile file(folder + "/library.json");
+        const QByteArray bytes = R"({"version":1,"remember":"disabled","recent":"damaged","favorite":{}})";
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        FileLibrary library;
+        library.setEnabled(true);
+        QVERIFY(!library.remember());
+        library.find("favorite", {}, {});
+        QVERIFY(!library.message().isEmpty());
+        QVERIFY(!library.save("favorite", tmp.path()));
+        library.history(true, true);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), bytes);
+    }
+
+    void externalHistoryChange()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("XDG_STATE_HOME", tmp.filePath("state").toUtf8());
+        qputenv("HOME", tmp.path().toUtf8());
+        FileLibrary first;
+        first.setEnabled(true);
+        first.history(true, false);
+        QVERIFY(first.remember());
+        FileLibrary other;
+        other.setEnabled(true);
+        other.history(false, true);
+        QVERIFY(other.save("favorite", tmp.path()));
+        first.opened(tmp.filePath("private.txt"));
+        FileLibrary check;
+        check.setEnabled(true);
+        QVERIFY(!check.remember());
+        check.find("recent", {}, {});
+        QVERIFY(check.results().isEmpty());
+        check.find("favorite", {}, {});
+        QCOMPARE(check.results().size(), 1);
+        QVERIFY(!first.message().isEmpty());
+        QVERIFY(!first.remember());
+        QVERIFY(first.save("favorite", tmp.filePath("Documents")));
+    }
+
+    void independentPanes()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        qputenv("XDG_STATE_HOME", tmp.filePath("state").toUtf8());
+        FileLibrary library;
+        library.setEnabled(true);
+        QObject owner;
+        auto *first = qobject_cast<FileLibrary *>(library.createPane(&owner));
+        auto *second = qobject_cast<FileLibrary *>(library.createPane(&owner));
+        QVERIFY(first && second);
+        QVERIFY(createFile(tmp.filePath("notes.txt"), QDate::currentDate()));
+        QVERIFY(createFile(tmp.filePath("photo.jpg"), QDate::currentDate()));
+        for (int i = 0; i < 80; ++i) {
+            first->find("search", tmp.path(), i % 2 ? "notes" : "photo");
+            second->find("search", tmp.path(), i % 2 ? "photo" : "notes");
+        }
+        QTRY_VERIFY(!first->busy() && !second->busy());
+        QCOMPARE(first->results().size(), 1);
+        QCOMPARE(first->results().first().toMap()["name"], "notes.txt");
+        QCOMPARE(second->results().first().toMap()["name"], "photo.jpg");
+        second->cancel();
+        second->find("favorite", {}, {});
+        QVERIFY(first->save("favorite", tmp.path()));
+        QCOMPARE(second->results().size(), 1);
+        second->remove(second->results().first().toMap());
+        QVERIFY(second->results().isEmpty());
+        QCOMPARE(first->results().size(), 1);
+        first->history(true, false);
+        QVERIFY(second->remember());
+        QVERIFY(library.remember());
+        library.setEnabled(false);
+        QVERIFY(first->results().isEmpty());
+        QVERIFY(!second->remember());
+    }
+
     void recursiveTypes()
     {
         QTemporaryDir tmp;

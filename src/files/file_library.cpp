@@ -5,6 +5,9 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QLockFile>
 #include <QMimeDatabase>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -29,6 +32,47 @@ bool validPath(const QString &path)
 QVariantMap record(const QString &kind, const QString &path, const QString &label)
 {
     return {{"kind", kind}, {"path", path}, {"name", path == "/" ? "/" : QFileInfo(path).fileName()}, {"label", label}};
+}
+
+bool validLibrary(const QJsonObject &root)
+{
+    if (root.value("version").toInt() != 1 || (root.contains("remember") && !root.value("remember").isBool()))
+        return false;
+    for (const auto *kind : {"saved", "tag", "favorite", "recent"}) {
+        if (!root.contains(kind))
+            continue;
+        const auto list = root.value(kind);
+        if (!list.isArray() || list.toArray().size() > (QLatin1String(kind) == "recent" ? 64 : 1024))
+            return false;
+        for (const auto &entry : list.toArray()) {
+            const auto item = entry.toObject();
+            if (item.value("kind").toString() != kind || !validPath(item.value("path").toString())
+                || !item.value("name").isString() || !item.value("label").isString())
+                return false;
+        }
+    }
+    return true;
+}
+
+constexpr qsizetype maxLibraryBytes = 2 * 1024 * 1024;
+
+std::optional<QVariantMap> readLibrary(const QString &dir)
+{
+    QFile file(dir + "/library.json");
+    const QFileInfo info(file);
+    if (dir.isEmpty() || QFileInfo(dir).isSymLink() || info.isSymLink())
+        return std::nullopt;
+    if (!info.exists())
+        return QVariantMap{};
+    if (!info.isFile() || info.ownerId() != ::geteuid() || !file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const auto bytes = file.read(maxLibraryBytes + 1);
+    if (!file.atEnd() || file.error() != QFile::NoError || bytes.size() > maxLibraryBytes)
+        return std::nullopt;
+    const auto object = QJsonDocument::fromJson(bytes).object();
+    if (!validLibrary(object))
+        return std::nullopt;
+    return object.toVariantMap();
 }
 
 struct SearchFilter {
@@ -147,18 +191,45 @@ void FileLibrary::setEnabled(bool enabled)
     enabled_ = enabled;
     cancel();
     state_.clear();
+    valid_ = false;
     if (enabled) {
-        QFile file(directory() + "/library.json");
-        valid_ = !directory().isEmpty() && !file.exists();
-        if (!directory().isEmpty() && !QFileInfo(file).isSymLink() && file.open(QIODevice::ReadOnly)
-            && file.size() <= 2097152) {
-            state_ = QJsonDocument::fromJson(file.readAll()).toVariant().toMap();
-            valid_ = state_.value("version").toInt() == 1;
-        }
+        const auto data = readLibrary(directory());
+        valid_ = data.has_value();
+        if (data)
+            state_ = *data;
         if (!valid_)
             message_ = tr("The saved library is unavailable. Its contents were preserved.");
     }
+    emit libraryChanged();
     emit changed();
+}
+
+QObject *FileLibrary::createPane(QObject *owner)
+{
+    // Searches have independent cancellation and results. Only the saved
+    // library is shared, so one window cannot replace another's selection.
+    auto *pane = new FileLibrary(owner);
+    pane->synchronize(*this);
+    connect(this, &FileLibrary::libraryChanged, pane, [this, pane] { pane->synchronize(*this); });
+    connect(pane, &FileLibrary::libraryChanged, this, [this, pane] {
+        synchronize(*pane);
+        emit libraryChanged();
+    });
+    return pane;
+}
+
+void FileLibrary::synchronize(const FileLibrary &source)
+{
+    const bool listChanged = state_.value(scope_) != source.state_.value(scope_) || valid_ != source.valid_;
+    enabled_ = source.enabled_;
+    valid_ = source.valid_;
+    state_ = source.state_;
+    if (!enabled_)
+        cancel();
+    else if (listChanged && !scope_.isEmpty() && scope_ != "search")
+        find(scope_, {}, needle_);
+    else
+        emit changed();
 }
 
 bool FileLibrary::store(const QVariantMap &updated)
@@ -167,17 +238,37 @@ bool FileLibrary::store(const QVariantMap &updated)
     next["version"] = 1;
     const auto bytes = QJsonDocument::fromVariant(next).toJson(QJsonDocument::Compact);
     const auto dir = directory();
-    QSaveFile file(dir + "/library.json");
-    if (!enabled_ || !valid_ || bytes.size() > 2097152 || dir.isEmpty()
-        || !QDir().mkpath(dir) || QFileInfo(dir).isSymLink() || QFileInfo(dir).ownerId() != ::geteuid()
-        || !file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
-        || file.write(bytes) != bytes.size() || !file.commit()) {
+    QLockFile lock(dir + "/library.lock");
+    const auto failed = [this] {
         message_ = tr("Could not save the library. Check permissions and available space.");
         emit changed();
         return false;
+    };
+    if (!enabled_ || !valid_ || bytes.size() > maxLibraryBytes || dir.isEmpty()
+        || !QDir().mkpath(dir) || QFileInfo(dir).isSymLink() || QFileInfo(dir).ownerId() != ::geteuid()
+        || !lock.tryLock())
+        return failed();
+    // A second session may have stopped recording history since our last read.
+    const auto current = readLibrary(dir);
+    if (!current || *current != state_) {
+        valid_ = current.has_value();
+        state_ = current.value_or(QVariantMap{});
+        if (!scope_.isEmpty() && scope_ != "search")
+            find(scope_, {}, needle_);
+        message_ = valid_ ? tr("The library changed elsewhere. Review it and try again.")
+                          : tr("The saved library is unavailable. Its contents were preserved.");
+        emit libraryChanged();
+        emit changed();
+        return false;
     }
+    QSaveFile file(dir + "/library.json");
+    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+        || file.write(bytes) != bytes.size() || !file.commit())
+        return failed();
+    lock.unlock();
     state_ = next;
     message_.clear();
+    emit libraryChanged();
     emit changed();
     return true;
 }
@@ -252,6 +343,8 @@ void FileLibrary::cancel()
     if (stop_)
         *stop_ = true;
     stop_.reset();
+    scope_.clear();
+    needle_.clear();
     results_.clear();
     message_.clear();
     emit changed();
@@ -259,17 +352,25 @@ void FileLibrary::cancel()
 
 void FileLibrary::find(const QString &kind, const QString &folder, const QString &text, const QVariantMap &filters)
 {
-    cancel();
+    const auto requested = kind;
     const auto needle = text.trimmed().left(160);
+    cancel();
     if (!enabled_)
         return;
-    if (kind != "search") {
+    scope_ = requested;
+    needle_ = needle;
+    if (requested != "search") {
+        if (!valid_) {
+            message_ = tr("The saved library is unavailable. Its contents were preserved.");
+            emit changed();
+            return;
+        }
         if (!filters.isEmpty())
             return;
-        const auto list = state_.value(kind).toList();
+        const auto list = state_.value(requested).toList();
         for (const auto &entry : list) {
             const auto data = entry.toMap();
-            if (kind == "saved" && data.contains("filters")) {
+            if (requested == "saved" && data.contains("filters")) {
                 const auto saved = data.value("filters");
                 if (saved.typeId() != QMetaType::QVariantMap || !parseFilter(saved.toMap())) {
                     message_ = tr("Some saved searches have invalid filters and were skipped.");

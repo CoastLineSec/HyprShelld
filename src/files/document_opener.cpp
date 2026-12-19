@@ -118,9 +118,34 @@ DocumentOpener::~DocumentOpener()
 
 void DocumentOpener::setEnabled(bool enabled)
 {
+    if (enabled_ == enabled)
+        return;
     enabled_ = enabled;
     if (!enabled_)
         cancel();
+    emit enabledChanged(enabled);
+}
+
+QObject *DocumentOpener::createPane(QObject *owner)
+{
+    // Each pane owns its file choice. Only activity and successful opens
+    // are shared with the application lifecycle and recent documents.
+    auto *pane = new DocumentOpener(owner);
+    pane->setEnabled(enabled_);
+    connect(this, &DocumentOpener::enabledChanged, pane, &DocumentOpener::setEnabled);
+    connect(pane, &DocumentOpener::opened, this, &DocumentOpener::opened);
+    connect(pane, &DocumentOpener::busyChanged, this, [this, pane] {
+        if (pane->busy())
+            pendingPanes_.insert(pane);
+        else
+            pendingPanes_.remove(pane);
+        emit busyChanged();
+    });
+    connect(pane, &QObject::destroyed, this, [this, pane] {
+        if (pendingPanes_.remove(pane))
+            emit busyChanged();
+    });
+    return pane;
 }
 
 void DocumentOpener::open(const QString &path) { start(Action::Open, path); }

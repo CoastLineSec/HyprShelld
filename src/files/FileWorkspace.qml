@@ -50,9 +50,10 @@ Item {
     }
     function addTab(path) {
         if (blocked || tabs.count >= 48)
-            return;
+            return false;
         append({location: path}, options.split);
         select(tabs.count - 1);
+        return true;
     }
     function pageAt(index): var {
         return pages.count > index ? pages.itemAt(index) : null;
@@ -123,12 +124,12 @@ Item {
     }
     function cancelEdit() { pane?.cancelEdit(); }
     function reveal(path, names, properties) {
-        if (blocked)
+        if (blocked || !path)
             return false;
         const previous = pane?.request?.path || pane?.files.path || pane?.initial;
-        if (previous && previous !== path)
-            addTab(path);
-        if (!pane || !path)
+        if (previous && previous !== path && !addTab(path))
+            return false;
+        if (!pane)
             return false;
         pane.reveal(path, names, properties);
         return true;
@@ -187,9 +188,9 @@ Item {
         preferences: space.preferences
         pins: space.pins
         canReopenTab: space.recentlyClosed.length > 0 && tabs.count < 48
-        opener: space.opener
+        opener: space.opener.createPane(panel)
         actions: space.actions
-        library: space.library
+        library: space.library.createPane(panel)
         details: space.details
         recovery: space.recovery
         transfers: space.transfers
@@ -238,6 +239,7 @@ Item {
                 readonly property var activeView: secondary && alternate ? alternate : primaryPane
                 readonly property bool editing: primaryPane.editing || !!alternate?.editing
                 readonly property bool writing: primaryPane.files.mutating || !!alternate?.files.mutating
+                    || primaryPane.opener.busy || !!alternate?.opener.busy
                 handle: Rectangle {
                     implicitWidth: 5
                     implicitHeight: 5

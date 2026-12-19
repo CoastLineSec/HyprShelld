@@ -21,6 +21,7 @@ public:
     bool busy() const { return bool(stop_); }
     QString message() const { return message_; }
     QVariantList results() const { return results_; }
+    Q_INVOKABLE QObject *createPane(QObject *owner);
     Q_INVOKABLE bool save(const QString &kind, const QString &path, const QString &label = {},
                           const QVariantMap &filters = {});
     Q_INVOKABLE void remove(const QVariantMap &entry);
@@ -31,9 +32,13 @@ public:
 
 signals:
     void changed();
+    void libraryChanged();
 
 private:
     bool store(const QVariantMap &updated);
+    void synchronize(const FileLibrary &source);
+    QString scope_;
+    QString needle_;
     bool enabled_ = false;
     bool valid_ = false;
     QVariantMap state_;

@@ -211,6 +211,8 @@ elevate privileges or edit permissions through symbolic links.
 Use **Ctrl+T** for a new tab and **Ctrl+N** for a new window. Right-click
 a folder to open that location in either. **Ctrl+Tab** and **Ctrl+Shift+Tab**
 switch tabs. **Ctrl+W** closes the current tab or the last tab's window.
+A window holds up to 48 tabs. When another application requests a different
+folder and the window is full, Files tries to open a new window.
 
 Press **Ctrl+Shift+T** or choose **Reopen closed tab** to bring back a
 recently closed local tab. Files keeps up to 16 eligible tabs in memory
@@ -283,7 +285,11 @@ In **Recent**, choose **Remember recent files** to keep up to 64 successfully
 opened documents in your home directory. Hidden paths are excluded.
 Remembering is off initially. Stop remembering to pause collection, or
 choose **Clear recent** to remove old entries. These preferences and saved
-paths stay in your private Files library.
+paths stay in your private Files library. Each pane runs its own search.
+Favorites, tags, saved searches and the history preference are shared.
+If another session changes the library while you work, review its changes
+and try again. Files preserves an unreadable library and still lets you
+search folders.
 
 ## Create or extract a ZIP
 

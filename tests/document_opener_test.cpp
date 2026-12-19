@@ -112,6 +112,32 @@ private slots:
         QCOMPARE(readFile(settings), defaults);
     }
 
+    void independentPaneChoosers()
+    {
+        DocumentOpener opener;
+        opener.setEnabled(true);
+        QObject owner;
+        auto *firstPane = qobject_cast<DocumentOpener *>(opener.createPane(&owner));
+        auto *secondPane = qobject_cast<DocumentOpener *>(opener.createPane(&owner));
+        QVERIFY(firstPane && secondPane);
+        firstPane->choose(path);
+        secondPane->choose(path);
+        QVERIFY(opener.busy());
+        secondPane->cancel();
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY(!firstPane->applications().isEmpty());
+        QVERIFY(secondPane->applications().isEmpty());
+        QSignalSpy opened(&opener, &DocumentOpener::opened);
+        firstPane->launch(first);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.first().first().toString(), path);
+        secondPane->choose(path);
+        opener.setEnabled(false);
+        QTRY_VERIFY(!opener.busy());
+        QVERIFY(secondPane->applications().isEmpty());
+        QVERIFY(firstPane->applications().isEmpty());
+    }
+
     void cancelAndDisableDiscardPendingChoices()
     {
         DocumentOpener opener;

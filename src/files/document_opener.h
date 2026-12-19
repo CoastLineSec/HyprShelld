@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QVariantList>
 
 #include <atomic>
@@ -17,7 +18,8 @@ public:
     ~DocumentOpener() override;
     void setEnabled(bool enabled);
     static bool isDirectoryHandler();
-    bool busy() const { return bool(cancelled_); }
+    bool busy() const { return bool(cancelled_) || !pendingPanes_.isEmpty(); }
+    Q_INVOKABLE QObject *createPane(QObject *owner);
     QString error() const { return error_; }
     QVariantList applications() const { return applications_; }
 
@@ -29,6 +31,7 @@ public:
 
 signals:
     void busyChanged();
+    void enabledChanged(bool enabled);
     void errorChanged();
     void applicationsChanged();
     void choicesReady();
@@ -40,6 +43,7 @@ private:
     void start(Action action, QString path, QString id = {});
     void resetChoice();
 
+    QSet<DocumentOpener *> pendingPanes_;
     bool enabled_ = false;
     std::shared_ptr<std::atomic_bool> cancelled_;
     QString error_;

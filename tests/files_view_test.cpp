@@ -750,6 +750,18 @@ private slots:
         second->navigate(home.filePath("Documents/Harbor study"));
         QTRY_COMPARE(second->path(), home.filePath("Documents/Harbor study"));
         QCOMPARE(first->path(), home.path());
+        const auto brief = second->rowsNamed({"Project brief.txt"});
+        QCOMPARE(brief.size(), 1);
+        QVERIFY(secondary->property("activePane").toBool());
+        second->openWith(brief.first().toInt());
+        QTRY_VERIFY_WITH_TIMEOUT(visibleItem(app->contentItem(), "handler-0"), 1500);
+        QVERIFY(!visibleItem(window->contentItem(), "handler-0"));
+        if (const auto dir = qEnvironmentVariable("FILES_TEST_CAPTURES"); !dir.isEmpty()) {
+            QTest::qWait(200);
+            QVERIFY(app->grabWindow().save(QDir(dir).filePath("open-with-split.png")));
+        }
+        QTest::keyClick(app, Qt::Key_Escape);
+        QTRY_VERIFY(!visibleItem(app->contentItem(), "handler-0"));
         QTest::qWait(90);
         if (const auto dir = qEnvironmentVariable("FILES_TEST_CAPTURES"); !dir.isEmpty())
             QVERIFY(app->grabWindow().save(QDir(dir).filePath("fluid-workspace.png")));
@@ -862,6 +874,25 @@ private slots:
         QTRY_VERIFY(model("rightPane") && model("rightPane")->path() == home.path());
         QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
         QVERIFY(app->close());
+
+        QVariantList full;
+        for (int n = 0; n < 48; ++n)
+            full.append(QVariantMap{{"location", from}, {"other", to}, {"secondary", n % 2 != 0}});
+        QVERIFY(session.save(preferences.values(), full, 47));
+        app = open();
+        QVERIFY(app && QTest::qWaitForWindowExposed(app));
+        QTRY_VERIFY(pane("workspace") && pane("workspace")->property("current").toInt() == 47);
+        QTRY_VERIFY(model("rightPane") && model("rightPane")->path() == to);
+        QTRY_VERIFY(pane("rightPane")->property("activePane").toBool());
+        QVariant accepted;
+        QVERIFY(QMetaObject::invokeMethod(app, "reveal", Q_RETURN_ARG(QVariant, accepted),
+            Q_ARG(QVariant, home.path()), Q_ARG(QVariant, QStringList{}), Q_ARG(QVariant, false)));
+        QVERIFY(!accepted.toBool());
+        QCOMPARE(pane("workspace")->property("count").toInt(), 48);
+        QVERIFY(app->close());
+        const auto restored = session.startup(preferences.values());
+        QCOMPARE(restored["tabs"].toList(), full);
+        QCOMPARE(restored["current"].toInt(), 47);
 
         app = open(to);
         QVERIFY(app && QTest::qWaitForWindowExposed(app));
