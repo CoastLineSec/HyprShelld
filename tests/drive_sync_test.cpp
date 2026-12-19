@@ -7,6 +7,8 @@
 #include <QTest>
 #include <QUuid>
 
+#include <algorithm>
+
 using namespace HyprShelld::Drives;
 using Map = QVariantMap;
 
@@ -198,6 +200,52 @@ private slots:
         QVERIFY(second.pin().isEmpty());
     }
 
+    void releaseStoppedSelection()
+    {
+        Drive drive;
+        QTemporaryDir home;
+        drive.set("/Docs/brief", "original");
+        const Map options{{"folder", true}, {"local", home.path()}};
+        QVERIFY(drive.call("pin", "/Docs", options)["ok"].toBool());
+        QVERIFY(write(home.filePath("Docs/brief"), "local edit"));
+        const int before = drive.requests;
+        QVERIFY(!drive.call("forget", "/Docs")["ok"].toBool());
+        QVERIFY(drive.call("stop", "/Docs")["ok"].toBool());
+        QVERIFY(drive.call("forget", "/Docs")["ok"].toBool());
+        QVERIFY(drive.pin().isEmpty());
+        QCOMPARE(drive.requests, before);
+        QCOMPARE(read(home.filePath("Docs/brief")), "local edit");
+        QVERIFY(!drive.call("pin", "/Docs", options)["ok"].toBool());
+        QVERIFY(QDir(home.path()).rename("Docs", "Preserved"));
+        QVERIFY(drive.call("pin", "/Docs", options)["ok"].toBool());
+        QCOMPARE(read(home.filePath("Docs/brief")), "original");
+        QCOMPARE(read(home.filePath("Preserved/brief")), "local edit");
+    }
+
+    void recoverForgottenManagedCopy()
+    {
+        Drive drive;
+        drive.set("/Notes", "original");
+        drive.failRead = true;
+        QVERIFY(!drive.call("pin")["ok"].toBool());
+        QVERIFY(drive.call("stop")["ok"].toBool());
+        QVERIFY(drive.call("forget")["ok"].toBool());
+        drive.failRead = false;
+        QVERIFY(drive.call("pin")["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "unsent edit"));
+        QVERIFY(drive.call("stop")["ok"].toBool());
+        QVERIFY(drive.call("forget")["ok"].toBool());
+        QVERIFY(drive.pin().isEmpty());
+        QCOMPARE(read(local), "unsent edit");
+        QCOMPARE(drive.files.value("/Notes"), "original");
+        const auto rows = drive.call("recoveries")["items"].toList();
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [&](const QVariant &row) {
+            return row.toMap().value("local") == QFileInfo(local).absolutePath();
+        }));
+        QVERIFY(!drive.call("pin")["ok"].toBool());
+    }
+
     void lostReceipt()
     {
         Drive drive;
@@ -249,6 +297,63 @@ private slots:
         QCOMPARE(read(drive.pin()["savedCopy"].toString()), "local");
         QCOMPARE(read(local), "server");
         QCOMPARE(drive.uploads, 0);
+    }
+
+    void allConflictsSurviveCleanup()
+    {
+        Drive drive;
+        drive.set("/Docs/a", "first");
+        drive.set("/Docs/b", "second");
+        QVERIFY(drive.call("pin", "/Docs", {{"folder", true}})["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local + "/a", "first edit"));
+        QVERIFY(write(local + "/b", "second edit"));
+        drive.set("/Docs/a", "first update");
+        drive.set("/Docs/b", "second update");
+        QVERIFY(!drive.call("sync", "/Docs")["ok"].toBool());
+        QVERIFY(drive.call("keepBoth", "/Docs")["ok"].toBool());
+        QCOMPARE(read(local + "/a"), "first update");
+        QCOMPARE(read(local + "/b"), "second update");
+        const auto saved = drive.pin()["savedFolder"].toString();
+        QVERIFY(!saved.isEmpty());
+        QVERIFY(!saved.startsWith(local + "/"));
+        QVERIFY(drive.call("sync", "/Docs")["ok"].toBool());
+        QCOMPARE(drive.uploads, 0);
+        QVERIFY(drive.call("free", "/Docs")["ok"].toBool());
+        QVERIFY(!QFileInfo::exists(local));
+        const auto rows = drive.call("recoveries")["items"].toList();
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [&](const QVariant &row) {
+            return row.toMap().value("local") == QFileInfo(saved).absolutePath();
+        }));
+        QSet<QByteArray> copies;
+        const QDir earlier(saved);
+        for (const auto &file : earlier.entryList(QDir::Files))
+            copies.insert(read(earlier.filePath(file)));
+        QCOMPARE(copies, QSet<QByteArray>({"first edit", "second edit"}));
+    }
+
+    void movedEarlierCopies()
+    {
+        Drive drive;
+        QTemporaryDir home;
+        drive.set("/Notes", "original");
+        QVERIFY(drive.call("pin", "/Notes", {{"local", home.path()}})["ok"].toBool());
+        const auto local = drive.pin()["local"].toString();
+        QVERIFY(write(local, "first edit"));
+        drive.set("/Notes", "first update");
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        QVERIFY(drive.call("keepBoth")["ok"].toBool());
+        const auto previous = drive.pin()["savedFolder"].toString();
+        const auto moved = home.filePath("Original edits");
+        const auto first = QFileInfo(drive.pin()["savedCopy"].toString()).fileName();
+        QVERIFY(QDir().rename(previous, moved));
+        QVERIFY(write(local, "second edit"));
+        drive.set("/Notes", "second update");
+        QVERIFY(!drive.call("sync")["ok"].toBool());
+        QVERIFY(drive.call("keepBoth")["ok"].toBool());
+        QCOMPARE(read(local), "second update");
+        QCOMPARE(read(moved + "/" + first), "first edit");
+        QCOMPARE(read(drive.pin()["savedCopy"].toString()), "second edit");
     }
 
     void interruptedAndReplaced()

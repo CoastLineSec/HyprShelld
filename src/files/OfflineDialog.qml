@@ -236,10 +236,11 @@ ShellAppDialog {
                                 onClicked: panel.showLocal(panel.selected.local, panel.selected.folder)
                             }
                             ShellButton {
-                                visible: !!panel.selected?.savedCopy
+                                objectName: "offlineEarlier"
+                                visible: !!panel.selected?.savedFolder
                                 Layout.fillWidth: true
-                                text: qsTr("Earlier copy")
-                                onClicked: panel.showLocal(panel.selected.savedCopy, false)
+                                text: qsTr("Earlier copies")
+                                onClicked: panel.showLocal(panel.selected.savedFolder, true)
                             }
                             ShellButton {
                                 objectName: "offlineSync"
@@ -258,7 +259,7 @@ ShellAppDialog {
                             ShellButton {
                                 objectName: "offlineKeepBoth"
                                 Layout.fillWidth: true
-                                visible: panel.connected && !!panel.selected?.canKeepBoth
+                                visible: panel.connected && !panel.frozen && !panel.paused && !!panel.selected?.canKeepBoth
                                 text: qsTr("Keep both…")
                                 onClicked: panel.confirmation = "keepBoth"
                             }
@@ -268,6 +269,13 @@ ShellAppDialog {
                                 visible: panel.connected && !panel.frozen
                                 text: qsTr("Stop syncing…")
                                 onClicked: panel.confirmation = "stop"
+                            }
+                            ShellButton {
+                                objectName: "offlineForget"
+                                Layout.fillWidth: true
+                                visible: panel.connected && panel.frozen
+                                text: qsTr("Forget selection…")
+                                onClicked: panel.confirmation = "forget"
                             }
                             ShellButton {
                                 objectName: "offlineFree"
@@ -281,6 +289,7 @@ ShellAppDialog {
                             visible: !!panel.confirmation
                             text: panel.confirmation === "free" ? qsTr("Remove the local copy if it has no changes? Check the drive first. Files will only delete local data.")
                                 : panel.confirmation === "stop" ? qsTr("Stop syncing permanently? Your local and drive copies will remain.")
+                                : panel.confirmation === "forget" ? qsTr("Remove this stopped selection from Offline copies? All files will remain. Choose an unused location to sync it again.")
                                 : qsTr("Preserve conflicting local files separately and use the drive versions in this copy?")
                         }
                     }
@@ -320,7 +329,8 @@ ShellAppDialog {
                 objectName: "offlineConfirm"
                 visible: !!panel.confirmation
                 enabled: !panel.locked
-                text: panel.confirmation === "stop" ? qsTr("Stop syncing") : panel.confirmation === "free" ? qsTr("Free up space") : qsTr("Keep both")
+                text: panel.confirmation === "stop" ? qsTr("Stop syncing") : panel.confirmation === "free" ? qsTr("Free up space")
+                    : panel.confirmation === "forget" ? qsTr("Forget selection") : qsTr("Keep both")
                 onClicked: panel.request(panel.confirmation)
             }
             ShellButton {

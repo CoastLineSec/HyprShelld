@@ -122,6 +122,7 @@ bool validPin(const Map &pin, const QString &root)
 struct Records {
     QString root;
     Map pins;
+    Map retained{};
 
     bool read()
     {
@@ -138,6 +139,10 @@ struct Records {
             || data.value("pins").typeId() != QMetaType::QVariantMap)
             return false;
         pins = data.value("pins").toMap();
+        retained = data.value("retained").toMap();
+        for (auto it = retained.cbegin(); it != retained.cend(); ++it)
+            if (!validRoot(it.key()) || it.value().typeId() != QMetaType::QString)
+                return false;
         for (auto it = pins.cbegin(); it != pins.cend(); ++it) {
             const auto pin = it.value().toMap();
             if (!validPin(pin, root) || pin.value("path").toString() != it.key())
@@ -148,7 +153,7 @@ struct Records {
 
     bool write()
     {
-        const Map data{{"version", 1}, {"binding", nameOf(root)}, {"pins", pins}};
+        const Map data{{"version", 1}, {"binding", nameOf(root)}, {"pins", pins}, {"retained", retained}};
         const auto bytes = QJsonDocument::fromVariant(data).toJson(QJsonDocument::Compact);
         const Descriptor parent(openLocal(root, true));
         if (bytes.isEmpty() || bytes.size() > maxJournal || parent.fd < 0)
@@ -167,6 +172,8 @@ struct Records {
             auto pin = value.toMap();
             for (const auto *key : {"files", "parentId", "rootId", "intent"})
                 pin.remove(key);
+            if (pin.contains("savedCopy"))
+                pin["savedFolder"] = parentOf(pin.value("savedCopy").toString());
             result.append(pin);
         }
         return result;
@@ -480,6 +487,27 @@ struct Sync {
             if (::renameat2(temp.fd, "incoming", dir.fd, filename.constData(), RENAME_NOREPLACE))
                 return changed();
         } else {
+            // Keep all conflicts for this selection together, outside the
+            // synchronized tree. Older records used the local parent directly.
+            QString savedFolder;
+            Descriptor destination(-1);
+            if (preserve) {
+                if (pin.contains("savedCopy")) {
+                    savedFolder = parentOf(pin.value("savedCopy").toString());
+                    if (savedFolder == local || (savedFolder != parentOf(local) && parentOf(savedFolder) != parentOf(local)))
+                        return changed();
+                }
+                if (savedFolder.isEmpty() || absent(savedFolder)) {
+                    QTemporaryDir backups(parentOf(local) + "/Earlier copies-XXXXXX");
+                    if (!backups.isValid())
+                        return tr("Cannot create a folder for earlier copies.");
+                    savedFolder = backups.path();
+                    backups.setAutoRemove(false);
+                }
+                destination.fd = openLocal(savedFolder, true);
+                if (destination.fd < 0)
+                    return tr("Cannot open the folder for earlier copies.");
+            }
             Item verify;
             if (!fingerprint(output, verify) || existing.id != verify.id || existing.hash != verify.hash)
                 return changed();
@@ -494,12 +522,13 @@ struct Sync {
                 return tr("The local copy changed during sync. Review the displaced file at %1.").arg(staged);
             }
             if (preserve) {
-                const Descriptor destination(openLocal(parentOf(local), true));
                 const auto backup = QFile::encodeName("Local-" + QUuid::createUuid().toString(QUuid::WithoutBraces)
                                                      + "-" + nameOf(output).left(48));
                 if (::renameat2(temp.fd, "incoming", destination.fd, backup.constData(), RENAME_NOREPLACE))
                     return tr("Your earlier copy is preserved at %1.").arg(staged);
-                pin["savedCopy"] = QDir(parentOf(local)).filePath(QFile::decodeName(backup));
+                pin["savedCopy"] = QDir(savedFolder).filePath(QFile::decodeName(backup));
+                if (::fsync(destination.fd))
+                    return changed();
             }
             staging.setAutoRemove(true);
         }
@@ -605,7 +634,7 @@ struct Sync {
     }
 };
 
-QString inventory(const QString &parent, QVariantList &rows)
+QString inventory(const QString &parent, QVariantList &rows, bool includeRetained = false)
 {
     const auto roots = QDir(parent).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
     static const QRegularExpression digestName("^[a-f0-9]{64}$");
@@ -619,6 +648,17 @@ QString inventory(const QString &parent, QVariantList &rows)
             auto item = row.toMap();
             item["status"] = "stopped";
             rows.append(item);
+        }
+        if (includeRetained) {
+            for (auto it = records.retained.cbegin(); it != records.retained.cend(); ++it) {
+                const auto folder = parentOf(managedPath(records.root, it.key()));
+                if (folderId(folder).isEmpty() || QDir(folder).isEmpty())
+                    continue;
+                if (rows.size() >= maxEntries)
+                    return journalError();
+                rows.append(Map{{"name", tr("Saved files from %1").arg(it.value().toString())},
+                                {"path", it.key()}, {"local", folder}, {"folder", true}, {"status", "stopped"}});
+            }
         }
     }
     return {};
@@ -644,7 +684,7 @@ QVariantMap syncDrive(const QVariantMap &drive, const QVariantMap &request, cons
     if (op == "recoveries") {
         // Local recovery never grants access to a provider.
         QVariantList rows;
-        const auto error = inventory(parent, rows);
+        const auto error = inventory(parent, rows, true);
         return reply(error, rows);
     }
     const auto key = keyFor(drive);
@@ -666,12 +706,18 @@ QVariantMap syncDrive(const QVariantMap &drive, const QVariantMap &request, cons
         return report(unsupported());
     auto pin = records.pins.value(path).toMap();
     const auto status = pin.value("status").toString();
-    if (op == "pause" || op == "stop" || op == "free") {
-        if (pin.isEmpty() || (status == "stopped" && op == "pause"))
+    if (op == "pause" || op == "stop" || op == "free" || op == "forget") {
+        if (pin.isEmpty() || (status == "stopped" && op == "pause") || (op == "forget" && status != "stopped"))
             return report(unsupported());
-        if (op == "free") {
-            if (auto error = freeCopy(pin); !error.isEmpty())
-                return report(error);
+        if (op == "free" || op == "forget") {
+            if (op == "free") {
+                if (auto error = freeCopy(pin); !error.isEmpty())
+                    return report(error);
+            }
+            // Private storage still holding edits or earlier versions must
+            // remain discoverable even after the selection is released.
+            if (pin.value("managed").toBool() && !QDir(parentOf(managedPath(records.root, path))).isEmpty())
+                records.retained[path] = pin.value("name").toString();
             records.pins.remove(path);
         } else {
             pin["status"] = op == "pause" ? "paused" : "stopped";

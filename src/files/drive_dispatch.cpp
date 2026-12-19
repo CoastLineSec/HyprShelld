@@ -44,7 +44,7 @@ QVariantMap dispatch(const QVariantMap &drive, const QVariantMap &request, const
         return error(QObject::tr("This drive does not support browsing."));
     };
     static const QStringList syncOps{"recoveries", "offline", "estimate", "pin", "sync", "pause",
-                                     "resume", "stop", "free", "keepBoth"};
+                                     "resume", "stop", "forget", "free", "keepBoth"};
     const auto operation = request.value("operation").toString();
     if (syncOps.contains(operation)) {
         if (operation != "recoveries" && !valid())

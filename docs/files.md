@@ -272,9 +272,15 @@ or an uncertain upload require review. Check both copies before retrying.
 When available, **Keep both** saves the prior local version separately.
 
 **Pause** suspends updates. **Stop syncing** leaves the local and remote
-copies in place. **Free up space** removes only a verified, unchanged
-managed copy. Use **Local recovery** from the drive list to find saved
-copies after disconnecting or replacing an account.
+copies in place. Choose **Forget selection** on a stopped item to remove
+its sync record without deleting files. You can then select it again at
+an unused location. **Free up space** removes only a verified, unchanged
+managed copy.
+
+**Earlier copies** opens the folder containing all local versions saved by
+**Keep both**. For a folder you chose, these stay beside the working copy.
+Use **Local recovery** from the drive list to find private copies left after
+freeing space, forgetting a selection or disconnecting an account.
 
 **Sync offline copies automatically** is off by default. It controls one
 user timer for all eligible selections, including while the window is
