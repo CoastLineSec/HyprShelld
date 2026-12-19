@@ -13,6 +13,28 @@ Item {
     required property var transfers
     required property var recovery
     required property var details
+    property bool activePane: true
+    signal activated()
+    signal openTab(string path)
+    signal openWindow(string path)
+    signal split()
+    signal closeTab()
+    property var request: null
+    function focusView() { browser.focusView(); }
+    function reveal(path, names, properties) {
+        request = {path, names: Array.from(names), properties};
+        if (Array.from(names).some(name => name.startsWith(".")))
+            files.showHidden = true;
+        files.navigate(path);
+    }
+    function requestedPath() {
+        return selection?.isFolder ? files.destination(browser.row).path : files.path;
+    }
+    TapHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        onPressedChanged: if (pressed) root.activated()
+    }
+    onActiveFocusChanged: if (activeFocus && visible) activated()
     readonly property bool editing: dialogs.editing || operations.editing || recoveryDialogs.editing
     readonly property bool compact: width < 760
     readonly property bool narrow: width < 560
@@ -21,7 +43,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -63,6 +85,7 @@ Item {
         anchors.fill: parent
         files: root.files
         opener: root.opener
+        enabled: root.activePane
         onFinished: browser.focusView()
     }
 
@@ -148,6 +171,7 @@ Item {
         clip: true
         revealFocus: true
         Column {
+            id: placeList
             width: parent.width
             spacing: ControlMetrics.precise ? 1 : 3
             Label {
@@ -164,7 +188,7 @@ Item {
                 delegate: Column {
                     required property var modelData
                     id: place
-                    width: parent.width
+                    width: placeList.width
                     Label {
                         visible: place.modelData.icon === "drive"
                         text: qsTr("Computer")
@@ -376,6 +400,17 @@ Item {
                     onClicked: recoveryDialogs.erase()
                 }
                 MenuDivider { visible: operations.selected && !menu.contextual }
+                MenuAction {
+                    visible: !menu.contextual || !!root.selection?.isFolder
+                    text: qsTr("Open in new tab")
+                    onClicked: root.openTab(root.requestedPath())
+                }
+                MenuAction {
+                    visible: !menu.contextual || !!root.selection?.isFolder
+                    text: qsTr("Open in new window")
+                    onClicked: root.openWindow(root.requestedPath())
+                }
+                MenuAction { visible: !menu.contextual; text: qsTr("Toggle split view"); onClicked: root.split() }
                 MenuAction { visible: !menu.contextual; text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
                 MenuAction { visible: !menu.contextual; text: qsTr("Go to folder…"); onClicked: root.enterPath() }
                 MenuAction { visible: !menu.contextual; text: qsTr("Refresh"); onClicked: root.files.refresh() }
@@ -401,6 +436,22 @@ Item {
 
     Connections {
         target: root.files
+        function onSelectRow(row) {
+            const job = root.request;
+            if (!job || root.files.busy)
+                return;
+            root.request = null;
+            if (root.files.path !== job.path || !root.files.valid)
+                return;
+            const matches = root.files.rowsNamed(job.names);
+            if (matches.length) {
+                browser.select(matches[0]);
+                browser.rows = matches;
+            }
+            browser.focusView();
+            if (job.properties && (matches.length === 1 || job.names.length === 0))
+                recoveryDialogs.properties();
+        }
         function onModelAboutToBeReset() { menu.close(); }
         function onPathChanged() { root.opener.clearError(); root.actions.clearError(); root.recovery.clearError(); root.details.clearError(); }
     }

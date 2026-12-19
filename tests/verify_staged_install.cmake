@@ -734,9 +734,9 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "Usage: hyprshelld-files")
 endif()
 
 file(READ "${files_desktop_file}" files_desktop_contents)
-if(NOT files_desktop_contents MATCHES "/hyprshelld-files\n"
-   OR files_desktop_contents MATCHES "MimeType=")
-    message(FATAL_ERROR "The Files entry must launch without claiming a default handler")
+if(NOT files_desktop_contents MATCHES "/hyprshelld-files %U\n"
+   OR NOT files_desktop_contents MATCHES "MimeType=inode/directory;")
+    message(FATAL_ERROR "Files must be an available directory handler")
 endif()
 file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${bin_root}/hyprshelld-files" "${bin_root}/hyprshelld-filesd"

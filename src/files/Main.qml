@@ -39,7 +39,10 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
-    FilesView {
+    signal newWindow(string path)
+    readonly property bool writing: view.blocked
+    function reveal(path, names, properties) { return view.reveal(path, names, properties); }
+    FileWorkspace {
         id: view
         anchors.fill: parent
         files: window.files
@@ -49,6 +52,8 @@ ApplicationWindow {
         actions: window.actions
         transfers: window.transfers
         enabled: !window.lifecycleBlocked
+        onNewWindow: path => window.newWindow(path)
+        onCloseWindow: window.close()
     }
 
     // Keep the launcher alive only until the independent worker claims the job.
@@ -70,14 +75,14 @@ ApplicationWindow {
     }
 
     onClosing: close => {
-        if (!confirmedClose && transfers.launchPending && !view.editing && !files.mutating && !recovery.busy && !opener.busy) {
+        if (!confirmedClose && transfers.launchPending && !view.blocked && !recovery.busy && !opener.busy) {
             close.accepted = false;
             waitingForWorker = true;
             hide();
             return;
         }
-        close.accepted = confirmedClose || (!files.mutating && !recovery.busy && !opener.busy && !view.editing);
-        if (view.editing && !files.mutating)
+        close.accepted = confirmedClose || (!view.blocked && !recovery.busy && !opener.busy && !view.editing);
+        if (view.editing)
             view.cancelEdit();
     }
 }

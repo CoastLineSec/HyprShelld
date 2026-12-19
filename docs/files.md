@@ -151,3 +151,21 @@ on a folder lets people enter it. Changes apply to that item alone.
 The desktop session's existing privileges determine which changes are
 available. Owner changes require administrative privileges. Files does not
 elevate privileges or edit permissions through symbolic links.
+
+## Work in more than one folder
+
+Use **Ctrl+T** for a new tab and **Ctrl+N** for a new window. Right-click
+a folder to open that location in either. **Ctrl+Tab** and **Ctrl+Shift+Tab**
+switch tabs. **Ctrl+W** closes the current tab or the last tab's window.
+
+Press **F3** to split the current tab. Drag the divider to adjust the panes.
+Click a pane before using its shortcuts. Each pane has its own history,
+selection and view. Narrow windows stack the panes. Press **F3** again to
+close the second pane.
+
+Files is available as a handler for local directories. To choose it for
+folders, select **Files** for directories in your desktop's default application
+chooser. You can also run `hyprshelld-files ~/Documents` to open one folder.
+While running as the default directory handler, Files accepts **Show in
+Folder** requests over FileManager1 if another file manager does not already
+own that service.

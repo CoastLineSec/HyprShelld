@@ -1,6 +1,9 @@
 <node>
   <interface name="org.hyprshelld.FilesApp1">
     <method name="Activate"/>
+    <method name="OpenLocations">
+      <arg type="as" name="uris" direction="in"/>
+    </method>
     <method name="PrepareDisable">
       <arg type="b" name="ready" direction="out"/>
     </method>

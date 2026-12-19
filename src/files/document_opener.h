@@ -16,6 +16,7 @@ public:
     explicit DocumentOpener(QObject *parent = nullptr);
     ~DocumentOpener() override;
     void setEnabled(bool enabled);
+    static bool isDirectoryHandler();
     bool busy() const { return bool(cancelled_); }
     QString error() const { return error_; }
     QVariantList applications() const { return applications_; }

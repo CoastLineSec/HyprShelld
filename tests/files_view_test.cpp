@@ -1,5 +1,6 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/folder_requests.h"
 #include "files/file_details.h"
 #include "files/file_recovery.h"
 #include "files/file_actions.h"
@@ -542,6 +543,24 @@ private slots:
         QVERIFY(!reply.value());
     }
 
+    void folderRouting()
+    {
+        FolderRequests service;
+        QSignalSpy requested(&service, &FolderRequests::requested);
+        const QStringList documents{"file:///tmp/Notes%20for%20today", "file:///tmp/Project"};
+        service.ShowItems(documents, {});
+        QCOMPARE(requested.size(), 0);
+        service.setEnabled(true);
+        service.ShowItems(documents, {});
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested[0][0].toString(), "/tmp");
+        QCOMPARE(requested[0][1].toStringList(), QStringList({"Notes for today", "Project"}));
+        service.ShowFolders({"file://foreign/tmp"}, {});
+        service.ShowItemProperties({"https://example.org"}, {});
+        service.ShowItems({"file:///tmp/a%00z"}, {});
+        QCOMPARE(requested.size(), 1);
+    }
+
     void productionWindow()
     {
         window->hide();
@@ -551,6 +570,33 @@ private slots:
         QVERIFY(app);
         QVERIFY(QTest::qWaitForWindowExposed(app));
         QTRY_VERIFY(visibleItem(app->contentItem(), "fileItems"));
+        auto *workspace = visibleItem(app->contentItem(), "workspace");
+        QVERIFY(workspace);
+        auto *primary = visibleItem(app->contentItem(), "leftPane");
+        QVERIFY(primary);
+        auto *first = qobject_cast<FileModel *>(primary->property("files").value<QObject *>());
+        QVERIFY(first);
+        QTRY_VERIFY(!first->busy() && first->valid());
+        QTRY_VERIFY(workspace->property("keys").toBool());
+        app->requestActivate();
+        QTest::keyClick(app, Qt::Key_T, Qt::ControlModifier);
+        QTRY_COMPARE(workspace->property("count").toInt(), 2);
+        QTRY_COMPARE(workspace->property("current").toInt(), 1);
+        QTest::keyClick(app, Qt::Key_F3);
+        QTRY_VERIFY(visibleItem(app->contentItem(), "rightPane"));
+        auto *secondary = visibleItem(app->contentItem(), "rightPane");
+        auto *second = qobject_cast<FileModel *>(secondary->property("files").value<QObject *>());
+        QVERIFY(second && second != first);
+        second->navigate(home.filePath("Documents/Harbor study"));
+        QTRY_COMPARE(second->path(), home.filePath("Documents/Harbor study"));
+        QCOMPARE(first->path(), home.path());
+        QTest::qWait(90);
+        if (const auto dir = qEnvironmentVariable("FILES_TEST_CAPTURES"); !dir.isEmpty())
+            QVERIFY(app->grabWindow().save(QDir(dir).filePath("fluid-workspace.png")));
+        QTest::keyClick(app, Qt::Key_F3);
+        QTRY_VERIFY(!visibleItem(app->contentItem(), "rightPane"));
+        QTest::keyClick(app, Qt::Key_W, Qt::ControlModifier);
+        QTRY_COMPARE(workspace->property("count").toInt(), 1);
         QVERIFY(app->close());
     }
 };

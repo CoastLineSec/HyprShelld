@@ -1,6 +1,11 @@
 #include "application/first_party_application_lifecycle.h"
 #include "document_opener.h"
 #include "file_model.h"
+#include "folder_requests.h"
+#include <QDir>
+#include <QThread>
+#include <QWindow>
+#include <QDBusConnectionInterface>
 #include "file_details.h"
 #include "file_recovery.h"
 #include "file_actions.h"
@@ -20,6 +25,32 @@ class FilesLifecycle final : public FirstPartyApplicationLifecycle {
 public:
     explicit FilesLifecycle(ApplicationAvailabilityObserver *observer)
         : FirstPartyApplicationLifecycle(FirstPartyApplication::Files, observer) {}
+    std::function<void(const QString &, const QStringList &, bool, bool)> open;
+    QList<QStringList> pending;
+
+public slots:
+    void OpenLocations(const QStringList &uris)
+    {
+        if (uris.isEmpty() || FolderRequests::locations(uris, false).isEmpty() || pending.size() > 16) {
+            if (calledFromDBus())
+                sendErrorReply(QDBusError::InvalidArgs, tr("Choose a local folder."));
+            return;
+        }
+        if (!open) {
+            pending.append(uris);
+            return;
+        }
+        const auto groups = FolderRequests::locations(uris, false);
+        for (auto i = groups.cbegin(); i != groups.cend(); ++i)
+            open(i.key(), {}, false, false);
+    }
+
+private slots:
+    void newWindow(const QString &path)
+    {
+        if (open)
+            open(path, {}, false, true);
+    }
 };
 }
 
@@ -30,13 +61,38 @@ int main(int argc, char **argv)
     if (argc != 2 || QByteArrayView(argv[1]) != "--run-service") {
         int count = 1;
         QCoreApplication application(count, argv);
-        if (argc != 1) {
-            QTextStream(stdout) << "Usage: hyprshelld-files\n";
-            return argc == 2 && QByteArrayView(argv[1]) == "--help" ? 0 : 2;
+        QStringList uris;
+        for (int n = 1; n < argc; ++n) {
+            const auto arg = QFile::decodeName(argv[n]);
+            if (arg.startsWith('-')) {
+                QTextStream(stdout) << "Usage: hyprshelld-files [FOLDER…]\n";
+                return arg == "--help" ? 0 : 2;
+            }
+            const auto url = QUrl(arg, QUrl::StrictMode);
+            uris.append(url.scheme().isEmpty() ? QUrl::fromLocalFile(QFileInfo(arg).absoluteFilePath()).toString(QUrl::FullyEncoded) : arg);
+        }
+        if (!uris.isEmpty() && FolderRequests::locations(uris, false).isEmpty()) {
+            QTextStream(stderr) << "Choose local folders.\n";
+            return 2;
         }
         QString error;
-        if (launchFirstPartyApplication(app, QDBusConnection::sessionBus(), error))
-            return 0;
+        auto session = QDBusConnection::sessionBus();
+        if (launchFirstPartyApplication(app, session, error)) {
+            if (uris.isEmpty())
+                return 0;
+            for (int n = 0; n < 100; ++n) {
+                const auto owner = session.interface()->serviceOwner(filesBus);
+                if (owner.isValid() && !owner.value().isEmpty()) {
+                    auto call = QDBusMessage::createMethodCall(owner.value(), filesPath, filesBus, "OpenLocations");
+                    call << uris;
+                    if (session.call(call, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage)
+                        return 0;
+                    break;
+                }
+                QThread::msleep(50);
+            }
+            error = "Files could not open the requested location.";
+        }
         QTextStream(stderr) << error << Qt::endl;
         return 1;
     }
@@ -66,7 +122,12 @@ int main(int argc, char **argv)
     });
     details.observe(&files, &recovery, &transfers);
     FilesLifecycle lifecycle(&authority);
-    lifecycle.setBusyProbe([&] { return files.mutating() || opener.busy() || transfers.busy() || recovery.busy(); });
+    FolderRequests requests;
+    QList<QWindow *> windows;
+    lifecycle.setBusyProbe([&] {
+        return opener.busy() || transfers.busy() || recovery.busy()
+            || std::any_of(windows.cbegin(), windows.cend(), [](QWindow *win) { return win->property("writing").toBool(); });
+    });
     QObject::connect(&recovery, &FileRecovery::changed, &lifecycle,
                      &FilesLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&transfers, &TransferQueue::busyChanged, &lifecycle,
@@ -82,6 +143,44 @@ int main(int argc, char **argv)
     }
 
     QQmlApplicationEngine engine;
+    auto createWindow = [&]() -> QWindow * {
+        if (windows.size() >= 16)
+            return nullptr;
+        const int previous = engine.rootObjects().size();
+        engine.setInitialProperties({{"files", QVariant::fromValue(&files)},
+                                     {"opener", QVariant::fromValue(&opener)},
+                                     {"actions", QVariant::fromValue(&actions)},
+                                     {"details", QVariant::fromValue(&details)},
+                                     {"recovery", QVariant::fromValue(&recovery)},
+                                     {"transfers", QVariant::fromValue(&transfers)}});
+        engine.loadFromModule("HyprShelld.Files", "Main");
+        if (engine.rootObjects().size() == previous)
+            return nullptr;
+        auto *win = qobject_cast<QWindow *>(engine.rootObjects().last());
+        windows.append(win);
+        lifecycle.setWindow(win);
+        QObject::connect(win, SIGNAL(newWindow(QString)), &lifecycle, SLOT(newWindow(QString)));
+        QObject::connect(win, &QWindow::activeChanged, win, [&, win] {
+            if (win->isActive() && windows.removeOne(win)) {
+                windows.append(win);
+                lifecycle.setWindow(win);
+            }
+        });
+        QObject::connect(win, &QWindow::visibleChanged, win, [&, win](bool visible) {
+            if (visible || win->property("waitingForWorker").toBool())
+                return;
+            windows.removeOne(win);
+            if (!windows.isEmpty())
+                lifecycle.setWindow(windows.last());
+            win->deleteLater();
+        });
+        return win;
+    };
+    QObject::connect(&requests, &FolderRequests::requested, &application,
+        [&](const QString &path, const QStringList &names, bool properties) {
+            if (lifecycle.open && DocumentOpener::isDirectoryHandler())
+                lifecycle.open(path, names, properties, false);
+        });
     QObject::connect(&authority, &ApplicationAvailabilityObserver::changed, &application, [&] {
         const auto &state = authority.state();
         if (!state.available)
@@ -92,23 +191,29 @@ int main(int argc, char **argv)
         details.setEnabled(state.enabled);
         recovery.setEnabled(state.enabled);
         transfers.setEnabled(state.enabled);
-        if (!engine.rootObjects().isEmpty())
+        requests.setEnabled(state.enabled);
+        if (lifecycle.open)
             return;
-        if (!state.enabled) {
+        if (!state.enabled || !createWindow()) {
             application.exit(1);
             return;
         }
-        engine.setInitialProperties({{"files", QVariant::fromValue(&files)},
-                                     {"opener", QVariant::fromValue(&opener)},
-                                     {"actions", QVariant::fromValue(&actions)},
-                                     {"details", QVariant::fromValue(&details)},
-                                     {"recovery", QVariant::fromValue(&recovery)},
-                                     {"transfers", QVariant::fromValue(&transfers)}});
-        engine.loadFromModule("HyprShelld.Files", "Main");
-        if (engine.rootObjects().isEmpty())
-            application.exit(1);
-        else
-            lifecycle.setWindow(engine.rootObjects().first());
+        lifecycle.open = [&](const QString &path, const QStringList &names, bool properties, bool fresh) {
+            if (!authority.state().enabled || !authority.state().available || !path.startsWith('/'))
+                return;
+            auto *win = fresh || windows.isEmpty() || windows.last()->property("writing").toBool()
+                      ? createWindow() : windows.last();
+            if (!win || win->property("lifecycleBlocked").toBool())
+                return;
+            QMetaObject::invokeMethod(win, "reveal", Q_ARG(QVariant, path), Q_ARG(QVariant, names), Q_ARG(QVariant, properties));
+            win->show();
+            win->requestActivate();
+        };
+        if (DocumentOpener::isDirectoryHandler()
+            && bus.registerObject("/org/freedesktop/FileManager1", &requests, QDBusConnection::ExportAllSlots))
+            bus.registerService("org.freedesktop.FileManager1");
+        for (const auto &request : std::exchange(lifecycle.pending, {}))
+            lifecycle.OpenLocations(request);
     });
     QTimer::singleShot(15000, &application, [&] {
         if (engine.rootObjects().isEmpty())

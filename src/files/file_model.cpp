@@ -499,6 +499,7 @@ void FileModel::setEnabled(bool enabled)
     if (d->enabled == enabled)
         return;
     d->enabled = enabled;
+    emit enabledChanged(enabled);
     if (enabled) {
         if (d->started)
             start();
@@ -524,6 +525,27 @@ void FileModel::setEnabled(bool enabled)
     emit countChanged();
     emit pathChanged();
     emit stateChanged();
+}
+
+QObject *FileModel::createPane(QObject *owner, const QString &location)
+{
+    auto *pane = new FileModel(owner);
+    connect(this, &FileModel::enabledChanged, pane, &FileModel::setEnabled);
+    connect(pane, &FileModel::itemChanged, this, &FileModel::itemChanged);
+    pane->setEnabled(d->enabled);
+    if (!location.isEmpty())
+        pane->navigate(location);
+    return pane;
+}
+
+QVariantList FileModel::rowsNamed(const QStringList &names) const
+{
+    QVariantList rows;
+    QSet<QString> requested(names.begin(), names.end());
+    for (int i = 0; i < count() && !requested.isEmpty(); ++i)
+        if (requested.remove(d->folder.items.at(i).name))
+            rows.append(i);
+    return rows;
 }
 
 void FileModel::start()

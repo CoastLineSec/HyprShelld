@@ -12,6 +12,12 @@
 #include <unistd.h>
 
 namespace HyprShelld {
+bool DocumentOpener::isDirectoryHandler()
+{
+    g_autoptr(GAppInfo) app = g_app_info_get_default_for_type("inode/directory", false);
+    return app && g_strcmp0(g_app_info_get_id(app), "io.github.CoastLineSec.HyprShelld.Files.desktop") == 0;
+}
+
 namespace {
 struct Result {
     QString error;
