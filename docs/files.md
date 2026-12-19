@@ -257,7 +257,8 @@ paths, symbolic links and unsupported filesystems, including remote shares.
 
 Press **/** to filter the loaded names in the current pane. Type part of a
 name, then press **Enter** to return to the matching items. **Escape** clears
-the filter. Opening a different folder also clears it.
+the filter. Files clears it when you open a different folder or when it
+would hide an item you just created or renamed.
 
 In Files settings, **Filtering and search** controls the default type and
 date for recursive searches. Press **Ctrl+F** to search the current folder and its subfolders. Enter a

@@ -87,6 +87,35 @@ private slots:
         qInfo() << "Rows" << visible << "first load ms" << first << "hidden refresh ms" << withHidden;
     }
 
+    void filteringUnderLoad()
+    {
+        FileModel model;
+        model.setEnabled(true);
+        QSignalSpy ready(&model, &FileModel::selectRow);
+        model.navigate(large);
+        QVERIFY(ready.wait(timeout));
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 8; ++i) {
+            model.setFilter("東京");
+            QCOMPARE(model.count(), 1);
+            QCOMPARE(model.entry(0).value("fileName"), unicode);
+            model.setFilter("missing");
+            QCOMPARE(model.count(), 0);
+            model.setFilter("frame 1234");
+            QCOMPARE(model.count(), 11);
+            model.setFilter({});
+            QCOMPARE(model.count(), visible);
+            QVERIFY(!model.busy());
+        }
+        qInfo() << "32 filter changes ms" << timer.elapsed();
+        model.setFilter("東京");
+        model.refresh();
+        QVERIFY(ready.wait(timeout));
+        QCOMPARE(model.count(), 1);
+        QCOMPARE(model.entry(0).value("fileName"), unicode);
+    }
+
     void supersedeAndRecover()
     {
         FileModel model;

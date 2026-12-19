@@ -785,6 +785,10 @@ Item {
                 recoveryDialogs.properties();
         }
         function onModelAboutToBeReset() { menu.close(); }
+        function onMutationFinished(error) {
+            if (!error && !root.files.filter)
+                root.filtering = false;
+        }
         function onPathChanged() {
             root.filtering = false;
             root.opener.clearError();

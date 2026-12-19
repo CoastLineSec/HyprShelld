@@ -45,6 +45,9 @@ private slots:
     void renamedSinceConfirmation();
     void replacedParent();
     void watchAndRecover();
+    void replacedSelection();
+    void revealFilteredEdit();
+    void missedRefreshAfterFailedNavigation();
     void permissionDenied();
 
 private:
@@ -429,6 +432,74 @@ void FileModelTest::watchAndRecover()
     QTRY_VERIFY(!model.busy());
     QVERIFY(!model.error().isEmpty());
     QCOMPARE(model.path(), root.path());
+}
+
+void FileModelTest::replacedSelection()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const auto original = tmp.filePath("report.txt");
+    QVERIFY(put(original, "first"));
+    FileModel model;
+    QSignalSpy selection(&model, &FileModel::selectRow);
+    model.setEnabled(true);
+    model.navigate(tmp.path());
+    QTRY_VERIFY(!model.busy());
+    model.rememberSelection(0);
+    QVERIFY(QFile::rename(original, tmp.filePath("previous.txt")));
+    QVERIFY(put(original, "replacement"));
+    model.refresh();
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.count(), 2);
+    QCOMPARE(selection.last().first().toInt(), -1);
+}
+
+void FileModelTest::revealFilteredEdit()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    FileModel model;
+    QSignalSpy selection(&model, &FileModel::selectRow);
+    model.setEnabled(true);
+    model.navigate(tmp.path());
+    QTRY_VERIFY(!model.busy());
+    model.setFilter("notes");
+    QVERIFY(model.beginEdit(-1));
+    model.createFolder("Drafts");
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.filter(), QString());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(selection.last().first().toInt(), 0);
+    model.setFilter("draft");
+    QVERIFY(model.beginEdit(0));
+    model.renameItem("Drafts", "Drafts 2");
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.filter(), "draft");
+    QVERIFY(model.beginEdit(0));
+    model.renameItem("Drafts 2", "Archive");
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.filter(), QString());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.entry(0)["fileName"], "Archive");
+    QCOMPARE(selection.last().first().toInt(), 0);
+}
+
+void FileModelTest::missedRefreshAfterFailedNavigation()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    FileModel model;
+    model.setEnabled(true);
+    model.navigate(tmp.path());
+    QTRY_VERIFY(!model.busy());
+    QVERIFY(put(tmp.filePath("new.txt")));
+    // Let the directory notification arrive, then navigate before the debounce.
+    QTest::qWait(45);
+    model.navigate(tmp.filePath("missing"));
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.path(), tmp.path());
+    QTRY_COMPARE_WITH_TIMEOUT(model.count(), 1, 1000);
+    QCOMPARE(model.entry(0)["fileName"], "new.txt");
 }
 
 void FileModelTest::permissionDenied()

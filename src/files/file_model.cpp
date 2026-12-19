@@ -96,6 +96,19 @@ struct Edit {
 struct Location {
     QString path;
     QString selected;
+    QString identity;
+
+    int selectedRow(const QList<Item> &items) const
+    {
+        if (!identity.isEmpty()) {
+            for (int row = 0; row < items.size(); ++row) {
+                const auto &item = items.at(row);
+                if (item.name == selected && item.usable && item.id.key() == identity)
+                    return row;
+            }
+        }
+        return -1;
+    }
 };
 
 QString kind(const Item &item)
@@ -341,7 +354,9 @@ FileModel::FileModel(QObject *parent) : QAbstractListModel(parent), d(std::make_
             d->debounce.start();
     });
     connect(&d->debounce, &QTimer::timeout, this, [this] {
-        if (!busy() && !d->edit)
+        if (busy() && !d->edit)
+            d->debounce.start();
+        else if (!d->edit)
             refresh();
     });
 }
@@ -785,14 +800,14 @@ void FileModel::setFilter(const QString &text)
 {
     if (!d->enabled || d->edit || d->filter == text || text.size() > 256)
         return;
-    const auto selected = valid() ? d->history.at(d->current).selected : QString();
+    const auto location = valid() ? d->history.at(d->current) : Location{};
     beginResetModel();
     d->filter = text;
     d->folder.items = filtered(d->complete, text);
     endResetModel();
     emit filterChanged();
     emit countChanged();
-    emit selectRow(selected.isEmpty() ? -1 : rowsNamed({selected}).value(0, -1).toInt());
+    emit selectRow(location.selectedRow(d->folder.items));
 }
 
 void FileModel::sortBy(const QString &key)
@@ -812,8 +827,12 @@ void FileModel::sortBy(const QString &key)
 
 void FileModel::rememberSelection(int row)
 {
-    if (d->current >= 0 && !busy())
-        d->history[d->current].selected = row >= 0 && row < count() ? d->folder.items.at(row).name : QString();
+    if (d->current < 0 || busy())
+        return;
+    auto &location = d->history[d->current];
+    const auto *item = row >= 0 && row < count() ? &d->folder.items.at(row) : nullptr;
+    location.selected = item ? item->name : QString();
+    location.identity = item && item->usable ? item->id.key() : QString();
 }
 
 void FileModel::load(const QString &location, int historyIndex)
@@ -822,7 +841,9 @@ void FileModel::load(const QString &location, int historyIndex)
         return;
     if (d->read)
         d->read->cancel();
-    d->debounce.stop();
+    // Keep changes to the current directory pending until navigation succeeds.
+    if (location == path())
+        d->debounce.stop();
     auto *job = new QFutureWatcher<Folder>(this);
     d->read = job;
     clearError();
@@ -858,15 +879,17 @@ void FileModel::load(const QString &location, int historyIndex)
             d->history.resize(d->current + 1);
             if (d->history.size() == 128)
                 d->history.removeFirst();
-            d->history.append(Location{location, {}});
+            d->history.append(Location{location, {}, {}});
             d->current = d->history.size() - 1;
         } else {
             d->current = historyIndex;
         }
         const bool sortingChanged = d->options != options;
         d->options = options;
-        if (moved)
+        if (moved) {
+            d->debounce.stop();
             d->temporary.clear();
+        }
         const bool clearFilter = moved && !d->filter.isEmpty();
         if (clearFilter)
             d->filter.clear();
@@ -884,14 +907,7 @@ void FileModel::load(const QString &location, int historyIndex)
         if (valid() && d->watch.directories().isEmpty())
             d->watch.addPath(location);
 
-        const QString selected = d->history.at(d->current).selected;
-        int row = -1;
-        for (int i = 0; !selected.isEmpty() && i < count(); ++i) {
-            if (d->folder.items.at(i).name == selected) {
-                row = i;
-                break;
-            }
-        }
+        const int row = d->history.at(d->current).selectedRow(d->folder.items);
         d->read = nullptr;
         setError(message);
         emit countChanged();
@@ -998,9 +1014,15 @@ void FileModel::submitNameChange(const QString &oldName, const QString &newName)
         if (message.isEmpty()) {
             const auto old = d->edit->source.name;
             d->edit.reset();
-            if (old != newName)
-                emit itemChanged(Transfers::describe(QDir(path()).filePath(newName)), old);
+            const auto output = Transfers::describe(QDir(path()).filePath(newName));
             d->history[d->current].selected = newName;
+            d->history[d->current].identity = output.value("identity").toString();
+            if (old != newName)
+                emit itemChanged(output, old);
+            if (!d->filter.isEmpty() && !newName.contains(d->filter, Qt::CaseInsensitive)) {
+                d->filter.clear();
+                emit filterChanged();
+            }
             if (newName.startsWith('.') && !d->hidden) {
                 d->hidden = true;
                 emit showHiddenChanged();
