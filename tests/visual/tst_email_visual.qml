@@ -92,6 +92,8 @@ TestCase {
                 for (const state of ["snooze", "snoozed", "flags", "flag-retry", "organize", "move", "undo", "junk", "not-junk", "all-junk", "conversation", "expanded", "grouping", "search", "filters", "history", "background", "permission", "notifications", "spelling", "suggestions", "dictionary", "signatures", "signed", "autocomplete", "recipients", "mailto", "linked", "templates", "template-editor"])
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
+                for (const state of ["new-message", "compose-account"])
+                    rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "attachment-warning-" + style + "-" + layout, mode, state: "attachment-warning", style, layout});
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
                 rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
@@ -749,10 +751,11 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "links", "reply", "sender"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "attachment-warning", "invitation", "links", "reply", "sender", "new-message", "compose-account"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
-            const unified = conversation || searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
+            const compose = ["new-message", "compose-account"].includes(data.state);
+            const unified = compose || conversation || searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
             const role = junkFolder ? "junk" : sent ? "sent" : "inbox";
             const profileId = unified ? "unified-" + role : "coastline";
             const folderId = unified ? profileId : alias ? "creative" : "coastline-inbox";
@@ -766,7 +769,7 @@ TestCase {
                 profileId: "unified-" + kind, accountName: ["All Inboxes", "All Sent", "All Trash", "All Junk"][index],
                 unified: true, role: kind, syncEligible: true
             })));
-            window.mail.profiles = data.state === "sender" ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
+            window.mail.profiles = compose || data.state === "sender" ? rows.map(row => row.unified ? row : senderProfile(row)) : rows;
             window.mail.folders = unified ? [{profileId, folderId, name: rows.find(row => row.profileId === profileId).accountName, role}]
                 : folders().filter(folder => folder.profileId === profileId)
                     .map(folder => Object.assign({}, folder, {unread: folder.role === "inbox" ? 2 : 0}))
@@ -793,7 +796,31 @@ TestCase {
             if (alias)
                 window.view.selectFolder(profileId, folderId);
             tryCompare(window.view, "selectedFolderId", folderId);
-            if (conversation) {
+            if (compose) {
+                window.update();
+                verify(waitForRendering(window.view));
+                let right = 0;
+                for (const name of ["CompactBack", "NewMessage", "OpenMessage", "Refresh", "PreferencesButton"]) {
+                    if (name === "CompactBack" && !window.view.compact)
+                        continue;
+                    const item = findChild(window, "email" + name);
+                    verify(item.visible && item.enabled);
+                    const p = item.mapToItem(window.captureRoot, 0, 0);
+                    verify(p.x >= right - 0.5 && p.x + item.width <= window.width + 0.5, name);
+                    verify(!item.contentItem.truncated, name);
+                    right = p.x + item.width;
+                }
+                if (data.state === "compose-account") {
+                    findChild(window, "emailNewMessage").click();
+                    const dialog = findChild(window, "emailComposeDialog");
+                    tryCompare(dialog, "opened", true);
+                    const account = findChild(dialog, "emailComposeAccount");
+                    account.activated(1);
+                    verify(account.displayText.includes("bookings@studio.test"));
+                    verify(findChild(dialog, "emailComposeStart").enabled);
+                    verify(waitForRendering(dialog.contentItem));
+                }
+            } else if (conversation) {
                 const [latest, ...others] = window.mail.messages;
                 const arrival = new Date().setHours(10, 42, 0, 0);
                 const incoming = Object.assign({}, latest, {conversationId: "design", conversationTruncated: false,

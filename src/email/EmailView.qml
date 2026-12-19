@@ -20,7 +20,7 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool readerModal: drafts.templatesOpen || mailtoDialog.visible || replyDialog.visible
+    readonly property bool readerModal: drafts.templatesOpen || chooseAccount.visible || mailtoDialog.visible || replyDialog.visible
         || linkReview.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
@@ -44,6 +44,15 @@ Item {
             .map(item => item.draftScope).sort() : selectedProfile.draftScope])
     readonly property bool localBusy: snooze.visible || snooze.pending || messageList.filtering || changingFlags
         || organization.pending || organization.visible || drafts.discarding || !!outbox.pending || outbox.confirming
+    readonly property bool navigationBlocked: lifecycleBlocked || unsavedChanges || localBusy || readerModal
+        || downloading || drafts.editing || drafts.confirmingDiscard || drafts.selecting || drafts.sortOpen
+        || !!drafts.pending || messageList.selecting || messagePicker.visible || preferencesDialog.visible
+        || previewLoader.active || readingDialog.visible || closeDialog.visible
+    readonly property bool commandsReady: !navigationBlocked && !messageDrop.containsDrag && !mail.smartMailboxBusy
+        && (!showDrafts || drafts.ready)
+    readonly property bool canCompose: commandsReady && mail.available && !mail.busy && !readingPending
+        && composeAccounts.length > 0
+    property bool openingDraft: false
     readonly property bool canOpenMessage: !!mail.messagePreview && !lifecycleBlocked && !drafts.editing && !localBusy
         && !readerModal && !downloading
         && (!drafts.pending || drafts.pending === "list") && !drafts.confirmingDiscard && !previewLoader.active
@@ -57,6 +66,14 @@ Item {
     readonly property var folders: Array.from(mail.folders || [])
     readonly property var messages: Array.from(mail.messages || [])
     readonly property var selectedProfile: profileById(selectedProfileId)
+    readonly property var composeAccounts: {
+        const eligible = selectedProfile.unified ? profiles.filter(row => !row.unified && row.syncEligible) : [selectedProfile];
+        return eligible.filter(row => !!row.draftScope).map(row => {
+            const address = Array.from(row.identities || []).find(item => item.id === row.suggestedIdentityId)?.address;
+            const label = address && address !== row.accountName ? qsTr("%1 · %2").arg(row.accountName).arg(address) : row.accountName;
+            return {profileId: row.profileId, scope: row.draftScope, label};
+        });
+    }
     readonly property bool localOutbox: !!selectedProfile.draftScope && !selectedFolderId && localSelection === "outbox"
     readonly property bool showOutbox: localOutbox && !drafts.editing && (!compact || compactPage === 1)
     readonly property bool localDrafts: !!selectedProfile.draftScope && !selectedFolderId && !localOutbox
@@ -122,12 +139,33 @@ Item {
         localSelection = local;
     }
 
+    function newMessage() {
+        if (!canCompose)
+            return;
+        notification.target = null;
+        if (composeAccounts.length > 1)
+            chooseAccount.open();
+        else
+            startMessage(composeAccounts[0]);
+    }
+
+    function startMessage(account) {
+        if (!canCompose || !account || !composeAccounts.some(row =>
+                row.profileId === account.profileId && row.scope === account.scope))
+            return;
+        editCreatedDraft(account.profileId, drafts.newDraft());
+    }
+
     function editCreatedDraft(profileId, draft) {
         const profileChanged = selectedProfileId !== profileId;
+        // Changing scope can synchronously request the drafts list. Wait
+        // until the editor owns the new session before allowing a reload.
+        openingDraft = true;
         changeFolder(profileId, "", "drafts");
         compactPage = 1;
         drafts.clearSelection();
         drafts.begin(draft);
+        openingDraft = false;
         if (profileChanged)
             mail.selectProfile(profileId);
     }
@@ -160,10 +198,7 @@ Item {
         id: notification
         interval: 10000
         property var target: null
-        readonly property bool blocked: root.lifecycleBlocked || root.unsavedChanges || root.localBusy
-            || root.readerModal || root.downloading || drafts.editing || drafts.confirmingDiscard
-            || drafts.selecting || !!drafts.pending || messageList.selecting || messagePicker.visible
-            || preferencesDialog.visible || previewLoader.active || readingDialog.visible || closeDialog.visible
+        readonly property bool blocked: root.navigationBlocked
         readonly property bool ready: !!target && !blocked && root.mail.available && !root.mail.busy
             && root.profiles.length > 0
         onBlockedChanged: if (blocked) target = null
@@ -411,6 +446,14 @@ Item {
     }
     Component.onCompleted: reconcileSelection()
 
+    component ToolbarButton: EmailButton {
+        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+        Binding on horizontalPadding {
+            when: root.width < 620
+            value: 8
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: root.compact ? 10 : ControlMetrics.fluid ? 20 : ControlMetrics.precise ? 12 : 16
@@ -420,12 +463,12 @@ Item {
             visible: !drafts.editing
             enabled: !root.localBusy && !root.readerModal
             Layout.fillWidth: true
-            spacing: ControlMetrics.panelGap
+            spacing: root.width < 620 ? 4 : ControlMetrics.panelGap
 
-            EmailButton {
+            ToolbarButton {
                 objectName: "emailCompactBack"
                 visible: root.compact && root.compactPage > 0
-                implicitWidth: Math.max(64, contentItem.implicitWidth + leftPadding + rightPadding)
+                Layout.minimumWidth: 54
                 text: qsTr("Back")
                 enabled: !root.lifecycleBlocked
                 onClicked: {
@@ -451,17 +494,32 @@ Item {
                 font.weight: ControlMetrics.structured ? Font.Bold : Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
-            EmailButton {
+            ToolbarButton {
+                id: newButton
+                objectName: "emailNewMessage"
+                visible: !root.showDrafts && root.composeAccounts.length > 0
+                enabled: root.canCompose
+                highlighted: true
+                text: root.width < 620 ? qsTr("New") : qsTr("New message")
+                Accessible.name: qsTr("New message")
+                Accessible.description: qsTr("Start a new draft · Ctrl+N")
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: qsTr("New message · Ctrl+N")
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                onClicked: root.newMessage()
+            }
+            ToolbarButton {
                 id: openButton
                 objectName: "emailOpenMessage"
                 text: root.width < 620 ? qsTr("Open…") : qsTr("Open .eml…")
                 Accessible.name: qsTr("Open an .eml message")
                 Accessible.description: qsTr("Ctrl+O or drop a message here")
                 enabled: root.canOpenMessage && !messagePicker.visible
-                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
                 onClicked: messagePicker.open()
             }
-            EmailButton {
+            ToolbarButton {
+                id: refreshButton
                 objectName: "emailRefresh"
                 visible: !messageList.results
                 text: organization.pending ? qsTr("Moving…") : root.changingFlags ? qsTr("Updating…") : root.syncing ? qsTr("Syncing…") : root.mail.busy ? qsTr("Working…")
@@ -473,12 +531,13 @@ Item {
                     : !root.syncTarget ? qsTr("Reload local status")
                     : root.selectedProfile.unified ? qsTr("Refresh %1 across all enabled accounts").arg(root.selectedProfile.accountName)
                     : qsTr("Refresh folders and %1 headers for %2").arg(root.selectedFolder.name || qsTr("Inbox")).arg(root.selectedProfile.accountName)
-                implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: qsTr("%1 · F5").arg(text)
                 enabled: !root.lifecycleBlocked && !root.mail.busy && !root.syncing && !root.readingPending
                     && (!root.syncTarget || root.mail.available)
                 onClicked: root.refresh()
             }
-            EmailButton {
+            ToolbarButton {
                 objectName: "emailPreferencesButton"
                 text: qsTr("Preferences")
                 enabled: !root.lifecycleBlocked && !root.downloading && root.preferences.available && !root.preferences.busy
@@ -595,7 +654,7 @@ Item {
                 mail: root.mail
                 profile: root.selectedProfile
                 lifecycleBlocked: root.lifecycleBlocked
-                previewOpen: previewLoader.active || replyDialog.visible || mailtoDialog.visible
+                previewOpen: root.openingDraft || previewLoader.active || replyDialog.visible || mailtoDialog.visible
                 compactRows: root.preferences.density === "compact"
                 onEditingChanged: if (!editing) Qt.callLater(root.reconcileSelection)
                 onCloseRequested: root.closeRequested()
@@ -755,6 +814,20 @@ Item {
     }
 
     Shortcut {
+        sequences: [StandardKey.New]
+        enabled: root.canCompose
+        autoRepeat: false
+        onActivated: root.newMessage()
+    }
+
+    Shortcut {
+        sequence: "F5"
+        enabled: root.commandsReady && refreshButton.visible && refreshButton.enabled
+        autoRepeat: false
+        onActivated: refreshButton.click()
+    }
+
+    Shortcut {
         sequences: [StandardKey.Find]
         enabled: messageList.searchReady && root.canOpenMessage
         onActivated: {
@@ -847,6 +920,75 @@ Item {
                 if (!drafts.editing) {
                     openButton.forceActiveFocus(Qt.TabFocusReason);
                     drafts.reload();
+                }
+            }
+        }
+    }
+
+    ShellAppDialog {
+        id: chooseAccount
+        objectName: "emailComposeDialog"
+        property string scope: ""
+        readonly property var selected: root.composeAccounts.find(row => row.scope === scope)
+        readonly property string context: root.mail.available && !root.lifecycleBlocked && root.selectedProfile.unified
+            ? root.selectedProfileId : ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(478, parent ? parent.width - 32 : 478)
+        title: qsTr("New message")
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        onContextChanged: if (visible) reject()
+        onOpened: accountBox.forceActiveFocus(Qt.TabFocusReason)
+        onClosed: scope = ""
+        onRejected: if (newButton.visible && newButton.enabled) newButton.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: chooseAccount.scope && !chooseAccount.selected
+                    ? qsTr("That account is no longer available. Choose another account.")
+                    : qsTr("Choose the account that will keep this draft.")
+                wrapMode: Text.Wrap
+                color: chooseAccount.scope && !chooseAccount.selected ? ShellTheme.warning : ShellTheme.onSurface
+            }
+            ShellComboBox {
+                id: accountBox
+                objectName: "emailComposeAccount"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: 44
+                model: root.composeAccounts
+                textRole: "label"
+                valueRole: "scope"
+                currentValue: chooseAccount.scope
+                displayText: chooseAccount.selected?.label || qsTr("Choose an account")
+                Accessible.name: qsTr("Draft account")
+                Accessible.description: displayText
+                onModelChanged: if (popup?.visible) popup.close()
+                onActivated: index => chooseAccount.scope = model[index]?.scope || ""
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                EmailButton {
+                    objectName: "emailComposeCancel"
+                    text: qsTr("Cancel")
+                    onClicked: chooseAccount.reject()
+                }
+                Item { Layout.fillWidth: true }
+                EmailButton {
+                    objectName: "emailComposeStart"
+                    highlighted: true
+                    text: qsTr("Compose")
+                    enabled: !!chooseAccount.selected && !root.mail.busy && !root.localBusy
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: {
+                        const account = chooseAccount.selected;
+                        chooseAccount.close();
+                        root.startMessage(account);
+                    }
                 }
             }
         }

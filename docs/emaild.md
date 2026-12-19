@@ -151,6 +151,10 @@ actions require an unlocked desktop.
 
 ## Check your inbox
 
+Press **F5** to use the current toolbar refresh action. In a mailbox this
+checks the selected folder or combined view. When the toolbar shows a local
+reload action, it refreshes the local status instead.
+
 Choose **All Inboxes** and **Sync all** to discover each enabled account's
 folders and load its Inbox headers. **All Sent**, **All Trash** and **All Junk**
 each have a **Sync all** action. Each combined list shows the account and folder
@@ -693,7 +697,10 @@ retain the link.
 
 ## Write a local draft
 
-1. Choose an enabled account, open **Local drafts** and select **New draft**.
+1. Choose **New message** (**New** in a narrow window) or press **Ctrl+N**.
+   An account mailbox uses that account. From a combined mailbox with several
+   eligible accounts, choose an account and select **Compose**. You can also
+   open an account’s **Local drafts** and select **New draft**.
 2. Enter any recipients, a subject and your message. Use **Cc / Bcc** to show
    the extra recipient fields. You can leave fields empty and finish later.
 3. Look for **Saved locally**. Emaild starts an autosave about 650 milliseconds

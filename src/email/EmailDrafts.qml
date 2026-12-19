@@ -18,6 +18,7 @@ Item {
     readonly property bool editing: editor.active
     readonly property EmailComposer composer: editor.item as EmailComposer
     readonly property bool templatesOpen: templates.visible
+    readonly property bool sortOpen: order.popup.visible
     readonly property bool unsavedChanges: templates.dirty || !!templates.pending || (!!composer && composer.unsavedChanges)
     property var rows: []
     property bool more: false
@@ -167,6 +168,10 @@ Item {
         list.currentIndex = index;
         pending = "get";
         mail.requestDraft("get", scope, {draftId: rows[index].draftId});
+    }
+
+    function newDraft() {
+        return {draftId: mail.newDraftId(), revision: "0"};
     }
 
     function begin(draft) {
@@ -335,8 +340,9 @@ Item {
                     visible: !root.selecting
                     highlighted: true
                     text: qsTr("New draft")
+                    Accessible.description: qsTr("New message · Ctrl+N")
                     enabled: root.ready
-                    onClicked: root.begin({draftId: root.mail.newDraftId(), revision: "0"})
+                    onClicked: root.begin(root.newDraft())
                 }
             }
             GridLayout {

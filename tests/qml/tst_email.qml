@@ -661,6 +661,176 @@ TestCase {
         })));
     }
 
+    function test_newMessageCompactAccount() {
+        const window = openWindow({width: 480, height: 480});
+        const mail = window.mail;
+        mail.profiles = mailtoAccounts();
+        window.view.selectFolder("profile-2", "inbox-2");
+        mail.attachmentStore.items = [{id: "previous", name: "previous.txt", size: 14}];
+        const button = findChild(window, "emailNewMessage");
+        tryVerify(() => button.visible && button.enabled);
+        window.update();
+        verify(waitForRendering(button));
+        let right = 0;
+        for (const name of ["CompactBack", "NewMessage", "OpenMessage", "Refresh", "PreferencesButton"]) {
+            const item = findChild(window, "email" + name);
+            const p = item.mapToItem(window.view, 0, 0);
+            verify(p.x >= right && p.x + item.width <= window.width + 0.5, name);
+            right = p.x + item.width;
+        }
+        mouseClick(button);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(window.view.compactPage, 1);
+        verify(window.view.showDrafts && !button.visible);
+        compare(mail.attachmentStore.items.length, 0);
+        compare(draftControl(window, "Identity").displayText, "primary@studio.test");
+        compare(draftControl(window, "To").text, "");
+        compare(draftControl(window, "Body").text, "");
+        compare(mail.writes.length, 0);
+        draftControl(window, "Body").text = "A new message";
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        keyClick(Qt.Key_F5);
+        compare(mail.identifiers, 1);
+        compare(mail.refreshCount, 0);
+        compare(draftControl(window, "Body").text, "A new message");
+        draftControl(window, "Done").click();
+        tryVerify(() => mail.drafts.length === 1);
+        compare(mail.drafts[0].scope, "studio");
+        compare(mail.drafts[0].plainBody, "A new message");
+    }
+
+    function test_newMessageUnifiedChoice() {
+        const window = openWindow();
+        const mail = window.mail;
+        const all = {profileId: "unified-inbox", accountName: "All Inboxes", unified: true, syncEligible: true};
+        const [personal, studio] = mailtoAccounts();
+        mail.profiles = [all, personal, studio];
+        window.view.selectProfile(all.profileId);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        const dialog = findChild(window, "emailComposeDialog");
+        tryCompare(dialog, "opened", true);
+        const account = findChild(dialog, "emailComposeAccount");
+        const start = findChild(dialog, "emailComposeStart");
+        tryCompare(account, "activeFocus", true);
+        verify(!start.enabled && !window.view.canClose);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        keyClick(Qt.Key_F5);
+        compare(mail.identifiers, 0);
+        compare(mail.syncRequests, []);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(window.view.selectedProfileId, all.profileId);
+        findChild(window, "emailNewMessage").click();
+        tryCompare(dialog, "opened", true);
+        account.activated(1);
+        verify(account.displayText.includes("primary@studio.test"));
+        mail.profiles = [all, studio, personal];
+        tryCompare(account, "currentIndex", 0);
+        verify(start.enabled);
+        mail.delayList = true;
+        start.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(window.view.selectedProfileId, studio.profileId);
+        compare(mail.requestedProfileId, studio.profileId);
+        compare(mail.pages.length, 0);
+        compare(mail.identifiers, 1);
+        compare(draftControl(window, "Identity").displayText, "primary@studio.test");
+        compare(mail.writes.length, 0);
+    }
+
+    function test_newMessageUnifiedLostScope() {
+        const window = openWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const all = {profileId: "unified-snoozed", accountName: "Snoozed", unified: true, role: "snoozed"};
+        const [personal, studio] = mailtoAccounts();
+        mail.profiles = [all, personal, studio];
+        window.view.selectProfile(all.profileId);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        const dialog = findChild(window, "emailComposeDialog");
+        tryCompare(dialog, "opened", true);
+        const account = findChild(dialog, "emailComposeAccount");
+        const start = findChild(dialog, "emailComposeStart");
+        account.activated(0);
+        verify(start.enabled);
+        mail.profiles = [all, Object.assign({}, personal, {draftScope: "replacement"}), studio];
+        tryCompare(start, "enabled", false);
+        start.click();
+        compare(mail.identifiers, 0);
+        mail.profiles = [all, Object.assign({}, personal, {syncEligible: false}), studio];
+        tryCompare(account, "count", 1);
+        verify(!start.enabled);
+        mail.available = false;
+        tryCompare(dialog, "visible", false);
+        mail.available = true;
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(window.view.selectedProfileId, studio.profileId);
+        compare(mail.identifiers, 1);
+        verify(!dialog.visible);
+    }
+
+    function test_newMessageLocalDrafts() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        verify(!findChild(window, "emailNewMessage").visible);
+        const sort = draftControl(window, "Sort");
+        sort.popup.open();
+        tryCompare(sort.popup, "opened", true);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        keyClick(Qt.Key_F5);
+        compare(mail.identifiers, 0);
+        compare(mail.refreshCount, 0);
+        sort.popup.close();
+        tryCompare(sort.popup, "visible", false);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        draftControl(window, "Done").click();
+        tryVerify(() => findChild(window, "emailCompose").visible);
+        compare(mail.writes.length, 0);
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        tryVerify(() => !!findChild(window, "emailDraftBody"));
+        compare(mail.identifiers, 2);
+        compare(mail.writes.length, 0);
+    }
+
+    function test_newMessageAndRefreshGuards() {
+        const window = openWindow();
+        const mail = window.mail;
+        const button = findChild(window, "emailNewMessage");
+        verify(!button.visible);
+        mail.profiles = mailtoAccounts();
+        keyClick(Qt.Key_F5);
+        compare(mail.syncRequests, ["profile-1"]);
+        const blocked = () => {
+            keyClick(Qt.Key_N, Qt.ControlModifier);
+            keyClick(Qt.Key_F5);
+            compare(mail.identifiers, 0);
+            compare(mail.syncRequests.length, 1);
+        };
+        window.view.preferencesEditor.showPreferences();
+        tryCompare(window.view.preferencesEditor, "opened", true);
+        blocked();
+        window.view.preferencesEditor.close();
+        mail.busy = true;
+        blocked();
+        mail.busy = false;
+        window.view.lifecycleBlocked = true;
+        blocked();
+        window.view.lifecycleBlocked = false;
+        const list = findChild(window, "emailWideMessages");
+        list.selecting = true;
+        blocked();
+        list.clearSelection();
+        mail.searchActive = true;
+        keyClick(Qt.Key_F5);
+        compare(mail.syncRequests.length, 1);
+        mail.searchActive = false;
+        keyClick(Qt.Key_F5);
+        compare(mail.syncRequests, ["profile-1", "profile-1"]);
+    }
+
     function test_mailtoColdStartAndCancel() {
         const window = openWindow({width: 480, height: 480}, false);
         const mail = window.mail;
