@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HyprShelld.UI
 
-ColumnLayout {
+Item {
     id: browser
     required property var files
     required property bool grid
@@ -18,12 +18,201 @@ ColumnLayout {
     property int hoveredFolder: -2
     property var dragItems: []
     readonly property var selected: row < 0 ? null : files.entry(row)
-    readonly property bool showDate: width >= 520
-    readonly property int dateWidth: width >= 680 ? 210 : 164
-    readonly property int sizeWidth: width >= 460 ? 108 : 78
+    readonly property bool showDate: view.width >= 520
+    readonly property int dateWidth: view.width >= 680 ? 210 : 164
+    readonly property int sizeWidth: view.width >= 460 ? 108 : 78
     readonly property int rowHeight: ControlMetrics.precise ? 38 : ControlMetrics.fluid ? 48 : 44
     signal contextRequested(real x, real y)
-    spacing: 0
+    property bool activePane: true
+    property bool thumbnails: true
+    property bool gallery: false
+    property bool inspector: false
+    property bool columns: false
+    readonly property bool previewOpen: quick.visible
+    readonly property bool tiled: grid || gallery
+    readonly property bool sideBySide: width >= 530
+    readonly property bool childFolder: !!selected?.isFolder && !selected.isLink
+        && !selected.fileName.startsWith(".") && !files.path.includes("/.")
+    readonly property string prefix: files.path === "/" ? "/" : files.path + "/"
+    property string revealName
+    property string revealFolder
+
+    function preview() {
+        if (!activePane || files.busy || !files.count || multiple)
+            return;
+        if (row < 0)
+            select(Math.max(0, view.currentIndex));
+        if (selected)
+            quick.open();
+    }
+
+    function step(delta) {
+        if (row + delta >= 0 && row + delta < files.count)
+            select(row + delta);
+    }
+
+    ShellAppDialog {
+        id: quick
+        objectName: "mediaDialog"
+        title: qsTr("Quick preview")
+        anchors.centerIn: parent
+        parent: Overlay.overlay
+        width: Math.min(900, (parent?.width ?? browser.width) - 24)
+        height: Math.min(740, (parent?.height ?? browser.height) - 24)
+        focus: true
+        modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: browser.focusView()
+        contentItem: ColumnLayout {
+            spacing: 10
+            MediaPreviewPanel {
+                objectName: "previewPanel"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                entry: quick.visible ? browser.selected : null
+                row: browser.row
+                files: browser.files
+                showContent: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ShellButton {
+                    objectName: "previewPrevious"
+                    text: qsTr("Previous")
+                    enabled: browser.row > 0
+                    Layout.fillWidth: true
+                    onClicked: browser.step(-1)
+                }
+                ShellButton {
+                    objectName: "previewNext"
+                    text: qsTr("Next")
+                    enabled: browser.row >= 0 && browser.row + 1 < browser.files.count
+                    Layout.fillWidth: true
+                    onClicked: browser.step(1)
+                }
+                ShellButton {
+                    objectName: "closePreview"
+                    text: qsTr("Close")
+                    Layout.fillWidth: true
+                    onClicked: quick.close()
+                }
+            }
+        }
+    }
+    Shortcut { sequence: "Left"; enabled: browser.activePane && quick.visible; onActivated: browser.step(-1) }
+    Shortcut { sequence: "Right"; enabled: browser.activePane && quick.visible; onActivated: browser.step(1) }
+    Shortcut { sequence: "Space"; enabled: browser.activePane && (quick.visible || view.activeFocus); onActivated: quick.visible ? quick.close() : browser.preview() }
+
+    // Adjacent columns share the normal model's directory checks. Their only
+    // action is to reveal a location in the main list, where edits take place.
+    component Neighbor: ColumnLayout {
+        id: column
+        required property string location
+        property var pane
+        spacing: 6
+        Component.onCompleted: pane = browser.files.createPane(column, location)
+        onLocationChanged: if (pane && location) pane.navigate(location)
+        Label {
+            Layout.fillWidth: true
+            text: column.location
+            textFormat: Text.PlainText
+            elide: Text.ElideLeft
+            color: ShellTheme.onSurfaceMuted
+            font.pixelSize: 12
+        }
+        ListView {
+            id: adjacent
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            enabled: !column.pane?.busy && column.location === column.pane?.path
+            model: column.pane ?? null
+            ScrollBar.vertical: ShellScrollBar {}
+            Label {
+                anchors.centerIn: parent
+                width: parent.width - 10
+                visible: !adjacent.count
+                text: column.pane?.busy ? qsTr("Loading…") : column.pane?.error || qsTr("Empty")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                color: ShellTheme.onSurfaceMuted
+            }
+            delegate: ShellItemDelegate {
+                id: neighbor
+                required property int index
+                required property string fileName
+                required property string kind
+                required property bool isLink
+                required property bool isFolder
+                readonly property string locationPath: (column.location === "/" ? "/" : column.location + "/") + fileName
+                objectName: "neighbor-" + index
+                width: adjacent.width - 9
+                height: browser.rowHeight
+                Accessible.name: fileName
+                selectedOption: locationPath === browser.files.path
+                contentItem: RowLayout {
+                    FileIcon { name: neighbor.kind; link: neighbor.isLink }
+                    Label {
+                        Layout.fillWidth: true
+                        text: neighbor.fileName
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        color: ShellTheme.onSurface
+                    }
+                }
+                onClicked: {
+                    if (isFolder) {
+                        browser.files.navigate(locationPath);
+                    } else {
+                        browser.revealName = fileName;
+                        browser.revealFolder = column.location;
+                        browser.files.navigate(column.location);
+                    }
+                    browser.focusView();
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: parentColumn
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: active ? Math.floor(browser.width * 0.25) : 0
+        active: browser.visible && browser.columns && browser.width >= 750
+            && browser.files.breadcrumbs.length > 1 && !browser.files.path.includes("/.")
+        sourceComponent: Neighbor {
+            location: browser.files.breadcrumbs[browser.files.breadcrumbs.length - 2]?.path ?? ""
+        }
+    }
+    Loader {
+        id: childColumn
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: active ? Math.min(340, Math.floor(browser.width * 0.34)) : 0
+        active: browser.visible && browser.columns && browser.sideBySide && browser.childFolder
+        sourceComponent: Neighbor {
+            location: browser.prefix + (browser.selected?.fileName ?? "")
+        }
+    }
+    MediaPreviewPanel {
+        id: inspectorPanel
+        objectName: "inspectorPanel"
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        visible: browser.sideBySide && (browser.inspector || browser.columns) && !childColumn.active && !browser.gallery
+        width: visible ? Math.min(298, Math.floor(browser.width * 0.33)) : 0
+        files: browser.files
+        entry: browser.selected
+        row: browser.row
+        compact: true
+        showContent: browser.thumbnails
+    }
 
     function focusView() { view.forceActiveFocus(); }
 
@@ -95,7 +284,9 @@ ColumnLayout {
         Drag.onDragFinished: browser.dragItems = []
     }
 
-    onGridChanged: Qt.callLater(() => {
+    onGalleryChanged: if (gallery && row < 0 && files.count) select(0)
+    onActivePaneChanged: if (!activePane) quick.close()
+    onTiledChanged: Qt.callLater(() => {
         if (view.currentIndex >= 0)
             view.positionViewAtIndex(view.currentIndex, GridView.Contain);
     })
@@ -104,11 +295,18 @@ ColumnLayout {
         target: browser.files
         property var previous: []
         function onModelAboutToBeReset() {
+            quick.close();
             previous = browser.multiple ? browser.files.snapshot(browser.rows) : [];
             view.currentIndex = -1;
             browser.rows = [];
         }
         function onSelectRow(row) {
+            if (browser.revealName && browser.revealFolder === browser.files.path)
+                row = browser.files.rowsNamed([browser.revealName])[0] ?? row;
+            browser.revealName = "";
+            browser.revealFolder = "";
+            if (browser.gallery && row < 0 && browser.files.count)
+                row = 0;
             const matched = previous.length ? browser.files.reselect(previous) : [];
             previous = [];
             if (matched.length && (row < 0 || matched.includes(row))) {
@@ -152,256 +350,300 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        visible: !browser.grid
-        Layout.fillWidth: true
-        Layout.leftMargin: 12
-        Layout.rightMargin: 12
-        Layout.preferredHeight: 36
-        Layout.maximumHeight: 36
-        spacing: 10
-        SortHeader { Layout.fillWidth: true; keyName: "name"; title: qsTr("Name") }
-        SortHeader {
-            visible: browser.showDate
-            Layout.preferredWidth: browser.dateWidth
-            keyName: "modified"
-            title: qsTr("Modified")
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: parentColumn.active ? parentColumn.width + 8 : 0
+        anchors.rightMargin: childColumn.active ? childColumn.width + 8 : inspectorPanel.visible ? inspectorPanel.width + 16 : 0
+        spacing: 0
+        MediaPreviewPanel {
+            id: galleryPanel
+            objectName: "galleryPanel"
+            visible: browser.gallery || (!browser.sideBySide && (browser.inspector || browser.columns))
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.maximumHeight: browser.gallery ? browser.height : Math.min(180, browser.height * 0.4)
+            Layout.topMargin: 4
+            Layout.bottomMargin: 6
+            files: browser.files
+            entry: browser.selected
+            row: browser.row
+            compact: !browser.gallery || browser.height < 330
+            showContent: browser.thumbnails
         }
-        SortHeader {
-            Layout.preferredWidth: browser.sizeWidth
-            keyName: "size"
-            title: qsTr("Size")
-        }
-    }
-    Rectangle { visible: !browser.grid; Layout.fillWidth: true; Layout.preferredHeight: 1; color: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45) }
-
-    GridView {
-        id: view
-        objectName: "fileItems"
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        Layout.topMargin: 6
-        clip: true
-        activeFocusOnTab: true
-        focus: true
-        model: browser.files
-        currentIndex: -1
-        cellWidth: browser.grid ? Math.floor(width / Math.max(1, Math.floor(width / 128))) : Math.max(1, width)
-        cellHeight: browser.grid ? browser.rowHeight + 86 : browser.rowHeight
-        boundsBehavior: Flickable.StopAtBounds
-        keyNavigationEnabled: false
-        Accessible.name: qsTr("Folder contents")
-        ScrollBar.vertical: ShellScrollBar {}
-        onCurrentIndexChanged: browser.files.rememberSelection(currentIndex)
-        Keys.onReturnPressed: browser.openSelection()
-        Keys.onEnterPressed: browser.openSelection()
-        Keys.onEscapePressed: browser.select(-1)
-        Keys.onMenuPressed: {
-            if (currentItem)
-                browser.contextRequested(currentItem.x + 10, currentItem.y - contentY + y + 10);
-            else
-                browser.contextRequested(10, y + 10);
-        }
-        Keys.onPressed: event => {
-            if (!count || (event.modifiers & Qt.AltModifier))
-                return;
-            const columns = Math.max(1, Math.floor(width / cellWidth));
-            let next = currentIndex;
-            switch (event.key) {
-            case Qt.Key_Home: next = 0; break;
-            case Qt.Key_End: next = count - 1; break;
-            case Qt.Key_Down: next += columns; break;
-            case Qt.Key_Up: next -= columns; break;
-            case Qt.Key_Right: next += effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1; break;
-            case Qt.Key_Left: next += effectiveLayoutDirection === Qt.RightToLeft ? 1 : -1; break;
-            case Qt.Key_Space:
-                browser.select(Math.max(0, currentIndex), Qt.ControlModifier);
-                event.accepted = true;
-                return;
-            default: return;
+        RowLayout {
+            visible: !browser.tiled
+            Layout.fillWidth: true
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.preferredHeight: 36
+            Layout.maximumHeight: 36
+            spacing: 10
+            SortHeader { Layout.fillWidth: true; keyName: "name"; title: qsTr("Name") }
+            SortHeader {
+                visible: browser.showDate
+                Layout.preferredWidth: browser.dateWidth
+                keyName: "modified"
+                title: qsTr("Modified")
             }
-            if (currentIndex < 0 && event.key !== Qt.Key_End)
-                next = 0;
-            next = Math.max(0, Math.min(count - 1, next));
-            if (event.modifiers & Qt.ControlModifier)
-                currentIndex = next;
-            else
-                browser.select(next, event.modifiers);
-            event.accepted = true;
+            SortHeader {
+                visible: view.width >= 315
+                Layout.preferredWidth: browser.sizeWidth
+                keyName: "size"
+                title: qsTr("Size")
+            }
         }
+        Rectangle { visible: !browser.tiled; Layout.fillWidth: true; Layout.preferredHeight: 1; color: ControlMetrics.highContrast ? ShellTheme.outlineStrong : Qt.alpha(ShellTheme.outline, 0.45) }
 
-        TapHandler {
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onTapped: (point, button) => {
-                if (view.indexAt(point.position.x + view.contentX, point.position.y + view.contentY) !== -1)
+        GridView {
+            id: view
+            objectName: "fileItems"
+            Layout.fillWidth: true
+            Layout.fillHeight: !browser.gallery
+            Layout.preferredHeight: browser.gallery ? Math.min(108, browser.height * 0.4) : -1
+            Layout.topMargin: 6
+            clip: true
+            activeFocusOnTab: true
+            focus: true
+            model: browser.files
+            currentIndex: -1
+            flow: browser.gallery ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
+            cellWidth: browser.gallery ? 114 : browser.tiled ? Math.floor(width / Math.max(1, Math.floor(width / 128))) : Math.max(1, width)
+            cellHeight: browser.gallery ? Math.max(1, height) : browser.tiled ? browser.rowHeight + 86 : browser.rowHeight
+            boundsBehavior: Flickable.StopAtBounds
+            keyNavigationEnabled: false
+            Accessible.name: qsTr("Folder contents")
+            ScrollBar.vertical: ShellScrollBar {}
+            onCurrentIndexChanged: browser.files.rememberSelection(currentIndex)
+            Keys.onReturnPressed: browser.openSelection()
+            Keys.onEnterPressed: browser.openSelection()
+            Keys.onEscapePressed: browser.select(-1)
+            Keys.onMenuPressed: {
+                if (currentItem)
+                    browser.contextRequested(currentItem.mapToItem(browser, 10, 10).x, currentItem.mapToItem(browser, 10, 10).y);
+                else
+                    browser.contextRequested(10, y + 10);
+            }
+            Keys.onPressed: event => {
+                if (!browser.activePane || !count || (event.modifiers & Qt.AltModifier))
                     return;
-                browser.focusView();
-                browser.select(-1);
-                if (button === Qt.RightButton)
-                    browser.contextRequested(point.position.x, point.position.y + view.y);
+                const columns = Math.max(1, Math.floor(width / cellWidth));
+                let next = currentIndex;
+                switch (event.key) {
+                case Qt.Key_Home: next = 0; break;
+                case Qt.Key_End: next = count - 1; break;
+                case Qt.Key_Down: next += columns; break;
+                case Qt.Key_Up: next -= columns; break;
+                case Qt.Key_Right: next += effectiveLayoutDirection === Qt.RightToLeft ? -1 : 1; break;
+                case Qt.Key_Left: next += effectiveLayoutDirection === Qt.RightToLeft ? 1 : -1; break;
+                case Qt.Key_Space:
+                    if (event.modifiers & Qt.ControlModifier)
+                        browser.select(Math.max(0, currentIndex), Qt.ControlModifier);
+                    else
+                        browser.preview();
+                    event.accepted = true;
+                    return;
+                default: return;
+                }
+                if (currentIndex < 0 && event.key !== Qt.Key_End)
+                    next = 0;
+                next = Math.max(0, Math.min(count - 1, next));
+                if (event.modifiers & Qt.ControlModifier)
+                    currentIndex = next;
+                else
+                    browser.select(next, event.modifiers);
+                event.accepted = true;
             }
-        }
 
-        delegate: ShellItemDelegate {
-            id: tile
-            required property int index
-            required property string fileName
-            required property bool isFolder
-            required property bool isLink
-            required property string sizeText
-            required property date modified
-            required property string kind
-
-            objectName: "file-" + index
-            width: view.cellWidth
-            height: view.cellHeight
-            selectedOption: browser.rows.includes(index) || browser.hoveredFolder === index
-            padding: browser.grid ? 6 : 12
-            focusPolicy: Qt.NoFocus
-            Accessible.name: fileName
-            Accessible.description: isLink ? qsTr("Symbolic link") : isFolder ? qsTr("Folder") : sizeText
-            Accessible.onPressAction: browser.files.activate(index)
-            MouseArea {
-                anchors.fill: parent
+            TapHandler {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: mouse => {
+                onTapped: (point, button) => {
+                    if (view.indexAt(point.position.x + view.contentX, point.position.y + view.contentY) !== -1)
+                        return;
                     browser.focusView();
-                    if (mouse.button === Qt.RightButton) {
-                        if (!browser.rows.includes(tile.index))
-                            browser.select(tile.index);
-                        const pos = tile.mapToItem(browser, mouse.x, mouse.y);
-                        browser.contextRequested(pos.x, pos.y);
-                    } else {
-                        browser.select(tile.index, mouse.modifiers);
+                    browser.select(-1);
+                    if (button === Qt.RightButton)
+                        browser.contextRequested(view.mapToItem(browser, point.position).x, view.mapToItem(browser, point.position).y);
+                }
+            }
+
+            delegate: ShellItemDelegate {
+                id: tile
+                required property int index
+                required property string fileName
+                required property bool isFolder
+                required property bool isLink
+                required property string sizeText
+                required property date modified
+                required property string kind
+
+                objectName: "file-" + index
+                width: view.cellWidth
+                height: view.cellHeight
+                selectedOption: browser.rows.includes(index) || browser.hoveredFolder === index
+                padding: browser.tiled ? 6 : 12
+                focusPolicy: Qt.NoFocus
+                Accessible.name: fileName
+                Accessible.description: isLink ? qsTr("Symbolic link") : isFolder ? qsTr("Folder") : sizeText
+                Accessible.onPressAction: browser.files.activate(index)
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: mouse => {
+                        browser.focusView();
+                        if (mouse.button === Qt.RightButton) {
+                            if (!browser.rows.includes(tile.index))
+                                browser.select(tile.index);
+                            const pos = tile.mapToItem(browser, mouse.x, mouse.y);
+                            browser.contextRequested(pos.x, pos.y);
+                        } else {
+                            browser.select(tile.index, mouse.modifiers);
+                        }
+                    }
+                    onDoubleClicked: mouse => {
+                        if (mouse.button === Qt.LeftButton && !mouse.modifiers)
+                            browser.files.activate(tile.index);
                     }
                 }
-                onDoubleClicked: mouse => {
-                    if (mouse.button === Qt.LeftButton && !mouse.modifiers)
-                        browser.files.activate(tile.index);
+                DragHandler {
+                    target: null
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                    onActiveChanged: if (active) browser.startDrag(tile.index)
+                }
+                ToolTip.visible: hovered && caption.truncated
+                ToolTip.delay: 650
+                ToolTip.text: tile.fileName.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                contentItem: GridLayout {
+                    columns: browser.tiled ? 1 : 4
+                    columnSpacing: 10
+                    rowSpacing: 4
+                    Item {
+                        Layout.alignment: Qt.AlignCenter
+                        Layout.preferredHeight: browser.tiled ? (browser.gallery ? 44 : 60) : 25
+                        Layout.preferredWidth: Layout.preferredHeight
+                        FileIcon {
+                            anchors.fill: parent
+                            visible: !thumbImage.ready
+                            name: tile.kind
+                            link: tile.isLink
+                            ink: tile.kind === "pdf" ? ShellTheme.error
+                                : tile.kind === "image" ? ShellTheme.success : ShellTheme.accentText
+                        }
+                        MediaImage {
+                            id: thumbImage
+                            objectName: "thumbnail-" + tile.index
+                            anchors.fill: parent
+                            thumbnail: true
+                            kind: tile.kind
+                            revision: tile.modified.getTime()
+                            path: browser.thumbnails && !tile.isLink && !tile.isFolder
+                                && !tile.fileName.startsWith(".") && !browser.files.path.includes("/.")
+                                && tile.y < view.contentY + view.height && tile.y + tile.height > view.contentY
+                                && tile.x < view.contentX + view.width && tile.x + tile.width > view.contentX
+                                ? browser.prefix + tile.fileName : ""
+                        }
+                    }
+                    Label {
+                        id: caption
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: browser.tiled ? Qt.AlignTop : Qt.AlignVCenter
+                        Layout.preferredHeight: browser.tiled && !browser.gallery ? 40 : implicitHeight
+                        text: tile.fileName
+                        textFormat: Text.PlainText
+                        font.pixelSize: 14
+                        font.weight: tile.selectedOption ? Font.DemiBold : Font.Normal
+                        color: tile.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
+                        maximumLineCount: browser.tiled && !browser.gallery ? 2 : 1
+                        horizontalAlignment: browser.tiled ? Text.AlignHCenter : Text.AlignLeft
+                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: browser.tiled ? Text.WrapAnywhere : Text.NoWrap
+                        elide: browser.tiled ? Text.ElideRight : Text.ElideMiddle
+                    }
+                    Label {
+                        visible: !browser.tiled && browser.showDate
+                        Layout.preferredWidth: browser.dateWidth
+                        Layout.minimumWidth: browser.dateWidth
+                        text: isNaN(tile.modified.getTime()) ? "—" : ShellTime.formatDateTime(tile.modified, ShellTime.showSeconds)
+                        color: ShellTheme.onSurfaceMuted
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                    }
+                    Label {
+                        visible: !browser.tiled && view.width >= 315
+                        Layout.preferredWidth: browser.sizeWidth
+                        Layout.minimumWidth: browser.sizeWidth
+                        text: tile.isFolder ? "—" : tile.sizeText
+                        color: ShellTheme.onSurfaceMuted
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                    }
+                }
+                Rectangle {
+                    visible: view.currentIndex === tile.index && view.activeFocus && (ControlMetrics.highContrast || browser.multiple || !tile.selectedOption)
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.color: ControlMetrics.focusColor
+                    border.width: ControlMetrics.focusWidth
+                    radius: ControlMetrics.fieldRadius
                 }
             }
-            DragHandler {
-                target: null
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-                onActiveChanged: if (active) browser.startDrag(tile.index)
-            }
-            ToolTip.visible: hovered && caption.truncated
-            ToolTip.delay: 650
-            ToolTip.text: tile.fileName.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-            contentItem: GridLayout {
-                columns: browser.grid ? 1 : 4
-                columnSpacing: 10
-                rowSpacing: 4
-                FileIcon {
-                    name: tile.kind
-                    link: tile.isLink
-                    Layout.alignment: Qt.AlignCenter
-                    Layout.preferredHeight: browser.grid ? 60 : 25
-                    Layout.preferredWidth: Layout.preferredHeight
-                    ink: tile.kind === "pdf" ? ShellTheme.error
-                        : tile.kind === "image" ? ShellTheme.success : ShellTheme.accentText
-                }
-                Label {
-                    id: caption
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.alignment: browser.grid ? Qt.AlignTop : Qt.AlignVCenter
-                    Layout.preferredHeight: browser.grid ? 40 : implicitHeight
-                    text: tile.fileName
-                    textFormat: Text.PlainText
-                    font.pixelSize: 14
-                    font.weight: tile.selectedOption ? Font.DemiBold : Font.Normal
-                    color: tile.selectedOption ? ShellTheme.accentText : ShellTheme.onSurface
-                    maximumLineCount: browser.grid ? 2 : 1
-                    horizontalAlignment: browser.grid ? Text.AlignHCenter : Text.AlignLeft
-                    verticalAlignment: Text.AlignVCenter
-                    wrapMode: browser.grid ? Text.WrapAnywhere : Text.NoWrap
-                    elide: browser.grid ? Text.ElideRight : Text.ElideMiddle
-                }
-                Label {
-                    visible: !browser.grid && browser.showDate
-                    Layout.preferredWidth: browser.dateWidth
-                    Layout.minimumWidth: browser.dateWidth
-                    text: isNaN(tile.modified.getTime()) ? "—" : ShellTime.formatDateTime(tile.modified, ShellTime.showSeconds)
-                    color: ShellTheme.onSurfaceMuted
-                    elide: Text.ElideRight
-                    font.pixelSize: 12
-                }
-                Label {
-                    visible: !browser.grid
-                    Layout.preferredWidth: browser.sizeWidth
-                    Layout.minimumWidth: browser.sizeWidth
-                    text: tile.isFolder ? "—" : tile.sizeText
-                    color: ShellTheme.onSurfaceMuted
-                    elide: Text.ElideRight
-                    font.pixelSize: 12
-                }
-            }
-            Rectangle {
-                visible: view.currentIndex === tile.index && view.activeFocus && (ControlMetrics.highContrast || browser.multiple || !tile.selectedOption)
-                anchors.fill: parent
-                color: "transparent"
-                border.color: ControlMetrics.focusColor
-                border.width: ControlMetrics.focusWidth
-                radius: ControlMetrics.fieldRadius
-            }
-        }
 
-        DropArea {
-            id: target
-            objectName: "fileDrop"
-            parent: view
-            anchors.fill: parent
-            z: 5
-            onEntered: drag => {
-                if (!drag.hasUrls || !browser.files.valid || !(drag.supportedActions & Qt.CopyAction)) {
-                    drag.accepted = false;
-                    return;
-                }
-                browser.hoveredFolder = browser.folderAt(drag.x, drag.y);
-                drag.accept(Qt.CopyAction);
-            }
-            onPositionChanged: drag => browser.hoveredFolder = browser.folderAt(drag.x, drag.y)
-            onExited: browser.hoveredFolder = -2
-            onDropped: drop => {
-                const folder = browser.folderAt(drop.x, drop.y);
-                browser.hoveredFolder = -2;
-                // Native drops can lose their source object. Only the active
-                // selection can be moved, and the incoming paths must match.
-                const outgoing = dragSource.Drag.mimeData["text/uri-list"];
-                const urls = drop.urls;
-                const internal = dragSource.Drag.active && browser.dragItems.length > 0
-                    && (!drop.source || drop.source === dragSource)
-                    && outgoing?.length === urls.length
-                    && outgoing.every((url, i) => String(url) === String(urls[i]));
-                const sources = internal ? browser.dragItems : browser.actions.dropSources(urls);
-                if (sources.length) {
-                    drop.accept(Qt.CopyAction);
-                    browser.dropRequested(sources, folder, internal);
-                } else {
-                    drop.accepted = false;
-                }
-            }
-            Rectangle {
+            DropArea {
+                id: target
+                objectName: "fileDrop"
+                parent: view
                 anchors.fill: parent
-                visible: browser.hoveredFolder === -1
-                color: "transparent"
-                radius: ControlMetrics.fieldRadius
-                border.color: ControlMetrics.focusColor
-                border.width: ControlMetrics.focusWidth
+                z: 5
+                onEntered: drag => {
+                    if (!drag.hasUrls || !browser.files.valid || !(drag.supportedActions & Qt.CopyAction)) {
+                        drag.accepted = false;
+                        return;
+                    }
+                    browser.hoveredFolder = browser.folderAt(drag.x, drag.y);
+                    drag.accept(Qt.CopyAction);
+                }
+                onPositionChanged: drag => browser.hoveredFolder = browser.folderAt(drag.x, drag.y)
+                onExited: browser.hoveredFolder = -2
+                onDropped: drop => {
+                    const folder = browser.folderAt(drop.x, drop.y);
+                    browser.hoveredFolder = -2;
+                    // Native drops can lose their source object. Only the active
+                    // selection can be moved, and the incoming paths must match.
+                    const outgoing = dragSource.Drag.mimeData["text/uri-list"];
+                    const urls = drop.urls;
+                    const internal = dragSource.Drag.active && browser.dragItems.length > 0
+                        && (!drop.source || drop.source === dragSource)
+                        && outgoing?.length === urls.length
+                        && outgoing.every((url, i) => String(url) === String(urls[i]));
+                    const sources = internal ? browser.dragItems : browser.actions.dropSources(urls);
+                    if (sources.length) {
+                        drop.accept(Qt.CopyAction);
+                        browser.dropRequested(sources, folder, internal);
+                    } else {
+                        drop.accepted = false;
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: browser.hoveredFolder === -1
+                    color: "transparent"
+                    radius: ControlMetrics.fieldRadius
+                    border.color: ControlMetrics.focusColor
+                    border.width: ControlMetrics.focusWidth
+                }
             }
-        }
 
-        Label {
-            visible: !view.count
-            anchors.centerIn: parent
-            width: parent.width - 24
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
-            color: ShellTheme.onSurfaceMuted
-            font.pixelSize: 15
-            text: browser.files.busy ? qsTr("Loading…") : browser.files.valid
-                ? qsTr("This folder is empty") : qsTr("Choose a folder from Places")
+            Label {
+                visible: !view.count
+                anchors.centerIn: parent
+                width: parent.width - 24
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                color: ShellTheme.onSurfaceMuted
+                font.pixelSize: 15
+                text: browser.files.busy ? qsTr("Loading…") : browser.files.valid
+                    ? qsTr("This folder is empty") : qsTr("Choose a folder from Places")
+            }
         }
     }
 }

@@ -4514,6 +4514,11 @@ qt_add_executable(hyprshelld-files-model-test file_model_test.cpp)
 target_link_libraries(hyprshelld-files-model-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-model COMMAND hyprshelld-files-model-test)
 
+qt_add_executable(hyprshelld-files-media-test file_media_test.cpp)
+target_link_libraries(hyprshelld-files-media-test PRIVATE hyprshelld-files-core Qt6::Test Qt6::Quick)
+add_test(NAME files-media COMMAND hyprshelld-files-media-test)
+set_tests_properties(files-media PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
 foreach(part IN ITEMS details recovery)
     qt_add_executable(hyprshelld-files-${part}-test file_${part}_test.cpp)
     target_link_libraries(hyprshelld-files-${part}-test PRIVATE hyprshelld-files-core Qt6::Test)

@@ -43,7 +43,7 @@ Item {
     property bool enteringPath: false
     readonly property bool ready: enabled && !files.mutating && !opener.busy && !recovery.busy
     readonly property bool canEdit: ready && files.valid && !files.busy
-    readonly property bool shortcuts: activePane && visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
+    readonly property bool shortcuts: activePane && visible && !browser.previewOpen && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
     readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
     readonly property var selection: browser.selected
@@ -70,6 +70,8 @@ Item {
         browser.focusView();
     }
     function switchView(asGrid) {
+        browser.gallery = false;
+        browser.columns = false;
         grid = asGrid;
         browser.focusView();
     }
@@ -122,6 +124,9 @@ Item {
     Shortcut { sequence: "F2"; enabled: root.shortcuts && root.canEdit && (browser.multiple || !!root.selection?.canRename); onActivated: operations.rename() }
     Shortcut { sequence: "Ctrl+1"; enabled: root.shortcuts; onActivated: root.switchView(false) }
     Shortcut { sequence: "Ctrl+2"; enabled: root.shortcuts; onActivated: root.switchView(true) }
+    Shortcut { sequence: "Ctrl+3"; enabled: root.shortcuts; onActivated: { root.switchView(false); browser.columns = true; } }
+    Shortcut { sequence: "Ctrl+4"; enabled: root.shortcuts; onActivated: { root.switchView(false); browser.gallery = true; } }
+    Shortcut { sequence: "Ctrl+I"; enabled: root.shortcuts; onActivated: browser.inspector = !browser.inspector }
     Shortcut { sequence: "Ctrl+H"; enabled: root.shortcuts && root.canEdit; onActivated: root.files.showHidden = !root.files.showHidden }
     Shortcut { sequences: ["F5", "Ctrl+R"]; enabled: root.shortcuts; onActivated: root.files.refresh() }
     Shortcut { sequence: "Alt+Left"; enabled: root.shortcuts && root.files.canBack; onActivated: root.files.back() }
@@ -412,6 +417,35 @@ Item {
                 }
                 MenuAction { visible: !menu.contextual; text: qsTr("Toggle split view"); onClicked: root.split() }
                 MenuAction { visible: !menu.contextual; text: qsTr("New folder…"); enabled: root.canEdit; onClicked: dialogs.edit(-1) }
+                MenuAction {
+                    visible: !browser.multiple && root.files.count > 0
+                    text: qsTr("Quick preview")
+                    onClicked: browser.preview()
+                }
+                MenuAction {
+                    visible: !menu.contextual
+                    selectedOption: browser.columns
+                    text: qsTr("Columns")
+                    onClicked: { root.switchView(false); browser.columns = true; }
+                }
+                MenuAction {
+                    visible: !menu.contextual
+                    selectedOption: browser.gallery
+                    text: qsTr("Gallery")
+                    onClicked: { root.switchView(false); browser.gallery = true; }
+                }
+                MenuAction {
+                    visible: !menu.contextual
+                    selectedOption: browser.inspector
+                    text: browser.inspector ? qsTr("Hide inspector") : qsTr("Show inspector")
+                    onClicked: browser.inspector = !browser.inspector
+                }
+                MenuAction {
+                    visible: !menu.contextual
+                    selectedOption: browser.thumbnails
+                    text: browser.thumbnails ? qsTr("Hide thumbnails") : qsTr("Show thumbnails")
+                    onClicked: browser.thumbnails = !browser.thumbnails
+                }
                 MenuAction { visible: !menu.contextual; text: qsTr("Go to folder…"); onClicked: root.enterPath() }
                 MenuAction { visible: !menu.contextual; text: qsTr("Refresh"); onClicked: root.files.refresh() }
                 MenuAction {
@@ -650,6 +684,7 @@ Item {
                     }
                     FileBrowser {
                         id: browser
+                        activePane: root.activePane
                         objectName: "browser"
                         Layout.fillWidth: true
                         Layout.fillHeight: true

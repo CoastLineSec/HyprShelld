@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void sortBy(const QString &key);
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE QString previewText(int row) const;
     Q_INVOKABLE QVariantMap entry(int row) const;
     // Selection snapshots use the displayed list only. Verify sources again before queueing work.
     Q_INVOKABLE QVariantList snapshot(const QVariantList &rows) const;

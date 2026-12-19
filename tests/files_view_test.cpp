@@ -1,5 +1,6 @@
 #include "files/document_opener.h"
 #include "files/file_model.h"
+#include "files/media_preview.h"
 #include "files/folder_requests.h"
 #include "files/file_details.h"
 #include "files/file_recovery.h"
@@ -145,6 +146,7 @@ private slots:
         });
         transfers.setEnabled(true);
         opener.setEnabled(true);
+        MediaPreview::install(&engine);
         engine.addImportPath(FILES_QML_PATH);
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)}, {"opener", QVariant::fromValue(&opener)},
                                      {"actions", QVariant::fromValue(&actions)},
@@ -541,6 +543,41 @@ private slots:
         QDBusReply<bool> reply(result);
         QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
         QVERIFY(!reply.value());
+    }
+
+    void mediaViews()
+    {
+        const auto folder = home.filePath("Pictures/Portfolio");
+        QVERIFY(home.mkpath(folder));
+        QImage photo(320, 200, QImage::Format_RGB32);
+        for (int y = 0; y < photo.height(); ++y)
+            for (int x = 0; x < photo.width(); ++x)
+                photo.setPixelColor(x, y, QColor(28 + x / 4, 80 + y / 2, 176 + x / 5));
+        QVERIFY(photo.save(folder + "/Ocean.png"));
+        QVERIFY(write(folder + "/Readme.txt", "Photo notes"));
+        files.navigate(folder);
+        QTRY_VERIFY(!files.busy() && files.path() == folder && files.count() == 2);
+        click("file-0");
+        QTest::keyClick(window, Qt::Key_4, Qt::ControlModifier);
+        QTRY_VERIFY(item("galleryPanel"));
+        QTest::qWait(650);
+        capture("gallery");
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier);
+        QTRY_VERIFY(item("inspectorPanel"));
+        click("file-1");
+        QCOMPARE(files.previewText(1), "Photo notes");
+        capture("inspector");
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(item("closePreview"));
+        capture("preview");
+        click("closePreview");
+        QTRY_VERIFY(!item("closePreview"));
+        QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+        QTest::qWait(150);
+        capture("columns");
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_I, Qt::ControlModifier);
     }
 
     void folderRouting()

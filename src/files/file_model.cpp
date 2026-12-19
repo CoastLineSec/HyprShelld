@@ -1,4 +1,5 @@
 #include "file_model.h"
+#include "media_preview.h"
 #include "transfer_engine.h"
 
 #include <QCollator>
@@ -313,6 +314,12 @@ QVariant FileModel::data(const QModelIndex &index, int role) const
     case CanOpenWith: return item.usable && item.size >= 0;
     default: return {};
     }
+}
+
+QString FileModel::previewText(int row) const
+{
+    const auto rows = snapshot({row});
+    return rows.isEmpty() ? QString{} : MediaPreview::text(rows.first().toMap().value("path").toString());
 }
 
 QVariantMap FileModel::entry(int row) const

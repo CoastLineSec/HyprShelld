@@ -1,6 +1,7 @@
 #include "application/first_party_application_lifecycle.h"
 #include "document_opener.h"
 #include "file_model.h"
+#include "media_preview.h"
 #include "folder_requests.h"
 #include <QDir>
 #include <QThread>
@@ -143,6 +144,7 @@ int main(int argc, char **argv)
     }
 
     QQmlApplicationEngine engine;
+    MediaPreview::install(&engine);
     auto createWindow = [&]() -> QWindow * {
         if (windows.size() >= 16)
             return nullptr;

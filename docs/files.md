@@ -169,3 +169,20 @@ chooser. You can also run `hyprshelld-files ~/Documents` to open one folder.
 While running as the default directory handler, Files accepts **Show in
 Folder** requests over FileManager1 if another file manager does not already
 own that service.
+
+## Preview a document, image or video
+
+Press **Space** to preview the selection. Use the arrow keys to step through
+items. The preview can show bounded text, images, PDF pages and video frames.
+Image and video previews use FFmpeg. If a decoder is unavailable or a file
+cannot be previewed safely, Files keeps its icon.
+
+Choose **Columns** (**Ctrl+3**) to see adjacent folders or **Gallery**
+(**Ctrl+4**) to browse visually. **Ctrl+I** toggles the inspector. Extra
+columns and the inspector need room beside the listing. Widen the pane or
+use Space in a small window. Return to List or Grid with **Ctrl+1** or
+**Ctrl+2**.
+
+Choose **Hide thumbnails** in More actions to suppress automatic previews
+in the pane. Hidden paths, symbolic links and unsupported filesystems,
+including remote shares, are excluded from media decoding.

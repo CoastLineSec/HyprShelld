@@ -28,6 +28,7 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
 checkdepends=('hunspell' 'python-gobject' 'dbus-python' 'python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify'
   'pipewire-pulse' 'wireplumber')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
+  'ffmpeg: image and video previews in Files'
   'xdg-terminal-exec: use the selected desktop terminal in Files'
   'hunspell: Hunspell dictionary support for Emaild through Enchant'
   'hunspell-en_us: US English spelling dictionary for Emaild with Hunspell'
