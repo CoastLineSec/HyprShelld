@@ -254,7 +254,8 @@ delivered. The saved metadata is preparation for Emaild, not an enabled mail
 application. After connecting, use **Enable in Emaild** on the Email card to
 create a generation-bound profile. This explicit second action does not read
 folders or messages. **Allow Emaild to run in the background** permits
-checks with the window closed. Refresh stays manual until you
+checks and [delivery of messages you schedule](emaild.md#send-later)
+with the window closed. Refresh stays manual until you
 [schedule inbox checks](emaild.md#schedule-inbox-checks) in Emaild.
 [New mail notifications](emaild.md#new-mail-notifications) require separate
 opt-in for each scheduled account.
@@ -658,8 +659,8 @@ Browser accounts verify identity/session only. Calendar-only accounts repeat
 calendar discovery. Attached services have their own **Check calendars**,
 **Check email** and **Check files** actions so one unavailable endpoint does not
 hide the state of the others. These checks do not enable a consumer. Previously
-enabled calendar synchronization and scheduled Emaild inbox checks can continue
-independently. A connection check alone retrieves no messages or files.
+enabled calendar synchronization, scheduled Emaild inbox checks and scheduled
+sends can continue independently. A connection check alone retrieves no messages or files.
 
 | Status | What it means |
 | --- | --- |
@@ -818,8 +819,8 @@ it; local cancellation cannot guarantee remote revocation.
 
 Opening the page reads local account metadata. It does not open your browser,
 unlock the keyring, or validate every account online. Only explicit account
-actions start those operations. Calendar sharing and scheduled Emaild inbox
-checks can run independently once enabled. No remote avatar is downloaded.
+actions start those operations. Calendar sharing, scheduled Emaild inbox
+checks and scheduled sends can run independently once enabled. No remote avatar is downloaded.
 
 Non-secret metadata is stored in
 `$XDG_DATA_HOME/hyprshelld/accounts/accounts.json` (normally

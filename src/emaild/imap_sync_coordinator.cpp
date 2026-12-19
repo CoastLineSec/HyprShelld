@@ -209,6 +209,8 @@ bool ImapSyncCoordinator::request(EmailProfileBinding binding,
        (!supportsSubmission(binding.adapterKind) ||
         (native ? !runtime_.submissionAdapter : !runtime_.smtpSubmit) ||
         target.id != u"sent" || target.read || target.older ||
+        (!target.submission->scheduleId.isEmpty() &&
+         (!binding.backgroundEnabled || target.submission->action != OutboxOperation::Action::Send)) ||
         !EmailStorage::validOpaqueId(target.submission->outboxId))) ||
       active_.contains(binding.profileId) ||
       active_.size() >= options_.maximumActiveProfiles)
@@ -789,7 +791,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSmtpSubmission(
   };
   EmailSyncOutcome result{QStringLiteral("metadata-ready"), {}};
   if (operation.action == OutboxOperation::Action::Send) {
-    attempt = storage_.beginSubmission(scope, id, true);
+    attempt = storage_.beginSubmission(scope, id, true, operation.scheduleId);
     if (!attempt.ok())
       return storageFailure(attempt, cancel);
 
@@ -884,7 +886,7 @@ EmailSyncOutcome ImapSyncCoordinator::runSubmission(
   // the submission. The last response may have been lost after acceptance.
   const bool sending = operation.action == OutboxOperation::Action::Send;
   if (sending) {
-    attempt = storage_.beginSubmission(scope, id, true);
+    attempt = storage_.beginSubmission(scope, id, true, operation.scheduleId);
     if (!attempt.ok())
       return storageFailure(attempt, cancel);
   }

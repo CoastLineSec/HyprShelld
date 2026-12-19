@@ -95,6 +95,15 @@ namespace {
           {QStringLiteral("issue"), entry.issue}};
 }
 
+void addSchedule(QVariantMap &row, const OutboxEntry &entry) {
+  if (entry.scheduleId.isEmpty())
+    return;
+  row.insert(QStringLiteral("scheduleId"), entry.scheduleId);
+  row.insert(QStringLiteral("scheduledUtcMs"), entry.scheduledUtcMs);
+  row.insert(QStringLiteral("timeZone"), entry.timeZone);
+  row.insert(QStringLiteral("scheduleHeld"), entry.scheduleHeld);
+}
+
 [[nodiscard]] bool parseDraftAttachments(const QVariant &value,
                                          QVector<DraftAttachment> &files) {
   // Only an explicit empty list removes every file. Never coerce malformed
@@ -583,6 +592,10 @@ EmailEngineService::EmailEngineService(EmailStorage &storage, QObject *parent,
     : QObject(parent), storage_(storage),
       verifyApplicationPeer_(std::move(verifyApplicationPeer)) {
   searchPool_.setMaxThreadCount(1);
+  deliveryTimer_.setSingleShot(true);
+  deliveryTimer_.setTimerType(Qt::PreciseTimer);
+  deliveryCutoff_ = storage_.scheduleNowMs();
+  connect(&deliveryTimer_, &QTimer::timeout, this, &EmailEngineService::runScheduledSends);
   syncTimer_.setSingleShot(true);
   syncTimer_.setTimerType(Qt::PreciseTimer);
   connect(&syncTimer_, &QTimer::timeout, this, &EmailEngineService::runScheduledSync);
@@ -620,6 +633,8 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   authorityAvailable_ = available;
   if (!available) {
     syncTimer_.stop();
+    deliveryTimer_.stop();
+    deliveries_.clear();
     schedules_.clear();
     openRequest_.reset();
     if (notifications_)
@@ -628,6 +643,7 @@ void EmailEngineService::setAuthorityAvailable(const bool available) {
   }
   emit AuthorityChanged(available);
   if (available) {
+    deliveryCutoff_ = storage_.scheduleNowMs();
     const auto revision = storage_.snapshot().revision;
     if (revision != 0)
       emit SnapshotChanged(revision);
@@ -757,7 +773,10 @@ void EmailEngineService::dispatchNotificationChange(const std::shared_ptr<Notifi
 void EmailEngineService::setSyncConditions(SyncConditions conditions) {
   if (conditions_ == conditions)
     return;
+  if (conditions_.sleeping && !conditions.sleeping)
+    deliveryCutoff_ = storage_.scheduleNowMs();
   conditions_ = conditions;
+  armDeliveries();
   scheduleNext();
   if (!schedules_.isEmpty())
     emit SyncStatusChanged();
@@ -770,12 +789,21 @@ void EmailEngineService::reconcileSchedules() {
   schedulesEnabled_ = snapshot.revision && !snapshot.quiesced &&
                       snapshot.preferences.backgroundEnabled;
   QMap<QString, SyncSchedule> next;
+  deliveries_.clear();
   bool scheduled = false;
   for (const auto &profile : snapshot.profiles) {
     const auto &binding = profile.binding;
     if (!hasMailbox(profile) || !binding.backgroundEnabled)
       continue;
     scheduled |= profile.syncSettings.intervalMinutes != 0;
+    if (schedulesEnabled_ && profile.queuedOutbox && supportsSubmission(binding.adapterKind)) {
+      const auto item = storage_.nextScheduledSend(
+          {binding.profileId, binding.bindingReceipt, binding.bindingGeneration});
+      if (item.ok() && item.next)
+        deliveries_.insert(binding.profileId, *item.next);
+      // A failed read must not erase the login hint for a pending send.
+      scheduled |= !item.ok() || item.next.has_value();
+    }
     auto previous = schedules_.value(binding.profileId);
     if (previous.binding.bindingReceipt != binding.bindingReceipt ||
         previous.binding.bindingGeneration != binding.bindingGeneration ||
@@ -784,6 +812,9 @@ void EmailEngineService::reconcileSchedules() {
     next.insert(binding.profileId, previous);
   }
   schedules_ = std::move(next);
+  attemptedDeliveries_.removeIf([this](const auto &entry) {
+    return deliveries_.value(entry.key()).scheduleId != entry.value();
+  });
   if (notifications_)
     notifications_->reconcile(schedules_, schedulesEnabled_);
   if (openRequest_) {
@@ -797,8 +828,78 @@ void EmailEngineService::reconcileSchedules() {
   if (snapshot.revision && !snapshot.quiesced &&
       !updateWakeHint(storage_.rootPath(), schedulesEnabled_ && scheduled))
     qWarning("Emaild could not update the background startup hint.");
+  armDeliveries();
   scheduleNext();
   emit SyncStatusChanged();
+}
+
+bool EmailEngineService::deliveryBusy(const QString &profileId) const {
+  // Reads and mailbox operations occupy the same four coordinator slots.
+  return pendingSyncProfiles_.contains(profileId) || activeReads_.contains(profileId) ||
+         pendingSyncProfiles_.size() + activeReads_.size() >= 4;
+}
+
+void EmailEngineService::armDeliveries() {
+  deliveryTimer_.stop();
+  if (!authorityAvailable_ || !schedulesEnabled_ || !syncRequester_ || conditions_.sleeping)
+    return;
+  const auto now = storage_.scheduleNowMs();
+  std::optional<qint64> wake;
+  for (auto it = deliveries_.cbegin(); it != deliveries_.cend(); ++it) {
+    const auto job = pendingTargets_.value(it.key()).submission;
+    if (job && job->scheduleId == it->scheduleId)
+      continue;
+    auto delay = std::max<qint64>(0, it->scheduledUtcMs - now);
+    if (!delay && (attemptedDeliveries_.value(it.key()) == it->scheduleId || deliveryBusy(it.key())))
+      delay = 1000;
+    if (!wake || delay < *wake)
+      wake = delay;
+  }
+  // Qt timers are relative. Re-read the wall clock after clock adjustments
+  // and use the sleep notification to invalidate times missed on suspend.
+  if (wake)
+    deliveryTimer_.start(int(std::min<qint64>(*wake, 30000)));
+}
+
+void EmailEngineService::runScheduledSends() {
+  if (!authorityAvailable_ || !schedulesEnabled_ || !syncRequester_ || conditions_.sleeping)
+    return;
+  const auto now = storage_.scheduleNowMs();
+  bool changed = false;
+  const auto due = deliveries_;
+  for (auto it = due.cbegin(); it != due.cend(); ++it) {
+    if (it->scheduledUtcMs > now || !schedules_.contains(it.key()))
+      continue;
+    const auto job = pendingTargets_.value(it.key()).submission;
+    if (job && job->scheduleId == it->scheduleId)
+      continue;
+
+    const auto binding = schedules_.value(it.key()).binding;
+    const auto &id = it.key();
+    const bool missed = it->scheduledUtcMs <= deliveryCutoff_ || now - it->scheduledUtcMs >= 60000;
+    if (!missed && conditions_.online && attemptedDeliveries_.value(id) != it->scheduleId) {
+      if (deliveryBusy(id))
+        continue;
+      // This is an explicitly approved send, independent of Inbox refresh.
+      // The worker consumes this exact schedule in the submission transaction.
+      MailboxTarget target{QStringLiteral("sent")};
+      target.submission = OutboxOperation{it->outboxId, OutboxOperation::Action::Send, it->scheduleId};
+      attemptedDeliveries_[id] = it->scheduleId;
+      if (startSync(binding, target, {}))
+        continue;
+    }
+    attemptedDeliveries_[id] = it->scheduleId;
+    const auto held = storage_.holdScheduledSend(
+        {id, binding.bindingReceipt, binding.bindingGeneration}, it->outboxId, it->scheduleId);
+    if (held.ok() || held.error == StorageError::Conflict || held.error == StorageError::NotFound)
+      changed = true;
+  }
+  if (changed) {
+    reconcileSchedules();
+    emit OutboxChanged();
+  } else {
+    armDeliveries();
+  }
 }
 
 void EmailEngineService::scheduleNext() {
@@ -1945,7 +2046,10 @@ qulonglong EmailEngineService::SetPreferences(
              : QStringLiteral("Email preferences could not be saved."));
     return 0;
   }
+  const bool pausedDelivery = schedulesEnabled_ && !parsed.backgroundEnabled;
   emit SnapshotChanged(result.revision);
+  if (pausedDelivery)
+    emit OutboxChanged();
   return result.revision;
 }
 
@@ -2156,6 +2260,7 @@ QVariantMap EmailEngineService::ListOutbox(
   for (const auto &entry : result.entries) {
     auto row = draftSummary(entry.draft);
     row.insert(outboxStatus(entry));
+    addSchedule(row, entry);
     row.insert(QStringLiteral("canSend"), entry.canSend);
     row.insert(QStringLiteral("canCheck"), entry.canCheck);
     items.append(std::move(row));
@@ -2181,9 +2286,9 @@ QVariantMap EmailEngineService::ReviewOutbox(
   // The worker verifies the immutable message and private envelope again.
   const auto token = QUuid::createUuid().toString(QUuid::WithoutBraces);
   sendReview_ = SendReview{scope, message().service(), outboxId, token,
-                           QDeadlineTimer(120000)};
+                           QDeadlineTimer(120000), result.entry.scheduleId};
   const auto &draft = result.entry.draft;
-  return {{QStringLiteral("outboxId"), outboxId},
+  QVariantMap review{{QStringLiteral("outboxId"), outboxId},
           {QStringLiteral("confirmation"), token},
           {QStringLiteral("identityAddress"), draft.identityAddress},
           {QStringLiteral("to"), draft.to},
@@ -2191,22 +2296,62 @@ QVariantMap EmailEngineService::ReviewOutbox(
           {QStringLiteral("bcc"), draft.bcc},
           {QStringLiteral("subject"), draft.subject},
           {QStringLiteral("attachmentCount"), draft.attachmentCount}};
+  addSchedule(review, result.entry);
+  return review;
+}
+
+bool EmailEngineService::takeSendReview(const ProfileScope &scope, const QString &outboxId,
+                                         const QString &confirmation,
+                                         const QString &expectedScheduleId) {
+  if (!admitApplicationAccess())
+    return false;
+  const auto review = std::exchange(sendReview_, std::nullopt);
+  if (!review || review->owner != message().service() ||
+      review->scope.profileId != scope.profileId || review->scope.bindingReceipt != scope.bindingReceipt ||
+      review->scope.generation != scope.generation || review->outboxId != outboxId ||
+      review->confirmation != confirmation || review->expiry.hasExpired() ||
+      review->scheduleId != expectedScheduleId) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Review this message before sending."));
+    return false;
+  }
+  return true;
 }
 
 QVariantMap EmailEngineService::SendOutbox(
     const QString &profileId, const QString &bindingReceipt,
     qulonglong generation, const QString &outboxId, const QString &confirmation) {
-  if (!admitApplicationAccess())
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  if (!takeSendReview(scope, outboxId, confirmation, {}))
     return {};
-  const auto review = std::exchange(sendReview_, std::nullopt);
-  if (!review || review->owner != message().service() ||
-      review->scope.profileId != profileId || review->scope.bindingReceipt != bindingReceipt ||
-      review->scope.generation != generation || review->outboxId != outboxId ||
-      review->confirmation != confirmation || review->expiry.hasExpired()) {
-    fail(emailError(u"InvalidRequest"), QStringLiteral("Review this message before sending."));
-    return {};
+  return requestSubmission(scope, {outboxId, OutboxOperation::Action::Send});
+}
+
+bool EmailEngineService::ScheduleOutbox(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    const QString &outboxId, const QString &confirmation, const QString &expectedScheduleId,
+    qlonglong scheduledUtcMs, const QString &timeZone) {
+  const ProfileScope scope{profileId, bindingReceipt, generation};
+  if (!takeSendReview(scope, outboxId, confirmation, expectedScheduleId))
+    return false;
+  const auto binding = profileBinding(profileId, true);
+  if (!binding || !binding->backgroundEnabled || !schedulesEnabled_ || !syncRequester_) {
+    fail(emailError(u"BackgroundUnavailable"), QStringLiteral("Background delivery is unavailable."));
+    return false;
   }
-  return requestSubmission(review->scope, {outboxId, OutboxOperation::Action::Send});
+  // Reserve login startup before committing an approval. The empty file
+  // conveys no message data and cannot authorize a delivery.
+  if (!updateWakeHint(storage_.rootPath(), true)) {
+    fail(emailError(u"StorageUnavailable"), QStringLiteral("Cannot enable startup for this delivery."));
+    return false;
+  }
+  const auto result = storage_.scheduleOutbox(scope, outboxId, expectedScheduleId, scheduledUtcMs, timeZone);
+  reconcileSchedules();
+  if (!result.ok()) {
+    fail(draftErrorName(result), QStringLiteral("Cannot schedule this message. Review it again."));
+    return false;
+  }
+  emit OutboxChanged();
+  return true;
 }
 
 QVariantMap EmailEngineService::CheckSubmission(
@@ -2289,17 +2434,37 @@ qulonglong EmailEngineService::CancelOutbox(
     const qulonglong generation, const QString &outboxId) {
   if (!admitApplicationAccess())
     return 0;
+  return returnToDraft({profileId, bindingReceipt, generation}, outboxId, {});
+}
+
+qulonglong EmailEngineService::CancelScheduledOutbox(
+    const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+    const QString &outboxId, const QString &scheduleId) {
+  if (!admitApplicationAccess())
+    return 0;
+  if (scheduleId.isEmpty()) {
+    fail(emailError(u"InvalidRequest"), QStringLiteral("Choose a scheduled message."));
+    return 0;
+  }
+  return returnToDraft({profileId, bindingReceipt, generation}, outboxId, scheduleId);
+}
+
+qulonglong EmailEngineService::returnToDraft(const ProfileScope &scope, const QString &outboxId,
+                                              const QString &scheduleId) {
   // Undo withdraws this approval even when storage cannot restore the draft.
   // A queued message must then go through a fresh review before submission.
   if (sendReview_ && sendReview_->owner == message().service() &&
-      sendReview_->scope.profileId == profileId && sendReview_->scope.bindingReceipt == bindingReceipt &&
-      sendReview_->scope.generation == generation && sendReview_->outboxId == outboxId)
+      sendReview_->scope.profileId == scope.profileId && sendReview_->scope.bindingReceipt == scope.bindingReceipt &&
+      sendReview_->scope.generation == scope.generation && sendReview_->outboxId == outboxId)
     sendReview_.reset();
-  const auto result =
-      storage_.cancelOutbox({profileId, bindingReceipt, generation}, outboxId);
+  const auto result = storage_.cancelOutbox(scope, outboxId, scheduleId);
   if (!result.ok()) {
     fail(draftErrorName(result), QStringLiteral("Cannot return this item to drafts."));
     return 0;
+  }
+  if (!scheduleId.isEmpty()) {
+    reconcileSchedules();
+    emit OutboxChanged();
   }
   return result.revision;
 }
@@ -2391,6 +2556,8 @@ QVariantMap EmailEngineService::ReconcileProfile(
   if (changed)
     syncErrors_.remove(binding.profileId);
   emit SnapshotChanged(result.revision);
+  if (previous && previous->backgroundEnabled && !binding.backgroundEnabled)
+    emit OutboxChanged();
   return {
       {QStringLiteral("version"), emailInterfaceVersion},
       {QStringLiteral("requestId"), requestId},
@@ -2780,6 +2947,18 @@ void EmailEngineService::completeSync(const EmailProfileBinding &binding,
       outcome.state != QStringLiteral("cancelled")) {
     outcome.state = QStringLiteral("degraded");
     outcome.errorCode = QStringLiteral("adapter-invalid-result");
+  }
+  if (target.submission && !target.submission->scheduleId.isEmpty()) {
+    // A worker can fail before claiming the attempt (for example when an
+    // account lease is unavailable). Never silently retry that approval.
+    if (outcome.submissionState.isEmpty())
+      (void)storage_.holdScheduledSend(
+          {binding.profileId, binding.bindingReceipt, binding.bindingGeneration},
+          target.submission->outboxId, target.submission->scheduleId);
+    emit OutboxChanged();
+  } else if (target.id == u"inbox" && !target.background && !target.older) {
+    // Manual Inbox sync can invalidate the sender on a scheduled message.
+    emit OutboxChanged();
   }
   auto schedule = schedules_.find(binding.profileId);
   if (schedule != schedules_.end() && target.id == u"inbox" && !target.older) {

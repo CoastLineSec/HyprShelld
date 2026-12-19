@@ -1000,7 +1000,7 @@ Page {
                             Label {
                                 Layout.fillWidth: true
                                 visible: emaildBackgroundPolicy.visible
-                                text: qsTr("Mail checks default to Manual. Choose an interval in Emaild → Preferences → Background sync.")
+                                text: qsTr("Send Later needs background access. Turning it off pauses scheduled sends for review. Mail checks stay manual until you choose an interval in Emaild → Preferences → Background sync.")
                                 color: ShellTheme.onSurfaceMuted
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap

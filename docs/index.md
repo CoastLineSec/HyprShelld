@@ -92,6 +92,7 @@ packages, add a compatible widget to the bar, and update or remove it.
   [check spelling locally](emaild.md#check-spelling),
   [check for missing attachments](emaild.md#missing-attachment-reminders),
   [review messages in the local Outbox](emaild.md#review-and-queue-a-message),
+  [schedule, change or cancel delivery](emaild.md#send-later),
   [undo a send during the countdown](emaild.md#undo-send)
   and send with [Gmail, Microsoft or Fastmail JMAP](emaild.md#send-a-message)
   or [encrypted SMTP, including Proton Mail Bridge](emaild.md#send-with-smtp).

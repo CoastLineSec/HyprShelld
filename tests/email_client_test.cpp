@@ -3,6 +3,8 @@
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
+#include <QDateTime>
+#include <QTimeZone>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -216,6 +218,8 @@ public:
     QDBusMessage delayed;
     int draftCalls = 0;
     QList<QStringList> submissions;
+    QList<QVariantList> scheduleCalls;
+    QString scheduleError;
     QStringList checks;
     bool delaySave = false;
     bool conflict = false;
@@ -419,6 +423,29 @@ public slots:
                              const QString &outboxId)
     {
         return GetDraft(id, receipt, generation, outboxId);
+    }
+
+    bool ScheduleOutbox(const QString &id, const QString &receipt, qulonglong generation,
+                        const QString &outboxId, const QString &confirmation, const QString &scheduleId,
+                        qlonglong scheduledUtcMs, const QString &timeZone)
+    {
+        scheduleCalls.append({id, receipt, generation, outboxId, confirmation, scheduleId, scheduledUtcMs, timeZone});
+        if (!scheduleError.isEmpty()) {
+            sendErrorReply(QStringLiteral("org.hyprshelld.Email1.Error.") + scheduleError, "private engine detail");
+            return false;
+        }
+        if (delaySave) {
+            setDelayedReply(true);
+            delayed = message();
+        }
+        return !badAck;
+    }
+
+    qulonglong CancelScheduledOutbox(const QString &id, const QString &receipt, qulonglong generation,
+                                     const QString &outboxId, const QString &scheduleId)
+    {
+        scheduleCalls.append({id, receipt, generation, outboxId, scheduleId});
+        return badAck ? 0 : 9007199254740993ULL;
     }
 
     QVariantMap SendOutbox(const QString &id, const QString &receipt, qulonglong generation,
@@ -675,6 +702,7 @@ public slots:
 signals:
     void AttachmentProgress(const QString &request, int progress);
     void SyncStatusChanged();
+    void OutboxChanged();
     void SnapshotChanged(qulonglong revision);
     void MailboxChanged(const QString &id, const QString &state, const QString &error);
     void AuthorityChanged(bool available);
@@ -2774,6 +2802,195 @@ private slots:
         runtime.conflict = true;
         request("sendOutbox", send, false);
         QVERIFY(done.first()[3].toString().contains("expired"));
+    }
+
+    void scheduleTimeZonesAndClockChanges()
+    {
+        EmailClient client(draftBus(), nullptr, testEngine);
+        const auto zones = client.sendTimeZones();
+        QVERIFY(zones.contains("UTC") && zones.contains("America/New_York") && zones.contains("Asia/Kathmandu"));
+        const auto system = QString::fromLatin1(QTimeZone::systemTimeZoneId());
+        if (zones.contains(system))
+            QCOMPARE(zones.first(), system);
+        const auto fields = client.scheduleFields(0, {});
+        QCOMPARE(fields.value("timeZone").toString(), zones.first());
+        QCOMPARE(fields.value("date").toString().size(), 10);
+        QCOMPARE(fields.value("time").toString().size(), 5);
+        const int year = QDateTime::currentDateTimeUtc().date().year() + 1;
+        const QDate day(year, 1, 15);
+        const auto date = day.toString(Qt::ISODate);
+        const auto scheduled = client.scheduleTime(date, "08:30", "Asia/Kathmandu");
+        const auto utc = QDateTime(day, QTime(2, 45), QTimeZone::UTC).toMSecsSinceEpoch();
+        QCOMPARE(scheduled.value("scheduledUtcMs").toLongLong(), utc);
+        const auto label = scheduled.value("label").toString();
+        QVERIFY(label.contains("Asia/Kathmandu") && label.contains("+05:45"));
+        QCOMPARE(client.scheduleFields(utc, "Asia/Kathmandu").value("label"), scheduled.value("label"));
+        QCOMPARE(client.scheduleFields(utc, "UTC").value("time").toString(), "02:45");
+        QVERIFY(client.scheduleFields(utc, "Not/AZone").isEmpty());
+        const auto invalid = [&](const QString &dayText, const QString &time, const QString &zone) {
+            const auto result = client.scheduleTime(dayText, time, zone);
+            QVERIFY(!result.value("error").toString().isEmpty());
+            QVERIFY(!result.contains("scheduledUtcMs"));
+        };
+        invalid("2001-01-01", "10:00", "UTC");
+        invalid("invalid", "12:01", "UTC");
+        invalid(date, "24:00", "UTC");
+        invalid(date, "01:02:03", "UTC");
+        invalid(date, "01:02", "Not/AZone");
+        invalid(date, "01:02", "");
+        const auto sunday = [](QDate d) { return d.addDays(7 - d.dayOfWeek()).toString(Qt::ISODate); };
+        const auto spring = sunday(QDate(year, 3, 8));
+        const auto autumn = sunday(QDate(year, 11, 1));
+        invalid(spring, "02:30", "America/New_York");
+        invalid(autumn, "01:30", "America/New_York");
+        QVERIFY(client.scheduleTime(spring, "03:30", "America/New_York").contains("scheduledUtcMs"));
+        QVERIFY(client.scheduleTime(autumn, "02:30", "America/New_York").contains("scheduledUtcMs"));
+    }
+
+    void scheduleOperationsAreBoundAndExplicit()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        QSignalSpy updates(&client, &EmailClient::outboxChanged);
+        client.start();
+        QTRY_VERIFY(client.available() && !client.busy());
+        emit runtime.OutboxChanged();
+        QTRY_COMPARE(updates.size(), 1);
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const auto token = client.newDraftId();
+        const auto approval = client.newDraftId();
+        const qint64 due = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+        const QVariantMap schedule{{"outboxId", key}, {"confirmation", token}, {"scheduleId", QString{}},
+                                   {"scheduledUtcMs", double(due)}, {"timeZone", "UTC"}};
+        const QVariantMap cancel{{"outboxId", key}, {"scheduleId", approval}};
+        const auto request = [&](const QString &operation, const QVariantMap &values, bool success) {
+            done.clear();
+            client.requestDraft(operation, scope, values);
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first()[3].toString().isEmpty(), success);
+            QVERIFY(!done.first()[3].toString().contains("private"));
+            QCOMPARE(client.sendCountdown(), 0);
+        };
+        const QVariantMap bad{{"scheduledUtcMs", double(due) + 0.25}, {"scheduleId", "abc"},
+                              {"confirmation", ""}, {"bcc", "private"}, {"timeZone", "Not/AZone"}};
+        for (const auto &[field, value] : bad.asKeyValueRange()) {
+            auto changed = schedule;
+            changed[field] = value;
+            request("scheduleOutbox", changed, false);
+        }
+        for (const auto &stamp : QVariantList{due + 1, 60000LL, QString::number(due), 253402300800000LL}) {
+            auto changed = schedule;
+            changed["scheduledUtcMs"] = stamp;
+            request("scheduleOutbox", changed, false);
+        }
+        request("cancelSchedule", {{"outboxId", key}}, false);
+        request("cancelSchedule", schedule, false);
+        QVERIFY(runtime.scheduleCalls.isEmpty());
+        request("scheduleOutbox", schedule, true);
+        QCOMPARE(done.first()[2].toMap().value("outboxId"), key);
+        QCOMPARE(runtime.scheduleCalls.first(), QVariantList({profileId, bindingReceipt, 4ULL, key, token, QString{}, due, "UTC"}));
+        auto again = schedule;
+        again["scheduleId"] = approval;
+        again["scheduledUtcMs"] = due + 60000;
+        request("scheduleOutbox", again, true);
+        QCOMPARE(runtime.scheduleCalls.last().at(5), approval);
+        QCOMPARE(runtime.scheduleCalls.last().at(6).toLongLong(), due + 60000);
+        request("cancelSchedule", cancel, true);
+        QCOMPARE(runtime.scheduleCalls.last(), QVariantList({profileId, bindingReceipt, 4ULL, key, approval}));
+        QCOMPARE(done.first()[2].toMap().value("revision").toString(), "9007199254740993");
+        runtime.badAck = true;
+        request("cancelSchedule", cancel, false);
+        request("scheduleOutbox", schedule, false);
+        QVERIFY(done.first()[2].toMap().value("unconfirmed").toBool());
+        runtime.scheduleError = "BackgroundUnavailable";
+        request("scheduleOutbox", schedule, false);
+        QVERIFY(done.first()[3].toString().contains("background"));
+        runtime.scheduleError = "InvalidRequest";
+        request("scheduleOutbox", schedule, false);
+        QVERIFY(done.first()[3].toString().contains("expired"));
+        QVERIFY(runtime.submissions.isEmpty());
+    }
+
+    void scheduledOutboxRejectsPartialAndStaleMetadata()
+    {
+        FakeEmailRuntime runtime;
+        QVERIFY(runtime.start());
+        EmailClient client(draftBus(), nullptr, testEngine);
+        QSignalSpy done(&client, &EmailClient::draftFinished);
+        client.start();
+        QTRY_VERIFY(client.available());
+        const auto scope = client.profiles().first().toMap().value("draftScope").toString();
+        const auto key = client.newDraftId();
+        const auto token = client.newDraftId();
+        const auto approval = client.newDraftId();
+        const qint64 due = (QDateTime::currentMSecsSinceEpoch() / 60000 + 60) * 60000;
+        const QVariantMap schedule{{"scheduleId", approval}, {"scheduledUtcMs", due},
+                                   {"timeZone", "UTC"}, {"scheduleHeld", false}};
+        const QVariantMap review{{"outboxId", key}, {"confirmation", token}, {"identityAddress", "alias@example.test"},
+                                 {"to", ""}, {"cc", ""}, {"bcc", "blind@example.test"}, {"subject", "Subject"}, {"attachmentCount", 2u}};
+        auto row = storedDraft(client.newDraftId(), {});
+        for (const auto field : {"plainBody", "cc", "bcc", "attachments"})
+            row.remove(field);
+        row.insert(QVariantMap{{"outboxId", key}, {"state", "queued"}, {"issue", ""}, {"canSend", true}, {"canCheck", false}});
+        const auto request = [&](const QString &operation, const QVariantMap &values, bool success) {
+            done.clear();
+            client.requestDraft(operation, scope, values);
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first()[3].toString().isEmpty(), success);
+        };
+        const auto read = [&](const QVariantMap &meta, bool success) {
+            auto item = row;
+            item.insert(meta);
+            runtime.page = {{"items", QVariantList{item}}, {"hasMore", false}};
+            request("outbox", {{"offset", 50}}, success);
+            if (success) {
+                const auto entry = done.first()[2].toMap().value("items").toList().first().toMap();
+                QCOMPARE(entry.value("scheduleId"), approval);
+                QCOMPARE(entry.value("scheduledUtcMs").toLongLong(), due);
+                QVERIFY(!entry.contains("bcc") && !entry.value("canRetry").toBool() && entry.value("canCancel").toBool());
+            }
+            runtime.draft = review;
+            runtime.draft.insert(meta);
+            request("reviewOutbox", {{"outboxId", key}}, success);
+        };
+        read(schedule, true);
+        for (const auto &field : schedule.keys()) {
+            auto bad = schedule;
+            bad.remove(field);
+            read(bad, false);
+        }
+        auto bad = schedule;
+        bad["scheduledUtcMs"] = double(due);
+        read(bad, false);
+        bad = schedule;
+        bad["timeZone"] = "unknown/zone";
+        read(bad, false);
+        row["state"] = "user-action";
+        row["issue"] = "changed-binding";
+        row["canSend"] = false;
+        auto held = schedule;
+        held["scheduleHeld"] = true;
+        read(held, true);
+
+        runtime.delaySave = true;
+        done.clear();
+        const QVariantMap change{{"outboxId", key}, {"confirmation", token}, {"scheduleId", approval},
+                                 {"scheduledUtcMs", due}, {"timeZone", "UTC"}};
+        client.requestDraft("scheduleOutbox", scope, change);
+        client.requestDraft("scheduleOutbox", scope, change);
+        QTRY_COMPARE(runtime.scheduleCalls.size(), 1);
+        QVERIFY(done.isEmpty());
+        emit runtime.AuthorityChanged(false);
+        QTRY_COMPARE(done.size(), 1);
+        QVERIFY(done.first()[2].toMap().value("unconfirmed").toBool());
+        QVERIFY(QDBusConnection::sessionBus().send(runtime.delayed.createReply(QVariant(true))));
+        emit runtime.AuthorityChanged(true);
+        QTRY_VERIFY(client.available() && !client.busy());
+        QCOMPARE(done.size(), 1);
+        QVERIFY(runtime.submissions.isEmpty());
     }
 
     void undoSendDefersExactlyOneSubmission()

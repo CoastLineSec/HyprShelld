@@ -43,6 +43,7 @@ struct OutboxOperation final {
   enum class Action { Send, Check };
   QString outboxId;
   Action action;
+  QString scheduleId;
   friend bool operator==(const OutboxOperation &, const OutboxOperation &) = default;
 };
 
@@ -216,6 +217,13 @@ public slots:
       const QString &profileId, const QString &bindingReceipt,
       qulonglong generation, const QString &outboxId,
       const QString &confirmation);
+  [[nodiscard]] bool ScheduleOutbox(
+      const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+      const QString &outboxId, const QString &confirmation, const QString &expectedScheduleId,
+      qlonglong scheduledUtcMs, const QString &timeZone);
+  [[nodiscard]] qulonglong CancelScheduledOutbox(
+      const QString &profileId, const QString &bindingReceipt, qulonglong generation,
+      const QString &outboxId, const QString &scheduleId);
   [[nodiscard]] QVariantMap CheckSubmission(
       const QString &profileId, const QString &bindingReceipt,
       qulonglong generation, const QString &outboxId);
@@ -249,6 +257,7 @@ public slots:
 
 signals:
   void SyncStatusChanged();
+  void OutboxChanged();
   void SnapshotChanged(qulonglong revision);
   void AuthorityChanged(bool available);
   void MailboxChanged(const QString &profileId, const QString &state,
@@ -267,8 +276,13 @@ private:
     QString outboxId;
     QString confirmation;
     QDeadlineTimer expiry;
+    QString scheduleId;
   };
   std::optional<SendReview> sendReview_;
+  bool takeSendReview(const ProfileScope &scope, const QString &outboxId,
+                      const QString &confirmation, const QString &expectedScheduleId);
+  qulonglong returnToDraft(const ProfileScope &scope, const QString &outboxId,
+                           const QString &scheduleId);
   struct UndoGroup {
     QString owner;
     ProfileScope scope;
@@ -335,6 +349,13 @@ private:
   void scheduleNext();
   void runScheduledSync();
   QTimer syncTimer_;
+  [[nodiscard]] bool deliveryBusy(const QString &profileId) const;
+  void armDeliveries();
+  void runScheduledSends();
+  QTimer deliveryTimer_;
+  QMap<QString, ScheduledSend> deliveries_;
+  QMap<QString, QString> attemptedDeliveries_;
+  qint64 deliveryCutoff_ = 0;
   SyncConditions conditions_;
   QMap<QString, SyncSchedule> schedules_;
   bool schedulesEnabled_ = false;

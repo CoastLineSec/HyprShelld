@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 22;
+inline constexpr quint32 emailStorageSchemaVersion = 23;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -245,6 +245,20 @@ struct OutboxEntry final {
   QString issue;
   bool canSend = false;
   bool canCheck = false;
+  QString scheduleId;
+  qint64 scheduledUtcMs = 0;
+  QString timeZone;
+  bool scheduleHeld = false;
+};
+
+struct ScheduledSend final {
+  QString outboxId;
+  QString scheduleId;
+  qint64 scheduledUtcMs = 0;
+};
+
+struct ScheduledSendResult final : StorageResult {
+  std::optional<ScheduledSend> next;
 };
 
 struct OutboxResult final : StorageResult {
@@ -495,7 +509,8 @@ public:
   using FailureInjection = std::function<bool(QStringView)>;
   using CancellationCheck = std::function<bool()>;
   explicit EmailStorage(QString rootPath,
-                        FailureInjection failureInjection = {});
+                        FailureInjection failureInjection = {},
+                        std::function<qint64()> scheduleClock = {});
   ~EmailStorage();
 
   EmailStorage(const EmailStorage &) = delete;
@@ -577,14 +592,26 @@ public:
   [[nodiscard]] OutboxResult retryOutbox(const ProfileScope &scope,
                                          QStringView outboxId);
   [[nodiscard]] DraftResult cancelOutbox(const ProfileScope &scope,
-                                         QStringView outboxId);
+                                         QStringView outboxId,
+                                         QStringView scheduleId = {});
+
+  // A new approval replaces exactly the schedule the user reviewed.
+  // A held schedule requires a new approval, even if access returns.
+  [[nodiscard]] qint64 scheduleNowMs() const;
+  [[nodiscard]] ScheduledSendResult nextScheduledSend(const ProfileScope &scope) const;
+  [[nodiscard]] StorageResult scheduleOutbox(const ProfileScope &scope, QStringView outboxId,
+                                             QStringView expectedScheduleId, qint64 scheduledUtcMs,
+                                             const QString &timeZone);
+  [[nodiscard]] StorageResult holdScheduledSend(const ProfileScope &scope, QStringView outboxId,
+                                                QStringView scheduleId);
 
   // Engine only. An attempt is exclusive across processes and restarts.
   [[nodiscard]] OutboxResult reviewOutbox(const ProfileScope &scope,
                                           QStringView outboxId);
   [[nodiscard]] SubmissionResult beginSubmission(const ProfileScope &scope,
                                                 QStringView outboxId,
-                                                bool providerSubmission = false);
+                                                bool providerSubmission = false,
+                                                QStringView scheduleId = {});
   // Persist the checkpoint before the only request that can send mail.
   // Graph and Fastmail provide a stable draft ID here. Gmail only supplies
   // its message ID on acceptance. SMTP uses the reviewed Message-ID.

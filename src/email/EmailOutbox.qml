@@ -15,12 +15,13 @@ ShellSectionBackground {
     readonly property string scope: profile.draftScope || ""
     readonly property bool active: visible && !!scope && mail.available && !lifecycleBlocked
     readonly property bool small: width < 560 || height < 445
-    readonly property bool confirming: confirmation.visible
+    readonly property bool confirming: confirmation.visible || cancelDialog.visible
     readonly property bool waiting: pending === "sendOutbox" && mail.sendCountdown > 0
     property string pending: ""
     property string pendingId: ""
     property string notice: ""
     property bool stale: false
+    property bool refreshQueued: false
     property var rows: []
     property int offset: 0
     property bool more: false
@@ -30,13 +31,34 @@ ShellSectionBackground {
     objectName: "emailOutbox"
 
     function reload(start = offset, status = "", warning = "") {
-        if (!active || pending)
+        if (!active || pending || confirming)
             return;
+        refreshQueued = false;
         offset = start;
         notice = status;
         error = warning;
         pending = "outbox";
         mail.requestDraft("outbox", scope, {offset});
+    }
+
+    // Delivery can finish without an open window. Coalesce live updates,
+    // keeping the reviewed message stable until the user finishes with it.
+    function refreshIfNeeded() {
+        if (refreshQueued)
+            reload(offset, notice, error);
+    }
+    onConfirmingChanged: if (!confirming && refreshQueued) Qt.callLater(refreshIfNeeded)
+    onPendingChanged: if (!pending && refreshQueued) Qt.callLater(refreshIfNeeded)
+
+    function currentReview(draft) {
+        return active && !!provider && !!draft.confirmation && rows.some(entry =>
+            entry.outboxId === draft.outboxId && entry.canSend && entry.state === "queued"
+            && (entry.scheduleId || "") === (draft.scheduleId || ""));
+    }
+
+    function canCancelSchedule(entry) {
+        return !!entry?.scheduleId && rows.some(row => row.outboxId === entry.outboxId
+            && row.scheduleId === entry.scheduleId && row.canCancel !== false);
     }
 
     function change(operation, entry) {
@@ -45,6 +67,14 @@ ShellSectionBackground {
         if (operation === "reviewOutbox") {
             if (!provider || !entry.canSend || entry.state !== "queued")
                 return;
+        } else if (operation === "cancelSchedule") {
+            if (!canCancelSchedule(entry))
+                return;
+            cancelDialog.entry = entry;
+            cancelDialog.open();
+            return;
+        } else if (entry.scheduleId) {
+            return;
         } else if (operation === "checkSubmission") {
             if (!provider || !entry.canCheck || !["accepted", "unknown"].includes(entry.state))
                 return;
@@ -78,6 +108,8 @@ ShellSectionBackground {
 
     EmailSendReview {
         id: confirmation
+        mail: root.mail
+        backgroundAllowed: root.profile.backgroundEnabled === true
         undoSeconds: root.mail.undoSendSeconds
         onClosed: if (root.waiting) undo.forceActiveFocus(Qt.TabFocusReason)
         account: root.profile.accountName || ""
@@ -85,8 +117,7 @@ ShellSectionBackground {
         sendingProvider: root.provider
         queuing: !!root.pending
         onSendRequested: {
-            if (!opened || root.pending || !root.active || !root.provider
-                    || !draft.confirmation || !root.rows.some(row => row.outboxId === draft.outboxId && row.canSend))
+            if (!opened || root.pending || scheduling || draft.scheduleId || !root.currentReview(draft))
                 return;
             const request = {outboxId: draft.outboxId, confirmation: draft.confirmation};
             root.pendingId = request.outboxId;
@@ -94,16 +125,90 @@ ShellSectionBackground {
             close();
             root.mail.requestDraft("sendOutbox", root.scope, request);
         }
+        onScheduleRequested: {
+            if (root.pending || !root.currentReview(draft))
+                return;
+            const decision = scheduleDecision();
+            if (!decision)
+                return;
+            const request = {outboxId: draft.outboxId, confirmation: draft.confirmation,
+                scheduleId: draft.scheduleId || "", scheduledUtcMs: decision.scheduledUtcMs, timeZone: decision.timeZone};
+            root.pendingId = request.outboxId;
+            root.pending = "scheduleOutbox";
+            close();
+            root.mail.requestDraft("scheduleOutbox", root.scope, request);
+        }
+    }
+
+    ShellAppDialog {
+        id: cancelDialog
+        objectName: "emailCancelSchedule"
+        property var entry: null
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, parent ? parent.width - 28 : 440)
+        title: qsTr("Cancel scheduled send?")
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        onOpened: keep.forceActiveFocus(Qt.TabFocusReason)
+        onClosed: entry = null
+        contentItem: ColumnLayout {
+            spacing: 12
+            Detail {
+                text: cancelDialog.entry?.subject || qsTr("No subject")
+                font.weight: Font.DemiBold
+                color: ShellTheme.onSurface
+            }
+            Detail {
+                text: cancelDialog.entry ? root.deliveryLabel(cancelDialog.entry) : ""
+                wrapMode: Text.Wrap
+            }
+            Detail {
+                text: qsTr("The message and its attachments will return to Local drafts.")
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                EmailButton {
+                    id: keep
+                    objectName: "emailCancelScheduleKeep"
+                    text: qsTr("Keep schedule")
+                    onClicked: cancelDialog.reject()
+                }
+                EmailButton {
+                    objectName: "emailCancelScheduleConfirm"
+                    text: qsTr("Cancel schedule")
+                    enabled: cancelDialog.opened && root.active && !root.pending && !!cancelDialog.entry
+                    onClicked: {
+                        const entry = cancelDialog.entry;
+                        if (!root.canCancelSchedule(entry))
+                            return;
+                        root.pendingId = entry.outboxId;
+                        root.pending = "cancelSchedule";
+                        cancelDialog.close();
+                        root.mail.requestDraft("cancelSchedule", root.scope,
+                            {outboxId: entry.outboxId, scheduleId: entry.scheduleId});
+                    }
+                }
+            }
+        }
+    }
+
+    function deliveryLabel(entry) {
+        return mail.scheduleFields(entry.scheduledUtcMs, entry.timeZone).label || "";
     }
 
     function reset() {
+        refreshQueued = false;
         if (waiting && mail.stopPendingSend()) {
             pending = "";
             pendingId = "";
         }
         if (confirming) {
-            confirmation.draft = {};
             confirmation.close();
+            cancelDialog.close();
         }
         notice = "";
         stale = !!pending;
@@ -122,6 +227,12 @@ ShellSectionBackground {
     Connections {
         target: root.mail
         ignoreUnknownSignals: true
+        function onOutboxChanged() {
+            if (root.active) {
+                root.refreshQueued = true;
+                Qt.callLater(root.refreshIfNeeded);
+            }
+        }
         function onDraftFinished(operation, scope, result, error) {
             if (!root.pending || root.pending !== operation)
                 return;
@@ -146,10 +257,20 @@ ShellSectionBackground {
                     : state === "user-action" ? qsTr("%1 rejected the message. Return it to drafts for review.").arg(root.provider) : "";
                 root.reload(root.offset, notice, warning);
             } else if (operation === "reviewOutbox") {
-                if (error || id !== result.outboxId || !result.confirmation || !root.provider)
+                if (error || id !== result.outboxId || !root.currentReview(result))
                     root.reload(root.offset, "", error || qsTr("Review unavailable. Check the Outbox."));
                 else
                     confirmation.show(result);
+            } else if (operation === "scheduleOutbox") {
+                if (error || id !== result.outboxId)
+                    root.reload(root.offset, "", error || qsTr("Check the Outbox before scheduling again."));
+                else
+                    root.reload(root.offset, qsTr("Delivery scheduled on this device."));
+            } else if (operation === "cancelSchedule") {
+                if (error)
+                    root.reload(root.offset, "", error);
+                else
+                    root.returned();
             } else if (error) {
                 root.notice = "";
                 root.error = error;
@@ -281,6 +402,7 @@ ShellSectionBackground {
                 readonly property bool canSend: !!root.provider && !!modelData.canSend && entryState === "queued"
                 readonly property bool canCheck: !!root.provider && !!modelData.canCheck && ["accepted", "unknown"].includes(entryState)
                 readonly property bool working: modelData.outboxId === root.pendingId
+                readonly property bool scheduled: !!modelData.scheduleId
                 width: list.width - bar.implicitWidth - 6
                 spacing: root.small ? 6 : 8
 
@@ -299,13 +421,15 @@ ShellSectionBackground {
                         text: item.working && root.waiting ? qsTr("Waiting")
                             : item.working && root.pending === "sendOutbox" ? qsTr("Sending…")
                             : item.working && root.pending === "checkSubmission" ? qsTr("Checking…")
+                            : item.scheduled ? (item.modelData.scheduleHeld ? qsTr("Needs review") : qsTr("Scheduled"))
                             : item.modelData.deliveryFailed ? qsTr("Delivery issue")
                             : item.entryState === "accepted" ? qsTr("Accepted")
                             : item.entryState === "queued" ? qsTr("Pending")
                             : item.entryState === "retryable" ? qsTr("Retry available")
                             : item.entryState === "user-action" ? qsTr("Needs attention")
                             : item.entryState === "unknown" ? qsTr("Status unknown") : qsTr("Read-only")
-                        color: (item.entryState === "queued" || item.entryState === "accepted") && !item.modelData.deliveryFailed
+                        color: (item.entryState === "queued" || item.entryState === "accepted")
+                            && !item.modelData.deliveryFailed && !item.modelData.scheduleHeld
                             ? ShellTheme.accentText : ShellTheme.error
                         font.weight: Font.Medium
                     }
@@ -314,8 +438,19 @@ ShellSectionBackground {
                     text: item.modelData.to ? qsTr("To  %1").arg(item.modelData.to) : qsTr("No To recipients")
                 }
                 Detail {
+                    objectName: "emailOutboxSchedule-" + item.index
+                    visible: item.scheduled
+                    text: item.scheduled ? root.deliveryLabel(item.modelData) : ""
+                    color: ShellTheme.accentText
+                    font.weight: Font.Medium
+                    wrapMode: Text.Wrap
+                }
+                Detail {
                     visible: !!text
-                    text: item.modelData.issue || (item.entryState === "accepted"
+                    text: item.modelData.issue || (item.modelData.scheduleHeld
+                        ? (item.canSend ? qsTr("Delivery paused. Review and reschedule or cancel to edit the draft.")
+                            : qsTr("Delivery paused. Cancel the schedule and review the sender in Local drafts."))
+                        : item.entryState === "accepted"
                         ? qsTr("Select Check status to sync the Sent copy.")
                         : item.entryState === "unknown" ? qsTr("Sending is unconfirmed. Check your account before sending a new copy.")
                         : root.provider && item.entryState === "queued" && !item.canSend
@@ -332,7 +467,7 @@ ShellSectionBackground {
                     }
                     EmailButton {
                         objectName: "emailOutboxRetry-" + item.index
-                        visible: item.editable && !item.canSend && item.modelData.canRetry !== false
+                        visible: item.editable && !item.scheduled && !item.canSend && item.modelData.canRetry !== false
                         implicitHeight: root.small ? 34 : 38
                         text: item.entryState === "queued" ? qsTr("Recheck") : qsTr("Retry")
                         Accessible.description: qsTr("Check the saved message again without sending.")
@@ -342,16 +477,16 @@ ShellSectionBackground {
                         objectName: "emailOutboxCancel-" + item.index
                         visible: item.editable && item.modelData.canCancel !== false
                         implicitHeight: root.small ? 34 : 38
-                        text: qsTr("Return to drafts")
+                        text: item.scheduled ? qsTr("Cancel schedule…") : qsTr("Return to drafts")
                         Accessible.description: qsTr("Cancel this entry and keep its attachments.")
-                        onClicked: root.change("cancelOutbox", item.modelData)
+                        onClicked: root.change(item.scheduled ? "cancelSchedule" : "cancelOutbox", item.modelData)
                     }
                     EmailButton {
                         objectName: "emailOutboxReview-" + item.index
                         visible: item.canSend
                         implicitHeight: root.small ? 34 : 38
                         highlighted: true
-                        text: qsTr("Review & send…")
+                        text: item.scheduled ? qsTr("Reschedule…") : qsTr("Review & send…")
                         Accessible.description: qsTr("Confirm the sender and recipients before sending with %1.").arg(root.provider)
                         onClicked: root.change("reviewOutbox", item.modelData)
                     }

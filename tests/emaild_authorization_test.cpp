@@ -7,6 +7,9 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QEventLoop>
+#include <QFileInfo>
+#include <QScopeGuard>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -143,6 +146,8 @@ class EmaildAuthorizationTest final : public QObject {
 private slots:
   void exactOwnersAndBootstrapGateAreEnforced();
   void draftsRequireCurrentVerifiedApplication();
+  void scheduledDelivery_data();
+  void scheduledDelivery();
 };
 
 void EmaildAuthorizationTest::exactOwnersAndBootstrapGateAreEnforced() {
@@ -392,6 +397,10 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
                                {"name", "Café invitation"}, {"subject", "Workshop details"},
                                {"plainBody", "Hello,\n<plain text>"}};
   const auto blocked = [&](const QDBusConnection &bus, const QString &error) {
+    QCOMPARE(invoke(bus, "ScheduleOutbox",
+                    draft + QVariantList{uuid(), QString{}, 2000000040000LL, QStringLiteral("UTC")}).errorName(),
+             error == unavailable ? invalid : error);
+    QCOMPARE(invoke(bus, "CancelScheduledOutbox", draft + QVariantList{uuid()}).errorName(), error);
     QCOMPARE(invoke(bus, "ListTemplates", scope).errorName(), error);
     QCOMPARE(invoke(bus, "SaveTemplate", scope + QVariantList{invitation}).errorName(), error);
     QCOMPARE(invoke(bus, "DeleteTemplate", scope + QVariantList{templateId, 1ULL}).errorName(),
@@ -763,6 +772,223 @@ void EmaildAuthorizationTest::draftsRequireCurrentVerifiedApplication() {
   QDBusConnection::disconnectFromBus(engineName);
   QDBusConnection::disconnectFromBus(editorName);
   QDBusConnection::disconnectFromBus(otherName);
+}
+
+void EmaildAuthorizationTest::scheduledDelivery_data() {
+  QTest::addColumn<QString>("scenario");
+  for (const auto *name : {"due", "same-minute", "reads-busy", "restart-late", "offline", "sleep", "worker-rejected",
+                           "lease-failed", "cancel-race", "reschedule-race", "authority-lost"})
+    QTest::newRow(name) << QString::fromLatin1(name);
+}
+
+void EmaildAuthorizationTest::scheduledDelivery() {
+  QFETCH(QString, scenario);
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  qint64 now = 1900000020000LL;
+  const auto due = now + 120000;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  QVERIFY(storage.open().ok());
+  const EmailProfileBinding binding{
+      .profileId = uuid(), .accountId = uuid(), .serviceConnectionId = uuid(),
+      .providerId = QStringLiteral("google"), .displayName = QStringLiteral("Studio"),
+      .adapterKind = QStringLiteral("gmail-api"), .bindingReceipt = uuid(),
+      .bindingGeneration = 1, .activationState = QStringLiteral("active"), .backgroundEnabled = true};
+  QVERIFY(storage.reconcileProfile(binding).ok());
+  const ProfileScope scope{binding.profileId, binding.bindingReceipt, 1};
+  const auto sender = HyprShelld::EmailIdentity::make(u"gmail", u"studio@example.test", {}, true);
+  QVERIFY(sender && storage.replaceIdentities(scope, {*sender}, true).ok());
+  const LocalDraft draft{.draftId = uuid(), .to = QStringLiteral("recipient@example.test"),
+                         .bcc = QStringLiteral("blind@example.test"), .identityId = sender->id,
+                         .identitySpecified = true};
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(!key.isEmpty());
+  const auto hint = storage.rootPath() + QStringLiteral("/background");
+  auto engine = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+  auto editor = QDBusConnection::connectToBus(QDBusConnection::SessionBus, uuid());
+  const auto appName = QStringLiteral("org.hyprshelld.EmailApp1");
+  const auto engineName = QString::fromLatin1(emailBusName);
+  const auto path = QString::fromLatin1(emailObjectPath);
+  const auto release = qScopeGuard([&] {
+    editor.unregisterService(appName);
+    engine.unregisterService(engineName);
+    QDBusConnection::disconnectFromBus(editor.name());
+    QDBusConnection::disconnectFromBus(engine.name());
+  });
+  QVERIFY(editor.registerService(appName));
+  QVERIFY(engine.registerService(engineName));
+  const QVariantList item{scope.profileId, scope.bindingReceipt, 1ULL, key};
+  const auto review = [&] {
+    const auto reply = invoke(editor, "ReviewOutbox", item);
+    return qdbus_cast<QVariantMap>(reply.arguments().value(0));
+  };
+  const auto schedule = [&](const QVariantMap &checked, qint64 at) {
+    return invoke(editor, "ScheduleOutbox",
+                  item + QVariantList{checked.value("confirmation"), checked.value("scheduleId").toString(),
+                                      at, QStringLiteral("America/New_York")});
+  };
+  const auto app = [&](const QString &peer) { return peer == editor.baseService(); };
+  QList<MailboxTarget> jobs;
+  QList<EmailEngineService::SyncCompletion> reads;
+  EmailEngineService::SyncCompletion finish;
+  const auto worker = [&](EmailProfileBinding, MailboxTarget target, EmailEngineService::SyncCompletion done) {
+    if (target.read) {
+      reads.append(std::move(done));
+      return true;
+    }
+    jobs.append(target);
+    finish = std::move(done);
+    return scenario != u"worker-rejected";
+  };
+  QString approval;
+  {
+    EmailEngineService first(storage, nullptr, app);
+    first.setSyncRuntime(worker, {});
+    QVERIFY(engine.registerObject(path, &first, QDBusConnection::ExportAllSlots));
+    const auto remove = qScopeGuard([&] { engine.unregisterObject(path); });
+    const auto checked = review();
+    QVERIFY(checked.contains("confirmation"));
+    QCOMPARE(schedule(checked, due - 60000).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(schedule(checked, due).type(), QDBusMessage::ErrorMessage);
+    QVERIFY(QFileInfo::exists(hint));
+    const auto earlier = review();
+    QVERIFY(!earlier.value("scheduleId").toString().isEmpty());
+    QCOMPARE(invoke(editor, "SendOutbox", item + QVariantList{earlier.value("confirmation")}).type(),
+             QDBusMessage::ErrorMessage);
+    QCOMPARE(schedule(review(), due).type(), QDBusMessage::ReplyMessage);
+    approval = storage.nextScheduledSend(scope).next.value_or(ScheduledSend{}).scheduleId;
+    QVERIFY(!approval.isEmpty() && approval != earlier.value("scheduleId"));
+    QCOMPARE(invoke(editor, "CancelScheduledOutbox", item + QVariantList{earlier.value("scheduleId")}).type(),
+             QDBusMessage::ErrorMessage);
+    QCOMPARE(invoke(editor, "CancelOutbox", item).type(), QDBusMessage::ErrorMessage);
+    QVERIFY(jobs.isEmpty());
+  }
+
+  QSet<QString> remaining{key};
+  if (scenario == u"same-minute") {
+    for (int i = 0; i < 4; ++i) {
+      auto another = draft;
+      another.draftId = uuid();
+      QVERIFY(storage.saveDraft(scope, another).ok());
+      const auto id = storage.queueDraft(scope, {another.draftId, 1}).entry.outboxId;
+      QVERIFY(storage.scheduleOutbox(scope, id, {}, due, QStringLiteral("UTC")).ok());
+      remaining.insert(id);
+    }
+  }
+  storage.close();
+  QVERIFY(storage.open().ok());
+  now = scenario == u"restart-late" ? due + 1 : due - 10000;
+  EmailEngineService service(storage, nullptr, app);
+  service.setSyncConditions({.online = scenario != u"offline", .sleeping = scenario == u"sleep"});
+  service.setSyncRuntime(worker, {});
+  QSignalSpy notifications(&service, &EmailEngineService::OutboxChanged);
+  QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAllSlots));
+  const auto remove = qScopeGuard([&] { engine.unregisterObject(path); });
+  if (scenario == u"authority-lost")
+    service.setAuthorityAvailable(false);
+  if (scenario == u"reads-busy") {
+    // Four concurrent uncached reads leave no slot for a submission.
+    for (int index = 0; index < 4; ++index) {
+      const EmailProfileBinding other{
+          .profileId = uuid(), .accountId = uuid(), .serviceConnectionId = uuid(),
+          .providerId = QStringLiteral("fixture"), .displayName = QStringLiteral("Reader"),
+          .adapterKind = QStringLiteral("imap-smtp"), .bindingReceipt = uuid(),
+          .bindingGeneration = 1, .activationState = QStringLiteral("active")};
+      QVERIFY(storage.reconcileProfile(other).ok());
+      const ImapFolderInventoryEntry inbox{
+          .folderId = uuid(), .serverIdentity = QStringLiteral("INBOX"), .delimiter = QStringLiteral("/"),
+          .selectable = true, .subscribed = true, .specialUse = QStringLiteral("inbox"),
+          .uidValidity = 41, .uidNext = 2};
+      QVERIFY(storage.replaceImapFolderInventory(other.profileId, other.bindingReceipt, 1, {inbox}).ok());
+      const ImapMessageEnvelope envelope{
+          .messageId = uuid(), .uid = 1, .internalDateUtcMs = now, .rfcSize = 100,
+          .rfcMessageId = QStringLiteral("<1@example.test>"), .sender = QStringLiteral("Studio"),
+          .recipients = {QStringLiteral("reader@example.test")}, .subject = QStringLiteral("Read")};
+      const ImapEnvelopeBatch batch{.folderId = inbox.folderId, .uidValidity = 41, .uidNext = 2,
+                                    .cursor = QStringLiteral("cursor"), .messages = {envelope}};
+      QVERIFY(storage.applyImapEnvelopeBatch(other.profileId, other.bindingReceipt, 1, batch).ok());
+      auto call = QDBusMessage::createMethodCall(engineName, path, engineName, QStringLiteral("ReadMessage"));
+      call.setArguments({other.profileId, other.bindingReceipt, 1ULL, inbox.folderId, envelope.messageId});
+      editor.asyncCall(call);
+    }
+    QTRY_COMPARE(reads.size(), 4);
+  }
+  now = due + 500;
+  if (scenario == u"sleep")
+    service.setSyncConditions({.online = true});
+  if (scenario == u"authority-lost")
+    service.setAuthorityAvailable(true);
+  // Reconcile twice, as on simultaneous account and configuration changes.
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  if (scenario == u"restart-late" || scenario == u"offline" || scenario == u"sleep" ||
+      scenario == u"authority-lost" || scenario == u"worker-rejected") {
+    QTRY_VERIFY(!notifications.isEmpty());
+    QCOMPARE(jobs.size(), scenario == u"worker-rejected" ? 1 : 0);
+    QVERIFY(storage.listOutbox(scope, 0).entries.first().scheduleHeld);
+    QVERIFY(!storage.nextScheduledSend(scope).next);
+    QVERIFY(!QFileInfo::exists(hint));
+    return;
+  }
+  if (scenario == u"same-minute") {
+    for (int count = 1; count <= 5; ++count) {
+      QTRY_COMPARE(jobs.size(), count);
+      const auto op = jobs.last().submission;
+      QVERIFY(op && remaining.remove(op->outboxId));
+      QVERIFY(storage.beginSubmission(scope, op->outboxId, true, op->scheduleId).ok());
+      emit service.SnapshotChanged(storage.snapshot().revision);
+      finish({.state = QStringLiteral("metadata-ready"), .submissionState = QStringLiteral("unknown")});
+    }
+    QTRY_COMPARE(notifications.size(), 5);
+    QVERIFY(!QFileInfo::exists(hint));
+    QVERIFY(remaining.isEmpty());
+    QVERIFY(!storage.nextScheduledSend(scope).next);
+    QCOMPARE(jobs.size(), 5);
+    return;
+  }
+  if (scenario == u"reads-busy") {
+    QTest::qWait(80);
+    QVERIFY(jobs.isEmpty());
+    QCOMPARE(storage.nextScheduledSend(scope).next.value_or(ScheduledSend{}).scheduleId, approval);
+    for (const auto &complete : std::as_const(reads))
+      complete({QStringLiteral("cancelled"), {}});
+  }
+  QTRY_COMPARE(jobs.size(), 1);
+  const auto op = jobs.first().submission;
+  QVERIFY(op && op->action == OutboxOperation::Action::Send);
+  QCOMPARE(op->scheduleId, approval);
+  QCOMPARE(op->outboxId, key);
+  emit service.SnapshotChanged(storage.snapshot().revision);
+  if (scenario == u"cancel-race") {
+    QCOMPARE(invoke(editor, "CancelScheduledOutbox", item + QVariantList{approval}).type(),
+             QDBusMessage::ReplyMessage);
+    QCOMPARE(storage.listDrafts(scope, 0, 50).drafts.size(), 1);
+  } else if (scenario == u"reschedule-race") {
+    QCOMPARE(schedule(review(), due + 60000).type(), QDBusMessage::ReplyMessage);
+  }
+  if (scenario != u"lease-failed") {
+    QCOMPARE(storage.beginSubmission(scope, key, true, approval).ok(),
+             scenario == u"due" || scenario == u"reads-busy");
+    QVERIFY(!storage.beginSubmission(scope, key, true, approval).ok());
+  }
+  notifications.clear();
+  finish({QStringLiteral("degraded"), QStringLiteral("credential-unavailable")});
+  QTRY_VERIFY(!notifications.isEmpty());
+  QCOMPARE(jobs.size(), 1);
+  const auto next = storage.nextScheduledSend(scope);
+  QVERIFY(next.ok());
+  if (scenario == u"reschedule-race") {
+    QVERIFY(next.next && next.next->scheduleId != approval);
+    QCOMPARE(next.next->scheduledUtcMs, due + 60000);
+  } else {
+    QVERIFY(!next.next);
+    QVERIFY(!QFileInfo::exists(hint));
+    if (scenario == u"lease-failed")
+      QVERIFY(storage.listOutbox(scope, 0).entries.first().scheduleHeld);
+    if (scenario == u"due" || scenario == u"reads-busy")
+      QCOMPARE(storage.listOutbox(scope, 0).entries.first().state, QStringLiteral("unknown"));
+  }
 }
 
 QTEST_GUILESS_MAIN(EmaildAuthorizationTest)

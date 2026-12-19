@@ -61,6 +61,7 @@ class EmailClient final : public QObject {
     Q_PROPERTY(int undoSendSeconds READ undoSendSeconds NOTIFY changed)
     Q_PROPERTY(bool attachmentReminders READ attachmentReminders NOTIFY changed)
     Q_PROPERTY(int sendCountdown READ sendCountdown NOTIFY sendCountdownChanged)
+    Q_PROPERTY(QStringList sendTimeZones READ sendTimeZones CONSTANT)
 
 public:
     explicit EmailClient(QObject *parent = nullptr);
@@ -112,6 +113,9 @@ public:
     [[nodiscard]] bool attachmentReminders() const;
     [[nodiscard]] int sendCountdown() const { return sendCountdown_; }
     Q_INVOKABLE bool stopPendingSend();
+    [[nodiscard]] QStringList sendTimeZones() const;
+    Q_INVOKABLE QVariantMap scheduleFields(qint64 utcMs, const QString &timeZone) const;
+    Q_INVOKABLE QVariantMap scheduleTime(const QString &date, const QString &time, const QString &timeZone) const;
 
     void start();
 
@@ -160,6 +164,7 @@ signals:
     void searchFoldersChanged();
     void recipientHistoryChanged();
     void sendCountdownChanged();
+    void outboxChanged();
     void organizationFinished(const QString &action, const QStringList &failedIds,
                               const QString &error, bool retryable, int completed);
     void messageFlagsFinished(const QString &action, const QStringList &failedIds, const QString &error);
@@ -173,6 +178,7 @@ private slots:
     void attachmentProgress(const QString &requestId, int progress);
     void loadSyncStatus();
     void snapshotChanged(qulonglong revision);
+    void outboxUpdated(const QDBusMessage &message);
     void authorityChanged(bool available);
     void mailboxChanged(const QString &profileId, const QString &state, const QString &errorCode);
 

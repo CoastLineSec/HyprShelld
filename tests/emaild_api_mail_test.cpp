@@ -7,6 +7,7 @@
 #include "emaild/imap_sync_coordinator.h"
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDateTime>
 #include <QDBusPendingCallWatcher>
 #include <QTemporaryDir>
 #include <QScopeGuard>
@@ -1815,6 +1816,7 @@ private slots:
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");
     QTest::newRow("confirmed") << QString{} << u"complete"_s;
+    QTest::newRow("scheduled") << u"scheduled"_s << u"complete"_s;
     QTest::newRow("alias-revoked") << u"revoked"_s << u"user-action"_s;
     QTest::newRow("quota") << u"quota"_s << u"retryable"_s;
     QTest::newRow("lost-reply") << u"lost"_s << u"unknown"_s;
@@ -1836,11 +1838,13 @@ private:
     const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
-    EmailStorage storage(temporary.filePath(u"mail"_s));
+    const bool scheduled = fault == u"scheduled";
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    EmailStorage storage(temporary.filePath(u"mail"_s), {}, [&] { return now; });
     const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
         .serviceConnectionId = uuid(), .providerId = microsoft ? u"microsoft"_s : u"google"_s,
         .displayName = u"Test"_s, .adapterKind = microsoft ? graph : gmail, .bindingReceipt = uuid(),
-        .bindingGeneration = 1, .activationState = u"active"_s};
+        .bindingGeneration = 1, .activationState = u"active"_s, .backgroundEnabled = scheduled};
     const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
     Provider fixture;
     fixture.fault = fault;
@@ -1857,7 +1861,7 @@ private:
     QVERIFY(sender.has_value());
     draft.identityId = sender->id;
     QVERIFY(storage.open().ok());
-    // These fixtures exercise immediate provider handoff and rejection of replays.
+    // Keep immediate sends independent of the Undo countdown.
     auto settings = storage.snapshot();
     settings.preferences.undoSendSeconds = 0;
     QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
@@ -1960,9 +1964,26 @@ private:
         QVERIFY(fixture.calls.isEmpty());
         if (!microsoft && fault == u"revoked")
           fixture.profile.identities.removeLast();
-        call("sendOutbox", send);
-        QCOMPARE(result["state"].toString(), state);
-        call("sendOutbox", send, false);
+        if (scheduled) {
+          service.setSyncConditions({.online = true});
+          const auto due = (now / 60000 + 60) * 60000;
+          const QVariantMap schedule{{"outboxId", key}, {"confirmation", send["confirmation"]},
+                                     {"scheduleId", QString{}}, {"scheduledUtcMs", due}, {"timeZone", "UTC"}};
+          call("scheduleOutbox", schedule);
+          QCOMPARE(result["outboxId"].toString(), key);
+          call("scheduleOutbox", schedule, false);
+          call("sendOutbox", send, false);
+          QVERIFY(fixture.calls.isEmpty());
+          QSignalSpy delivery(&service, &EmailEngineService::OutboxChanged);
+          now = due;
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+        } else {
+          call("sendOutbox", send);
+          QCOMPARE(result["state"].toString(), state);
+          call("sendOutbox", send, false);
+        }
       }
     };
     run(false);
@@ -2011,6 +2032,7 @@ private slots:
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");
     QTest::newRow("confirmed") << QString{} << u"complete"_s;
+    QTest::newRow("scheduled") << u"scheduled"_s << u"complete"_s;
     QTest::newRow("pre-checkpoint") << u"offline"_s << u"retryable"_s;
     QTest::newRow("lost-reply") << u"interrupted"_s << u"unknown"_s;
     QTest::newRow("unfiled") << u"filing"_s << u"accepted"_s;
@@ -2028,13 +2050,15 @@ private slots:
     const auto uuid = [] { return QUuid::createUuid().toString(QUuid::WithoutBraces); };
     QTemporaryDir temporary;
     bool failReturn = false;
+    const bool scheduled = fault == u"scheduled";
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
     EmailStorage storage(temporary.filePath(u"mail"_s), [&](QStringView point) {
       return point == u"outbox-cancel-before-commit" && failReturn;
-    });
+    }, [&] { return now; });
     const EmailProfileBinding profile{.profileId = uuid(), .accountId = uuid(),
         .serviceConnectionId = uuid(), .providerId = u"fastmail"_s,
         .displayName = u"Test"_s, .adapterKind = fastmail, .bindingReceipt = uuid(),
-        .bindingGeneration = 1, .activationState = u"active"_s};
+        .bindingGeneration = 1, .activationState = u"active"_s, .backgroundEnabled = scheduled};
     const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
     FastmailFixture fixture;
     fixture.fault = fault;
@@ -2107,6 +2131,7 @@ private slots:
         return worker.request(binding, std::move(done), target);
       }, [&](auto id) { worker.cancel(id); });
       QVERIFY(engine.registerObject(path, &service, QDBusConnection::ExportAllSlots));
+      const auto unregister = qScopeGuard([&] { engine.unregisterObject(path); });
       auto review = [&] {
         const auto reply = call(u"ReviewOutbox"_s, args);
         return qdbus_cast<QVariantMap>(reply.arguments().value(0));
@@ -2156,6 +2181,24 @@ private slots:
         }
         const auto authorized = args + QVariantList{review()[confirm]};
         QVERIFY(fixture.calls.isEmpty());
+        if (scheduled) {
+          service.setSyncConditions({.online = true});
+          const auto due = (now / 60000 + 60) * 60000;
+          const auto schedule = authorized + QVariantList{QString{}, due, u"UTC"_s};
+          const auto saved = call(u"ScheduleOutbox"_s, schedule);
+          QCOMPARE(saved.type(), QDBusMessage::ReplyMessage);
+          QVERIFY(saved.arguments().value(0).toBool());
+          QCOMPARE(call(u"ScheduleOutbox"_s, schedule).type(), QDBusMessage::ErrorMessage);
+          QCOMPARE(call(send, authorized).type(), QDBusMessage::ErrorMessage);
+          QCOMPARE(leases, 0);
+          QVERIFY(fixture.calls.isEmpty());
+          QSignalSpy delivery(&service, &EmailEngineService::OutboxChanged);
+          now = due;
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+          return;
+        }
         reply = call(send, authorized);
         QCOMPARE(call(send, authorized).type(), QDBusMessage::ErrorMessage);
       }
@@ -2164,7 +2207,6 @@ private slots:
       QCOMPARE(result.size(), 2);
       QCOMPARE(result.value(u"outboxId"_s), QVariant(key));
       QCOMPARE(result.value(u"state"_s).toString(), recovery ? u"complete"_s : state);
-      engine.unregisterObject(path);
     };
     run(false);
     QVERIFY(fixture.valid);

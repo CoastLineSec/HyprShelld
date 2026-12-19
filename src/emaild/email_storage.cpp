@@ -15,8 +15,10 @@
 #include <QJsonObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QScopeGuard>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTimeZone>
 #include <QUuid>
 
 #include <sqlite3.h>
@@ -1253,6 +1255,23 @@ CREATE TABLE IF NOT EXISTS mail_templates (
 );
 PRAGMA user_version=22;
 )SQL";
+  // Only a fresh approval creates a schedule. Existing queued messages
+  // have no unattended delivery authority after migration.
+  constexpr auto schedules = R"SQL(
+CREATE TABLE IF NOT EXISTS outbox_schedules (
+  outbox_id TEXT PRIMARY KEY NOT NULL REFERENCES outbox_preparations(outbox_id) ON DELETE CASCADE,
+  schedule_id TEXT NOT NULL CHECK(length(schedule_id)=36),
+  scheduled_utc_ms INTEGER NOT NULL CHECK(scheduled_utc_ms BETWEEN 1 AND 253402300799999
+                                           AND scheduled_utc_ms%60000=0),
+  time_zone TEXT NOT NULL CHECK(length(time_zone) BETWEEN 1 AND 128),
+  held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1)),
+  identity_id TEXT NOT NULL,
+  digest BLOB NOT NULL CHECK(length(digest)=32)
+);
+CREATE INDEX IF NOT EXISTS outbox_schedule_due
+ ON outbox_schedules(scheduled_utc_ms, outbox_id) WHERE held=0;
+PRAGMA user_version=23;
+)SQL";
   const bool okay = (version != 0 || createProfileSchema(database)) &&
                     (version != 1 || execute(database, additionalTables)) &&
                     (version >= 3 || execute(database, draftColumns)) &&
@@ -1276,7 +1295,8 @@ PRAGMA user_version=22;
                                        "INTEGER NOT NULL DEFAULT -1 CHECK(arrival_mark>=-1)")) &&
                     execute(database, arrivals) && execute(database, signatures) &&
                     execute(database, recipients) && execute(database, templates) &&
-                    execute(database, conversationIndexes) && commit(database);
+                    execute(database, schedules) && execute(database, conversationIndexes) &&
+                    commit(database);
   if (!okay)
     rollback(database);
   return okay;
@@ -1457,7 +1477,9 @@ UPDATE outbox SET state=CASE WHEN ? THEN 'user-action' ELSE 'retryable' END,
          bindText(update.get(), 3, scope.bindingReceipt) &&
          bindUnsigned(update.get(), 4, scope.generation) &&
          bindText(update.get(), 5, available ? u"invalid-identity" : u"unavailable-identity") &&
-         sqlite3_step(update.get()) == SQLITE_DONE;
+         sqlite3_step(update.get()) == SQLITE_DONE &&
+         execute(db, "UPDATE outbox_schedules SET held=1 WHERE held=0 AND outbox_id IN "
+                     "(SELECT outbox_id FROM outbox WHERE state<>'queued')");
 }
 
 [[nodiscard]] StorageResult updateDraftSender(sqlite3 *database,
@@ -1691,6 +1713,19 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
 
 [[nodiscard]] qint64 nowMilliseconds() {
   return QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+}
+
+[[nodiscard]] bool validScheduleTime(qint64 utcMs) {
+  return utcMs > 0 && utcMs <= 253402300799999LL && utcMs % 60000 == 0;
+}
+
+[[nodiscard]] bool validScheduleZone(const QString &zone) {
+  return zone == u"UTC" || (!zone.isEmpty() && zone.size() <= 128 && !zone.contains(u':') &&
+                            QTimeZone::availableTimeZoneIds().contains(zone.toUtf8()));
+}
+
+[[nodiscard]] bool holdSchedules(sqlite3 *database) {
+  return execute(database, "UPDATE outbox_schedules SET held=1 WHERE held=0");
 }
 
 [[nodiscard]] bool validOutboxState(QStringView state) {
@@ -1956,6 +1991,11 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
          hasColumns(database, u"outbox_preparations",
                     {QStringLiteral("outbox_id"), QStringLiteral("digest"),
                      QStringLiteral("attempt_id")}) &&
+         hasColumns(database, u"outbox_schedules",
+                    {QStringLiteral("outbox_id"), QStringLiteral("schedule_id"),
+                     QStringLiteral("scheduled_utc_ms"), QStringLiteral("time_zone"),
+                     QStringLiteral("held"), QStringLiteral("identity_id"),
+                     QStringLiteral("digest")}) &&
          hasColumns(database, u"provider_submissions",
                     {QStringLiteral("outbox_id"), QStringLiteral("adapter"),
                      QStringLiteral("message_id"), QStringLiteral("email_id"),
@@ -2056,8 +2096,9 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
 
 class EmailStorage::Impl final {
 public:
-  explicit Impl(QString path, FailureInjection failureInjection)
-      : path(std::move(path)), failureInjection(std::move(failureInjection)) {}
+  explicit Impl(QString path, FailureInjection failureInjection, std::function<qint64()> scheduleClock)
+      : path(std::move(path)), failureInjection(std::move(failureInjection)),
+        scheduleClock(std::move(scheduleClock)) {}
 
   ImapEnvelopeBatchResult writeImap(
       QStringView profileId, QStringView bindingReceipt, quint64 bindingGeneration,
@@ -2134,6 +2175,21 @@ public:
     if (adapterKind)
       *adapterKind = storedAdapter;
     return {};
+  }
+
+  // Reserve the catalog writer while approving or claiming a scheduled
+  // message so a concurrent revocation cannot pass the final grant check.
+  [[nodiscard]] bool scheduledGrant(const ProfileScope &scope) const {
+    Statement statement;
+    return statement.prepare(catalog.get(), R"SQL(
+SELECT 1 FROM profiles p, app_preferences a, engine_state s
+WHERE p.profile_id=? AND p.binding_receipt=? AND p.binding_generation=?
+  AND p.activation_state='active' AND p.background_enabled=1
+  AND a.background_enabled=1 AND s.quiesced=0
+)SQL") && bindText(statement.get(), 1, scope.profileId) &&
+           bindText(statement.get(), 2, scope.bindingReceipt) &&
+           bindUnsigned(statement.get(), 3, scope.generation) &&
+           sqlite3_step(statement.get()) == SQLITE_ROW;
   }
 
   [[nodiscard]] std::optional<FileDescriptor>
@@ -2543,14 +2599,19 @@ public:
   FileDescriptor root;
   Database catalog;
   FailureInjection failureInjection;
+  std::function<qint64()> scheduleClock;
   mutable QMutex mutex;
 };
 
-EmailStorage::EmailStorage(QString rootPath,
-                           FailureInjection failureInjection)
+EmailStorage::EmailStorage(QString rootPath, FailureInjection failureInjection,
+                           std::function<qint64()> scheduleClock)
     : impl_(std::make_unique<Impl>(QDir::cleanPath(std::move(rootPath)),
-                                   std::move(failureInjection))) {}
+                                   std::move(failureInjection), std::move(scheduleClock))) {}
 EmailStorage::~EmailStorage() = default;
+
+qint64 EmailStorage::scheduleNowMs() const {
+  return impl_->scheduleClock ? impl_->scheduleClock() : nowMilliseconds();
+}
 
 QString EmailStorage::defaultRootPath() {
   auto base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -2773,6 +2834,26 @@ RevisionResult EmailStorage::setPreferences(
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
+  if (stored->backgroundEnabled != preferences.backgroundEnabled) {
+    // A disabled grant cannot dispatch. Before granting access again, also
+    // cover any profile that was temporarily unavailable during revocation.
+    const auto bindings = impl_->readBindings();
+    if (!bindings) {
+      rollback(impl_->catalog.get());
+      return {{StorageError::StorageFailure, QStringLiteral("profile-binding-enumeration-failed")}, current};
+    }
+    for (const auto &binding : *bindings) {
+      if (!binding.backgroundEnabled)
+        continue;
+      Database db;
+      QString error;
+      if ((impl_->openProfile(binding.profileId, db, false, error) != ProfileStorageHealth::Ready ||
+           !holdSchedules(db.get())) && preferences.backgroundEnabled) {
+        rollback(impl_->catalog.get());
+        return {{StorageError::ProfileUnavailable, QStringLiteral("schedule-hold-failed")}, current};
+      }
+    }
+  }
   for (auto it = conversationChanges.cbegin(); it != conversationChanges.cend(); ++it) {
     Statement row;
     if (!row.prepare(impl_->catalog.get(), "UPDATE profiles SET conversation_view=? "
@@ -2885,6 +2966,7 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
             impl_->revision()};
 
   bool unchanged = false;
+  bool invalidateSchedules = false;
   quint64 pauseGeneration = 0;
   if (present) {
     if (readTextColumn(existing.get(), 0) != binding.accountId)
@@ -2917,6 +2999,11 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
                 impl_->revision()};
       pauseGeneration = binding.bindingGeneration;
     }
+    invalidateSchedules = !binding.backgroundEnabled || !sameReceipt ||
+                          priorGeneration != binding.bindingGeneration ||
+                          readTextColumn(existing.get(), 1) != binding.serviceConnectionId ||
+                          readTextColumn(existing.get(), 2) != binding.providerId ||
+                          readTextColumn(existing.get(), 4) != binding.adapterKind;
     unchanged = readTextColumn(existing.get(), 1) == binding.serviceConnectionId &&
                 readTextColumn(existing.get(), 2) == binding.providerId &&
                 readTextColumn(existing.get(), 3) == binding.displayName &&
@@ -2945,6 +3032,10 @@ EmailStorage::reconcileProfile(const EmailProfileBinding &binding) {
   if (!begin(impl_->catalog.get()))
     return {{StorageError::StorageFailure, sqliteDetail(impl_->catalog.get())},
             current};
+  if (invalidateSchedules && !holdSchedules(profile.get())) {
+    rollback(impl_->catalog.get());
+    return {{StorageError::StorageFailure, QStringLiteral("schedule-hold-failed")}, current};
+  }
   Statement upsert;
   Statement clearRetirement;
   quint64 next = 0;
@@ -3742,9 +3833,10 @@ SELECT d.draft_id,d.revision,d.updated_utc_ms,d.interrupted,d.recipients_to,
        d.subject,d.created_utc_ms,(SELECT count(*) FROM draft_attachments WHERE draft_id=d.draft_id),
        o.outbox_id,o.state,o.binding_receipt,r.binding_generation,r.draft_revision,r.issue,
        EXISTS(SELECT 1 FROM outbox other WHERE other.draft_id=o.draft_id AND other.outbox_id<>o.outbox_id),
-       p.attempt_id, f.adapter
+       p.attempt_id, f.adapter, s.schedule_id, s.scheduled_utc_ms, s.time_zone, s.held
 FROM outbox o JOIN drafts d USING(draft_id) LEFT JOIN outbox_reviews r USING(outbox_id)
 LEFT JOIN outbox_preparations p USING(outbox_id) LEFT JOIN provider_submissions f USING(outbox_id)
+LEFT JOIN outbox_schedules s USING(outbox_id)
 WHERE )SQL";
   if (!outboxId.isEmpty())
     sql += "o.outbox_id=?1";
@@ -3794,6 +3886,16 @@ WHERE )SQL";
       entry.issue = readTextColumn(row, 13);
       entry.canSend = supportsSubmission(adapter) && entry.state == u"queued" && entry.issue.isEmpty() &&
                       sqlite3_column_type(row, 15) != SQLITE_NULL;
+    }
+    if (sqlite3_column_type(row, 17) != SQLITE_NULL) {
+      entry.scheduleId = readTextColumn(row, 17);
+      entry.scheduledUtcMs = sqlite3_column_int64(row, 18);
+      entry.timeZone = readTextColumn(row, 19);
+      if (!validUuid(entry.scheduleId) || !validScheduleTime(entry.scheduledUtcMs) ||
+          !validSingleLine(entry.timeZone, 128) || entry.timeZone.isEmpty() ||
+          !validBooleanColumn(row, 20))
+        return {failed};
+      entry.scheduleHeld = sqlite3_column_int(row, 20) != 0 || entry.state != u"queued";
     }
     result.entries.push_back(std::move(entry));
   }
@@ -3927,7 +4029,8 @@ OutboxResult EmailStorage::retryOutbox(const ProfileScope &scope, QStringView ou
   if (!result.ok())
     return result;
   auto &entry = result.entry;
-  if (entry.issue == u"changed-binding" || entry.issue == u"submission-rejected" ||
+  if (!entry.scheduleId.isEmpty() || entry.issue == u"changed-binding" ||
+      entry.issue == u"submission-rejected" ||
       entry.issue == u"changed-message")
     return {{StorageError::Conflict, QStringLiteral("outbox-review-required")}};
   auto checked = checkDraft(db, scope, adapter, {entry.draft.draftId, entry.draft.revision}, true);
@@ -3968,6 +4071,10 @@ namespace {
     return {{StorageError::Conflict, QStringLiteral("submission-review-required")}};
   message = std::move(*copy);
   checked.entry.outboxId = entry.outboxId;
+  checked.entry.scheduleId = entry.scheduleId;
+  checked.entry.scheduledUtcMs = entry.scheduledUtcMs;
+  checked.entry.timeZone = entry.timeZone;
+  checked.entry.scheduleHeld = entry.scheduleHeld;
   checked.entry.canSend = supportsSubmission(adapter);
   return checked;
 }
@@ -4112,8 +4219,114 @@ OutboxResult EmailStorage::reviewOutbox(const ProfileScope &scope, QStringView o
   return checkedSubmission(database.get(), scope, adapter, outboxId, message);
 }
 
+ScheduledSendResult EmailStorage::nextScheduledSend(const ProfileScope &scope) const {
+  QMutexLocker lock(&impl_->mutex);
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database, nullptr, true);
+  if (!opened.ok())
+    return {opened};
+  if (!impl_->scheduledGrant(scope))
+    return {};
+
+  // The timer needs just one deadline. Do not read message bodies, files
+  // or private envelope fields when checking for pending work.
+  const ScheduledSendResult failed{{StorageError::StorageFailure,
+                                    QStringLiteral("schedule-read-failed")}};
+  Statement row;
+  if (!row.prepare(database.get(), R"SQL(
+SELECT s.outbox_id,s.schedule_id,s.scheduled_utc_ms
+FROM outbox_schedules s JOIN outbox o USING(outbox_id) JOIN outbox_reviews r USING(outbox_id)
+WHERE s.held=0 AND o.binding_receipt=? AND r.binding_generation=? AND o.state='queued'
+ORDER BY s.scheduled_utc_ms,s.outbox_id LIMIT 1
+)SQL") || !bindText(row.get(), 1, scope.bindingReceipt) ||
+      !bindUnsigned(row.get(), 2, scope.generation))
+    return failed;
+  const int step = sqlite3_step(row.get());
+  if (step == SQLITE_DONE)
+    return {};
+  if (step != SQLITE_ROW)
+    return failed;
+  ScheduledSend next{readTextColumn(row.get(), 0), readTextColumn(row.get(), 1),
+                     sqlite3_column_int64(row.get(), 2)};
+  if (!validUuid(next.outboxId) || !validUuid(next.scheduleId) ||
+      !validScheduleTime(next.scheduledUtcMs))
+    return failed;
+  return {{}, next};
+}
+
+StorageResult EmailStorage::scheduleOutbox(const ProfileScope &scope, QStringView outboxId,
+                                           QStringView expectedScheduleId, qint64 scheduledUtcMs,
+                                           const QString &timeZone) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(outboxId) || (!expectedScheduleId.isEmpty() && !validUuid(expectedScheduleId)) ||
+      !validScheduleTime(scheduledUtcMs) || !validScheduleZone(timeZone))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-schedule")};
+  Database database;
+  QString adapter;
+  const auto opened = impl_->openBoundProfile(scope, database, &adapter);
+  if (!opened.ok())
+    return opened;
+  const StorageResult failed{StorageError::StorageFailure, QStringLiteral("schedule-save-failed")};
+  if (!begin(impl_->catalog.get()))
+    return failed;
+  const auto release = qScopeGuard([&] { rollback(impl_->catalog.get()); });
+  if (!supportsSubmission(adapter) || !impl_->scheduledGrant(scope))
+    return {StorageError::Conflict, QStringLiteral("scheduled-send-not-granted")};
+  auto *db = database.get();
+  if (!begin(db))
+    return failed;
+  OutboundMessage message;
+  const auto checked = checkedSubmission(db, scope, adapter, outboxId, message);
+  if (!checked.ok())
+    return {checked.error, checked.detail};
+  if (checked.entry.scheduleId != expectedScheduleId)
+    return {StorageError::Conflict, QStringLiteral("schedule-changed")};
+  if (scheduledUtcMs <= scheduleNowMs())
+    return {StorageError::InvalidValue, QStringLiteral("schedule-in-past")};
+
+  // Rotate the ID on every change. A worker already waiting for credentials
+  // cannot use an earlier approval after cancellation or rescheduling.
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  Statement write;
+  if (!write.prepare(db, R"SQL(
+INSERT INTO outbox_schedules(outbox_id,schedule_id,scheduled_utc_ms,time_zone,identity_id,digest)
+SELECT outbox_id,?,?,?,?,digest FROM outbox_preparations WHERE outbox_id=? AND attempt_id=''
+ON CONFLICT(outbox_id) DO UPDATE SET schedule_id=excluded.schedule_id,
+  scheduled_utc_ms=excluded.scheduled_utc_ms,time_zone=excluded.time_zone,
+  identity_id=excluded.identity_id,digest=excluded.digest,held=0
+)SQL") || !bindText(write.get(), 1, id) ||
+      sqlite3_bind_int64(write.get(), 2, scheduledUtcMs) != SQLITE_OK ||
+      !bindText(write.get(), 3, timeZone) ||
+      !bindText(write.get(), 4, checked.entry.draft.identityId) ||
+      !bindText(write.get(), 5, outboxId) || sqlite3_step(write.get()) != SQLITE_DONE ||
+      sqlite3_changes(db) != 1 || impl_->injectFailure(u"schedule-before-commit") || !commit(db))
+    return failed;
+  return {};
+}
+
+StorageResult EmailStorage::holdScheduledSend(const ProfileScope &scope, QStringView outboxId,
+                                              QStringView scheduleId) {
+  QMutexLocker lock(&impl_->mutex);
+  if (!validUuid(outboxId) || !validUuid(scheduleId))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-schedule")};
+  Database database;
+  const auto opened = impl_->openBoundProfile(scope, database);
+  if (!opened.ok())
+    return opened;
+  Statement hold;
+  if (!hold.prepare(database.get(),
+                    "UPDATE outbox_schedules SET held=1 WHERE outbox_id=? AND schedule_id=?") ||
+      !bindText(hold.get(), 1, outboxId) || !bindText(hold.get(), 2, scheduleId) ||
+      sqlite3_step(hold.get()) != SQLITE_DONE)
+    return {StorageError::StorageFailure, QStringLiteral("schedule-hold-failed")};
+  if (sqlite3_changes(database.get()) != 1)
+    return {StorageError::Conflict, QStringLiteral("schedule-changed")};
+  return {};
+}
+
 SubmissionResult EmailStorage::beginSubmission(const ProfileScope &scope,
-                                                QStringView outboxId, bool providerSubmission) {
+                                                QStringView outboxId, bool providerSubmission,
+                                                QStringView scheduleId) {
   QMutexLocker lock(&impl_->mutex);
   Database database;
   QString adapter;
@@ -4124,12 +4337,44 @@ SubmissionResult EmailStorage::beginSubmission(const ProfileScope &scope,
     return {{StorageError::Conflict, QStringLiteral("submission-unavailable")}};
   auto *db = database.get();
   const StorageResult failed{StorageError::StorageFailure, QStringLiteral("submission-start-failed")};
+  const bool scheduled = !scheduleId.isEmpty();
+  if (scheduled && !begin(impl_->catalog.get()))
+    return {failed};
+  const auto release = qScopeGuard([&] {
+    if (scheduled)
+      rollback(impl_->catalog.get());
+  });
+  if (scheduled && (!providerSubmission || !impl_->scheduledGrant(scope)))
+    return {{StorageError::Conflict, QStringLiteral("scheduled-send-not-granted")}};
   if (!begin(db))
     return {failed};
   OutboundMessage message;
   const auto checked = checkedSubmission(db, scope, adapter, outboxId, message);
   if (!checked.ok())
     return {{checked.error, checked.detail}};
+
+  if (checked.entry.scheduleId != scheduleId)
+    return {{StorageError::Conflict, QStringLiteral("schedule-changed")}};
+  if (scheduled) {
+    const auto due = checked.entry.scheduledUtcMs;
+    const auto now = scheduleNowMs();
+    if (checked.entry.scheduleHeld || now < due || now >= due + 60000 ||
+        !validScheduleZone(checked.entry.timeZone))
+      return {{StorageError::Conflict, QStringLiteral("schedule-not-due")}};
+
+    // Consume authorization in the very same transaction as the attempt.
+    // The prior approval covers only this prepared copy and sender.
+    Statement consume;
+    if (!consume.prepare(db, "DELETE FROM outbox_schedules WHERE outbox_id=?1 AND schedule_id=?2 "
+                             "AND held=0 AND identity_id=?3 AND digest="
+                             "(SELECT digest FROM outbox_preparations WHERE outbox_id=?1)") ||
+        !bindText(consume.get(), 1, outboxId) || !bindText(consume.get(), 2, scheduleId) ||
+        !bindText(consume.get(), 3, checked.entry.draft.identityId) ||
+        sqlite3_step(consume.get()) != SQLITE_DONE)
+      return {failed};
+    if (sqlite3_changes(db) != 1)
+      return {{StorageError::Conflict, QStringLiteral("schedule-changed")}};
+  }
 
   // Record an unknown outcome before releasing the message. After a
   // crash there may be no way to tell whether the server accepted it.
@@ -4347,7 +4592,8 @@ StorageResult EmailStorage::completeSubmission(const ProfileScope &scope, QStrin
   return {};
 }
 
-DraftResult EmailStorage::cancelOutbox(const ProfileScope &scope, QStringView outboxId) {
+DraftResult EmailStorage::cancelOutbox(const ProfileScope &scope, QStringView outboxId,
+                                       QStringView scheduleId) {
   QMutexLocker lock(&impl_->mutex);
   Database database;
   const auto opened = impl_->openBoundProfile(scope, database);
@@ -4360,6 +4606,8 @@ DraftResult EmailStorage::cancelOutbox(const ProfileScope &scope, QStringView ou
   const auto result = localOutboxEntry(db, scope, outboxId);
   if (!result.ok())
     return {{result.error, result.detail}};
+  if (result.entry.scheduleId != scheduleId)
+    return {{StorageError::Conflict, QStringLiteral("schedule-changed")}};
   const auto &draft = result.entry.draft;
   if (draft.revision >= static_cast<quint64>(std::numeric_limits<sqlite3_int64>::max()))
     return {{StorageError::GenerationExhausted, QStringLiteral("draft-revision-exhausted")}};

@@ -340,11 +340,17 @@ The loopback delivery fixture is confined to tests.
 
 Gmail API, Microsoft Graph, Fastmail JMAP and SMTP support submission.
 ReviewOutbox reveals the reviewed sender, subject, recipient fields and
-file count to the verified application. SendOutbox consumes a two-minute, single-use confirmation bound
-to that peer, profile, grant generation and queue entry. CheckSubmission
-cannot send. It may finish filing a confirmed submission in Sent. Both
-operations use the per-profile worker and the lease for the requested role.
-Neither operation accepts caller-provided provider URLs, MIME, sender IDs,
+file count to the verified application. SendOutbox or ScheduleOutbox consumes
+a two-minute, single-use confirmation bound to that peer, profile, grant
+generation, queue entry and current schedule ID. A scheduled entry only
+accepts a new schedule or CancelScheduledOutbox with the matching ID.
+Delivery requires background permission at approval and at submission.
+The engine stores the UTC minute and selected zone locally and rechecks
+the reviewed sender and message before consuming the schedule. A missed
+time requires review. OutboxChanged carries no message or account data.
+CheckSubmission cannot send. It may finish filing a confirmed submission
+in Sent. Delivery and status checks use the per-profile worker and the
+lease for the requested role. No operation accepts provider URLs, MIME, sender IDs,
 envelopes or remote message identifiers. The worker verifies the exact address
 with the provider before upload. Gmail uses the existing `gmail.modify`
 grant. Its private upload includes Bcc addresses. Fastmail receives blind

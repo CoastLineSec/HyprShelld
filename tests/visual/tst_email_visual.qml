@@ -91,7 +91,8 @@ TestCase {
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
-                rows.push({tag: "undo-send-" + style + "-" + layout, mode, state: "undo-send", style, layout, provider: "Fastmail"});
+                for (const state of ["undo-send", "send-later", "scheduled"])
+                    rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout, provider: "Fastmail"});
                 rows.push({tag: "reminder-" + style + "-" + layout, mode, state: "reminder", style, layout});
                 rows.push({tag: "reminder-prefs-" + style + "-" + layout, mode, state: "reminder-prefs", style, layout});
                 rows.push({tag: "undo-prefs-" + style + "-" + layout, mode, state: "undo-prefs", style, layout});
@@ -311,7 +312,7 @@ TestCase {
         const junkReview = ["junk", "not-junk"].includes(data.state);
         const junkFolder = ["not-junk", "all-junk"].includes(data.state);
         const managing = junkReview || ["flags", "flag-retry", "organize", "move", "undo"].includes(data.state);
-        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm", "undo-send"].includes(data.state);
+        const withFiles = ["received", "reply", "sender", "review", "outbox", "confirm", "undo-send", "scheduled"].includes(data.state);
         const window = createTemporaryObject(harness, testCase, {
             width: data.layout === "wide" ? 1240 : 480,
             height: data.layout === "wide" ? 820 : withFiles ? 760 : data.layout === "minimum" ? 480 : 620
@@ -395,9 +396,11 @@ TestCase {
                 const point = control.mapToItem(viewport, 0, 0);
                 verify(point.y >= -0.5 && point.y + control.height <= viewport.height + 0.5);
             }
-        } else if (["review", "reminder", "outbox", "confirm", "undo-send"].includes(data.state)) {
+        } else if (["review", "reminder", "outbox", "confirm", "undo-send", "send-later", "scheduled"].includes(data.state)) {
             const mail = window.mail;
+            mail.scheduledOutbox = data.state === "scheduled";
             mail.profiles = profiles().map(row => senderProfile(Object.assign({}, row, {
+                backgroundEnabled: true,
                 sendingProvider: row.profileId === "coastline" ? data.provider || "Fastmail" : "",
                 identity: row.profileId === "coastline" ? "alex@coastline.test" : row.identity
             })));
@@ -424,6 +427,24 @@ TestCase {
                     verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
                 }
+            } else if (data.state === "scheduled") {
+                window.view.selectLocalOutbox();
+                const list = findChild(window, "emailOutboxList");
+                tryCompare(list, "count", 2);
+                tryVerify(() => !!findChild(list, "emailOutboxReview-1")?.visible);
+                window.update();
+                verify(waitForRendering(list));
+                for (let i = 0; i < 2; ++i) {
+                    compare(findChild(list, "emailOutboxState-" + i).text, i ? "Needs review" : "Scheduled");
+                    const time = findChild(list, "emailOutboxSchedule-" + i);
+                    verify(time.text.includes(i ? "Europe/London" : "America/New_York"));
+                    for (const control of [time, findChild(list, "emailOutboxCancel-" + i), findChild(list, "emailOutboxReview-" + i)]) {
+                        verify(control.visible && control.enabled);
+                        const point = control.mapToItem(list, 0, 0);
+                        verify(point.x >= -0.5 && point.x + control.width <= list.width + 0.5);
+                        verify(point.y >= -0.5 && point.y + control.height <= list.height + 0.5);
+                    }
+                }
             } else {
                 window.view.selectLocalOutbox();
                 const list = findChild(window, "emailOutboxList");
@@ -433,7 +454,7 @@ TestCase {
                 tryVerify(() => !!findChild(list, "emailOutboxRetry-1")?.enabled);
                 const review = findChild(list, "emailOutboxReview-0");
                 verify(review.visible && review.enabled);
-                if (data.state === "confirm" || data.state === "undo-send") {
+                if (["confirm", "undo-send", "send-later"].includes(data.state)) {
                     review.click();
                     const dialog = findChild(window, "emailConfirmSend");
                     tryCompare(dialog, "opened", true);
@@ -448,7 +469,23 @@ TestCase {
                     const point = button.mapToItem(window.captureRoot, 0, 0);
                     verify(point.x >= -0.5 && point.x + button.width <= window.width + 0.5);
                     verify(point.y >= -0.5 && point.y + button.height <= window.height + 0.5);
-                    if (data.state === "undo-send") {
+                    if (data.state === "send-later") {
+                        const later = findChild(dialog, "emailSendLater");
+                        verify(later.visible && later.enabled);
+                        later.click();
+                        window.update();
+                        verify(waitForRendering(dialog.contentItem));
+                        verify(!button.visible && !button.enabled);
+                        compare(findChild(dialog, "emailScheduleSummary").text, mail.scheduleFields(0, "").label);
+                        for (const name of ["emailScheduleDate", "emailScheduleTime", "emailScheduleZoneSearch",
+                                "emailScheduleZone", "emailScheduleSummary", "emailReviewBack", "emailScheduleConfirm"]) {
+                            const control = findChild(dialog, name);
+                            verify(control.visible && control.enabled, name);
+                            const position = control.mapToItem(window.captureRoot, 0, 0);
+                            verify(position.x >= -0.5 && position.x + control.width <= window.width + 0.5, name);
+                            verify(position.y >= -0.5 && position.y + control.height <= window.height + 0.5, name);
+                        }
+                    } else if (data.state === "undo-send") {
                         button.click();
                         tryCompare(dialog, "visible", false);
                         const undo = findChild(window, "emailUndoSend");

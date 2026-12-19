@@ -11,6 +11,9 @@ ShellAppDialog {
     required property string account
     required property bool queuing
     property bool finalSend: false
+    property var mail: null
+    property bool backgroundAllowed: false
+    property bool scheduling: false
     property int undoSeconds: 0
     property string sendingProvider: ""
     property var draft: ({})
@@ -21,6 +24,7 @@ ShellAppDialog {
     signal attachRequested()
     signal queueRequested()
     signal sendRequested()
+    signal scheduleRequested()
 
     objectName: finalSend ? "emailConfirmSend" : "emailSendReview"
     parent: Overlay.overlay
@@ -30,9 +34,11 @@ ShellAppDialog {
     modal: true
     focus: true
     closePolicy: queuing ? Popup.NoAutoClose : Popup.CloseOnEscape
-    title: finalSend ? qsTr("Send with %1?").arg(sendingProvider) : qsTr("Review message")
+    title: scheduling ? (draft.scheduleId ? qsTr("Reschedule delivery") : qsTr("Send later"))
+        : finalSend ? qsTr("Send with %1?").arg(sendingProvider) : qsTr("Review message")
     onOpened: (missingAttachment ? attach : back).forceActiveFocus(Qt.TabFocusReason)
     onClosed: {
+        scheduling = false;
         draft = {};
         missingAttachment = false;
         if (pickingFiles) {
@@ -43,11 +49,18 @@ ShellAppDialog {
 
     function show(snapshot, remind = false) {
         draft = snapshot;
+        scheduling = finalSend && !!snapshot.scheduleId;
         missingAttachment = !finalSend && remind;
         const viewport = scroll.contentItem as Flickable;
         if (viewport)
             viewport.contentY = 0;
         open();
+    }
+
+    function scheduleDecision() {
+        if (!opened || !finalSend || !scheduling || !backgroundAllowed || !confirmSchedule.enabled)
+            return null;
+        return schedule.editor?.decision() || null;
     }
 
     component Detail: Label {
@@ -139,12 +152,26 @@ ShellAppDialog {
             }
         }
         Detail {
-            visible: !root.missingAttachment
+            visible: !root.missingAttachment && !root.scheduling
             text: !root.finalSend ? qsTr("Moving this message to the Outbox saves it locally without sending.")
                 : root.undoSeconds ? qsTr("Check the sender and recipients. You’ll have %1 seconds to undo.").arg(root.undoSeconds)
                 : qsTr("Check the sender and all recipients before sending.")
             color: ShellTheme.accentText
             font.weight: Font.Medium
+        }
+
+        Loader {
+            id: schedule
+            readonly property EmailScheduleEditor editor: item as EmailScheduleEditor
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            active: root.scheduling
+            visible: active
+            sourceComponent: EmailScheduleEditor {
+                mail: root.mail
+                draft: root.draft
+                backgroundAllowed: root.backgroundAllowed
+            }
         }
 
         ShellScrollView {
@@ -173,6 +200,13 @@ ShellAppDialog {
                     objectName: "emailReviewBcc"
                     label: qsTr("Bcc")
                     value: root.draft.bcc || ""
+                }
+                Detail {
+                    visible: root.scheduling
+                    text: root.draft.scheduleId && !root.draft.scheduleHeld
+                        ? qsTr("The current schedule stays active until you confirm a change.")
+                        : qsTr("Emaild sends from this device through %1. A missed delivery needs your review.").arg(root.sendingProvider)
+                    color: ShellTheme.onSurfaceMuted
                 }
                 Detail {
                     objectName: "emailReviewGmailBcc"
@@ -257,10 +291,33 @@ ShellAppDialog {
             }
             Item { Layout.fillWidth: true }
             EmailButton {
+                objectName: "emailSendLater"
+                visible: root.finalSend && !root.scheduling && !!root.mail?.scheduleFields
+                enabled: visible && root.opened && !root.queuing && !!root.draft.confirmation
+                text: qsTr("Send later…")
+                onClicked: {
+                    root.scheduling = true;
+                    back.forceActiveFocus(Qt.TabFocusReason);
+                    const viewport = scroll.contentItem as Flickable;
+                    if (viewport)
+                        viewport.contentY = viewport.originY;
+                }
+            }
+            EmailButton {
+                id: confirmSchedule
+                objectName: "emailScheduleConfirm"
+                visible: root.scheduling
+                enabled: visible && root.opened && !root.queuing && !!root.draft.confirmation && !!schedule.editor?.valid
+                text: root.draft.scheduleId ? qsTr("Reschedule") : qsTr("Schedule send")
+                highlighted: true
+                onClicked: root.scheduleRequested()
+            }
+            EmailButton {
                 objectName: root.finalSend ? "emailSendNow" : "emailQueueDraft"
+                visible: !root.scheduling
                 highlighted: true
                 text: root.finalSend ? (root.undoSeconds ? qsTr("Send") : qsTr("Send now")) : root.queuing ? qsTr("Queuing…") : qsTr("Move to Outbox")
-                enabled: !root.queuing && !root.missingAttachment && (!root.finalSend || !!root.draft.confirmation)
+                enabled: !root.scheduling && !root.queuing && !root.missingAttachment && (!root.finalSend || !!root.draft.confirmation)
                 onClicked: root.finalSend ? root.sendRequested() : root.queueRequested()
             }
         }

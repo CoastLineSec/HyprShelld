@@ -319,6 +319,25 @@
       <arg name="result" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
+    <method name="ScheduleOutbox">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="outboxId" type="s" direction="in"/>
+      <arg name="confirmation" type="s" direction="in"/>
+      <arg name="expectedScheduleId" type="s" direction="in"/>
+      <arg name="scheduledUtcMs" type="x" direction="in"/>
+      <arg name="timeZone" type="s" direction="in"/>
+      <arg name="scheduled" type="b" direction="out"/>
+    </method>
+    <method name="CancelScheduledOutbox">
+      <arg name="profileId" type="s" direction="in"/>
+      <arg name="bindingReceipt" type="s" direction="in"/>
+      <arg name="generation" type="t" direction="in"/>
+      <arg name="outboxId" type="s" direction="in"/>
+      <arg name="scheduleId" type="s" direction="in"/>
+      <arg name="revision" type="t" direction="out"/>
+    </method>
     <method name="CheckSubmission">
       <arg name="profileId" type="s" direction="in"/>
       <arg name="bindingReceipt" type="s" direction="in"/>
@@ -395,6 +414,7 @@
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </method>
     <signal name="SyncStatusChanged"/>
+    <signal name="OutboxChanged"/>
     <signal name="SnapshotChanged">
       <arg name="revision" type="t"/>
     </signal>

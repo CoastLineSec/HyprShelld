@@ -4,6 +4,8 @@
 #include "emaild/email_engine_service.h"
 
 #include <QClipboard>
+#include <QDateTime>
+#include <QTimeZone>
 #include <QDBusConnection>
 #include <QDragEnterEvent>
 #include <QFile>
@@ -55,6 +57,7 @@ private slots:
     void replyThroughReader();
     void mailtoThroughWindow();
     void templatesThroughWindow();
+    void scheduledThroughWindow();
     void outboxAcrossWindows();
     void recoverAcrossWindows();
 };
@@ -435,6 +438,122 @@ void EmailDraftsTest::replyThroughReader()
     mail.requestDraft("defaultIdentity", draftScope, {{"identityId", QString{}}});
     QTRY_COMPARE(account().value("suggestedIdentityId").toString(), primary->id);
     QVERIFY(storage.readIdentities(scope).defaultId.isEmpty());
+}
+
+void EmailDraftsTest::scheduledThroughWindow()
+{
+    QTemporaryDir temporary;
+    EmailStorage storage(temporary.filePath(u"emaild"_s));
+    QVERIFY(temporary.isValid() && storage.open().ok());
+    const EmailProfileBinding binding{
+        .profileId = id(), .accountId = id(), .serviceConnectionId = id(),
+        .providerId = u"google"_s, .displayName = u"me@example.test"_s,
+        .adapterKind = u"gmail-api"_s, .bindingReceipt = id(),
+        .bindingGeneration = 1, .activationState = u"active"_s, .backgroundEnabled = true};
+    QVERIFY(storage.reconcileProfile(binding).ok());
+    const DraftScope scope{binding.profileId, binding.bindingReceipt, 1};
+    const auto primary = EmailIdentity::make(u"gmail", u"me@example.test", u"Me", true);
+    QVERIFY(primary);
+    QVERIFY(storage.replaceIdentities(scope, {*primary}, true).ok());
+
+    const LocalDraft draft{.draftId = id(), .to = u"alex@example.test"_s, .bcc = u"private@example.test"_s,
+        .subject = u"Workshop confirmation"_s, .plainBody = u"We will meet at the studio."_s,
+        .identityId = primary->id, .identitySpecified = true};
+    QVERIFY(storage.saveDraft(scope, draft).ok());
+    const auto queued = storage.queueDraft(scope, {draft.draftId, 1});
+    QVERIFY(queued.ok() && !queued.entry.outboxId.isEmpty());
+    int submissions = 0;
+    auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"scheduled-engine"_s);
+    auto frontend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"scheduled-window"_s);
+    EmailEngineService service(storage, nullptr, [&](const QString &peer) { return peer == frontend.baseService(); });
+    service.setSyncRuntime([&](const EmailProfileBinding &, const MailboxTarget &target, auto) {
+        if (target.submission)
+            ++submissions;
+        return false;
+    }, {});
+    QVERIFY(backend.registerObject(QString::fromLatin1(emailObjectPath), &service,
+        QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+    QVERIFY(backend.registerService(QString::fromLatin1(emailBusName)));
+    QVERIFY(frontend.registerService(u"org.hyprshelld.EmailApp1"_s));
+    const auto release = qScopeGuard([&] {
+        frontend.unregisterService(u"org.hyprshelld.EmailApp1"_s);
+        backend.unregisterService(QString::fromLatin1(emailBusName));
+    });
+    EmailClient mail(frontend, nullptr, [&](const auto &, const QString &owner) { return owner == backend.baseService(); });
+    QQmlEngine engine;
+    engine.addImportPath(QStringLiteral(HYPRSHELLD_DRAFT_IMPORTS));
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(HYPRSHELLD_DRAFT_VIEW)));
+    const auto client = QVariant::fromValue(&mail);
+    QQuickWindow window;
+    window.resize(1180, 760);
+    std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"mail"_s, client}, {u"preferences"_s, client}}));
+    QVERIFY2(view, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(view.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setSize(window.size());
+    window.show();
+
+    const auto control = [&](QStringView name) { return visualChild(window.contentItem(), name); };
+    const auto active = [&](QStringView name) {
+        return control(name) && control(name)->isVisible() && control(name)->isEnabled();
+    };
+    const auto click = [&](QStringView name) {
+        return active(name) && QMetaObject::invokeMethod(control(name), "click");
+    };
+    mail.start();
+    QTRY_COMPARE(view->property("selectedProfileId").toString(), binding.profileId);
+    QTRY_VERIFY(mail.available() && !mail.busy());
+    QTRY_VERIFY(active(u"emailLocalOutbox"));
+    QVERIFY(click(u"emailLocalOutbox"));
+    QTRY_VERIFY(active(u"emailOutboxReview-0"));
+    QVERIFY(click(u"emailOutboxReview-0"));
+    QTRY_VERIFY(active(u"emailSendLater"));
+    QVERIFY(click(u"emailSendLater"));
+    QTRY_VERIFY(active(u"emailScheduleDate") && active(u"emailScheduleTime") && active(u"emailScheduleZone"));
+    const auto day = QDateTime::currentDateTimeUtc().date().addDays(2);
+    const auto due = QDateTime(day, QTime(11, 30), QTimeZone::UTC).toMSecsSinceEpoch();
+    const int utcIndex = mail.sendTimeZones().indexOf(u"UTC"_s);
+    QVERIFY(utcIndex >= 0);
+    QVERIFY(QMetaObject::invokeMethod(control(u"emailScheduleZone"), "activated", Q_ARG(int, utcIndex)));
+    QVERIFY(control(u"emailScheduleDate")->setProperty("text", day.toString(Qt::ISODate)));
+    QVERIFY(control(u"emailScheduleTime")->setProperty("text", u"11:30"_s));
+    QTRY_VERIFY(active(u"emailScheduleConfirm"));
+    QVERIFY(click(u"emailScheduleConfirm"));
+    QTRY_VERIFY(active(u"emailOutboxSchedule-0") && active(u"emailOutboxReview-0"));
+    const auto original = storage.nextScheduledSend(scope);
+    QVERIFY(original.ok() && original.next);
+    QCOMPARE(original.next->outboxId, queued.entry.outboxId);
+    QCOMPARE(original.next->scheduledUtcMs, due);
+    QCOMPARE(mail.sendCountdown(), 0);
+    QVERIFY(!control(u"emailOutboxSchedule-0")->property("text").toString().contains(draft.bcc));
+
+    // Replacing the schedule requires a new review of the exact approval.
+    QVERIFY(click(u"emailOutboxReview-0"));
+    QTRY_VERIFY(active(u"emailScheduleTime"));
+    QCOMPARE(control(u"emailScheduleTime")->property("text").toString(), u"11:30"_s);
+    QVERIFY(!active(u"emailScheduleConfirm"));
+    QVERIFY(control(u"emailScheduleTime")->setProperty("text", u"11:45"_s));
+    QTRY_VERIFY(active(u"emailScheduleConfirm"));
+    QVERIFY(click(u"emailScheduleConfirm"));
+    QTRY_VERIFY(active(u"emailOutboxCancel-0") && active(u"emailOutboxSchedule-0")
+        && control(u"emailOutboxSchedule-0")->property("text").toString().contains(u"11:45"));
+    const auto replacement = storage.nextScheduledSend(scope);
+    QVERIFY(replacement.ok() && replacement.next);
+    QCOMPARE(replacement.next->scheduledUtcMs, due + 15 * 60000);
+    QVERIFY(replacement.next->scheduleId != original.next->scheduleId);
+    QVERIFY(click(u"emailOutboxCancel-0"));
+    QTRY_VERIFY(active(u"emailCancelScheduleConfirm"));
+    QVERIFY(click(u"emailCancelScheduleConfirm"));
+    QTRY_VERIFY(active(u"emailCompose"));
+    const auto remaining = storage.nextScheduledSend(scope);
+    QVERIFY(remaining.ok() && !remaining.next);
+    const auto restored = storage.readDraft(scope, draft.draftId);
+    QVERIFY(restored.ok());
+    QCOMPARE(restored.draft.bcc, draft.bcc);
+    QCOMPARE(restored.draft.plainBody, draft.plainBody);
+    QCOMPARE(storage.snapshot().profiles.first().queuedOutbox, 0);
+    QCOMPARE(submissions, 0);
 }
 
 void EmailDraftsTest::templatesThroughWindow()

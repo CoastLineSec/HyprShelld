@@ -259,6 +259,9 @@ private slots:
   void queuedSenderRequiresExplicitRetry();
   void outboxPagesAndLegacyRecovery();
   void submissionRequiresUnchangedPrivateEnvelope();
+  void scheduledOutboxLifecycle();
+  void scheduledSubmissionClaim();
+  void scheduledApprovalInvalidation();
   void submissionReservationSurvivesLostOutcome();
   void gmailSubmissionRecovery();
   void graphSubmissionRecovery();
@@ -1223,6 +1226,241 @@ void EmaildStorageTest::submissionRequiresUnchangedPrivateEnvelope() {
   QVERIFY(!storage.beginSubmission(fresh, key).ok());
   QVERIFY(!storage.beginSubmission(scope, key).ok());
   QVERIFY(storage.cancelOutbox(fresh, key).ok());
+}
+
+void EmaildStorageTest::scheduledOutboxLifecycle() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  QString fail;
+  EmailStorage storage(temporary.filePath("emaild"),
+                       [&](QStringView point) { return point == fail; }, [&] { return now; });
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto db = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto sender = Identity::make(u"gmail", u"me@example.test").value();
+  LocalDraft draft{.draftId = id(), .bcc = QStringLiteral("private@example.test"),
+                   .identityId = sender.id, .identitySpecified = true};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(!key.isEmpty());
+
+  // An upgrade must not grant delivery rights to an ordinary Outbox item.
+  storage.close();
+  QVERIFY(createLegacyDatabase(db, "DROP TABLE outbox_schedules; PRAGMA user_version=22;"));
+  QVERIFY(storage.open().ok());
+  const auto initial = storage.listOutbox(scope, 0);
+  QVERIFY(initial.ok() && initial.entries.size() == 1);
+  QCOMPARE(userVersion(db), int(emailStorageSchemaVersion));
+  QVERIFY(initial.entries.first().canSend && initial.entries.first().scheduleId.isEmpty());
+  const auto empty = storage.nextScheduledSend(scope);
+  QVERIFY(empty.ok() && !empty.next);
+  const auto zone = QStringLiteral("America/New_York");
+  const auto due = now + 120000;
+  for (const qint64 invalid : {now - 60000, now, now + 1, qint64{253402300800000LL}})
+    QVERIFY(!storage.scheduleOutbox(scope, key, {}, invalid, zone).ok());
+  for (const QString &invalid : {QString{}, QStringLiteral("Mars/Moon"), QStringLiteral("UTC+01:00")})
+    QVERIFY(!storage.scheduleOutbox(scope, key, {}, due, invalid).ok());
+  QVERIFY(!storage.scheduleOutbox({scope.profileId, id(), 1}, key, {}, due, zone).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, id(), due, zone).ok());
+  fail = QStringLiteral("schedule-before-commit");
+  QVERIFY(!storage.scheduleOutbox(scope, key, {}, due, zone).ok());
+  QCOMPARE(scalar(db, "SELECT count(*) FROM outbox_schedules"), 0);
+  fail.clear();
+  QVERIFY(storage.scheduleOutbox(scope, key, {}, due, zone).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, {}, due, zone).ok());
+  const auto approved = storage.reviewOutbox(scope, key);
+  QVERIFY(approved.ok() && !approved.entry.scheduleId.isEmpty());
+  QCOMPARE(approved.entry.draft.bcc, draft.bcc);
+  const auto first = approved.entry.scheduleId;
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto saved = storage.listOutbox(scope, 0).entries.first();
+  QCOMPARE(saved.scheduleId, first);
+  QCOMPARE(saved.scheduledUtcMs, due);
+  QCOMPARE(saved.timeZone, zone);
+  QVERIFY(saved.canSend && !saved.scheduleHeld && saved.draft.bcc.isEmpty());
+  QVERIFY(!storage.retryOutbox(scope, key).ok());
+  QVERIFY(!storage.cancelOutbox(scope, key).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true, first).ok());
+
+  // A later-created message can be due first. Holding it must not block
+  // subsequent work for this account.
+  draft.draftId = id();
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto other = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(storage.scheduleOutbox(scope, other, {}, now + 60000, "UTC").ok());
+  const auto next = storage.nextScheduledSend(scope).next;
+  QVERIFY(next && next->outboxId == other && next->scheduledUtcMs == now + 60000);
+  now = due;
+  QVERIFY(!storage.beginSubmission(scope, other, true, next->scheduleId).ok());
+  QVERIFY(storage.holdScheduledSend(scope, other, next->scheduleId).ok());
+  QVERIFY(storage.reviewOutbox(scope, other).entry.scheduleHeld);
+  const auto ready = storage.nextScheduledSend(scope).next;
+  QVERIFY(ready && ready->scheduleId == first && ready->scheduledUtcMs == due);
+
+  // Rescheduling rotates the approval, even if the new time later matches.
+  QVERIFY(storage.scheduleOutbox(scope, key, first, now + 60000, "UTC").ok());
+  const auto changed = storage.nextScheduledSend(scope).next;
+  QVERIFY(changed && changed->scheduleId != first);
+  QVERIFY(!storage.holdScheduledSend(scope, key, first).ok());
+  QVERIFY(!storage.cancelOutbox(scope, key, first).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, first, now + 120000, zone).ok());
+  now = changed->scheduledUtcMs;
+  QVERIFY(!storage.beginSubmission(scope, key, true, first).ok());
+  fail = QStringLiteral("outbox-cancel-before-commit");
+  QVERIFY(!storage.cancelOutbox(scope, key, changed->scheduleId).ok());
+  QVERIFY(storage.nextScheduledSend(scope).next.has_value());
+  fail.clear();
+  QCOMPARE(storage.cancelOutbox(scope, key, changed->scheduleId).revision, 2u);
+  QVERIFY(!storage.beginSubmission(scope, key, true, changed->scheduleId).ok());
+  QVERIFY(!storage.nextScheduledSend(scope).next);
+  QVERIFY(storage.cancelOutbox(scope, other, next->scheduleId).ok());
+  QCOMPARE(scalar(db, "SELECT count(*) FROM outbox_schedules"), 0);
+  QCOMPARE(storage.readDraft(scope, draft.draftId).draft.bcc, draft.bcc);
+}
+
+void EmaildStorageTest::scheduledSubmissionClaim() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  const auto root = temporary.filePath("emaild");
+  bool fail = false;
+  EmailStorage storage(root, [&](QStringView point) {
+    return fail && point == u"submission-start-before-commit";
+  }, [&] { return now; });
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("gmail-api");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto sender = Identity::make(u"gmail", u"me@example.test").value();
+  const LocalDraft draft{.draftId = id(), .bcc = QStringLiteral("private@example.test"),
+                         .identityId = sender.id, .identitySpecified = true};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(storage.scheduleOutbox(scope, key, {}, now + 60000, "UTC").ok());
+  const auto due = storage.nextScheduledSend(scope).next;
+  QVERIFY(due);
+  now = due->scheduledUtcMs - 1;
+  QVERIFY(!storage.beginSubmission(scope, key, true, due->scheduleId).ok());
+  ++now;
+  QVERIFY(!storage.beginSubmission(scope, key, false, due->scheduleId).ok());
+  fail = true;
+  QVERIFY(!storage.beginSubmission(scope, key, true, due->scheduleId).ok());
+  fail = false;
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto recovered = storage.nextScheduledSend(scope).next;
+  QVERIFY(recovered && recovered->scheduleId == due->scheduleId);
+
+  EmailStorage second(root, {}, [&] { return now; });
+  QVERIFY(second.open().ok());
+  auto concurrent = std::async(std::launch::async, [&] {
+    return second.beginSubmission(scope, key, true, due->scheduleId);
+  });
+  const auto first = storage.beginSubmission(scope, key, true, due->scheduleId);
+  const auto other = concurrent.get();
+  second.close();
+  QVERIFY(first.ok() != other.ok());
+  const auto &winner = first.ok() ? first : other;
+  QVERIFY(!winner.attemptId.isEmpty() && !winner.message.mime.contains("private@example.test"));
+  QVERIFY(storage.checkpointSubmission(scope, key, winner.attemptId).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  const auto pending = storage.nextScheduledSend(scope);
+  QVERIFY(pending.ok() && !pending.next);
+  const auto queued = storage.listOutbox(scope, 0).entries.first();
+  QCOMPARE(queued.state, u"unknown");
+  QVERIFY(queued.scheduleId.isEmpty() && queued.canCheck);
+  QVERIFY(!storage.beginSubmission(scope, key, true, due->scheduleId).ok());
+  QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, {}, now + 60000, "UTC").ok());
+  QVERIFY(!storage.cancelOutbox(scope, key, due->scheduleId).ok());
+}
+
+void EmaildStorageTest::scheduledApprovalInvalidation() {
+  QTemporaryDir temporary;
+  qint64 now = 1'800'000'000'000LL;
+  EmailStorage storage(temporary.filePath("emaild"), {}, [&] { return now; });
+  auto profile = binding();
+  profile.adapterKind = QStringLiteral("fastmail-jmap-mail");
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto db = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  const auto sender = Identity::make(u"alias", u"me@example.test").value();
+  LocalDraft draft{.draftId = id(), .bcc = QStringLiteral("private@example.test"),
+                   .identityId = sender.id, .identitySpecified = true};
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto key = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QString approval;
+  const auto approve = [&] {
+    QVERIFY(storage.scheduleOutbox(scope, key, approval, now + 60000, "UTC").ok());
+    const auto due = storage.nextScheduledSend(scope).next;
+    QVERIFY(due && due->scheduleId != approval);
+    approval = due->scheduleId;
+    now = due->scheduledUtcMs;
+  };
+  const auto blocked = [&] {
+    QVERIFY(!storage.beginSubmission(scope, key, true, approval).ok());
+    QVERIFY(!storage.beginSubmission(scope, key, true).ok());
+    QVERIFY(!storage.nextScheduledSend(scope).next);
+    QVERIFY(storage.listOutbox(scope, 0).entries.first().scheduleHeld);
+  };
+
+  approve();
+  profile.backgroundEnabled = false;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, approval, now + 60000, "UTC").ok());
+  blocked();
+  profile.backgroundEnabled = true;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  blocked();
+  approve();
+  auto preferences = storage.snapshot().preferences;
+  preferences.backgroundEnabled = false;
+  QVERIFY(storage.setPreferences(storage.snapshot().revision, preferences).ok());
+  blocked();
+  preferences.backgroundEnabled = true;
+  QVERIFY(storage.setPreferences(storage.snapshot().revision, preferences).ok());
+  blocked();
+
+  approve();
+  QVERIFY(createLegacyDatabase(db, "UPDATE drafts SET recipients_bcc='changed@example.test'"));
+  QVERIFY(!storage.beginSubmission(scope, key, true, approval).ok());
+  QVERIFY(!storage.scheduleOutbox(scope, key, approval, now + 60000, "UTC").ok());
+  QVERIFY(storage.holdScheduledSend(scope, key, approval).ok());
+  blocked();
+  QVERIFY(createLegacyDatabase(db, "UPDATE drafts SET recipients_bcc='private@example.test'"));
+  approve();
+  QVERIFY(storage.replaceIdentities(scope, {}, true).ok());
+  QVERIFY(storage.replaceIdentities(scope, {sender}, true).ok());
+  blocked();
+  QVERIFY(!storage.retryOutbox(scope, key).ok());
+  QVERIFY(storage.cancelOutbox(scope, key, approval).ok());
+
+  draft.draftId = id();
+  QVERIFY(storage.saveDraft(scope, draft).ok());
+  const auto paused = storage.queueDraft(scope, {draft.draftId, 1}).entry.outboxId;
+  QVERIFY(storage.scheduleOutbox(scope, paused, {}, now + 60000, "UTC").ok());
+  const auto scheduled = storage.nextScheduledSend(scope).next;
+  QVERIFY(scheduled);
+  QVERIFY(storage.prepareProfilePause(scope.profileId, scope.bindingReceipt, 2).ok());
+  now = scheduled->scheduledUtcMs;
+  QVERIFY(!storage.beginSubmission(scope, paused, true, scheduled->scheduleId).ok());
+  profile.bindingReceipt = id();
+  profile.bindingGeneration = 3;
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  const ProfileScope fresh{profile.profileId, profile.bindingReceipt, 3};
+  QVERIFY(!storage.beginSubmission(fresh, paused, true, scheduled->scheduleId).ok());
+  QVERIFY(!storage.nextScheduledSend(fresh).next);
+  QVERIFY(storage.cancelOutbox(fresh, paused, scheduled->scheduleId).ok());
 }
 
 void EmaildStorageTest::submissionReservationSurvivesLostOutcome() {

@@ -12,6 +12,7 @@
 #include "email_recipients.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -21,6 +22,7 @@
 #include <QProcess>
 #include <QSet>
 #include <QTimer>
+#include <QTimeZone>
 #include <QUuid>
 
 #include <algorithm>
@@ -677,6 +679,38 @@ bool validDraft(const QVariantMap &values, bool full)
         && validDraftTime(timestamp);
 }
 
+constexpr qint64 minuteMs = 60'000;
+constexpr qint64 lastScheduleMs = 253402300799999LL; // Last millisecond of year 9999.
+
+const QStringList &scheduleZones()
+{
+    static const auto zones = [] {
+        QStringList result{u"UTC"_s};
+        for (const auto &id : QTimeZone::availableTimeZoneIds()) {
+            if (!id.isEmpty() && id.size() <= 128 && id != "UTC" && !id.contains(':'))
+                result.append(QString::fromLatin1(id));
+        }
+        return result;
+    }();
+    return zones;
+}
+
+bool validSchedule(const QVariantMap &entry)
+{
+    const auto stamp = entry.value(u"scheduledUtcMs"_s);
+    const auto zone = entry.value(u"timeZone"_s);
+    return validUuid(entry.value(u"scheduleId"_s)) && validDraftTime(stamp)
+        && stamp.toLongLong() <= lastScheduleMs && stamp.toLongLong() % minuteMs == 0
+        && boundedText(zone, 128, false) && scheduleZones().contains(zone.toString())
+        && boolean(entry.value(u"scheduleHeld"_s));
+}
+
+QString scheduleLabel(const QDateTime &when, const QString &zone)
+{
+    return EmailClient::tr("%1 · %2 (UTC%3)")
+        .arg(when.toString(u"yyyy-MM-dd HH:mm"_s), zone, when.toString(u"ttt"_s));
+}
+
 QString outboxIssue(const QString &code)
 {
     if (code == u"missing-recipients")
@@ -772,7 +806,9 @@ bool validSendReview(const QVariantMap &review, const QVariant &id)
 {
     const auto count = review.value(u"attachmentCount"_s);
     const auto address = review.value(u"identityAddress"_s);
-    return review.size() == 8 && validUuid(review.value(u"outboxId"_s)) && review.value(u"outboxId"_s) == id
+    const bool scheduled = review.contains(u"scheduleId"_s);
+    return review.size() == (scheduled ? 12 : 8) && (!scheduled || validSchedule(review))
+        && validUuid(review.value(u"outboxId"_s)) && review.value(u"outboxId"_s) == id
         && validUuid(review.value(u"confirmation"_s))
         && boundedText(address, 254, false) && EmailIdentity::validAddress(address.toString())
         && draftText(review.value(u"subject"_s), 998) && draftText(review.value(u"to"_s), 4096)
@@ -814,6 +850,14 @@ std::optional<QVariantMap> draftPage(const QVariantMap &page, DraftPage kind, bo
                                    {u"canCheck"_s, summary.take(u"canCheck"_s)}}, sendingEnabled);
             if (!status || !summary.contains(u"attachmentCount"_s))
                 return std::nullopt;
+            if (summary.contains(u"scheduleId"_s)) {
+                if (!validSchedule(summary) || !status->value(u"canCancel"_s).toBool()
+                    || (status->value(u"state"_s) != u"queued"_s && !summary.value(u"scheduleHeld"_s).toBool()))
+                    return std::nullopt;
+                for (const auto &key : {u"scheduleId"_s, u"scheduledUtcMs"_s, u"timeZone"_s, u"scheduleHeld"_s})
+                    status->insert(key, summary.take(key));
+                status->insert(u"canRetry"_s, false);
+            }
             const auto entry = status->value(u"outboxId"_s).toString();
             if (outboxIds.contains(entry))
                 return std::nullopt;
@@ -980,6 +1024,8 @@ void EmailClient::start()
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("SnapshotChanged"),
         this, SLOT(snapshotChanged(qulonglong)));
+    connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
+        QString::fromLatin1(interface), u"OutboxChanged"_s, this, SLOT(outboxUpdated(QDBusMessage)));
     connection_.connect(QString::fromLatin1(service), QString::fromLatin1(path),
         QString::fromLatin1(interface), QStringLiteral("AuthorityChanged"),
         this, SLOT(authorityChanged(bool)));
@@ -1508,6 +1554,47 @@ bool EmailClient::verifyOwner()
     return true;
 }
 
+QStringList EmailClient::sendTimeZones() const
+{
+    auto zones = scheduleZones();
+    const auto local = zones.indexOf(QString::fromLatin1(QTimeZone::systemTimeZoneId()));
+    if (local > 0)
+        zones.move(local, 0);
+    return zones;
+}
+
+QVariantMap EmailClient::scheduleFields(qint64 utcMs, const QString &timeZone) const
+{
+    const auto zone = timeZone.isEmpty() ? sendTimeZones().first() : timeZone;
+    if (!scheduleZones().contains(zone) || utcMs < 0 || utcMs > lastScheduleMs)
+        return {};
+    if (!utcMs)
+        utcMs = (QDateTime::currentMSecsSinceEpoch() / minuteMs + 60) * minuteMs;
+    const auto when = QDateTime::fromMSecsSinceEpoch(utcMs, QTimeZone(zone.toLatin1()));
+    if (!when.isValid())
+        return {};
+    return {{u"date"_s, when.date().toString(Qt::ISODate)}, {u"time"_s, when.time().toString(u"HH:mm"_s)},
+            {u"timeZone"_s, zone}, {u"label"_s, scheduleLabel(when, zone)}};
+}
+
+QVariantMap EmailClient::scheduleTime(const QString &date, const QString &time, const QString &timeZone) const
+{
+    const auto day = QDate::fromString(date, Qt::ISODate);
+    const auto clock = QTime::fromString(time, u"HH:mm"_s);
+    if (!day.isValid() || day.toString(Qt::ISODate) != date || !clock.isValid() || clock.toString(u"HH:mm"_s) != time)
+        return {{u"error"_s, tr("Enter a date as YYYY-MM-DD and a 24-hour time as HH:mm.")}};
+    if (!scheduleZones().contains(timeZone))
+        return {{u"error"_s, tr("Choose an available time zone.")}};
+    // Neither a skipped minute nor a repeated minute identifies one delivery time.
+    const QDateTime when(day, clock, QTimeZone(timeZone.toLatin1()), QDateTime::TransitionResolution::Reject);
+    if (!when.isValid())
+        return {{u"error"_s, tr("This time is skipped or repeated by a clock change. Choose another time.")}};
+    const auto utcMs = when.toMSecsSinceEpoch();
+    if (utcMs <= QDateTime::currentMSecsSinceEpoch() || utcMs > lastScheduleMs)
+        return {{u"error"_s, tr("Choose an upcoming date and time.")}};
+    return {{u"scheduledUtcMs"_s, utcMs}, {u"label"_s, scheduleLabel(when, timeZone)}};
+}
+
 QString EmailClient::newDraftId() const
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -1639,7 +1726,9 @@ void EmailClient::requestDraft(const QString &operation, const QString &scope,
 void EmailClient::processDraft(const QString &operation, const QString &scope,
                                const QVariantMap &values, bool afterDelay)
 {
-    if (operation == u"sendOutbox" && (pendingSend_ || draftOperation_ == operation))
+    if ((operation == u"sendOutbox" && pendingSend_)
+        || ((operation == u"sendOutbox" || operation == u"scheduleOutbox" || operation == u"cancelSchedule")
+            && draftOperation_ == operation))
         return;
     if (pendingSend_ || draftCall_ || pendingResponse_) {
         emit draftFinished(operation, scope, {}, tr("Wait for the current draft operation to finish."));
@@ -1653,8 +1742,8 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
 
     const auto draftId = values.value(u"draftId"_s);
     const auto outboxId = values.value(u"outboxId"_s);
-    const auto provider = operation == u"outbox" || operation == u"reviewOutbox" || submissionRequest(operation)
-        ? sendingProvider(scope) : QString{};
+    const auto provider = operation == u"outbox" || operation == u"reviewOutbox" || operation == u"scheduleOutbox"
+        || submissionRequest(operation) ? sendingProvider(scope) : QString{};
     const bool sendingEnabled = !provider.isEmpty();
     const auto revision = values.value(u"revision"_s);
     const auto expected = revision.toULongLong();
@@ -1729,6 +1818,29 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
                && (operation == u"reviewOutbox" || operation == u"checkSubmission")) {
         method = operation == u"reviewOutbox" ? u"ReviewOutbox"_s : u"CheckSubmission"_s;
         arguments.append(outboxId);
+    } else if (operation == u"scheduleOutbox") {
+        const auto confirmation = values.value(u"confirmation"_s);
+        const auto schedule = values.value(u"scheduleId"_s);
+        const auto stamp = values.value(u"scheduledUtcMs"_s);
+        const auto zone = values.value(u"timeZone"_s);
+        // QML forwards epoch milliseconds as JavaScript numbers. Never round
+        // them or accept a string that would change the approved instant.
+        const auto due = stamp.toLongLong();
+        if (!sendingEnabled || values.size() != 5 || !validUuid(outboxId) || !validUuid(confirmation)
+            || !(draftText(schedule, 0) || validUuid(schedule))
+            || (stamp.typeId() != QMetaType::LongLong && stamp.typeId() != QMetaType::Double)
+            || due <= QDateTime::currentMSecsSinceEpoch() || due > lastScheduleMs || due % minuteMs != 0
+            || stamp.toDouble() != static_cast<double>(due)
+            || !boundedText(zone, 128, false) || !scheduleZones().contains(zone.toString())) {
+            emit draftFinished(operation, scope, {}, tr("Review the message and choose a future time and time zone."));
+            return;
+        }
+        method = u"ScheduleOutbox"_s;
+        arguments << outboxId << confirmation << schedule << due << zone;
+    } else if (operation == u"cancelSchedule" && values.size() == 2 && validUuid(outboxId)
+               && validUuid(values.value(u"scheduleId"_s))) {
+        method = u"CancelScheduledOutbox"_s;
+        arguments << outboxId << values.value(u"scheduleId"_s);
     } else if (sendingEnabled && operation == u"sendOutbox" && validUuid(outboxId) && values.size() == 2
                && validUuid(values.value(u"confirmation"_s))) {
         method = u"SendOutbox"_s;
@@ -1903,6 +2015,25 @@ void EmailClient::processDraft(const QString &operation, const QString &scope,
                 return;
             }
             const auto name = reply.errorName();
+            if (draftOperation_ == u"scheduleOutbox" || draftOperation_ == u"cancelSchedule") {
+                const auto value = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
+                    ? reply.arguments().first() : QVariant{};
+                if (draftOperation_ == u"scheduleOutbox" && value.typeId() == QMetaType::Bool && value.toBool())
+                    finishDraft({{u"outboxId"_s, outboxId}}, {});
+                else if (draftOperation_ == u"cancelSchedule" && unsignedInteger(value) && value.toULongLong()
+                         && value.toULongLong() <= std::numeric_limits<qint64>::max())
+                    finishDraft({{u"revision"_s, value.toString()}}, {});
+                else if (name == u"org.hyprshelld.Email1.Error.BackgroundUnavailable")
+                    finishDraft({}, tr("Enable background access for this email account before scheduling delivery."));
+                else if (name == u"org.hyprshelld.Email1.Error.InvalidRequest"
+                         || name == u"org.hyprshelld.Email1.Error.RevisionConflict"
+                         || name == u"org.hyprshelld.Email1.Error.NotFound")
+                    finishDraft({}, tr("This approval expired or the schedule changed. Review the Outbox again."));
+                else
+                    finishDraft({{u"unconfirmed"_s, true}},
+                                tr("Couldn’t confirm the schedule change. Check the Outbox and Local drafts before trying again."));
+                return;
+            }
             if (draftOperation_ == u"reviewOutbox" || submissionRequest(draftOperation_)) {
                 const auto fields = reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() == 1
                     ? normalizedMap(variantMap(reply.arguments().first())) : QVariantMap{};
@@ -2078,6 +2209,8 @@ void EmailClient::cancelUnavailableDraft()
     if (draftCall_ && (!available() || !draftBindings_.contains(draftScope_))) {
         if (templateOperation(draftOperation_))
             finishDraft({}, tr("Template access changed. Check this account and try again."));
+        else if (draftOperation_ == u"scheduleOutbox" || draftOperation_ == u"cancelSchedule")
+            finishDraft({{u"unconfirmed"_s, true}}, tr("Account access changed. Check the Outbox before scheduling again."));
         else if (draftOperation_ == u"queue")
             finishDraft({{u"unconfirmed"_s, true}}, tr("Access changed before Emaild confirmed the move. Check the Outbox and Local drafts."));
         else if (submissionRequest(draftOperation_))
@@ -2176,6 +2309,12 @@ void EmailClient::saveFinished(const QDBusMessage &reply,
 void EmailClient::snapshotChanged(qulonglong)
 {
     refresh();
+}
+
+void EmailClient::outboxUpdated(const QDBusMessage &message)
+{
+    if (available() && message.arguments().isEmpty() && verifyOwner() && message.service() == verifiedOwner_)
+        emit outboxChanged();
 }
 
 void EmailClient::authorityChanged(bool available)

@@ -4,6 +4,7 @@
 #include "smtp_test_adaptor.h"
 
 #include <QDBusConnection>
+#include <QDateTime>
 #include <QFile>
 #include <QProcess>
 #include <QScopeGuard>
@@ -154,6 +155,7 @@ private slots:
     QTest::addColumn<QString>("fault");
     QTest::addColumn<QString>("state");
     QTest::newRow("append") << u"append"_s << u"complete"_s;
+    QTest::newRow("scheduled") << u"scheduled"_s << u"complete"_s;
     QTest::newRow("bcc-only") << u"blind"_s << u"complete"_s;
     QTest::newRow("auto-filed") << u"auto"_s << u"complete"_s;
     QTest::newRow("bridge") << u"bridge"_s << u"complete"_s;
@@ -183,11 +185,14 @@ private slots:
     QVERIFY(imap.start(QStringLiteral(HYPRSHELLD_EMAILD_IMAP_FIXTURE),
         fault == u"sent-lost" ? fault : u"sent-append"_s,
         (fault == u"delay" || fault == u"drop-final") ? filed : automatic ? record : QString{}));
-    const auto profile = mailbox(bridge);
+    const bool scheduled = fault == u"scheduled";
+    auto profile = mailbox(bridge);
+    profile.backgroundEnabled = scheduled;
     const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
-    EmailStorage storage(temp.filePath(u"mail"_s));
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    EmailStorage storage(temp.filePath(u"mail"_s), {}, [&] { return now; });
     QVERIFY(storage.open().ok());
-    // These fixtures exercise immediate provider handoff and rejection of replays.
+    // Keep immediate sends independent of the Undo countdown.
     auto settings = storage.snapshot();
     settings.preferences.undoSendSeconds = 0;
     QVERIFY(storage.setPreferences(settings.revision, settings.preferences).ok());
@@ -323,9 +328,26 @@ private slots:
         QCOMPARE(result["attachmentCount"].toUInt(), 1U);
         const QVariantMap send{{"outboxId", key}, {"confirmation", result["confirmation"]}};
         QCOMPARE(roles.count(u"outgoing"_s), 1);
-        call("sendOutbox", send);
-        QCOMPARE(result["state"].toString(), state);
-        call("sendOutbox", send, false);
+        if (scheduled) {
+          service.setSyncConditions({.online = true});
+          const auto due = (now / 60000 + 60) * 60000;
+          const QVariantMap schedule{{"outboxId", key}, {"confirmation", send["confirmation"]},
+                                     {"scheduleId", QString{}}, {"scheduledUtcMs", due}, {"timeZone", "UTC"}};
+          call("scheduleOutbox", schedule);
+          QCOMPARE(result["outboxId"].toString(), key);
+          call("scheduleOutbox", schedule, false);
+          call("sendOutbox", send, false);
+          QCOMPARE(roles.count(u"outgoing"_s), 1);
+          QSignalSpy delivery(&service, &EmailEngineService::OutboxChanged);
+          now = due;
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          emit service.SnapshotChanged(storage.snapshot().revision);
+          QTRY_COMPARE_WITH_TIMEOUT(delivery.size(), 1, 15000);
+        } else {
+          call("sendOutbox", send);
+          QCOMPARE(result["state"].toString(), state);
+          call("sendOutbox", send, false);
+        }
       }
     };
     run(false);

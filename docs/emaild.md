@@ -34,8 +34,9 @@ Email connection and Emaild access are two separate decisions:
    mail endpoints described in [Connect Email](online-accounts.md#connect-email).
 2. Open that account's **Email** card and choose **Enable in Emaild**.
 3. Use **Allow Emaild to run in the background** to choose whether that
-   account may finish a requested refresh while the Emaild window is closed.
-   Closing the application cancels foreground-only refreshes. This option
+   account may refresh mail and deliver messages you [schedule](#send-later)
+   while the Emaild window is closed. Closing the application cancels
+   foreground-only refreshes. This option
    leaves the refresh interval on **Manual** until you set a schedule.
 
 The saved activation is bound to that exact account connection and credential
@@ -755,16 +756,49 @@ addresses.
    in the Outbox. To change anything, choose **Return to drafts**.
 3. Choose **Send** to start the [Undo Send countdown](#undo-send). If you
    turned off Undo Send, **Send now** starts submission immediately.
-   The review is valid for two minutes, including the countdown. If it
+   To pick a future time, choose [**Send later…**](#send-later) instead.
+   The review is valid for two minutes, including any countdown. If it
    expires, open **Review & send…** again.
 
 Emaild checks the selected From address again before sending. If an alias
 was removed or lost verification, sync the Inbox, return the message to
 drafts and choose an available address.
 
+### Send later
+
+Emaild schedules delivery on **this computer**. The window can be closed.
+Stay signed in to HyprShelld and keep the computer awake and online at the
+chosen time. The account needs **Allow Emaild to run in the background** in
+**Settings → Online Accounts**. You can leave Inbox checks on **Manual**.
+Inbox limits for metered networks and battery power do not delay an explicitly
+scheduled send.
+
+1. In **Outbox → Review & send…**, check the sender, recipients and message.
+   Choose **Send later…**.
+2. Enter a future date as **YYYY-MM-DD** and pick a time. The time zone
+   starts with your system zone when available. Search by city or region
+   and choose a match, or select **UTC**. If a clock change skips or repeats
+   that minute, choose a different time.
+3. Check the displayed date, time, zone and UTC offset. Choose **Schedule send**.
+   The Outbox shows **Scheduled**. Changing your computer’s time zone later
+   leaves the delivery instant unchanged.
+
+Choose **Reschedule…** to review the message again and confirm a new time.
+The original schedule remains active until the change succeeds. To stop
+delivery or edit the message, choose **Cancel schedule…** and confirm.
+The message and its attachments return to **Local drafts**. Scheduled sends
+skip the Undo Send countdown. Once submission starts you cannot recall it.
+
+Emaild restores future schedules after restart. If it misses a delivery
+time, it holds the message for review. A change to account access or the
+verified sender can also stop delivery. Check **Outbox** for **Needs review**.
+Reschedule or cancel the schedule and review the draft. If a submission
+was interrupted, use **Check status** when available before sending another
+copy. Emaild never automatically repeats an uncertain submission.
+
 ### Undo Send
 
-By default, Emaild waits **10 seconds** after you confirm a send. During
+By default, Emaild waits **10 seconds** after you choose **Send**. During
 that time the message stays in the local Outbox. The countdown shows the
 provider and time remaining. Choose **Undo** or press **Ctrl+Z** to stop
 the send and return the message to **Local drafts**. The From address,
@@ -858,8 +892,8 @@ it clears the local Outbox entry. Acceptance means the provider took
 responsibility for sending. A recipient's server may still reject the message
 later. Check your Inbox for delivery notices.
 
-Opening Emaild, syncing folders, rechecking a message and restarting the
-computer never send queued mail. If Emaild closes during submission,
+Queued mail stays local until you confirm a send or an approved schedule
+comes due. If Emaild closes during submission,
 reopen the Outbox to check the result before trying to send another copy.
 
 ## Check the Outbox or cancel a queued message
@@ -872,6 +906,8 @@ reply information and attached files.
 
 | Status | What to do |
 | --- | --- |
+| **Scheduled** | Check the delivery time and zone. Choose **Reschedule…** to change it or **Cancel schedule…** to return to drafts. |
+| **Needs review** | Delivery is paused. Review and reschedule, or cancel the schedule to check the sender and edit the draft. |
 | **Pending** | Use **Review & send…** when the message is ready. **Recheck**, where shown, validates a local entry without sending it. |
 | **Retry available** | If needed, sync the Inbox to refresh From addresses. **Retry** checks the entry again. Sending still requires a new confirmation. |
 | **Needs attention** | Follow the message beside the entry. If the sender has been removed, return to drafts and choose a new From address. If account access changed, review the draft again before queueing. |

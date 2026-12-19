@@ -23,7 +23,7 @@ separate acceptance work.
 | --- | --- |
 | Email service | `org.hyprshelld.Email1`, interface version 1 |
 | Online Accounts | Registry version 11 and service-model version 6 |
-| Local storage | Catalog schema version 9 plus isolated profile schema version 22 |
+| Local storage | Catalog schema version 9 plus isolated profile schema version 23 |
 | Product processes | On-demand `hyprshelld-email` window and background `hyprshelld-emaild` engine |
 | Credential channel | Private, bounded AF_UNIX lease protocol version 2 with endpoint and transport binding. No public D-Bus method returns credentials. |
 
@@ -127,6 +127,17 @@ opaque queue identity. It records whether envelope addresses require SMTPUTF8.
 Canonical MIME omits blind recipients. Reply headers follow
 [RFC 5322 section 3.6.4](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.4).
 
+Profile schema 23 stores an optional schedule per prepared Outbox entry.
+Existing entries acquire no delivery approval during migration. The engine
+selects the earliest unheld deadline per active account, independently of
+Inbox refresh. Each change replaces the schedule ID under a fresh review.
+The worker must consume that ID in the same transaction as the submission
+attempt. The claim rechecks the current grant, sender, digest and delivery
+minute. Missed times and invalidated approvals require review. The login
+hint contains no mail data. Run `emaild-authorization` for restart, sleep,
+offline and cancellation races, and `emaild-api-mail` and `emaild-smtp-send`
+for scheduled provider submissions with synthetic accounts.
+
 Catalog schema 8 stores the app-wide Undo Send delay in seconds. The
 revisioned preference accepts 0, 5, 10, 20 or 30 and defaults to 10.
 Only the verified mail application can change the delay. Legacy layout
@@ -150,8 +161,8 @@ records an unknown outcome before handing the prepared bytes to a transport.
 A definitive temporary failure permits explicit rechecking. A permanent
 rejection requires a return to drafts. A lost final acknowledgement remains
 unknown and blocks another attempt. A delayed result must match the active
-account grant, queue entry and attempt ID. Folder synchronization and startup
-cannot initiate submission.
+account grant, queue entry and attempt ID. Folder synchronization never submits mail. Startup restores future
+scheduled sends and holds missed times for review.
 
 Profile schema 16 preserves version 15 Fastmail attempts and completed
 draft IDs. It distinguishes an unsent attempt from a checkpointed Gmail
@@ -352,6 +363,7 @@ mutation rejection, and exact request binding for denial replies.
 | Enforce an exclusive attempt and handle transport failures without replaying a possible acceptance. | **Implemented** | [Loopback simulation](../../tests/emaild_delivery_test.cpp) and [storage tests](../../tests/emaild_storage_test.cpp). |
 | Per-account templates store reusable subject and plain text locally. Preview and revision-checked edits, confirmed deletion, copying from drafts and composing with the current sender keep recipients and attachments separate. | **Implemented** | [Template library](../../src/email/EmailTemplates.qml), [storage](../../src/emaild/email_storage.cpp), `emaild-storage`, `emaild-authorization`, `email-client`, `email-drafts`, `qml-email-basic` and the visual matrix |
 | Review detects English attachment phrases locally, skips signatures and quotes, and offers file selection, one-time dismissal or a preference to disable reminders. | **Implemented** | [Detector](../../src/email/EmailAttachmentReminder.js), [review](../../src/email/EmailSendReview.qml), `qml-email-attachment-reminder-basic`, `qml-email-basic`, `email-drafts`, `email-client`, `emaild-storage`, `emaild-authorization` and the visual matrix |
+| Schedule reviewed mail in a named time zone, change or cancel it in the Outbox and recover future sends on restart. Missed times require review. | **Implemented** for local background delivery | [Schedule editor](../../src/email/EmailScheduleEditor.qml), [engine](../../src/emaild/email_engine_service.cpp), `email-client`, `email-drafts`, `emaild-storage`, `emaild-authorization`, `emaild-api-mail`, `emaild-smtp-send`, `qml-email-basic` and the visual matrix |
 | Undo Send holds a confirmed message locally, shows remaining time, cancels back to drafts and stops on interruption. The delay is configurable across accounts and can be disabled. | **Implemented** | [Outbox](../../src/email/EmailOutbox.qml), [client](../../src/email/email_client.cpp), [preferences](../../src/email/EmailPreferences.qml), `email-client`, `email-drafts`, `emaild-storage`, `emaild-authorization`, `qml-email-basic` and the visual matrix |
 | Send one confirmed message through Gmail API, Microsoft Graph or Fastmail JMAP, recheck senders, report the submission status and sync Sent. | **Implemented prototype** | [Outbox](../../src/email/EmailOutbox.qml), [service](../../src/emaild/email_engine_service.cpp), [API mail tests](../../tests/emaild_api_mail_test.cpp), `emaild-authorization`, `emaild-storage`, `email-client` and `qml-email-basic`. Real provider qualification remains separate. |
 | Send one confirmed message using the authenticated SMTP login and reconcile Sent through IMAP or Proton Mail Bridge. | **Implemented prototype** | [SMTP](../../src/emaild/smtp_adapter.cpp), [coordinator](../../src/emaild/imap_sync_coordinator.cpp), `emaild-smtp`, `emaild-smtp-send` and `emaild-storage`. Live provider and Bridge checks remain pending. |

@@ -294,6 +294,20 @@ TestCase {
                 }
                 signal draftFinished(string operation, string scope, var result, string error)
 
+                signal outboxChanged()
+                readonly property var sendTimeZones: ["America/New_York", "UTC", "Asia/Tokyo"]
+                function scheduleFields(utcMs, zone) {
+                    const timeZone = zone || sendTimeZones[0];
+                    return {date: "2027-03-12", time: "09:30", timeZone, label: "2027-03-12 09:30 " + timeZone};
+                }
+                function scheduleTime(date, time, zone) {
+                    if (date !== "2027-03-12" || !["09:30", "10:30"].includes(time))
+                        return {error: "Check the delivery date and time."};
+                    const offset = [-5, 0, 9][sendTimeZones.indexOf(zone)];
+                    return {scheduledUtcMs: Date.UTC(2027, 2, 12, parseInt(time, 10) - offset, 30),
+                        label: date + " " + time + " " + zone};
+                }
+
                 // Time advances explicitly so expiry and cancellation can be tested
                 // on either side of the handoff without depending on wall time.
                 readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
@@ -327,7 +341,7 @@ TestCase {
                     if (["templates", "saveTemplate", "deleteTemplate",
                             "reply", "replyAll", "forward", "defaultIdentity", "signature", "review", "queue",
                             "outbox", "retryOutbox", "cancelOutbox", "reviewOutbox", "sendOutbox",
-                            "checkSubmission"].includes(operation)) {
+                            "scheduleOutbox", "cancelSchedule", "checkSubmission"].includes(operation)) {
                         writes.push({scope, operation, values});
                         return;
                     }
@@ -1287,13 +1301,14 @@ TestCase {
         compare(outbox.count, 0);
     }
 
-    function providerOutbox(window, provider, state = "queued") {
+    function providerOutbox(window, provider, state = "queued", schedule = {}, backgroundEnabled = true) {
         const mail = window.mail;
-        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", sendingProvider: provider}];
+        mail.profiles = [{profileId: "one", accountName: "Personal", draftScope: "local", sendingProvider: provider, backgroundEnabled}];
         window.view.selectLocalOutbox();
         tryVerify(() => mail.writes.length === 1);
         const row = {draftId: "d", revision: "2", outboxId: "first", to: "to@example.test", subject: "Print",
             state, canSend: state === "queued", canCheck: state !== "queued", issue: "", attachmentCount: 1};
+        Object.assign(row, schedule);
         mail.draftFinished("outbox", "local", {items: [row], hasMore: false}, "");
         tryCompare(findChild(window, "emailOutboxList"), "count", 1);
         return row;
@@ -1307,13 +1322,16 @@ TestCase {
         compare(mail.writes[mail.writes.length - 1], {scope: "local", operation: "reviewOutbox", values: {outboxId: "first"}});
         const review = {outboxId: row.outboxId, confirmation: "nonce", subject: "<b>Print</b>", identityAddress: "alias@example.test",
             to: row.to, cc: "cc@example.test", bcc, attachmentCount: row.attachmentCount};
+        if (row.scheduleId)
+            Object.assign(review, {scheduleId: row.scheduleId, timeZone: row.timeZone,
+                scheduledUtcMs: row.scheduledUtcMs, scheduleHeld: row.scheduleHeld});
         mail.draftFinished("reviewOutbox", "local", review, "");
         const dialog = findChild(window, "emailConfirmSend");
         tryCompare(dialog, "opened", true);
         verify(!list.enabled);
         verify(!window.view.requestClose());
         const provider = mail.profiles[0].sendingProvider;
-        compare(dialog.title, "Send with " + provider + "?");
+        compare(dialog.title, row.scheduleId ? "Reschedule delivery" : "Send with " + provider + "?");
         compare(findChild(dialog, "emailReviewGmailBcc").visible, provider === "Gmail" && !!bcc);
         const smtpNotice = findChild(dialog, "emailReviewSmtp");
         compare(smtpNotice.visible, ["SMTP", "Proton Mail Bridge"].includes(provider));
@@ -1334,6 +1352,146 @@ TestCase {
         compare(findChild(dialog, "emailReviewAttachmentCount").text, "Attachments (1)");
         verify(!findChild(dialog, "emailReviewBody").visible);
         return dialog;
+    }
+
+    function test_sendLaterScheduling() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const row = providerOutbox(window, "Fastmail");
+        const dialog = reviewForSend(window, row);
+        findChild(dialog, "emailSendLater").click();
+        const day = findChild(dialog, "emailScheduleDate");
+        const search = findChild(dialog, "emailScheduleZoneSearch");
+        const zone = findChild(dialog, "emailScheduleZone");
+        const confirm = findChild(dialog, "emailScheduleConfirm");
+        const summary = findChild(dialog, "emailScheduleSummary");
+        tryCompare(confirm, "enabled", true);
+        day.text = "2027-02-30";
+        verify(!confirm.enabled);
+        verify(summary.text.includes("Check"));
+        day.text = "2027-03-12";
+        search.text = "missing";
+        verify(!zone.enabled);
+        search.text = "tokyo";
+        compare(zone.count, 1);
+        verify(!confirm.enabled);
+        zone.activated(0);
+        compare(search.text, "");
+        compare(summary.text, "2027-03-12 09:30 Asia/Tokyo");
+        verify(confirm.enabled);
+        waitForRendering(confirm);
+        const point = confirm.mapToItem(window.contentItem, 0, 0);
+        verify(point.x >= 0 && point.x + confirm.width <= window.width);
+        verify(point.y >= 0 && point.y + confirm.height <= window.height);
+        dialog.sendRequested();
+        compare(mail.sendConfirmations, 0);
+        confirm.click();
+        dialog.scheduleRequested();
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes.length, 3);
+        compare(mail.writes[2], {scope: "local", operation: "scheduleOutbox", values: {
+            outboxId: "first", confirmation: "nonce", scheduleId: "",
+            scheduledUtcMs: Date.UTC(2027, 2, 12, 0, 30), timeZone: "Asia/Tokyo"}});
+        compare(mail.sendCountdown, 0);
+        mail.draftFinished("scheduleOutbox", "local", {outboxId: "first"}, "");
+        compare(mail.writes[3].operation, "outbox");
+        const scheduled = Object.assign({}, row, mail.writes[2].values, {scheduleId: "approved", scheduleHeld: false});
+        mail.draftFinished("outbox", "local", {items: [scheduled], hasMore: false}, "");
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => findChild(list, "emailOutboxState-0")?.text === "Scheduled");
+        compare(findChild(list, "emailOutboxSchedule-0").text, "2027-03-12 09:30 Asia/Tokyo");
+        verify(window.view.requestClose());
+    }
+
+    function test_sendLaterBackgroundAccess() {
+        const window = draftWindow({});
+        const mail = window.mail;
+        const row = providerOutbox(window, "Gmail", "queued", {}, false);
+        const dialog = reviewForSend(window, row);
+        findChild(dialog, "emailSendLater").click();
+        verify(findChild(dialog, "emailScheduleSummary").text.includes("Online Accounts"));
+        verify(!findChild(dialog, "emailScheduleConfirm").enabled);
+        dialog.scheduleRequested();
+        compare(mail.writes.length, 2);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        compare(mail.sendConfirmations, 0);
+    }
+
+    function scheduledRow(held = false) {
+        return {scheduleId: "original", scheduledUtcMs: Date.UTC(2027, 2, 12, 9, 30),
+            timeZone: "UTC", scheduleHeld: held};
+    }
+
+    function test_sendLaterReschedule() {
+        const window = draftWindow({});
+        const mail = window.mail;
+        const row = providerOutbox(window, "Microsoft", "queued", scheduledRow(true));
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => findChild(list, "emailOutboxState-0")?.text === "Needs review");
+        compare(findChild(list, "emailOutboxReview-0").text, "Reschedule…");
+        const dialog = reviewForSend(window, row);
+        const confirm = findChild(dialog, "emailScheduleConfirm");
+        verify(!confirm.enabled);
+        verify(!findChild(dialog, "emailSendNow").visible);
+        dialog.sendRequested();
+        compare(mail.sendConfirmations, 0);
+        findChild(dialog, "emailScheduleTime").text = "10:30";
+        tryCompare(confirm, "enabled", true);
+        confirm.click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes[2], {scope: "local", operation: "scheduleOutbox", values: {
+            outboxId: "first", confirmation: "nonce", scheduleId: "original",
+            scheduledUtcMs: Date.UTC(2027, 2, 12, 10, 30), timeZone: "UTC"}});
+        mail.draftFinished("scheduleOutbox", "local", {}, "Schedule changed");
+        compare(mail.writes[3].operation, "outbox");
+        mail.draftFinished("outbox", "local", {items: [], hasMore: false}, "");
+        compare(findChild(window, "emailOutboxList").count, 0);
+        compare(findChild(window, "emailOutbox").error, "Schedule changed");
+    }
+
+    function test_sendLaterCancel() {
+        const window = draftWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const schedule = Object.assign(scheduledRow(true), {canSend: false, issue: "Sender changed"});
+        providerOutbox(window, "SMTP", "user-action", schedule);
+        const list = findChild(window, "emailOutboxList");
+        tryVerify(() => findChild(list, "emailOutboxCancel-0")?.enabled);
+        verify(!findChild(list, "emailOutboxReview-0").visible);
+        const cancel = findChild(list, "emailOutboxCancel-0");
+        cancel.click();
+        const dialog = findChild(window, "emailCancelSchedule");
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailCancelScheduleKeep").click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes.length, 1);
+        cancel.click();
+        tryCompare(dialog, "opened", true);
+        findChild(dialog, "emailCancelScheduleConfirm").click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.writes[1], {scope: "local", operation: "cancelSchedule",
+            values: {outboxId: "first", scheduleId: "original"}});
+        mail.draftFinished("cancelSchedule", "local", {revision: "3"}, "");
+        tryCompare(window.view, "showDrafts", true);
+        compare(mail.sendConfirmations, 0);
+    }
+
+    function test_sendLaterRefresh() {
+        const window = draftWindow({});
+        const mail = window.mail;
+        const row = providerOutbox(window, "Fastmail", "queued", scheduledRow());
+        const dialog = reviewForSend(window, row);
+        mail.outboxChanged();
+        mail.outboxChanged();
+        waitForRendering(window.contentItem);
+        compare(mail.writes.length, 2);
+        keyClick(Qt.Key_Escape);
+        tryCompare(dialog, "visible", false);
+        tryVerify(() => mail.writes.length === 3);
+        compare(mail.writes[2].operation, "outbox");
+        mail.draftFinished("outbox", "local", {items: [], hasMore: false}, "");
+        compare(findChild(window, "emailOutboxList").count, 0);
+        verify(window.view.requestClose());
     }
 
     function submissionProviders() {

@@ -53,6 +53,22 @@ ApplicationWindow {
         readonly property int undoSendSeconds: fakePreferences.undoSendSeconds
         readonly property bool attachmentReminders: fakePreferences.attachmentReminders
         property int sendCountdown: 0
+        property bool scheduledOutbox: false
+        readonly property var sendTimeZones: ["America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
+        readonly property double workshopTime: Date.UTC(2027, 2, 12, 14, 30)
+        readonly property double heldTime: Date.UTC(2027, 2, 11, 16, 0)
+        function scheduleFields(utcMs, zone) {
+            if (utcMs === heldTime)
+                return {date: "2027-03-11", time: "16:00", timeZone: "Europe/London",
+                    label: "2027-03-11 16:00 · Europe/London (UTC+00:00)"};
+            return {date: "2027-03-12", time: "09:30", timeZone: "America/New_York",
+                label: "2027-03-12 09:30 · America/New_York (UTC-05:00)"};
+        }
+        function scheduleTime(date, time, zone) {
+            const fields = scheduleFields(workshopTime, zone);
+            return date === fields.date && time === fields.time && zone === fields.timeZone
+                ? {scheduledUtcMs: workshopTime, label: fields.label} : {error: "Choose an upcoming date and time."};
+        }
         function stopPendingSend() {
             const waiting = sendCountdown > 0;
             sendCountdown = 0;
@@ -88,6 +104,17 @@ ApplicationWindow {
                 draftFinished(operation, scope, {outboxId: values.outboxId, confirmation: "confirm-workshop",
                     identityAddress: workshopDraft.identityAddress, to: workshopDraft.to, cc: workshopDraft.cc,
                     bcc: workshopDraft.bcc, subject: workshopDraft.subject, attachmentCount: workshopFiles.length}, "");
+            else if (operation === "outbox" && scheduledOutbox)
+                draftFinished(operation, scope, {items: [
+                    {outboxId: "first", draftId: workshopDraft.draftId, revision: workshopDraft.revision,
+                     to: workshopDraft.to, subject: workshopDraft.subject, attachmentCount: workshopFiles.length,
+                     state: "queued", issue: "", canSend: true, scheduleId: "workshop",
+                     scheduledUtcMs: workshopTime, timeZone: "America/New_York", scheduleHeld: false},
+                    {outboxId: "second", draftId: "proofs", revision: "1", to: "gallery@example.test",
+                     subject: "Exhibition proofs", attachmentCount: 1,
+                     state: "queued", issue: "", canSend: true, scheduleId: "proofs",
+                     scheduledUtcMs: heldTime, timeZone: "Europe/London", scheduleHeld: true}
+                ], hasMore: false}, "");
             else if (operation === "outbox")
                 draftFinished(operation, scope, {items: [
                     {outboxId: "first", draftId: workshopDraft.draftId, revision: workshopDraft.revision,
