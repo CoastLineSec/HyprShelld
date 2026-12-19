@@ -1229,6 +1229,7 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
                                 generation, folder, message});
   };
   int requests = 0;
+  const auto links = QStringLiteral("[{\"label\":\"Details\",\"url\":\"https://example.test/private-link\"}]");
   const auto text = QStringLiteral("Private body <img src='https://example.test/image'>");
   QSignalSpy changed(&service, &EmailEngineService::MailboxChanged);
   service.setSyncRuntime([&](auto, MailboxTarget target, auto done) {
@@ -1236,7 +1237,9 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
     if (!target.read || target.read->nativeId != header.nativeId ||
         target.read->messageId != header.messageId || target.id != folder)
       return false;
-    done({QStringLiteral("loaded"), {}, text, QStringLiteral("<p>Private markup</p>")});
+    EmailSyncOutcome result{QStringLiteral("loaded"), {}, text, QStringLiteral("<p>Private markup</p>")};
+    result.linksJson = links;
+    done(result);
     return true;
   }, {});
   QVERIFY(read(header.messageId, 8).contains("error"));
@@ -1249,7 +1252,8 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QCOMPARE(loaded.value("state").toString(), QStringLiteral("loaded"));
   QCOMPARE(loaded.value("plainText").toString(), text);
   QCOMPARE(loaded.value("htmlText").toString(), QStringLiteral("<p>Private markup</p>"));
-  QCOMPARE(loaded.size(), 8);
+  QCOMPARE(loaded.value("linksJson").toString(), links);
+  QCOMPARE(loaded.size(), 9);
   const auto details = qdbus_cast<QVariantMap>(loaded.value("replyHeaders"));
   QCOMPARE(details.size(), 9);
   QCOMPARE(details.value("sender").toString(), header.sender);
@@ -1269,6 +1273,7 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QCOMPARE(offline.value("state").toString(), QStringLiteral("cached"));
   QCOMPARE(offline.value("plainText").toString(), text);
   QCOMPARE(offline.value("htmlText"), loaded.value("htmlText"));
+  QCOMPARE(offline.value("linksJson").toString(), links);
   QCOMPARE(qdbus_cast<QVariantMap>(offline.value("replyHeaders")), details);
   QCOMPARE(changed.size(), 0);
   const auto list = call("GetMailboxPage", {profile.profileId, folder, 0LL, QString{}, 10u});
@@ -1278,7 +1283,7 @@ void EmaildMailboxServiceTest::readsArePrivateScopedAndCached() {
   QVERIFY(!projection.contains("Private markup"));
   QVERIFY(!projection.contains(header.nativeId.toUtf8()));
   const auto snapshot = QJsonDocument::fromVariant(service.GetSnapshot()).toJson();
-  for (const auto &token : {QByteArray("Private body"), QByteArray("replyHeaders"),
+  for (const auto &token : {QByteArray("Private body"), QByteArray("private-link"), QByteArray("replyHeaders"),
                             header.rfcMessageId.toUtf8(), addresses.replyTo.first().toUtf8(),
                             addresses.references.first().toUtf8()}) {
     QVERIFY(!projection.contains(token));

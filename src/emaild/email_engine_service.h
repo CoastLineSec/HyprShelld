@@ -37,6 +37,7 @@ struct EmailSyncOutcome final {
   QStringList newMessageIds;
   QString previewMessageId;
   QString previewText;
+  QString linksJson;
 };
 
 struct OutboxOperation final {

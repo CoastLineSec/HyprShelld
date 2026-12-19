@@ -546,6 +546,7 @@ struct EmailEngineService::ReadRequest final {
   int progress = -1;
   std::optional<QString> previousText;
   QString previousHtml;
+  QString previousLinksJson;
   QVariantMap replyHeaders;
 
   QVariantMap response(const QString &state) const {
@@ -570,7 +571,8 @@ struct EmailEngineService::ReadRequest final {
   }
 
   void reply(const QString &state, const QString &text = {}, const QString &html = {},
-             const QList<ReceivedPart> &parts = {}, bool more = false, bool legacy = false) const {
+             const QList<ReceivedPart> &parts = {}, bool more = false, bool legacy = false,
+             const QString &linksJson = {}) const {
     auto body = response(state);
     if (attachmentId.isEmpty()) {
       body.insert(QStringLiteral("plainText"), text);
@@ -579,6 +581,8 @@ struct EmailEngineService::ReadRequest final {
         body.insert(QStringLiteral("replyHeaders"), replyHeaders);
       if (!html.isEmpty())
         body.insert(QStringLiteral("htmlText"), html);
+      if (!linksJson.isEmpty())
+        body.insert(QStringLiteral("linksJson"), linksJson);
       if (!parts.isEmpty())
         body.insert(QStringLiteral("attachments"), partList(parts));
       if (more)
@@ -1994,7 +1998,7 @@ QVariantMap EmailEngineService::requestRead(
     const auto state = local.cachedState.isEmpty() || local.cachedState == u"loaded"
         ? QStringLiteral("cached") : local.cachedState;
     read->reply(state, *local.cachedText, local.cachedHtml, local.attachments,
-                local.moreAttachments, local.cachedState.isEmpty());
+                local.moreAttachments, local.cachedState.isEmpty(), local.cachedLinksJson);
   } else if (local.source.nativeId.isEmpty() &&
              !EmailCredentialLease::mailApiEndpoint(binding->adapterKind).protocol.isEmpty()) {
     // Older databases have a local hash but lack the provider's retrieval ID.
@@ -2003,6 +2007,7 @@ QVariantMap EmailEngineService::requestRead(
     if (refresh) {
       read->previousText = local.cachedText;
       read->previousHtml = local.cachedHtml;
+      read->previousLinksJson = local.cachedLinksJson;
     }
     queuedReads_.insert(profileId, read);
     dispatchRead(profileId);
@@ -2071,6 +2076,7 @@ void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
     outcome.state = QStringLiteral("loaded");
     outcome.plainText = *read->previousText;
     outcome.htmlText = read->previousHtml;
+    outcome.linksJson = read->previousLinksJson;
   }
   if (read->cancelled || !authorityAvailable_ ||
       !verifiedApplication(read->bus, read->call.service())) {
@@ -2090,10 +2096,10 @@ void EmailEngineService::completeRead(const std::shared_ptr<ReadRequest> &read,
   } else if (outcome.state == u"loaded" || (!outcome.attachments.isEmpty() &&
              (outcome.state == u"no-plain-text" || outcome.state == u"too-large"))) {
     const auto saved = storage_.cacheMessageText(read->scope, read->source, outcome.plainText,
-        outcome.htmlText, outcome.attachments, outcome.moreAttachments, outcome.state);
+        outcome.htmlText, outcome.attachments, outcome.moreAttachments, outcome.state, outcome.linksJson);
     if (saved.ok())
       read->reply(outcome.state, outcome.plainText, outcome.htmlText, outcome.attachments,
-                  outcome.moreAttachments);
+                  outcome.moreAttachments, false, outcome.linksJson);
     else
       read->reply(saved.error == StorageError::Conflict
                       ? QStringLiteral("needs-sync") : QStringLiteral("unavailable"));

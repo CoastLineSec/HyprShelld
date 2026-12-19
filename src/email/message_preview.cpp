@@ -3,6 +3,7 @@
 #include "draft_message.h"
 #include "local_file.h"
 #include "message_import.h"
+#include "message_link.h"
 
 #include <QFutureWatcher>
 #include <QUuid>
@@ -73,6 +74,12 @@ void EmailMessagePreview::openMessage(const QUrl &url)
     });
     job->setFuture(QtConcurrent::run(readMessage, url));
     emit changed();
+}
+
+bool EmailMessagePreview::openMessageLink(const QString &previewId, int index, const QString &expectedUrl) const
+{
+    return !previewId.isEmpty() && previewId == previewId_ && !loading_ && error_.isEmpty()
+        && openReviewedLink(fields_.value(u"links"_s).toList(), index, expectedUrl);
 }
 
 QVariantMap EmailMessagePreview::fields() const

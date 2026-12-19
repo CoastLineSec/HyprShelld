@@ -1,6 +1,7 @@
 #include "email_storage.h"
 #include "camel_imap_adapter.h"
 #include "email_attachment.h"
+#include "email_html.h"
 #include "email_mailbox_options.h"
 #include "email_organization.h"
 #include "email_recipients.h"
@@ -1374,6 +1375,11 @@ PRAGMA user_version=25;
                      execute(database, "ALTER TABLE folders ADD COLUMN muted "
                                        "INTEGER NOT NULL DEFAULT 0 CHECK(muted IN (0,1))")) &&
                     execute(database, mailboxOptions) &&
+                    (hasColumns(database, u"message_text", {QStringLiteral("links_json")}) ||
+                     execute(database, "ALTER TABLE message_text ADD COLUMN links_json "
+                                       "TEXT NOT NULL DEFAULT '' "
+                                       "CHECK(length(CAST(links_json AS BLOB))<=65536)")) &&
+                    execute(database, "PRAGMA user_version=26") &&
                     execute(database, conversationIndexes) && commit(database);
   if (!okay)
     rollback(database);
@@ -2167,7 +2173,8 @@ SELECT draft_id,revision,subject,plain_body,updated_utc_ms,recipients_to,
                      QStringLiteral("thread_refs")}) &&
          hasColumns(database, u"message_text",
                     {QStringLiteral("message_id"), QStringLiteral("plain_text"),
-                     QStringLiteral("html_text"), QStringLiteral("attachment_info")}) &&
+                     QStringLiteral("html_text"), QStringLiteral("attachment_info"),
+                     QStringLiteral("links_json")}) &&
          hasColumns(database, u"message_keywords",
                     {QStringLiteral("message_id"),
                      QStringLiteral("keyword")}) &&
@@ -5887,8 +5894,8 @@ bool fileMessage(sqlite3 *db, const ProfileScope &scope, const MessageSource &fr
            "INSERT INTO message_keywords(message_id,keyword) SELECT ?,keyword FROM message_keywords WHERE message_id=?",
            "INSERT INTO message_reply_headers(message_id,recipients_to,recipients_cc,reply_to,thread_refs) "
            "SELECT ?,recipients_to,recipients_cc,reply_to,thread_refs FROM message_reply_headers WHERE message_id=?",
-           "INSERT INTO message_text(message_id,plain_text,html_text,attachment_info) "
-           "SELECT ?,plain_text,html_text,attachment_info FROM message_text WHERE message_id=?"}) {
+           "INSERT INTO message_text(message_id,plain_text,html_text,attachment_info,links_json) "
+           "SELECT ?,plain_text,html_text,attachment_info,links_json FROM message_text WHERE message_id=?"}) {
     Statement extra;
     if (!extra.prepare(db, sql) || !bindText(extra.get(), 1, to.messageId) ||
         !bindText(extra.get(), 2, from.messageId) || sqlite3_step(extra.get()) != SQLITE_DONE)
@@ -6286,7 +6293,7 @@ MessageReadResult EmailStorage::readMessage(
   if (!row.prepare(database.get(),
           "SELECT f.server_name,f.uid_validity,m.imap_uid,m.rfc_size,m.native_id,"
           "t.plain_text,t.html_text,t.attachment_info,h.recipients_to,h.recipients_cc,h.reply_to,"
-          "h.thread_refs,m.sender,m.subject,m.rfc_message_id,m.internal_date_utc_ms,f.special_use "
+          "h.thread_refs,m.sender,m.subject,m.rfc_message_id,m.internal_date_utc_ms,f.special_use,t.links_json "
           "FROM messages m JOIN folders f ON m.folder_id=f.folder_id "
           "AND m.binding_generation=f.binding_generation "
           "LEFT JOIN message_text t ON m.message_id=t.message_id "
@@ -6344,6 +6351,12 @@ MessageReadResult EmailStorage::readMessage(
           html.toUtf8().size() <= maximumHtmlBodyBytes)
         result.cachedHtml = html;
     }
+    if (result.cachedText && sqlite3_column_type(row.get(), 17) == SQLITE_TEXT &&
+        sqlite3_column_bytes(row.get(), 17) <= 65536) {
+      const auto links = readTextColumn(row.get(), 17);
+      if (!links.isEmpty() && !reviewLinks(links).isEmpty())
+        result.cachedLinksJson = links;
+    }
     // An older copy remains readable offline until the user checks for files.
     if (result.cachedText && sqlite3_column_type(row.get(), 7) == SQLITE_TEXT &&
         sqlite3_column_bytes(row.get(), 7) <= 16384) {
@@ -6366,7 +6379,11 @@ MessageReadResult EmailStorage::readMessage(
 
 StorageResult EmailStorage::cacheMessageText(
     const ProfileScope &scope, const MessageSource &source, QStringView text,
-    QStringView html, const QList<ReceivedPart> &attachments, bool moreAttachments, QStringView state) {
+    QStringView html, const QList<ReceivedPart> &attachments, bool moreAttachments, QStringView state,
+    const QString &linksJson) {
+  if (!linksJson.isEmpty() && (state != u"loaded" || !validBoundedText(linksJson, 65536) ||
+                               linksJson.toUtf8().size() > 65536 || reviewLinks(linksJson).isEmpty()))
+    return {StorageError::InvalidValue, QStringLiteral("invalid-message-links")};
   QMutexLocker lock(&impl_->mutex);
   if (attachments.size() > EmailAttachment::maxFiles ||
       (state != u"loaded" && ((state != u"no-plain-text" && state != u"too-large") ||
@@ -6394,8 +6411,8 @@ StorageResult EmailStorage::cacheMessageText(
   // Recheck the exact source in the same statement that writes the cache.
   Statement save;
   if (!save.prepare(database.get(),
-          "INSERT OR REPLACE INTO message_text(message_id,plain_text,html_text,attachment_info) "
-          "SELECT m.message_id,?,?,? FROM messages m JOIN folders f "
+          "INSERT OR REPLACE INTO message_text(message_id,plain_text,html_text,attachment_info,links_json) "
+          "SELECT m.message_id,?,?,?,? FROM messages m JOIN folders f "
           "ON m.folder_id=f.folder_id AND m.binding_generation=f.binding_generation "
           "WHERE m.binding_generation=? AND m.folder_id=? AND m.message_id=? "
           "AND f.server_name=? AND f.selectable=1 AND f.uid_validity=? "
@@ -6403,14 +6420,15 @@ StorageResult EmailStorage::cacheMessageText(
       !bindText(save.get(), 1, text) ||
       !bindText(save.get(), 2, html) ||
       !bindText(save.get(), 3, QString::fromUtf8(inventory)) ||
-      !bindUnsigned(save.get(), 4, scope.generation) ||
-      !bindText(save.get(), 5, source.folderId) ||
-      !bindText(save.get(), 6, source.messageId) ||
-      !bindText(save.get(), 7, source.serverIdentity) ||
-      !bindUnsigned(save.get(), 8, source.uidValidity) ||
-      !bindUnsigned(save.get(), 9, source.uid) ||
-      !bindUnsigned(save.get(), 10, source.rfcSize) ||
-      !bindText(save.get(), 11, source.nativeId) ||
+      !bindText(save.get(), 4, linksJson) ||
+      !bindUnsigned(save.get(), 5, scope.generation) ||
+      !bindText(save.get(), 6, source.folderId) ||
+      !bindText(save.get(), 7, source.messageId) ||
+      !bindText(save.get(), 8, source.serverIdentity) ||
+      !bindUnsigned(save.get(), 9, source.uidValidity) ||
+      !bindUnsigned(save.get(), 10, source.uid) ||
+      !bindUnsigned(save.get(), 11, source.rfcSize) ||
+      !bindText(save.get(), 12, source.nativeId) ||
       sqlite3_step(save.get()) != SQLITE_DONE)
     return {StorageError::StorageFailure, sqliteDetail(database.get())};
   if (sqlite3_changes(database.get()) != 1)

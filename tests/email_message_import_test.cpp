@@ -51,6 +51,11 @@ private slots:
         QVERIFY(fragment.contains("<h1>Hello</h1>"));
         QVERIFY(!fragment.contains("example.test") && !fragment.contains("hidden"));
         QVERIFY(html.fields.value("plainBody").toString().contains("World"));
+        QVERIFY(!html.fields.contains("links"));
+        const auto web = MessageImport::decode("Content-Type: text/html; charset=UTF-8\n\n"
+            "<a href='https://example.test/info'>Read more</a>");
+        QCOMPARE(web.fields.value("links").toList().size(), 1);
+        QVERIFY(!web.fields.value("htmlText").toString().contains("example.test"));
         const auto mixed = MessageImport::decode("Content-Type: multipart/alternative; boundary=x\n\n"
             "--x\nContent-Type: text/plain\n\nOriginal\n--x\nContent-Type: text/html\n\n<b>Other</b>\n--x--\n");
         QVERIFY(mixed.error.isEmpty());

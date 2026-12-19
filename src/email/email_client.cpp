@@ -1,6 +1,7 @@
 #include "email_client.h"
 #include "email_html.h"
 #include "email_spelling.h"
+#include "message_link.h"
 
 #include "application/session_bus_peer.h"
 #include "email_attachment.h"
@@ -706,6 +707,7 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
     auto result = normalizedMap(variantMap(reply.arguments().first()));
     const auto headers = result.take(u"replyHeaders"_s);
     const auto html = result.take(u"htmlText"_s);
+    const auto links = result.take(u"linksJson"_s);
     const auto attachments = result.take(u"attachments"_s);
     const auto more = result.take(u"moreAttachments"_s);
     const auto check = result.take(u"checkAttachments"_s);
@@ -732,6 +734,15 @@ QVariantMap readResult(const QDBusMessage &reply, const QString &profileId,
     QVariantMap reading{{u"messageId"_s, messageId}, {u"state"_s, state}, {u"plainText"_s, body}};
     if (html.isValid())
         reading.insert(u"htmlText"_s, html);
+    if (links.isValid()) {
+        if (links.metaType().id() != QMetaType::QString || body.toString().isEmpty()
+            || (state.toString() != u"loaded" && state.toString() != u"cached"))
+            return {};
+        const auto rows = Emaild::reviewLinks(links.toString());
+        if (rows.isEmpty())
+            return {};
+        reading.insert(u"links"_s, rows);
+    }
     if (check.isValid()) {
         if (!boolean(check) || !check.toBool() || state.toString() != u"cached" || attachments.isValid())
             return {};
@@ -3339,6 +3350,15 @@ void EmailClient::setVisibleMessage(const QString &messageId)
     call.setArguments(arguments);
     visibleMessageId_ = messageId;
     connection_.asyncCall(call, timeout);
+}
+
+bool EmailClient::openMessageLink(const QString &messageId, int index, const QString &expectedUrl)
+{
+    const auto scope = mailboxScopes_.value(messageSources_.value(messageId).profile);
+    if (!available() || scope.isEmpty() || !draftBindings_.contains(scope)
+        || reading_.value(u"messageId"_s) != messageId || !verifyOwner())
+        return false;
+    return openReviewedLink(reading_.value(u"links"_s).toList(), index, expectedUrl);
 }
 
 void EmailClient::checkAttachments()

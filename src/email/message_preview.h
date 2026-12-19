@@ -11,6 +11,7 @@ class EmailMessagePreview final : public QObject {
     Q_PROPERTY(QObject *store READ store CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(QVariantMap fields READ fields NOTIFY changed)
+    Q_PROPERTY(QString previewId READ draftId NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString warning READ warning NOTIFY changed)
 
@@ -27,6 +28,7 @@ public:
     [[nodiscard]] std::optional<QVariantMap> draft() const;
 
     Q_INVOKABLE void openMessage(const QUrl &url);
+    Q_INVOKABLE bool openMessageLink(const QString &previewId, int index, const QString &expectedUrl) const;
     Q_INVOKABLE void clear();
 
 signals:

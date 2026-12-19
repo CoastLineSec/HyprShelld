@@ -198,6 +198,11 @@ ApplicationWindow {
             canFetchOlder = false;
         }
         property var reading: ({})
+        property int openedLinks: 0
+        function openMessageLink(messageId, index, url) {
+            ++openedLinks;
+            return false;
+        }
         property bool canUndoOrganization: false
         property bool organizing: false
         signal organizationFinished(string action, var failedIds, string error, bool retryable, int completed)

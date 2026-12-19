@@ -18,7 +18,7 @@
 
 namespace HyprShelld::Emaild {
 
-inline constexpr quint32 emailStorageSchemaVersion = 25;
+inline constexpr quint32 emailStorageSchemaVersion = 26;
 inline constexpr qsizetype maximumEmailProfiles = 64;
 inline constexpr qsizetype maximumMailTemplates = 64;
 inline constexpr qsizetype maximumTemplateName = 80;
@@ -410,6 +410,7 @@ struct MessageReadResult final : StorageResult {
   MessageSource source;
   std::optional<QString> cachedText;
   QString cachedHtml;
+  QString cachedLinksJson;
   QString cachedState;
   QVariantMap replyHeaders;
   QList<ReceivedPart> attachments;
@@ -718,7 +719,8 @@ public:
   [[nodiscard]] StorageResult cacheMessageText(
       const ProfileScope &scope, const MessageSource &source, QStringView text,
       QStringView html = {}, const QList<ReceivedPart> &attachments = {},
-      bool moreAttachments = false, QStringView state = u"loaded");
+      bool moreAttachments = false, QStringView state = u"loaded",
+      const QString &linksJson = {});
 
   [[nodiscard]] QuiescenceSnapshot prepareDisable(QStringView requestId,
                                                    quint64 generation);

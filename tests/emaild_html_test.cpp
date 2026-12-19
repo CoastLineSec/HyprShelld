@@ -48,6 +48,150 @@ private slots:
     QCOMPARE(result.plainText, u"Hello Sam A & B");
   }
 
+  void separatesDestinationsFromRenderedContent() {
+    const auto result = cleanEmailHtml(
+        u"<p>Read <a href='HTTPS://Guide.Example.test/café?a=1&amp;b=2#one' "
+        u"ping='https://hidden.test/'>our <b>field</b> guide</a>.</p>"
+        u"<script><a href='https://hidden.test/'>trap</a></script>"
+        u"<a href='https://empty.example.test/'></a>"
+        u"<a href='/local'>Next</a>");
+    QCOMPARE(result.plainText, u"Read our field guide.\nNext");
+    QCOMPARE(result.fragment, u"<p>Read our <b>field</b> guide.</p>Next");
+    QVERIFY(!result.linksJson.contains(u"hidden"));
+    const auto links = reviewLinks(result.linksJson);
+    QCOMPARE(links.size(), 1);
+    const auto link = links.first().toMap();
+    QCOMPARE(link.size(), 5);
+    QCOMPARE(link.value(u"label"_s).toString(), u"our field guide"_s);
+    QCOMPARE(link.value(u"url"_s).toString(),
+             u"https://guide.example.test/caf%C3%A9?a=1&b=2#one"_s);
+    QCOMPARE(link.value(u"host"_s).toString(), u"guide.example.test"_s);
+    QVERIFY(link.value(u"warning"_s).toString().isEmpty());
+    QVERIFY(link.value(u"canOpen"_s).toBool());
+  }
+
+  void recognizesPlainDestinationsWithoutChangingTheText() {
+    const auto json =
+        plainLinksJson(u"See (https://example.test/page_(a)), then "
+                       u"<https://other.test/?q=1&b=2>.\n"
+                       u"https://example.test/page_(a) file:///tmp/document "
+                       u"mailto:sam@example.test xhttps://not.example.test/");
+    const auto links = reviewLinks(json);
+    QCOMPARE(links.size(), 2);
+    const auto first = links.first().toMap();
+    QCOMPARE(first.value(u"url"_s).toString(),
+             u"https://example.test/page_(a)"_s);
+    QVERIFY(first.value(u"label"_s).toString().isEmpty());
+    QCOMPARE(links.last().toMap().value(u"url"_s).toString(),
+             u"https://other.test/?q=1&b=2"_s);
+    const auto escaped = reviewLinks(plainLinksJson(u"https://example.test/a%20b"));
+    QCOMPARE(escaped.size(), 1);
+    QCOMPARE(escaped.first().toMap().value(u"url"_s).toString(), u"https://example.test/a%20b"_s);
+    QVERIFY(plainLinksJson(u"No web links").isEmpty());
+    QVERIFY(plainLinksJson(u"https://example.test/\0extra"_s).isEmpty());
+    QVERIFY(plainLinksJson(QString(maximumPlainBodyBytes + 1, u'x') +
+                           u" https://example.test/")
+                .isEmpty());
+  }
+
+  void warningsRequireReview() {
+    const auto result = cleanEmailHtml(
+        u"<a href='https://landing.test/'>https://billing.test/pay</a>"
+        u"<a href='https://landing.test/'>Go to billing.test</a>"
+        u"<a href='http://example.test/'>Unencrypted</a>"
+        u"<a href='https://bücher.example/'>International</a>"
+        u"<a href='https://xn--bcher-kva.example/'>Encoded name</a>"
+        u"<a href='https://192.0.2.1/'>Address</a>"
+        u"<a href='https://[::1]/'>Loopback</a>"
+        u"<a href='https://localhost/'>Local</a>"
+        u"<a href='https://printer.local/'>Printer</a>"
+        u"<a href='https://example.test:444/'>Another port</a>");
+    const auto links = reviewLinks(result.linksJson);
+    QCOMPARE(links.size(), 10);
+    for (const auto &entry : links) {
+      const auto link = entry.toMap();
+      QVERIFY(!link.value(u"canOpen"_s).toBool());
+      QVERIFY(!link.value(u"warning"_s).toString().isEmpty());
+      QVERIFY(!link.value(u"url"_s).toString().contains(u'ü'));
+    }
+    QCOMPARE(links.at(3).toMap().value(u"host"_s).toString(),
+             u"xn--bcher-kva.example"_s);
+    const auto same = cleanEmailHtml(
+        u"<a href='https://guide.example.test/'>Guide.Example.Test</a>");
+    QVERIFY(reviewLinks(same.linksJson)
+                .value(0)
+                .toMap()
+                .value(u"canOpen"_s)
+                .toBool());
+  }
+
+  void dropsAmbiguousAddresses() {
+    for (const auto *url : {u"file:///tmp/mail",
+                            u"data:text/html,hidden",
+                            u"javascript:void(0)",
+                            u"mailto:user@example.test",
+                            u"//example.test",
+                            u"https:///name",
+                            u"https://a@host.test/",
+                            u"https://@host.test/",
+                            u"https://a:pass@host.test/",
+                            u"https://localhost:0",
+                            u"https://host.test:",
+                            u"https://host.test:65536",
+                            u"https://host.test./",
+                            u"https://bad..test/",
+                            u"https://host%2Etest/",
+                            u"https://host.test\\@other.test/",
+                            u"https://host.test/space here",
+                            u"https://host.test/%0d%0a",
+                            u"https://host.test/%zz",
+                            u"https://host.test/%ff",
+                            u"https://host.test/\u202etrick",
+                            u"https://host.test/%E2%80%AEtrick",
+                            u"https://host.test/%00",
+                            u"https://host.test/%5cname"}) {
+      const auto result =
+          cleanEmailHtml(u"<a href='"_s + url + u"'>Details</a>");
+      QCOMPARE(result.plainText, u"Details");
+      QVERIFY2(result.linksJson.isEmpty(), qPrintable(QString::fromUtf16(url)));
+    }
+    QVERIFY(cleanEmailHtml(u"<a href='https://example.test/'>x\u202eabc</a>")
+                .linksJson.isEmpty());
+  }
+
+  void rejectsAlteredOrOversizedMetadata() {
+    const auto json = plainLinksJson(u"https://example.test/");
+    QVERIFY(!json.isEmpty());
+    const auto row = json.mid(1, json.size() - 2);
+    const QStringList bad{
+        u"{}"_s,
+        u"["_s,
+        u"[null]"_s,
+        json + u" ",
+        u"["_s + row + u',' + row + u']',
+        uR"([{"label":false,"url":"https://example.test/"}])"_s,
+        uR"([{"label":"","url":"https://example.test/","extra":1}])"_s,
+        uR"([{"label":"","label":"","url":"https://example.test/"}])"_s,
+        uR"([{"label":"","url":"file:///tmp/mail"}])"_s,
+        uR"([{"label":"","url":"https://Example.test/"}])"_s,
+        uR"([{"label":"A\nB","url":"https://example.test/"}])"_s,
+        QString(65537, u' ')};
+    for (const auto &data : bad)
+      QVERIFY(reviewLinks(data).isEmpty());
+    const auto address = u"https://example.test/"_s;
+    const auto max = address + QString(2048 - address.size(), u'x');
+    QCOMPARE(reviewLinks(plainLinksJson(max)).size(), 1);
+    QVERIFY(plainLinksJson(max + u'x').isEmpty());
+    QVERIFY(cleanEmailHtml(u"<a href='https://example.test/'>"_s +
+                           QString(161, u'x') + u"</a>")
+                .linksJson.isEmpty());
+
+    QString many;
+    for (int i = 0; i < 40; ++i)
+      many += u"https://example.test/%1 "_s.arg(i);
+    QCOMPARE(reviewLinks(plainLinksJson(many)).size(), 24);
+  }
+
   void restrictsInlineFormatting() {
     const auto result = cleanEmailHtml(
         u"<p dir=rtl style='position:fixed; BACKGROUND: "

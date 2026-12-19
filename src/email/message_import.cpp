@@ -366,12 +366,17 @@ Result decode(const QByteArray &message)
     if (!error.isEmpty())
         return {{}, {}, error, {}};
     auto &fields = decoder.result.fields;
-    if (!decoder.formatted.plainText.isEmpty() && fields.value(u"plainBody"_s).toString().trimmed().isEmpty())
+    const auto plain = fields.value(u"plainBody"_s).toString();
+    if (!decoder.formatted.plainText.isEmpty() && plain.trimmed().isEmpty())
         fields.insert(u"plainBody"_s, decoder.formatted.plainText);
     if (!fields.contains(u"plainBody"_s))
         return {{}, {}, tr("This message has no readable text."), {}};
     if (!decoder.formatted.fragment.isEmpty())
         fields.insert(u"htmlText"_s, decoder.formatted.fragment);
+    const auto links = Emaild::reviewLinks(decoder.formatted.linksJson.isEmpty()
+        ? Emaild::plainLinksJson(plain) : decoder.formatted.linksJson);
+    if (!links.isEmpty())
+        fields.insert(u"links"_s, links);
     return std::move(decoder.result);
 }
 

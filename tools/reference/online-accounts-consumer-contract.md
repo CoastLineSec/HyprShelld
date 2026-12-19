@@ -293,9 +293,11 @@ Undo requires the exact original account, folder and confirmed selection,
 including after partial success. A fresh receipt may cover refused rows.
 A missing or ambiguous provider result never authorizes a reversal.
 Account removal, pause, authority loss and window exit revoke the receipts.
-ReadMessage returns the selected message's plain text and optional sanitized
-HTML fragment in a private reply after verifying the caller and exact account
-binding. Opening a cached copy requires no network or credential lease.
+ReadMessage returns the selected message's plain text, optional sanitized
+HTML fragment and optional linksJson in a private reply after verifying the
+caller and exact account binding. The link list contains at most 24 label and
+web address pairs within 64 KiB. Only the application can offer a reviewed
+HTTPS destination to the browser after an explicit user action. Opening a cached copy requires no network or credential lease.
 CheckAttachments can refresh an older copy on explicit request. DownloadAttachment
 requires an opaque ID from that message's inventory. The requester receives
 directed progress and a private reply. CancelAttachment stops the identified

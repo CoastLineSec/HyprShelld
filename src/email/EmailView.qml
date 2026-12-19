@@ -20,7 +20,8 @@ Item {
     property int compactPage: 0
     readonly property bool compact: width < 900
     readonly property bool sideBySide: preferences.readingPane !== "hidden"
-    readonly property bool readerModal: drafts.templatesOpen || mailtoDialog.visible || replyDialog.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
+    readonly property bool readerModal: drafts.templatesOpen || mailtoDialog.visible || replyDialog.visible
+        || linkReview.visible || !!(attachments.item as EmailReceivedAttachments)?.modal
     readonly property bool canRespond: mail.available && !mail.busy && !lifecycleBlocked && !downloading
         && !readerModal && !drafts.editing && !drafts.pending && !previewLoader.active
         && !preferencesDialog.visible && !messagePicker.visible && !closeDialog.visible
@@ -714,6 +715,7 @@ Item {
                 canRespond: root.canRespond && !snooze.visible && !snooze.pending
                 onRespondRequested: operation => replyDialog.show(operation)
                 onCheckAttachmentsRequested: root.mail.checkAttachments()
+                onLinkReviewRequested: source => linkReview.show(source)
                 sourceAccount: root.selectedProfile.accountName || ""
                 sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
                 lifecycleBlocked: root.lifecycleBlocked
@@ -863,6 +865,18 @@ Item {
         }
     }
 
+    EmailLinkReview {
+        id: linkReview
+        owner: root.mail
+        messageId: root.selectedMessage.messageId || ""
+        readonly property string readerKey: readingDialog.opened ? dialogReader.messageKey : reader.visible ? reader.messageKey : ""
+        messageKey: root.lifecycleBlocked || !root.visible || !readerKey || !owner.available ? ""
+            : JSON.stringify([readerKey, owner.reading?.sourceScope])
+        links: owner.reading?.messageId === messageId && ["loaded", "cached"].includes(owner.reading.state)
+            ? Array.from(owner.reading.links || []) : []
+        onClosed: root.restoreSeparateReader()
+    }
+
     EmailReplyDialog {
         id: replyDialog
         mail: root.mail
@@ -924,6 +938,7 @@ Item {
             canRespond: root.canRespond && !snooze.visible && !snooze.pending
             onRespondRequested: operation => replyDialog.show(operation)
             onCheckAttachmentsRequested: root.mail.checkAttachments()
+            onLinkReviewRequested: source => linkReview.show(source)
             sourceAccount: root.selectedProfile.accountName || ""
             sourceFolder: root.selectedProfile.unified ? "" : root.selectedFolder.name || ""
             lifecycleBlocked: root.lifecycleBlocked

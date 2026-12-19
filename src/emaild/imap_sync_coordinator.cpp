@@ -425,10 +425,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
     case BodyState::Html:
     case BodyState::PlainText: {
       auto &text = result.body.plainText;
+      const bool suppliedPlain = !text.trimmed().isEmpty();
       CleanEmailHtml html;
       if (result.body.state == BodyState::Html) {
         html = cleanEmailHtml(result.body.htmlText);
-        if (text.trimmed().isEmpty())
+        if (!suppliedPlain)
           text = std::move(html.plainText);
         if (text.isEmpty())
           return body(QStringLiteral("no-plain-text"));
@@ -443,7 +444,11 @@ EmailSyncOutcome ImapSyncCoordinator::runSync(
             character != u'\n' && character != u'\t')
           character = u' ';
       }
-      return body(QStringLiteral("loaded"), std::move(text), std::move(html.fragment));
+      auto loaded = body(QStringLiteral("loaded"), std::move(text), std::move(html.fragment));
+      // Text derived from markup may include image descriptions or misleading labels.
+      loaded.linksJson = html.linksJson.isEmpty() && suppliedPlain
+          ? plainLinksJson(loaded.plainText) : std::move(html.linksJson);
+      return loaded;
     }
     case BodyState::NoPlainText:
       return body(QStringLiteral("no-plain-text"));

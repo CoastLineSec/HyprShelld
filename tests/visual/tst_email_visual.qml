@@ -93,6 +93,7 @@ TestCase {
                     rows.push({tag: state + "-" + style + "-" + layout, mode, state, style, layout});
                 rows.push({tag: "received-" + style + "-" + layout, mode, state: "received", style, layout});
                 rows.push({tag: "invitation-" + style + "-" + layout, mode, state: "invitation", style, layout});
+                rows.push({tag: "links-" + style + "-" + layout, mode, state: "links", style, layout});
                 rows.push({tag: "reply-" + style + "-" + layout, mode, state: "reply", style, layout});
                 rows.push({tag: "sender-" + style + "-" + layout, mode, state: "sender", style, layout});
                 rows.push({tag: "review-" + style + "-" + layout, mode, state: "review", style, layout});
@@ -727,7 +728,7 @@ TestCase {
                 tryVerify(() => findChild(window, "emailDraftBody") !== null);
                 compare(findChild(window, "emailSaveStatus").text, "Recovered");
             }
-        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "invitation", "reply", "sender"].includes(data.state)) {
+        } else if (conversation || searching || managing || junkFolder || ["headers", "unified", "alias", "sent", "reading", "cached", "retry", "received", "invitation", "links", "reply", "sender"].includes(data.state)) {
             const sent = data.state === "sent";
             const alias = ["alias", "cached"].includes(data.state);
             const unified = conversation || searching || managing || junkFolder || ["unified", "reading", "retry"].includes(data.state) || withFiles || sent;
@@ -887,6 +888,36 @@ TestCase {
                     if (data.state === "undo")
                         tryVerify(() => findChild(window, "emailUndoOrganization").visible);
                     wait(ControlMetrics.popupDuration);
+                }
+            } else if (data.state === "links") {
+                const links = [
+                    {label: "Workshop schedule", host: "studio.test", url: "https://studio.test/schedule", warning: "", canOpen: true},
+                    {label: "https://studio.test/proofs", host: "printshop.test",
+                     url: "https://printshop.test/gallery/Lakeside%20proofs?view=grid&set=morning",
+                     warning: "The link text names a different site.", canOpen: false},
+                    {label: "Contact us", host: "studio.test", url: "https://studio.test/contact", warning: "", canOpen: true}
+                ];
+                window.mail.reading = {messageId: "design", state: "cached", sourceScope: "coastline", replyReady: true,
+                    plainText: "Hi Alex,\n\nThe new gallery proofs are online. See the workshop schedule for details.", links};
+                const reader = findChild(window, window.view.compact ? "emailCompactReader" : "emailWideReader");
+                const action = findChild(reader, "emailReviewLinks");
+                tryVerify(() => action.visible && action.enabled);
+                action.click();
+                const dialog = findChild(window, "emailLinkReview");
+                tryCompare(dialog, "opened", true);
+                findChild(dialog, "emailLinkNext").click();
+                compare(findChild(dialog, "emailLinkHost").text, links[1].host);
+                verify(!findChild(dialog, "emailLinkOpen").enabled);
+                compare(findChild(dialog, "emailLinkDestination").text, links[1].url);
+                compare(window.mail.openedLinks, 0);
+                verify(waitForRendering(dialog.contentItem));
+                for (const name of ["Host", "Label", "Warning", "Destination", "Open", "Cancel"]) {
+                    const item = findChild(dialog, "emailLink" + name);
+                    verify(item.visible);
+                    compare(item.enabled, name !== "Open");
+                    const point = item.mapToItem(window.captureRoot, 0, 0);
+                    verify(point.x >= -0.5 && point.x + item.width <= window.width + 0.5);
+                    verify(point.y >= -0.5 && point.y + item.height <= window.height + 0.5);
                 }
             } else if (["reading", "cached"].includes(data.state)) {
                 const plainText = "Hi Alex,\n\nThe updated design is ready for review. I’ve added the final color proofs to the shared folder, along with a few notes on spacing.\n\nCan we meet at the studio on Friday at 10? I’ll bring the paper samples so we can compare them by the window.\n\nThanks,\nAvery";

@@ -57,6 +57,7 @@ ShellSectionBackground {
     signal readRequested()
     signal respondRequested(string operation)
     signal checkAttachmentsRequested()
+    signal linkReviewRequested(Item source)
 
     clip: true
     onMessageKeyChanged: {
@@ -447,6 +448,22 @@ ShellSectionBackground {
                     enabled: !root.lifecycleBlocked
                     text: root.readState ? qsTr("Try again") : qsTr("Read message")
                     onClicked: root.readRequested()
+                }
+                EmailButton {
+                    id: reviewLinks
+                    objectName: "emailReviewLinks"
+                    readonly property int count: !root.headersOnly && root.readComplete ? root.reading.links?.length || 0 : 0
+                    visible: count > 0
+                    enabled: root.canRespond && !root.lifecycleBlocked
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.maximumWidth: scroll.availableWidth
+                    implicitHeight: ControlMetrics.precise ? 32 : 36
+                    implicitWidth: contentItem.implicitWidth + horizontalPadding * 2 + 2
+                    text: qsTr("Review links (%1)").arg(count)
+                    Accessible.description: qsTr("Check destinations before opening a browser")
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: root.linkReviewRequested(reviewLinks)
                 }
                 EmailFormattedBody {
                     id: formatted

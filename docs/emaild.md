@@ -338,8 +338,17 @@ descriptions can appear in place of pictures.
   the reader automatically shows text. A plain-text message displays markup
   literally.
 - **Remote content blocked** means the reader keeps scripts, remote pictures,
-  tracking pixels and other external resources disabled. Links display their
-  text and cannot open a website. No action is needed.
+  tracking pixels and other external resources disabled. The message itself
+  cannot navigate to a website.
+- Choose **Review links** to inspect the actual host, full destination and
+  sender's label. Use the arrows to check each destination. Emaild shows up
+  to 24 web links from newly fetched messages and local .eml previews.
+  Older offline copies may have no list. Checking the list stays offline.
+- **Open in browser** hands the displayed HTTPS address to your desktop.
+  Opening it can tell the sender you read the email. HTTP, numeric or local
+  hosts, internationalized names, nonstandard ports and apparent differences
+  between the label and the site prompt a warning and disable opening.
+  These checks cannot tell you whether a site is trustworthy.
 - **Offline copy** means the message came from this device. You can reopen
   saved messages after restarting Emaild while the account stays active.
 - **Headers only** means the body is unavailable or still loading. Choose

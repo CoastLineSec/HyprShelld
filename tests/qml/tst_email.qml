@@ -262,6 +262,12 @@ TestCase {
                 property var visibilityRequests: []
                 function setVisibleMessage(id) { visibilityRequests = visibilityRequests.concat([id]); }
                 property var reading: ({})
+                property var linkRequests: []
+                property bool browserAvailable: false
+                function openMessageLink(id, index, url) {
+                    linkRequests = [...linkRequests, [id, index, url]];
+                    return browserAvailable;
+                }
                 property var writes: []
                 property var drafts: []
                 property bool delayList: false
@@ -272,6 +278,8 @@ TestCase {
                 property QtObject spelling: null
                 property QtObject messagePreview: QtObject {
                     property var fields: ({})
+                    readonly property string previewId: fields.subject ? "preview-file" : ""
+                    function openMessageLink(id, index, url) { return fakeMail.openMessageLink(id, index, url); }
                     property bool loading: false
                     property string error: ""
                     property string warning: ""
@@ -841,6 +849,31 @@ TestCase {
         compare(body.text, "Keep these edits");
         compare(draftControl(window, "To").text, "");
         compare(mail.identifiers, 1);
+    }
+
+    function test_localPreviewChecksLinksWithoutAccount() {
+        const window = openWindow({width: 480, height: 480}, false);
+        verify(window.view.openMessage(Qt.resolvedUrl("sample.eml")));
+        const dialog = findChild(window, "emailMessagePreview");
+        tryCompare(dialog, "opened", true);
+        const preview = window.mail.messagePreview;
+        const url = "https://example.test/file";
+        preview.fields = Object.assign({}, preview.fields,
+            {links: [{label: "Details", url, host: "example.test", canOpen: true}]});
+        const review = findChild(window, "emailPreviewLinkReview");
+        const button = findChild(window, "emailPreviewLinks");
+        tryCompare(button, "visible", true);
+        button.click();
+        tryCompare(review, "opened", true);
+        compare(window.mail.linkRequests.length, 0);
+        window.mail.browserAvailable = true;
+        findChild(review, "emailLinkOpen").click();
+        tryCompare(review, "visible", false);
+        compare(window.mail.linkRequests[0], ["preview-file", 0, url]);
+        verify(dialog.opened);
+        compare(window.mail.writes.length, 0);
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !window.view.preview);
     }
 
     function test_openMessageWithoutAccount() {
@@ -4734,6 +4767,47 @@ TestCase {
         tryCompare(draftControl(window, "ToInput"), "activeFocus", true);
         compare(mail.attachmentStore.items.length, 1);
         compare(mail.attachmentStore.items[0].id, "photo");
+    }
+
+    function test_reviewDestinationsBeforeLeavingMail() {
+        const window = receivedWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const links = [
+            {label: "<b>Other.test</b>", host: "example.test", url: "https://example.test/",
+             warning: "The link text names a different site.", canOpen: false},
+            {label: "Project", host: "example.test", url: "https://example.test/read", canOpen: true}
+        ];
+        mail.reading = Object.assign({}, mail.reading, {links});
+        const button = findChild(window, "emailReviewLinks");
+        tryCompare(button, "visible", true);
+        button.click();
+        const dialog = findChild(window, "emailLinkReview");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(dialog, "emailLinkLabel").textFormat, Text.PlainText);
+        compare(findChild(dialog, "emailLinkWarning").text, links[0].warning);
+        const open = findChild(dialog, "emailLinkOpen");
+        verify(!open.enabled);
+        keyClick(Qt.Key_Right);
+        tryCompare(open, "enabled", true);
+        compare(findChild(dialog, "emailLinkDestination").text, links[1].url);
+        compare(mail.linkRequests.length, 0);
+        open.click();
+        tryCompare(findChild(dialog, "emailLinkError"), "visible", true);
+        compare(mail.linkRequests[0], ["message-1", 1, links[1].url]);
+        mail.browserAvailable = true;
+        open.click();
+        tryCompare(dialog, "visible", false);
+        compare(mail.linkRequests.length, 2);
+        button.click();
+        tryCompare(dialog, "opened", true);
+        mail.reading = Object.assign({}, mail.reading, {links: links.slice(1)});
+        tryCompare(dialog, "visible", false);
+        compare(mail.linkRequests.length, 2);
+        button.click();
+        tryCompare(dialog, "opened", true);
+        mail.reading = {};
+        tryCompare(dialog, "visible", false);
+        compare(mail.linkRequests.length, 2);
     }
 
     function test_receivedInvitationIsExplicit() {

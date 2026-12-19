@@ -4,6 +4,8 @@
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QScopeGuard>
 #include <QTimeZone>
 #include <QFile>
 #include <QSignalSpy>
@@ -830,6 +832,14 @@ private:
 
 } // namespace
 
+class LinkSink final : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> opened;
+public slots:
+    void capture(const QUrl &url) { opened << url; }
+};
+
 class EmailClientTest final : public QObject {
     Q_OBJECT
 
@@ -1494,16 +1504,31 @@ private slots:
         QCOMPARE(client.reading().value("state").toString(), "loaded");
         client.selectMessage({});
         QVERIFY(client.reading().isEmpty());
-        runtime.bodyOverrides = {{"state", "cached"}, {"htmlText", "<p>Formatted</p>"}};
+        LinkSink sink;
+        QDesktopServices::setUrlHandler("https", &sink, "capture");
+        const auto cleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+        const auto links = QStringLiteral("[{\"label\":\"Site\",\"url\":\"https://example.test/path\"},{\"label\":\"other.test\",\"url\":\"https://example.test/\"}]");
+        runtime.bodyOverrides = {{"state", "cached"}, {"htmlText", "<p>Formatted</p>"}, {"linksJson", links}};
         client.selectMessage(messageId);
         QTRY_COMPARE(client.reading().value("state").toString(), "cached");
         QCOMPARE(client.reading().value("htmlText").toString(), "<p>Formatted</p>");
+        QCOMPARE(client.reading().value("links").toList().size(), 2);
+        const auto url = QStringLiteral("https://example.test/path");
+        QVERIFY(!client.openMessageLink(connectionId, 0, url));
+        QVERIFY(!client.openMessageLink(messageId, -1, url));
+        QVERIFY(!client.openMessageLink(messageId, 0, url + "/other"));
+        QVERIFY(!client.openMessageLink(messageId, 1, "https://example.test/"));
+        QVERIFY(sink.opened.isEmpty());
+        QVERIFY(client.openMessageLink(messageId, 0, url));
+        QCOMPARE(sink.opened, QList<QUrl>{QUrl(url)});
         header["folderId"] = inboxId;
         runtime.combinedMessages = {header};
         client.refresh();
         QTRY_VERIFY(!client.busy());
         QVERIFY(client.reading().isEmpty());
         QCOMPARE(runtime.bodyRequests.size(), 2);
+        QVERIFY(!client.openMessageLink(messageId, 0, url));
+        QCOMPARE(sink.opened.size(), 1);
     }
 
     void replyIdentitiesAreAccountBoundAndExcludeAllActiveAliases_data()
@@ -3776,7 +3801,7 @@ private slots:
         QVERIFY(folder.isValid());
         QFile file(folder.filePath("letter.eml"));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        QVERIFY(file.write("From: alex@example.test\nBcc: hidden@example.test\nSubject: Test\n\nMessage") > 0);
+        QVERIFY(file.write("From: alex@example.test\nBcc: hidden@example.test\nSubject: Test\n\nMessage https://example.test/page") > 0);
         file.close();
         preview->openMessage(QUrl::fromLocalFile(file.fileName()));
         QTRY_VERIFY(!preview->loading());
@@ -3799,6 +3824,9 @@ private slots:
         preview->openMessage(QUrl::fromLocalFile(file.fileName()));
         QTRY_VERIFY(!preview->loading());
         QVERIFY(preview->draftId() != id);
+        QCOMPARE(preview->fields().value("links").toList().size(), 1);
+        QVERIFY(!runtime.draft.contains("links"));
+        QVERIFY(!preview->openMessageLink(id, 0, "https://example.test/page"));
     }
 
     void duplicateKeepsOriginalFilesUntilCreationIsConfirmed()

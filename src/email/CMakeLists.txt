@@ -11,7 +11,7 @@ qt_add_library(hyprshelld-email-client STATIC
     local_file.cpp local_file.h
     message_import.cpp message_import.h
     mailto_link.cpp mailto_link.h
-    message_preview.cpp message_preview.h
+    message_preview.cpp message_preview.h message_link.h
     reply_message.cpp reply_message.h
     email_attachments.cpp email_attachments.h
     email_client.cpp email_client.h)
@@ -76,6 +76,7 @@ qt_add_qml_module(hyprshelld-email
         EmailSearchDialog.qml
         EmailOrganization.qml
         EmailReader.qml
+        EmailLinkReview.qml
         EmailReplyDialog.qml
         EmailMailtoDialog.qml
         EmailIdentityBox.qml

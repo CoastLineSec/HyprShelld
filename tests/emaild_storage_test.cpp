@@ -344,6 +344,7 @@ private slots:
   void conversationNativeIds();
   void conversationBounds();
   void conversationIndexesUpgradeExistingCache();
+  void cachedLinkReviewFollowsTheMessage();
   void bodyCacheIsBoundedAndIsolated();
   void imapCacheDoesNotBlockExplicitRemoval();
 };
@@ -4748,7 +4749,9 @@ void EmaildStorageTest::junkAndRestore() {
   const auto &source = labels ? alias : inbox;
   auto original = storage.readMessage(scope, source.folderId, originals.at(labels ? 1 : 0));
   QVERIFY(original.ok());
-  QVERIFY(storage.cacheMessageText(scope, original.source, u"Read offline").ok());
+  const auto links = QStringLiteral("[{\"label\":\"Example\",\"url\":\"https://example.test/\"}]");
+  QVERIFY(storage.cacheMessageText(scope, original.source, u"Read offline", {}, {}, false,
+                                   u"loaded", links).ok());
 
   const auto target = [&](const auto &box, quint64 uid) {
     return MessageSource{{}, box.folderId, box.serverIdentity, 41,
@@ -4785,6 +4788,7 @@ void EmaildStorageTest::junkAndRestore() {
   auto cached = storage.readMessage(scope, junk.folderId, filed.messageId);
   QVERIFY(cached.ok());
   QCOMPARE(cached.cachedText.value_or(QString{}), QStringLiteral("Read offline"));
+  QCOMPARE(cached.cachedLinksJson, links);
 
   QVector<MovedMessage> restore{{cached.source, target(inbox, 111), moves.first().after, {}}};
   if (labels) {
@@ -5797,6 +5801,61 @@ void EmaildStorageTest::searchChecksScopeBeforeAndAfterScan() {
   const auto remaining = storage.activeSearchProfiles();
   QVERIFY(remaining && remaining->isEmpty());
   QCOMPARE(storage.searchMessages(scope, query, 1).error, StorageError::Conflict);
+}
+
+void EmaildStorageTest::cachedLinkReviewFollowsTheMessage() {
+  using namespace Qt::StringLiterals;
+  QTemporaryDir temporary;
+  EmailStorage storage(temporary.filePath("emaild"));
+  const auto profile = binding();
+  const ProfileScope scope{profile.profileId, profile.bindingReceipt, 1};
+  const auto inbox = imapFolder();
+  const auto item = imapMessage(7, u"Newsletter");
+  QVERIFY(storage.open().ok());
+  QVERIFY(storage.reconcileProfile(profile).ok());
+  QVERIFY(storage.replaceImapFolderInventory(scope.profileId, scope.bindingReceipt, 1, {inbox}).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                         imapBatch(inbox.folderId, {item})).ok());
+  const auto read = [&] { return storage.readMessage(scope, inbox.folderId, item.messageId); };
+  const auto source = read().source;
+  const auto write = [&](const QString &json) {
+    return storage.cacheMessageText(scope, source, u"Example", u"<p>Example</p>", {}, false,
+                                    u"loaded", json);
+  };
+  QVERIFY(write({}).ok());
+  const auto path = storage.rootPath() + "/profiles/" + scope.profileId + "/mail.sqlite";
+  storage.close();
+  QVERIFY(createLegacyDatabase(path,
+      "ALTER TABLE message_text DROP COLUMN links_json; PRAGMA user_version=25;"));
+  QVERIFY(storage.open().ok());
+  QCOMPARE(read().cachedHtml, u"<p>Example</p>"_s);
+  QVERIFY(read().cachedLinksJson.isEmpty());
+  QCOMPARE(userVersion(path), int(emailStorageSchemaVersion));
+
+  const auto links = QStringLiteral("[{\"label\":\"Example\",\"url\":\"https://example.test/\"}]");
+  QVERIFY(write(links).ok());
+  storage.close();
+  QVERIFY(storage.open().ok());
+  QCOMPARE(read().cachedLinksJson, links);
+  for (const auto &bad : {u"{"_s, u"{}"_s, u"[null]"_s, links + QString(65536, u' '),
+                          QStringLiteral("[{\"label\":\"Example\",\"url\":\"file:///tmp/local\"}]")})
+    QCOMPARE(write(bad).error, StorageError::InvalidValue);
+  QCOMPARE(read().cachedLinksJson, links);
+
+  // Ignore damaged link metadata without losing the offline text.
+  storage.close();
+  QVERIFY(createLegacyDatabase(path, "UPDATE message_text SET links_json='[null]'"));
+  QVERIFY(storage.open().ok());
+  QVERIFY(read().cachedLinksJson.isEmpty());
+  QCOMPARE(read().cachedText.value_or(QString{}), u"Example"_s);
+  QVERIFY(write(links).ok());
+  QVERIFY(storage.cacheMessageText(scope, source, u"Replacement").ok());
+  QVERIFY(read().cachedLinksJson.isEmpty());
+  QVERIFY(write(links).ok());
+  QVERIFY(storage.applyImapEnvelopeBatch(scope.profileId, scope.bindingReceipt, 1,
+                                         imapBatch(inbox.folderId, {item}, 42)).ok());
+  QVERIFY(read().cachedLinksJson.isEmpty());
+  QCOMPARE(write(links).error, StorageError::Conflict);
 }
 
 void EmaildStorageTest::bodyCacheIsBoundedAndIsolated() {

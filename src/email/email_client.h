@@ -169,6 +169,7 @@ public:
     Q_INVOKABLE void setSnooze(const QString &messageId, qint64 untilUtcMs);
     Q_INVOKABLE void selectMessage(const QString &messageId);
     Q_INVOKABLE void setVisibleMessage(const QString &messageId);
+    Q_INVOKABLE bool openMessageLink(const QString &messageId, int index, const QString &expectedUrl);
     Q_INVOKABLE void checkAttachments();
     Q_INVOKABLE void downloadAttachment(const QString &id);
     Q_INVOKABLE void downloadAllAttachments();

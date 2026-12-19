@@ -1042,7 +1042,7 @@ add_dependencies(hyprshelld-emaild-disable-lifecycle-test hyprshelld-email)
 
 qt_add_executable(hyprshelld-email-client-test email_client_test.cpp)
 target_link_libraries(hyprshelld-email-client-test PRIVATE
-    Qt6::Core Qt6::DBus Qt6::Test hyprshelld-email-client)
+    Qt6::Core Qt6::DBus Qt6::Gui Qt6::Test hyprshelld-email-client)
 add_test(NAME email-client COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-email-client-test>")

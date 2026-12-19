@@ -34,7 +34,7 @@ ShellAppDialog {
     height: Math.min(preview.error ? 210 : 680, parent ? parent.height - 28 : 680)
     modal: true
     focus: true
-    closePolicy: busy || viewer.visible ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: busy || viewer.visible || review.visible ? Popup.NoAutoClose : Popup.CloseOnEscape
     title: preview.error ? qsTr("Can’t open message") : qsTr("Message preview")
     onOpened: closeButton.forceActiveFocus(Qt.TabFocusReason)
     onClosed: preview.clear()
@@ -151,6 +151,17 @@ ShellAppDialog {
                 Detail {
                     text: root.preview.warning
                     color: ShellTheme.accentText
+                }
+                EmailButton {
+                    id: reviewButton
+                    objectName: "emailPreviewLinks"
+                    visible: review.links.length > 0
+                    enabled: !root.busy && !root.lifecycleBlocked
+                    text: qsTr("Review links (%1)").arg(review.links.length)
+                    Accessible.description: qsTr("Check destinations before opening a browser")
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: review.show(reviewButton)
                 }
                 EmailFormattedBody {
                     id: formatted
@@ -293,6 +304,14 @@ ShellAppDialog {
         }
     }
 
+    EmailLinkReview {
+        id: review
+        objectName: "emailPreviewLinkReview"
+        owner: root.preview
+        messageId: root.preview.previewId || ""
+        messageKey: root.opened && root.ready && !root.lifecycleBlocked ? messageId : ""
+        links: Array.from(root.fields.links || [])
+    }
     EmailAttachmentSave {
         id: attachmentSaver
         store: root.preview.store
