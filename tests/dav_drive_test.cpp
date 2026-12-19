@@ -144,6 +144,7 @@ private slots:
         QTest::addColumn<QString>("root");
         QTest::newRow("nextcloud") << QString("https://drive.example.test/remote.php/dav/files/sample/");
         QTest::newRow("fastmail") << QString("https://myfiles.fastmail.com/");
+        QTest::newRow("mailbox") << QString("https://dav.mailbox.org/servlet/webdav.infostore/Userstore/");
     }
 
     void roundTrip()

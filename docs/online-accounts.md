@@ -87,7 +87,7 @@ index cloud account metadata or content merely because a connection is saved.
 
 ## Show a drive in Files
 
-1. Select a connected account (Nextcloud, Fastmail) and choose **Connect Files**. Wait for the
+1. Select a connected account (Nextcloud, Fastmail, mailbox.org) and choose **Connect Files**. Wait for the
    connection check to finish.
 2. Enable **Show in Files** on its Files card. If the option is disabled,
    check **Settings → Components → Shell Applications → Files**.
