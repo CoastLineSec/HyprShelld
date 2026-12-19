@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 #include <sqlite3.h>
@@ -184,6 +185,47 @@ void disabledAndNoAcceptedRootCreateNoDatabase() {
   REQUIRE(report.status == FilesystemIndexBuildStatus::NoAcceptedRoots);
   REQUIRE(report.skipped.invalidRoots == 1);
   REQUIRE(!QDir(temporary.filePath(QStringLiteral("absent"))).exists());
+}
+
+void excludesPrivateMountsAndAliases() {
+  QTemporaryDir temporary;
+  REQUIRE(temporary.isValid());
+  const auto runtime = qgetenv("XDG_RUNTIME_DIR");
+  const auto reset = qScopeGuard([&] {
+    if (runtime.isNull())
+      qunsetenv("XDG_RUNTIME_DIR");
+    else
+      qputenv("XDG_RUNTIME_DIR", runtime);
+  });
+  qputenv("XDG_RUNTIME_DIR", QFile::encodeName(temporary.path()));
+  const auto root = temporary.filePath(QStringLiteral("root"));
+  const auto mount = root + QStringLiteral("/personal");
+  const auto item = mount + QStringLiteral("/private-receipt.txt");
+  createDirectory(mount);
+  writeFile(item);
+  writeFile(root + QStringLiteral("/normal.txt"));
+  writeFile(temporary.filePath(QStringLiteral("hyprshelld-secret-mount")),
+            mount.toUtf8());
+  REQUIRE(::symlink("personal/private-receipt.txt",
+                    QFile::encodeName(root + QStringLiteral("/document-alias")).constData()) == 0);
+  REQUIRE(::symlink("personal",
+                    QFile::encodeName(root + QStringLiteral("/folder-alias")).constData()) == 0);
+  const auto database = databasePath(temporary);
+  auto policy = policyFor(root);
+  policy.includeHidden = true;
+  policy.includeNestedMounts = true;
+  for (const auto follow : {false, true}) {
+    policy.followSymlinks = follow;
+    const auto report = FilesystemNameIndex::rebuild(database, policy);
+    REQUIRE(report.status == FilesystemIndexBuildStatus::CompleteWithSkips);
+    REQUIRE(report.indexedFiles == 1);
+    REQUIRE(report.indexedFolders == 0);
+    const auto files = query(database, policy, FilesystemEntryKind::File, QString{});
+    REQUIRE(files.entries.size() == 1);
+    REQUIRE(files.entries.first().basename == QStringLiteral("normal.txt"));
+  }
+  REQUIRE(FilesystemNameIndex::rebuild(database, policyFor(mount)).status ==
+          FilesystemIndexBuildStatus::NoAcceptedRoots);
 }
 
 void indexesAndQueriesKindsDeterministically() {
@@ -1442,6 +1484,7 @@ int main(int argc, char **argv) {
   const std::vector<std::pair<std::string, std::function<void()>>> cases{
       {"off-and-no-root", disabledAndNoAcceptedRootCreateNoDatabase},
       {"kinds-and-order", indexesAndQueriesKindsDeterministically},
+      {"private-mounts", excludesPrivateMountsAndAliases},
       {"normalization-and-query-escaping",
        normalizesAndSafelyEscapesIndexedQueries},
       {"hidden-policy", excludesHiddenEntriesUntilThePolicyOptsIn},

@@ -27,6 +27,7 @@ qt_add_library(hyprshelld-files-preferences STATIC
     files/share_pins.cpp files/share_pins.h)
 target_include_directories(hyprshelld-files-preferences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/files")
 target_compile_definitions(hyprshelld-files-preferences PRIVATE
+    HYPRSHELLD_FILES_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-files"
     HYPRSHELLD_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings")
 target_link_libraries(hyprshelld-files-preferences PUBLIC Qt6::Core)
 

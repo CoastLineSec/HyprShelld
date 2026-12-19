@@ -15,7 +15,20 @@ target_compile_definitions(hyprshelld-filesd PRIVATE HYPRSHELLD_FILES_PATH="${CM
 target_link_libraries(hyprshelld-filesd PRIVATE Qt6::Concurrent Qt6::Network hyprshelld-transfers hyprshelld-drive-access)
 install(TARGETS hyprshelld-filesd RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
+pkg_check_modules(FilesCrypt REQUIRED IMPORTED_TARGET libcryptsetup>=2.6)
+pkg_check_modules(FilesTpm2 QUIET IMPORTED_TARGET tss2-esys tss2-mu tss2-tcti-device)
+qt_add_library(hyprshelld-secret-volume STATIC
+    secret_volume.cpp secret_volume.h secret_tpm.cpp secret_tpm.h)
+target_include_directories(hyprshelld-secret-volume PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-secret-volume PUBLIC Qt6::Core PRIVATE PkgConfig::FilesCrypt)
+if(FilesTpm2_FOUND)
+    target_compile_definitions(hyprshelld-secret-volume PRIVATE HYPRSHELLD_HAVE_TPM2=1)
+    target_link_libraries(hyprshelld-secret-volume PRIVATE PkgConfig::FilesTpm2)
+endif()
+
 qt_add_library(hyprshelld-files-core STATIC
+    secret_folder.cpp secret_folder.h secret_paths.h
+    secret_disk.cpp secret_disk.h secret_documents.cpp secret_documents.h
     drive_client.cpp drive_client.h
     file_archive.cpp file_archive.h
     storage_locations.cpp storage_locations.h
@@ -27,13 +40,13 @@ qt_add_library(hyprshelld-files-core STATIC
     file_model.cpp file_model.h document_opener.cpp document_opener.h)
 target_include_directories(hyprshelld-files-core PUBLIC "${PROJECT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(hyprshelld-files-core PRIVATE HYPRSHELLD_FILESD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-filesd")
-target_link_libraries(hyprshelld-files-core PUBLIC hyprshelld-files-preferences hyprshelld-drive-access Qt6::Core hyprshelld-transfers PRIVATE hyprshelld-share-credentials libzip::zip Qt6::DBus Qt6::Quick Qt6::Gui Qt6::Concurrent PkgConfig::CalendarAppGio PkgConfig::Systemd)
+target_link_libraries(hyprshelld-files-core PUBLIC hyprshelld-files-preferences hyprshelld-drive-access Qt6::Core hyprshelld-transfers PRIVATE hyprshelld-secret-volume hyprshelld-share-credentials libzip::zip Qt6::DBus Qt6::Quick Qt6::Gui Qt6::Concurrent PkgConfig::CalendarAppGio PkgConfig::Systemd)
 
 qt_add_executable(hyprshelld-files main.cpp)
 add_dependencies(hyprshelld-files hyprshelld-filesd)
 qt_add_qml_module(hyprshelld-files
     URI HyprShelld.Files
-    QML_FILES OfflineDialog.qml DriveDialog.qml StorageDialog.qml ArchiveDialog.qml LibraryDialog.qml MediaImage.qml MediaPreviewPanel.qml Main.qml FileWorkspace.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
+    QML_FILES SecretFolderDialog.qml OfflineDialog.qml DriveDialog.qml StorageDialog.qml ArchiveDialog.qml LibraryDialog.qml MediaImage.qml MediaPreviewPanel.qml Main.qml FileWorkspace.qml FilesView.qml FileBrowser.qml FileIcon.qml FileDialogs.qml
         FileOperations.qml TransfersDialog.qml RecoveryDialogs.qml)
 target_link_libraries(hyprshelld-files PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 hyprshelld-files-core

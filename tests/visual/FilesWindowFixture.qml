@@ -34,6 +34,31 @@ ApplicationWindow {
                  scheduledAppearanceMode: ""})
     }
 
+    Files.SecretFolderDialog {
+        accessibleSession: true
+        vault: QtObject {
+            objectName: "testVault"
+            property string state: "absent"
+            property bool busy: false
+            property string error: ""
+            property bool tpmAvailable: true
+            property bool hardware: false
+            property bool available: true
+            property var items: state === "open" ? [{name: "Insurance.pdf", size: 122402},
+                                                   {name: "Tax documents.pdf", size: 86273}] : []
+            signal completed(string operation)
+            signal clearSensitiveFields()
+            signal changed()
+            function refresh() {}
+            function forgetRecovery() {}
+            function generateRecovery() { return "fixture-only"; }
+            function lock() {
+                state = "pending";
+                clearSensitiveFields();
+            }
+        }
+    }
+
     Files.FilesView {
         id: view
         objectName: "filesView"

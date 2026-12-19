@@ -1,4 +1,5 @@
 #include "file_details.h"
+#include "secret_paths.h"
 #include "file_model.h"
 #include "file_recovery.h"
 #include "transfer_engine.h"
@@ -60,7 +61,7 @@ QVariantMap FileDetails::inspect(const QVariantMap &source)
     const auto path = source.value("path").toString();
     const auto bytes = QFile::encodeName(path);
     struct stat st{};
-    if (!enabled_ || !QDir::isAbsolutePath(path) || path.contains(QChar::Null)
+    if (!enabled_ || !QDir::isAbsolutePath(path) || path.contains(QChar::Null) || SecretPaths::protectedPath(path)
         || ::lstat(bytes.constData(), &st) != 0 || Transfers::identity(st) != source.value("identity").toString())
         return {{"error", tr("This item changed or is unavailable. Refresh and select it again.")}};
     QFileInfo f(path);
@@ -84,7 +85,7 @@ QVariantMap FileDetails::inspect(const QVariantMap &source)
 QString FileDetails::apply(const QVariantMap &info, int mode, qint64 uid, qint64 gid)
 {
     const auto path = info.value("path").toString();
-    if (!enabled_ || !QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path == "/"
+    if (!enabled_ || !QDir::isAbsolutePath(path) || path.contains(QChar::Null) || SecretPaths::protectedPath(path) || path == "/"
         || mode < 0 || mode > 0777 || uid < 0 || uid >= UINT32_MAX || gid < 0 || gid >= UINT32_MAX)
         return tr("Choose valid permissions and an available owner and group.");
     // Pin the inspected inode even if the directory entry is replaced during the edit.

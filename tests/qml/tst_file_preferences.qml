@@ -39,6 +39,7 @@ TestCase {
             QtObject {
                 id: store
                 readonly property var defaults: ({
+                    secretEnabled: false, secretSidebar: false, secretIdle: 10,
                     startup: "home", startupFolder: "", split: false, splitOrientation: "auto",
                     view: "list", sort: "name", descending: false, foldersFirst: true, zoom: 100,
                     size: true, modified: true, type: false, owner: false, permissions: false,
@@ -49,6 +50,8 @@ TestCase {
                 property int folderCount: 2
                 property string error: ""
                 property bool readOnly: false
+                property int secretOpens: 0
+                function openSecretFolder() { ++secretOpens; }
                 function apply(changes) {
                     if (readOnly) {
                         error = "Cannot save Files settings.";
@@ -163,6 +166,22 @@ TestCase {
         toggle(host, "owner");
         toggle(host, "permissions");
         toggle(host, "remember");
+        const manage = field(host, "manageSecretFolder");
+        verify(!manage.visible);
+        toggle(host, "secretEnabled");
+        verify(manage.visible && control(host, "secretIdle").visible);
+        toggle(host, "secretSidebar");
+        const idle = control(host, "secretIdle");
+        compare(idle.value, 10);
+        compare(idle.from, 1);
+        compare(idle.to, 120);
+        idle.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Up);
+        compare(host.store.values.secretIdle, 11);
+        manage.click();
+        compare(host.store.secretOpens, 1);
+        toggle(host, "secretEnabled");
+        verify(!manage.visible && !idle.visible);
         compare(host.store.folderCount, 2);
         choose(host, "searchType", 2, "image");
         choose(host, "searchDate", 2, "week");

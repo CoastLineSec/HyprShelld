@@ -22,6 +22,16 @@ private slots:
         FilePreferences settings, files;
         QVERIFY(settings.error().isEmpty());
         QCOMPARE(settings.values()["startup"], "home");
+        QCOMPARE(settings.values()["secretEnabled"], false);
+        QCOMPARE(settings.values()["secretSidebar"], false);
+        QCOMPARE(settings.values()["secretIdle"], 10);
+        QVERIFY(settings.apply({{"secretEnabled", true}, {"secretSidebar", true}, {"secretIdle", 120}}));
+        QTRY_COMPARE(files.values(), settings.values());
+        QVERIFY(!settings.apply({{"secretIdle", 121}}));
+        QVERIFY(!settings.apply({{"secretIdle", 0}}));
+        QVERIFY(!settings.apply({{"secretEnabled", "true"}}));
+        settings.reset();
+        QCOMPARE(settings.values()["secretEnabled"], false);
         QCOMPARE(settings.values()["split"], false);
         QCOMPARE(settings.values()["remember"], false);
         QVERIFY(settings.apply({{"view", "grid"}, {"remember", true}, {"split", true}, {"videoLimit", 512}}));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "secret_paths.h"
 #include "transfer_engine.h"
 #include <QDir>
 #include <QFileInfo>
@@ -54,7 +55,7 @@ public:
     bool open(const QString &path, bool download)
     {
         const QFileInfo info(path);
-        if (!info.isAbsolute() || path.contains(QChar::Null) || QDir::cleanPath(path) != path
+        if (!info.isAbsolute() || path.contains(QChar::Null) || SecretPaths::protectedPath(path) || QDir::cleanPath(path) != path
             || QFile::decodeName(QFile::encodeName(path)) != path
             || info.fileName().isEmpty() || info.absoluteDir().canonicalPath() != info.absolutePath())
             return false;

@@ -4506,6 +4506,39 @@ foreach(provider IN ITEMS jmap google microsoft)
     set_tests_properties(${provider}-contacts PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
 
+qt_add_executable(hyprshelld-secret-disk-test secret_disk_test.cpp ../src/files/secret_disk.cpp
+    ../src/files/secret_folder.cpp ../src/files/secret_documents.cpp)
+target_include_directories(hyprshelld-secret-disk-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_definitions(hyprshelld-secret-disk-test PRIVATE HYPRSHELLD_SECRET_DISK_TEST=1)
+target_link_libraries(hyprshelld-secret-disk-test PRIVATE Qt6::Test Qt6::DBus Qt6::Gui Qt6::Concurrent
+    hyprshelld-secret-volume hyprshelld-files-preferences)
+add_test(NAME files-secret-disk COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" -- "$<TARGET_FILE:hyprshelld-secret-disk-test>")
+set_tests_properties(files-secret-disk PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+
+qt_add_executable(hyprshelld-secret-documents-test secret_documents_test.cpp ../src/files/secret_documents.cpp)
+target_include_directories(hyprshelld-secret-documents-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(hyprshelld-secret-documents-test PRIVATE Qt6::Test)
+add_test(NAME files-secret-documents COMMAND hyprshelld-secret-documents-test)
+
+qt_add_executable(hyprshelld-secret-volume-test secret_volume_test.cpp)
+target_link_libraries(hyprshelld-secret-volume-test PRIVATE hyprshelld-secret-volume Qt6::Test)
+add_test(NAME files-secret-volume COMMAND hyprshelld-secret-volume-test)
+set_tests_properties(files-secret-volume PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+
+find_program(SWTPM_EXECUTABLE swtpm)
+pkg_check_modules(FilesTestTpm QUIET IMPORTED_TARGET tss2-esys tss2-mu tss2-tcti-swtpm)
+if(SWTPM_EXECUTABLE AND FilesTestTpm_FOUND)
+    pkg_check_modules(FilesTestCrypt REQUIRED IMPORTED_TARGET libcryptsetup)
+    qt_add_executable(hyprshelld-secret-tpm-test secret_tpm_test.cpp
+        ../src/files/secret_tpm.cpp ../src/files/secret_volume.cpp)
+    target_include_directories(hyprshelld-secret-tpm-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_definitions(hyprshelld-secret-tpm-test PRIVATE HYPRSHELLD_HAVE_TPM2=1 HYPRSHELLD_TEST_SWTPM=1)
+    target_link_libraries(hyprshelld-secret-tpm-test PRIVATE Qt6::Test PkgConfig::FilesTestTpm PkgConfig::FilesTestCrypt)
+    add_test(NAME files-secret-tpm COMMAND hyprshelld-secret-tpm-test)
+    set_tests_properties(files-secret-tpm PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+endif()
+
 qt_add_executable(hyprshelld-files-opener-test document_opener_test.cpp)
 target_link_libraries(hyprshelld-files-opener-test PRIVATE hyprshelld-files-core Qt6::Test)
 add_test(NAME files-opener COMMAND hyprshelld-files-opener-test)

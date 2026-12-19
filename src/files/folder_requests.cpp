@@ -1,4 +1,5 @@
 #include "folder_requests.h"
+#include "secret_paths.h"
 #include <QDir>
 #include <QUrl>
 
@@ -15,7 +16,8 @@ QMap<QString, QStringList> FolderRequests::locations(const QStringList &uris, bo
             || url.hasQuery() || url.hasFragment())
             return {};
         const auto path = QDir::cleanPath(url.toLocalFile());
-        if (!path.startsWith('/') || path.contains(QChar::Null) || path.contains(QChar::ReplacementCharacter))
+        if (!path.startsWith('/') || path.contains(QChar::Null) || path.contains(QChar::ReplacementCharacter)
+            || SecretPaths::protectedPath(path))
             return {};
         if (items && path != "/") {
             const QFileInfo file(path);

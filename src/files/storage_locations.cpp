@@ -1,4 +1,5 @@
 #include <gio/gio.h>
+#include "secret_paths.h"
 
 #include "storage_locations.h"
 #include "share_pins.h"
@@ -39,7 +40,8 @@ QString localPath(GFile *file)
     if (!path)
         return {};
     const auto decoded = QFile::decodeName(path);
-    if (!decoded.startsWith('/') || decoded == "/" || QFile::encodeName(decoded) != path)
+    if (!decoded.startsWith('/') || decoded == "/" || QFile::encodeName(decoded) != path
+        || SecretPaths::protectedPath(decoded))
         return {};
     return decoded;
 }
@@ -269,6 +271,9 @@ struct StorageLocations::State {
             entry.mount = take(g_volume_get_mount(volume));
             g_autofree char *name = g_volume_get_name(volume);
             entry.name = cleanName(name);
+            g_autofree char *label = g_volume_get_identifier(volume, G_VOLUME_IDENTIFIER_KIND_LABEL);
+            if (entry.name == "HyprSecret" || cleanName(label) == "HyprSecret")
+                continue;
             entry.detail = cleanName(device);
             if (entry.mount) {
                 g_autoptr(GFile) root = g_mount_get_default_location(entry.mount.get());

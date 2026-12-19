@@ -1,4 +1,5 @@
 #include "file_archive.h"
+#include "secret_paths.h"
 #include "transfer_engine.h"
 
 #include <QDir>
@@ -125,6 +126,9 @@ struct Builder {
             return unavailable();
         const auto key = archiveName.toUtf8();
         if (directory) {
+            const auto source = QFileInfo(QString("/proc/self/fd/%1").arg(input.fd)).symLinkTarget();
+            if (source.isEmpty() || SecretPaths::Snapshot{}.excludes(source))
+                return unsafe();
             if (zip_dir_add(zip, key.constData(), ZIP_FL_ENC_UTF_8) < 0)
                 return writeError();
             Descriptor stream(::dup(input.fd));
@@ -281,7 +285,7 @@ bool boundedDirectory(int fd)
 QString readZip(const QVariantMap &source, int destination, Report &result, std::atomic_bool &stop)
 {
     const auto path = source.value("path").toString();
-    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null))
+    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || SecretPaths::protectedPath(path))
         return unavailable();
     const Descriptor input(::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     if (!matches(input.fd, source))
@@ -344,12 +348,14 @@ QString process(const QVariantList &sources, const QVariantMap &folder, QString 
     if (!creating && folder.isEmpty() && name.isEmpty())
         return readZip(source, -1, result, stop);
     const auto path = folder.value("path").toString();
-    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null))
+    if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || SecretPaths::protectedPath(path))
         return unavailable();
     if (creating && !name.isEmpty() && !name.endsWith(".zip", Qt::CaseInsensitive))
         name += ".zip";
     if (!validPart(name))
         return FileArchive::tr("Enter a single name without a slash or colon.");
+    if (SecretPaths::protectedPath(QDir(path).filePath(name)))
+        return unsafe();
     const auto bytes = QFile::encodeName(name);
     const Descriptor parent(openFolder(AT_FDCWD, QFile::encodeName(path)));
     if (!matches(parent.fd, folder))

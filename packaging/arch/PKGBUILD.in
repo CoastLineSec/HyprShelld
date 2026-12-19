@@ -18,7 +18,7 @@ depends=(
   'hypridle>=0.1.8' 'hyprshutdown>=0.1.2' 'hyprpolkitagent>=0.2.0' 'hyprtoolkit>=0.8.0' 'hyprgraphics>=0.8.0'
   'xdg-desktop-portal' 'xdg-desktop-portal-hyprland' 'xdg-desktop-portal-gtk'
   'pipewire' 'pipewire-session-manager' 'grim' 'slurp'
-  'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
+  'cryptsetup>=2.6' 'tpm2-tss' 'libsecret>=0.21' 'openssl>=3.0' 'tzdata' 'polkit' 'libpulse'
   'evolution-data-server>=3.50' 'libical>=4.0'
 )
 makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
@@ -28,6 +28,8 @@ makedepends=('cmake>=3.27' 'ninja' 'gcc' 'pkgconf' 'qt6-shadertools>=6.8'
 checkdepends=('hunspell' 'python-gobject' 'dbus-python' 'python-jsonschema' 'nodejs' 'lua' 'desktop-file-utils' 'libnotify'
   'pipewire-pulse' 'wireplumber')
 optdepends=('geoclue: automatic time zones and solar schedules with location permission'
+  'udisks2: mount and lock Secret Folder containers in Files'
+  'e2fsprogs: initialize the Secret Folder filesystem'
   'gvfs: removable devices and desktop mounts in Files'
   'gvfs-smb: discover and connect to SMB network shares in Files'
   'ffmpeg: image and video previews in Files'

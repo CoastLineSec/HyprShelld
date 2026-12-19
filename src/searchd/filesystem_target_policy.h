@@ -1,5 +1,6 @@
 #pragma once
 
+#include "files/secret_paths.h"
 #include <QFile>
 #include <QString>
 
@@ -32,10 +33,11 @@ filesystemDescriptorPath(const int descriptor) {
 template <typename Exclusions>
 [[nodiscard]] bool filesystemTargetAllowed(const int root, const int target,
                                            const bool includeHidden,
-                                           const Exclusions &exclusions) {
+                                           const Exclusions &exclusions,
+                                           const SecretPaths::Snapshot &privatePaths = {}) {
   const auto rootPath = filesystemDescriptorPath(root);
   const auto targetPath = filesystemDescriptorPath(target);
-  if (!rootPath || !targetPath)
+  if (!rootPath || !targetPath || privatePaths.excludes(*targetPath))
     return false;
   if (*rootPath == *targetPath)
     return true; // Directory traversal separately rejects ancestor loops.

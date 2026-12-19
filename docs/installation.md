@@ -34,6 +34,10 @@ The recipe also requires Qt 6.8 or newer with Wayland support, systemd libraries
 0.4.7 or newer, hyprlock 0.9.6 or newer, hypridle 0.1.8 or newer, and Fontconfig.
 The Arch package includes Qt WebEngine for formatted email and libxml2 2.14
 or newer for filtering message content.
+The Arch recipe includes `cryptsetup` and `tpm2-tss`. To use
+[Secret Folder](files.md#protect-documents-in-secret-folder), install
+`udisks2` and `e2fsprogs` and enable the feature in Files settings.
+TPM hardware is optional.
 The Power widget uses hyprshutdown 0.1.2 or newer for logout, restart and shutdown.
 Install the optional `upower` package for battery and UPS status in the
 [Power menu](bar.md#open-the-power-menu) and battery warnings. It also provides

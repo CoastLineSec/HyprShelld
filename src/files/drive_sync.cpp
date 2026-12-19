@@ -1,4 +1,5 @@
 #include "drive_sync.h"
+#include "secret_paths.h"
 #include "drive_local.h"
 
 #include <QCryptographicHash>
@@ -205,6 +206,8 @@ struct Records {
         QVariantList result;
         for (const auto &value : pins) {
             auto pin = value.toMap();
+            if (SecretPaths::Snapshot{}.excludes(pin.value("local").toString()))
+                continue;
             for (const auto *key : {"files", "parentId", "rootId", "intent"})
                 pin.remove(key);
             if (pin.contains("savedCopy"))
@@ -288,6 +291,8 @@ struct Inventory {
                 return tr("Offline folders require regular files without links, each up to 256 MiB.");
             return add(path, item) ? QString() : limits();
         }
+        if (SecretPaths::Snapshot{}.excludes(local))
+            return tr("Choose a sync location outside Secret Folder.");
         item.id = folderId(local);
         if (item.id.isEmpty() || !add(path, item))
             return limits();
@@ -369,7 +374,7 @@ Map baseline(const Item &item)
 bool safeParent(const Map &pin)
 {
     const auto local = pin.value("local").toString();
-    return folderId(parentOf(local)) == pin.value("parentId").toString()
+    return !SecretPaths::protectedTree(local) && folderId(parentOf(local)) == pin.value("parentId").toString()
         && (pin.value("rootId").toString().isEmpty() || folderId(local) == pin.value("rootId").toString());
 }
 
@@ -923,6 +928,8 @@ QVariantMap syncDrive(const QVariantMap &drive, const QVariantMap &request, cons
         const auto target = request.value("local").toString();
         const bool managed = target.isEmpty();
         const auto local = managed ? managedPath(records.root, path) : QDir(target).filePath(nameOf(path));
+        if (SecretPaths::protectedTree(local))
+            return report(tr("Choose a sync location outside Secret Folder."));
         if ((managed && !privateFolder(parentOf(local))) || (!managed && (!QDir::isAbsolutePath(target)
             || QDir::cleanPath(target) != target || target == parent || target.startsWith(parent + "/"))))
             return report(changed());

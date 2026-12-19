@@ -16,6 +16,12 @@ Item {
     required property var details
     property bool activePane: true
     property var preferences: null
+    property var secretFolder: null
+    signal showSecretFolder()
+    readonly property bool secretVisible: !!secretFolder && (!!preferences?.values.secretEnabled || secretFolder.active)
+    readonly property string secretLabel: secretFolder?.state === "pending" ? qsTr("Secret Folder · Lock pending")
+        : secretFolder?.state === "open" ? qsTr("Secret Folder · Unlocked")
+        : secretFolder?.state === "locked" ? qsTr("Unlock Secret Folder…") : qsTr("Secret Folder…")
     property var pins: null
     property var opposite: null
     property bool canReopenTab: false
@@ -313,6 +319,24 @@ Item {
                             }
                         }
                     }
+                }
+            }
+            RowLayout {
+                width: parent.width
+                visible: root.secretVisible && (!!root.preferences?.values.secretSidebar || !!root.secretFolder?.active)
+                ShellItemDelegate {
+                    objectName: "place-secret"
+                    Layout.fillWidth: true
+                    text: root.secretLabel
+                    onClicked: {
+                        drawer.close();
+                        root.showSecretFolder();
+                    }
+                }
+                ShellButton {
+                    visible: root.secretFolder?.state === "open"
+                    text: qsTr("Lock")
+                    onClicked: root.secretFolder.lock()
                 }
             }
             ShellItemDelegate {
@@ -703,6 +727,12 @@ Item {
                 MenuAction { visible: !menu.contextual && root.canReopenTab; text: qsTr("Reopen closed tab"); onClicked: root.reopenTab() }
                 MenuAction { visible: !menu.contextual; text: qsTr("Filter this folder"); onClicked: root.startFilter() }
                 MenuAction { visible: !menu.contextual; text: qsTr("View options…"); onClicked: viewOptions.open() }
+                MenuAction {
+                    objectName: "openSecretFolder"
+                    visible: !menu.contextual && root.secretVisible
+                    text: root.secretLabel
+                    onClicked: root.showSecretFolder()
+                }
                 MenuAction {
                     objectName: "openFilesSettings"
                     visible: !menu.contextual && !!root.preferences

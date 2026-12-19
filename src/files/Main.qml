@@ -16,6 +16,42 @@ ApplicationWindow {
     required property var actions
     required property var transfers
     property var preferences: null
+    property var secretFolder: null
+    property bool closeAfterLock: false
+    function showSecretFolder() {
+        if (secretFolder && (preferences?.values.secretEnabled || secretFolder.active))
+            secretDialog.open();
+    }
+    Component.onCompleted: secretFolder?.setDesktopVisible(SessionLockState.desktopVisible)
+    Connections {
+        target: window.secretFolder ? SessionLockState : null
+        function onDesktopVisibleChanged() {
+            window.secretFolder.setDesktopVisible(SessionLockState.desktopVisible);
+        }
+    }
+    Connections {
+        target: window.secretFolder
+        function onChanged() {
+            if (!window.secretFolder.active && !window.preferences?.values.secretEnabled)
+                secretDialog.close();
+            if (window.closeAfterLock && !window.secretFolder.busy && !window.secretFolder.active) {
+                window.closeAfterLock = false;
+                Qt.callLater(() => window.close());
+            }
+        }
+    }
+    Connections {
+        target: window.secretFolder ? window.preferences : null
+        function onChanged() {
+            if (!window.preferences.values.secretEnabled && !window.secretFolder.active)
+                secretDialog.close();
+        }
+    }
+    SecretFolderDialog {
+        id: secretDialog
+        vault: window.secretFolder
+        accessibleSession: SessionLockState.desktopVisible
+    }
     property var pins: null
     property var session: null
     property string initialFolder: ""
@@ -55,6 +91,8 @@ ApplicationWindow {
         anchors.fill: parent
         files: window.files
         preferences: window.preferences
+        secretFolder: window.secretFolder
+        onShowSecretFolder: window.showSecretFolder()
         pins: window.pins
         session: window.session
         initialFolder: window.initialFolder
@@ -64,7 +102,7 @@ ApplicationWindow {
         details: window.details
         actions: window.actions
         transfers: window.transfers
-        enabled: !window.lifecycleBlocked && !saveFailed.visible
+        enabled: !window.lifecycleBlocked && !saveFailed.visible && !secretDialog.visible
         onNewWindow: path => window.newWindow(path)
         onCloseWindow: window.close()
     }
@@ -126,6 +164,13 @@ ApplicationWindow {
     }
 
     onClosing: close => {
+        if (lastWindow && secretFolder && (secretFolder.busy || secretFolder.active)) {
+            close.accepted = false;
+            closeAfterLock = true;
+            secretFolder.lock();
+            showSecretFolder();
+            return;
+        }
         if (!confirmedClose && transfers.launchPending && !view.blocked && !recovery.busy && !opener.busy) {
             close.accepted = false;
             waitingForWorker = true;

@@ -16,6 +16,8 @@ Item {
     required property var recovery
     required property var opener
     property var preferences: null
+    property var secretFolder: null
+    signal showSecretFolder()
     property var pins: null
     property var session: null
     property string initialFolder: ""
@@ -186,6 +188,8 @@ Item {
         required property string initial
         files: space.files.createPane(panel, initial)
         preferences: space.preferences
+        secretFolder: space.secretFolder
+        onShowSecretFolder: space.showSecretFolder()
         pins: space.pins
         canReopenTab: space.recentlyClosed.length > 0 && tabs.count < 48
         opener: space.opener.createPane(panel)

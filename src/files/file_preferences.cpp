@@ -1,5 +1,6 @@
 #include "file_preferences.h"
 #include "file_session.h"
+#include "secret_paths.h"
 
 #include <QDir>
 #include <QJsonDocument>
@@ -16,6 +17,7 @@ namespace {
 constexpr int MaxFolders = 256;
 constexpr int MaxBytes = 2 * 1024 * 1024;
 const QVariantMap defaults{
+    {"secretEnabled", false}, {"secretSidebar", false}, {"secretIdle", 10},
     {"startup", "home"}, {"startupFolder", ""}, {"split", false}, {"splitOrientation", "auto"},
     {"view", "list"}, {"sort", "name"}, {"descending", false}, {"foldersFirst", true}, {"zoom", 100},
     {"size", true}, {"modified", true}, {"type", false}, {"owner", false}, {"permissions", false},
@@ -48,7 +50,7 @@ bool valid(const QVariantMap &input, bool folder)
                 return false;
         } else if (defaults.value(key).typeId() == QMetaType::Int) {
             const double number = QJsonValue::fromVariant(value).toDouble(-1);
-            const int max = key == "zoom" ? 200 : defaults.value(key).toInt();
+            const int max = key == "zoom" ? 200 : key == "secretIdle" ? 120 : defaults.value(key).toInt();
             if (!(number >= 1 && number <= max) || int(number) != number
                 || (key == "zoom" && (number < 75 || int(number) % 25)))
                 return false;
@@ -111,6 +113,12 @@ bool FilePreferences::read(QVariantMap &values, QVariantMap &folders)
     folders = root.value("folders").toObject().toVariantMap();
     if (!valid(values, false) || folders.size() > MaxFolders)
         return fail(invalid);
+    if (SecretPaths::protectedPath(values.value("startupFolder").toString())) {
+        values["startup"] = "home";
+        values["startupFolder"] = QString();
+    }
+    const SecretPaths::Snapshot privacy;
+    folders.removeIf([&](auto entry) { return privacy.protects(entry.key()); });
     for (auto it = folders.cbegin(); it != folders.cend(); ++it) {
         if (!it.key().startsWith('/') || it.key().size() > 4096 || it.value().typeId() != QMetaType::QVariantMap
             || !valid(it.value().toMap(), true))
@@ -154,7 +162,8 @@ bool FilePreferences::update(Action action, const QVariantMap &changes, const QS
         values = defaults;
         break;
     case Action::Folder: {
-        if (!values.value("remember").toBool() || !valid(changes, true) || !FileSession::localFolder(path))
+        if (!values.value("remember").toBool() || !valid(changes, true) || SecretPaths::protectedPath(path)
+            || !FileSession::localFolder(path))
             return fail(tr("Only local folders without hidden paths, links or extra mounts can remember a view."));
         if (folders.size() >= MaxFolders && !folders.contains(path))
             return fail(tr("The limit of 256 folder views has been reached. Reset unused views in Settings."));
@@ -223,6 +232,13 @@ void FilePreferences::clearFolders() { update(Action::Clear); }
 bool FilePreferences::chooseFolder(const QUrl &url)
 {
     return apply({{"startup", "folder"}, {"startupFolder", url.toLocalFile()}});
+}
+
+void FilePreferences::openSecretFolder()
+{
+    if (!values_.value("secretEnabled").toBool()
+        || !QProcess::startDetached(QStringLiteral(HYPRSHELLD_FILES_PATH), {"--secret-folder"}))
+        fail(tr("Could not open Secret Folder. Check that Files is installed and enabled."));
 }
 
 void FilePreferences::openSettings()

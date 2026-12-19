@@ -3,6 +3,7 @@
 #include "file_model.h"
 #include "file_preferences.h"
 #include "file_session.h"
+#include "secret_folder.h"
 #include "share_pins.h"
 #include "file_library.h"
 #include "media_preview.h"
@@ -32,8 +33,18 @@ public:
         : FirstPartyApplicationLifecycle(FirstPartyApplication::Files, observer) {}
     std::function<void(const QString &, const QStringList &, bool, bool)> open;
     QList<QStringList> pending;
+    std::function<void()> showSecret;
+    bool secretRequested = false;
 
 public slots:
+    void OpenSecretFolder()
+    {
+        if (showSecret)
+            showSecret();
+        else
+            secretRequested = true;
+    }
+
     void OpenLocations(const QStringList &uris)
     {
         if (uris.isEmpty() || FolderRequests::locations(uris, false).isEmpty() || pending.size() > 16) {
@@ -63,14 +74,24 @@ int main(int argc, char **argv)
 {
     using namespace HyprShelld;
     constexpr auto app = FirstPartyApplication::Files;
+    if (argc == 2 && QByteArrayView(argv[1]) == "--lock-secret") {
+        QCoreApplication service(argc, argv);
+        for (int i = 0; i < 5; ++i) {
+            if (SecretFolder::shutdown())
+                return 0;
+            QThread::msleep(1500);
+        }
+        return 1;
+    }
     if (argc != 2 || QByteArrayView(argv[1]) != "--run-service") {
         int count = 1;
         QCoreApplication application(count, argv);
+        const bool secret = argc == 2 && QByteArrayView(argv[1]) == "--secret-folder";
         QStringList uris;
-        for (int n = 1; n < argc; ++n) {
+        for (int n = secret ? argc : 1; n < argc; ++n) {
             const auto arg = QFile::decodeName(argv[n]);
             if (arg.startsWith('-')) {
-                QTextStream(stdout) << "Usage: hyprshelld-files [FOLDER…]\n";
+                QTextStream(stdout) << "Usage: hyprshelld-files [FOLDER… | --secret-folder]\n";
                 return arg == "--help" ? 0 : 2;
             }
             const auto url = QUrl(arg, QUrl::StrictMode);
@@ -83,13 +104,15 @@ int main(int argc, char **argv)
         QString error;
         auto session = QDBusConnection::sessionBus();
         if (launchFirstPartyApplication(app, session, error)) {
-            if (uris.isEmpty())
+            if (uris.isEmpty() && !secret)
                 return 0;
             for (int n = 0; n < 100; ++n) {
                 const auto owner = session.interface()->serviceOwner(filesBus);
                 if (owner.isValid() && !owner.value().isEmpty()) {
-                    auto call = QDBusMessage::createMethodCall(owner.value(), filesPath, filesBus, "OpenLocations");
-                    call << uris;
+                    auto call = QDBusMessage::createMethodCall(owner.value(), filesPath, filesBus,
+                                                               secret ? "OpenSecretFolder" : "OpenLocations");
+                    if (!secret)
+                        call << uris;
                     if (session.call(call, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage)
                         return 0;
                     break;
@@ -115,6 +138,7 @@ int main(int argc, char **argv)
     ApplicationAvailabilityObserver authority(app, bus);
     FileModel files;
     FilePreferences preferences;
+    SecretFolder secret(&preferences);
     files.setPreferences(&preferences);
     FileSession session;
     SharePins pins(nullptr, false);
@@ -139,9 +163,11 @@ int main(int argc, char **argv)
     FolderRequests requests;
     QList<QWindow *> windows;
     lifecycle.setBusyProbe([&] {
-        return opener.busy() || transfers.busy() || recovery.busy()
+        return secret.busy() || secret.active() || opener.busy() || transfers.busy() || recovery.busy()
             || std::any_of(windows.cbegin(), windows.cend(), [](QWindow *win) { return win->property("writing").toBool(); });
     });
+    QObject::connect(&secret, &SecretFolder::changed, &lifecycle,
+                     &FilesLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&recovery, &FileRecovery::changed, &lifecycle,
                      &FilesLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&transfers, &TransferQueue::busyChanged, &lifecycle,
@@ -164,6 +190,7 @@ int main(int argc, char **argv)
         const int previous = engine.rootObjects().size();
         engine.setInitialProperties({{"files", QVariant::fromValue(&files)},
                                      {"preferences", QVariant::fromValue(&preferences)},
+                                     {"secretFolder", QVariant::fromValue(&secret)},
                                      {"session", QVariant::fromValue(&session)},
                                      {"pins", QVariant::fromValue(&pins)},
                                      {"initialFolder", path},
@@ -210,6 +237,8 @@ int main(int argc, char **argv)
         const auto &state = authority.state();
         if (!state.available)
             return;
+        if (!state.enabled)
+            secret.lock();
         files.setEnabled(state.enabled);
         pins.setEnabled(state.enabled);
         opener.setEnabled(state.enabled);
@@ -227,6 +256,18 @@ int main(int argc, char **argv)
             application.exit(1);
             return;
         }
+        lifecycle.showSecret = [&] {
+            if (!authority.state().enabled || !authority.state().available || windows.isEmpty())
+                return;
+            auto *win = windows.last();
+            if (!win->property("lifecycleBlocked").toBool()) {
+                win->show();
+                win->requestActivate();
+                QMetaObject::invokeMethod(win, "showSecretFolder", Qt::QueuedConnection);
+            }
+        };
+        if (lifecycle.secretRequested)
+            lifecycle.showSecret();
         lifecycle.open = [&](const QString &path, const QStringList &names, bool properties, bool fresh) {
             if (!authority.state().enabled || !authority.state().available || !path.startsWith('/'))
                 return;

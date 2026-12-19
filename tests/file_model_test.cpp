@@ -1,5 +1,15 @@
 #include "files/file_model.h"
 #include "files/file_preferences.h"
+#include "files/drive_local.h"
+#include "files/file_archive.h"
+#include "files/file_library.h"
+#include "files/file_recovery.h"
+#include "files/file_session.h"
+#include "files/folder_requests.h"
+#include "files/media_preview.h"
+#include "files/secret_paths.h"
+#include "files/transfer_queue.h"
+#include <QScopeGuard>
 
 #include <QAbstractItemModelTester>
 #include <QDir>
@@ -49,6 +59,7 @@ private slots:
     void revealFilteredEdit();
     void missedRefreshAfterFailedNavigation();
     void permissionDenied();
+    void privateMount();
 
 private:
     QTemporaryDir home;
@@ -535,6 +546,102 @@ void FileModelTest::permissionDenied()
     QTRY_VERIFY(!model.busy());
     QVERIFY(finished.last().first().toString().isEmpty());
     QVERIFY(QDir(root.filePath("private/allowed")).exists());
+}
+
+void FileModelTest::privateMount()
+{
+    using namespace HyprShelld;
+    QTemporaryDir env;
+    QVERIFY(env.isValid());
+    const auto runtime = qgetenv("XDG_RUNTIME_DIR");
+    const auto data = qgetenv("XDG_DATA_HOME");
+    const auto state = qgetenv("XDG_STATE_HOME");
+    const auto reset = qScopeGuard([&] {
+        const auto restore = [](const char *name, const QByteArray &value) {
+            if (value.isNull())
+                qunsetenv(name);
+            else
+                qputenv(name, value);
+        };
+        restore("XDG_RUNTIME_DIR", runtime);
+        restore("XDG_DATA_HOME", data);
+        restore("XDG_STATE_HOME", state);
+    });
+    qputenv("XDG_RUNTIME_DIR", QFile::encodeName(env.path()));
+    qputenv("XDG_DATA_HOME", QFile::encodeName(env.filePath("data")));
+    qputenv("XDG_STATE_HOME", QFile::encodeName(env.filePath("state")));
+    const auto folder = home.filePath("Personal");
+    const auto mount = folder + "/Visible";
+    const auto item = mount + "/Receipt.txt";
+    const auto outside = folder + "/Visible-copy";
+    const auto alias = folder + "/Shortcut";
+    const auto store = env.filePath("data/hyprshelld/secret-folder");
+    QVERIFY(QDir().mkpath(mount) && QDir().mkpath(outside) && QDir().mkpath(store));
+    QVERIFY(put(item) && put(outside + "/Receipt.txt"));
+    QVERIFY(QFile::link(mount, alias));
+    QVERIFY(QFile::link(item, folder + "/Document"));
+    const auto description = Transfers::describe(item);
+    const auto destination = Transfers::describe(outside);
+    QVERIFY(!description.isEmpty() && !destination.isEmpty());
+    QVERIFY(put(SecretPaths::mountRecord(), mount.toUtf8()));
+    QVERIFY(SecretPaths::protectedPath(item));
+    QVERIFY(SecretPaths::protectedPath(store + "/disk"));
+    QVERIFY(SecretPaths::protectedPath("/run/media/test/HyprSecret1/Receipt.txt"));
+    QVERIFY(SecretPaths::protectedPath("/media/test/HyprSecret/Receipt.txt"));
+    QVERIFY(SecretPaths::protectedPath(alias + "/future"));
+    QVERIFY(!SecretPaths::protectedPath(outside));
+    QVERIFY(!SecretPaths::protectedPath(folder));
+    QVERIFY(SecretPaths::protectedTree(folder));
+    QVERIFY(!FileSession::localFolder(mount));
+    QVERIFY(FolderRequests::locations({QUrl::fromLocalFile(item).toString()}, true).isEmpty());
+
+    FileModel model;
+    model.setEnabled(true);
+    model.setShowHidden(true);
+    model.navigate(folder);
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.entry(0)["fileName"], "Visible-copy");
+    model.navigate(alias);
+    QTRY_VERIFY(!model.busy());
+    QCOMPARE(model.path(), folder);
+    QVERIFY(!model.error().isEmpty());
+
+    FileLibrary library;
+    library.setEnabled(true);
+    library.history(true, false);
+    library.opened(item);
+    library.find("recent", {}, {});
+    QVERIFY(library.results().isEmpty());
+    QVERIFY(!library.save("favorite", alias));
+    library.find("search", folder, "Receipt");
+    QTRY_VERIFY(!library.busy());
+    QCOMPARE(library.results().size(), 1);
+    QCOMPARE(library.results().first().toMap()["path"], outside + "/Receipt.txt");
+    QVERIFY(MediaPreview::text(item).isEmpty());
+
+    TransferQueue queue;
+    queue.setEnabled(true);
+    QVERIFY(Transfers::describe(item).isEmpty());
+    QVERIFY(!queue.enqueue("copy", {description}, destination));
+    QVERIFY(!queue.enqueue("copy", {Transfers::describe(folder)}, destination));
+    QVERIFY(queue.jobs().isEmpty());
+    Drives::LocalTransfer transfer;
+    QVERIFY(!transfer.open(item, false));
+    QVERIFY(!transfer.open(mount + "/download", true));
+    FileRecovery recovery;
+    recovery.setEnabled(true);
+    recovery.trash({description});
+    QTRY_VERIFY(!recovery.busy());
+    QVERIFY(!recovery.error().isEmpty());
+    QVERIFY(QFileInfo::exists(item));
+
+    FileArchive archive;
+    archive.setEnabled(true);
+    archive.create({Transfers::describe(folder)}, Transfers::describe(home.path()), "Unwanted");
+    QTRY_VERIFY(!archive.busy());
+    QVERIFY(!archive.error().isEmpty());
+    QVERIFY(!QFileInfo::exists(home.filePath("Unwanted.zip")));
 }
 
 QTEST_GUILESS_MAIN(FileModelTest)

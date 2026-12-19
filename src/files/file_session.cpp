@@ -1,4 +1,5 @@
 #include "file_session.h"
+#include "secret_paths.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -46,7 +47,7 @@ bool FileSession::localFolder(const QString &path)
 {
     if (path.size() > 4096 || !path.startsWith('/') || path.contains("/.") || path.contains("//")
         || path.contains(QChar::Null) || path == "/run" || path.startsWith("/run/")
-        || path != QDir::cleanPath(path) || QFile::decodeName(QFile::encodeName(path)) != path)
+        || SecretPaths::Snapshot{}.excludes(path) || path != QDir::cleanPath(path) || QFile::decodeName(QFile::encodeName(path)) != path)
         return false;
 
     // Never traverse a link, automount or network mount while restoring. Home

@@ -1,4 +1,5 @@
 #include <gio/gdesktopappinfo.h>
+#include "secret_paths.h"
 
 #include "document_opener.h"
 
@@ -41,7 +42,8 @@ Result handleDocument(const QString &path, bool choosing, const QString &selecte
 {
     using Opener = DocumentOpener;
     const auto bytes = QFile::encodeName(path);
-    if (!path.startsWith('/') || path.contains(QChar::Null) || QFile::decodeName(bytes) != path)
+    if (!path.startsWith('/') || path.contains(QChar::Null) || QFile::decodeName(bytes) != path
+        || SecretPaths::protectedPath(path))
         return {Opener::tr("Choose a local file.")};
     const auto identity = documentIdentity(bytes);
     if (identity.isEmpty())

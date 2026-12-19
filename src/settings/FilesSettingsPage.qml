@@ -264,6 +264,30 @@ Page {
                 Note { text: qsTr("Space still opens a local quick preview within the built-in safety limits.") }
             }
             Section {
+                title: qsTr("Privacy · Secret Folder")
+                Toggle { key: "secretEnabled"; title: qsTr("Enable Secret Folder") }
+                Note {
+                    text: qsTr("Keep sensitive documents in a password-protected LUKS2 container. Turning this off locks the folder and keeps its contents.")
+                }
+                Toggle {
+                    key: "secretSidebar"
+                    title: qsTr("Show shortcut when locked")
+                    visible: !!root.values.secretEnabled
+                }
+                Limit {
+                    key: "secretIdle"
+                    maximum: 120
+                    title: qsTr("Lock after inactivity (minutes)")
+                    visible: !!root.values.secretEnabled
+                }
+                ShellButton {
+                    objectName: "manageSecretFolder"
+                    visible: !!root.values.secretEnabled
+                    text: qsTr("Set up or open Secret Folder…")
+                    onClicked: root.preferences.openSecretFolder()
+                }
+            }
+            Section {
                 title: qsTr("Pinned shares")
                 Note { text: qsTr("Pin a share in Files → Network. Opening Files leaves shares disconnected. Removing a shortcut keeps its saved password.") }
                 Repeater {

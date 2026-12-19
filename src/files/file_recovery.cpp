@@ -1,4 +1,5 @@
 #include "file_recovery.h"
+#include "secret_paths.h"
 #include "transfer_engine.h"
 
 #include <QDateTime>
@@ -203,7 +204,7 @@ QVariantMap readRecord(const Bin &bin, const QString &root, const QString &volum
     if (relative.isEmpty() || (volume.isEmpty() && !relative.startsWith('/')))
         return {};
     const auto path = volume.isEmpty() ? relative : QDir(volume).filePath(relative);
-    if (!validPath(path) || contains(root, path) || contains(path, root)
+    if (!validPath(path) || SecretPaths::Snapshot{}.excludes(path) || contains(root, path) || contains(path, root)
         || (!volume.isEmpty() && QDir(volume).relativeFilePath(path).startsWith("../"))
         || !QDateTime::fromString(deleted, Qt::ISODate).isValid())
         return {};
@@ -224,7 +225,7 @@ struct Result {
     void list(const QString &root, const QString &volume)
     {
         Bin bin;
-        if (root.isEmpty() || !QFileInfo::exists(root))
+        if (root.isEmpty() || SecretPaths::protectedPath(root) || !QFileInfo::exists(root))
             return;
         if (!bin.open(root, false)) {
             if (error.isEmpty())
@@ -361,6 +362,8 @@ QString planRestore(const QVariantList &selected, const QString &folder, bool ke
 
         const QFileInfo original(record.value("path").toString());
         const auto dir = folder.isEmpty() ? original.path() : folder;
+        if (SecretPaths::protectedPath(dir))
+            return FileRecovery::tr("Use Secret Folder to import files.");
         if (contains(homeTrash(), dir) || contains(root, dir)
             || (!volume.isEmpty() && (contains(localTrash(volume), dir) || contains(sharedTrash(volume), dir))))
             return FileRecovery::tr("Choose a destination outside Trash.");
@@ -377,6 +380,8 @@ QString planRestore(const QVariantList &selected, const QString &folder, bool ke
 
         const auto name = original.fileName();
         const auto base = QDir(dir).filePath(name);
+        if (SecretPaths::protectedPath(base))
+            return FileRecovery::tr("Choose a location outside Secret Folder.");
         auto path = base;
         auto output = QFile::encodeName(name);
         Stat existing{};
@@ -443,7 +448,7 @@ QString handleRecord(const QVariantMap &record, const RestoreTarget *destination
 QString handleSource(const QVariantMap &source, bool erase, Result &result, Stat &remaining)
 {
     const auto path = source.value("path").toString();
-    if (!validPath(path))
+    if (!validPath(path) || SecretPaths::protectedTree(path))
         return issue();
     const QFileInfo file(path);
     const auto parent = file.dir().canonicalPath();
@@ -657,7 +662,8 @@ void FileRecovery::submit(Action action, const QVariantList &selected, const QSt
             // Restrict automatic discovery to normal desktop mount points.
             for (const auto &storage : QStorageInfo::mountedVolumes()) {
                 const auto path = storage.rootPath();
-                if ((path.startsWith("/run/media/") || path.startsWith("/media/") || path.startsWith("/mnt/"))
+                if (!SecretPaths::protectedPath(path)
+                    && (path.startsWith("/run/media/") || path.startsWith("/media/") || path.startsWith("/mnt/"))
                     && !result.volumes.contains(path))
                     result.volumes.append(path);
             }

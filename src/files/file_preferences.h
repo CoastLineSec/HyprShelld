@@ -26,6 +26,7 @@ public:
     Q_INVOKABLE void clearFolders();
     Q_INVOKABLE bool chooseFolder(const QUrl &url);
     Q_INVOKABLE void openSettings();
+    Q_INVOKABLE void openSecretFolder();
     Q_INVOKABLE void clearError();
 
 signals:

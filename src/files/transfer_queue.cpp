@@ -1,4 +1,5 @@
 #include "transfer_queue.h"
+#include "secret_paths.h"
 #include "transfer_engine.h"
 
 #include <QCryptographicHash>
@@ -488,6 +489,11 @@ bool TransferQueue::enqueue(const QString &operation, const QVariantList &source
     QSet<QString> targets;
     QHash<QString, QString> parents;
     const auto destinationPath = destination.value("path").toString();
+    const SecretPaths::Snapshot privatePaths;
+    if (privatePaths.protects(destinationPath)) {
+        setError(tr("Use Secret Folder to import files."));
+        return false;
+    }
     const auto state = storage();
     for (int i = 0; i < sources.size(); ++i) {
         const auto source = sources[i].toMap();
@@ -510,6 +516,10 @@ bool TransferQueue::enqueue(const QString &operation, const QVariantList &source
             return false;
         }
         const auto output = QDir(destinationPath).filePath(name);
+        if (privatePaths.protects(path, true) || privatePaths.protects(output)) {
+            setError(tr("Use Secret Folder to import or export files."));
+            return false;
+        }
         // Never offer Replace for another source in this batch or an earlier result.
         if (targets.contains(output) || targets.contains(input) || paths.contains(output)) {
             setError(tr("Choose distinct target names that leave the other selected items intact."));

@@ -1,4 +1,5 @@
 #include "transfer_engine.h"
+#include "secret_paths.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -521,7 +522,7 @@ QString identity(const Stat &s)
 QVariantMap describe(const QString &path)
 {
     Stat info{};
-    if (!validPath(path) || ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !supported(info))
+    if (!validPath(path) || SecretPaths::protectedPath(path) || ::lstat(QFile::encodeName(path).constData(), &info) != 0 || !supported(info))
         return {};
     return description(path, info);
 }
@@ -554,6 +555,10 @@ QVariantMap perform(const QVariantMap &task, const Progress &progress, const Che
         || name.contains(QChar::Null) || !name.isValidUtf16() || name.toUtf8().size() > 255)
         return failure(EINVAL);
 
+    const SecretPaths::Snapshot privatePaths;
+    if (privatePaths.protects(path, true) || privatePaths.protects(destination)
+        || privatePaths.protects(QDir(destination).filePath(name)))
+        return failure(EACCES);
     const Descriptor from(::open(QFile::encodeName(parent).constData(), O_DIRECTORY | O_RDONLY | O_CLOEXEC));
     if (from.fd < 0)
         return failure(errno);

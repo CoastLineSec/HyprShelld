@@ -170,6 +170,42 @@ private slots:
         QTRY_VERIFY(files.valid());
     }
 
+    void secretFolder()
+    {
+        auto *dialog = window->findChild<QObject *>("secretFolderDialog");
+        auto *vault = window->findChild<QObject *>("testVault");
+        QVERIFY(dialog && vault);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(item("secretCapacity"));
+        QCOMPARE(item("secretCapacity")->property("value").toInt(), 512);
+        QVERIFY(!item("secretHardware")->property("checked").toBool());
+        capture("secret-setup");
+        click("secretSubmit");
+        QTRY_VERIFY(item("secretRecovery"));
+        auto *label = item("secretRecovery");
+        QVERIFY(!label->property("text").toString().isEmpty());
+        click("secretSubmit");
+        QTRY_VERIFY(item("secretRepeat"));
+        QVERIFY(label->property("text").toString().isEmpty());
+        QVERIFY(!item("secretSubmit")->isEnabled());
+        click("closeSecret");
+        vault->setProperty("state", "locked");
+        QTRY_VERIFY(item("secretUseRecovery"));
+        capture("secret-locked");
+        click("secretChange");
+        QTRY_VERIFY(item("secretNewPassword"));
+        click("closeSecret");
+        vault->setProperty("state", "open");
+        QTRY_VERIFY(item("secretDocuments"));
+        capture("secret-open");
+        click("secretLock");
+        QTRY_VERIFY(!item("secretDocuments"));
+        QCOMPARE(item("secretStatus")->property("text").toString(), "Lock pending");
+        capture("secret-pending");
+        click("closeSecret");
+        QTRY_VERIFY(!item("secretStatus"));
+    }
+
     void navigation()
     {
         click("place-documents");

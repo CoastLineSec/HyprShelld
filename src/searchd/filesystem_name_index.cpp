@@ -424,7 +424,7 @@ prepareDatabaseLocation(const std::filesystem::path &activeDatabase,
 
 [[nodiscard]] QString policyDigest(const FilesystemIndexPolicy &policy,
                                    const std::vector<ResolvedRoot> &roots) {
-  QByteArray canonical("searchd-filesystem-policy-v4\n");
+  QByteArray canonical("searchd-filesystem-policy-v5\n");
   canonical.append("enabled=1\n");
   canonical.append("include-hidden=");
   canonical.append(policy.includeHidden ? '1' : '0');
@@ -689,6 +689,11 @@ resolvePolicy(const FilesystemIndexPolicy &policy,
       continue;
     }
     UniqueFd rootDescriptor(descriptor);
+    const auto location = filesystemDescriptorPath(descriptor);
+    if (!location || SecretPaths::Snapshot{}.excludes(*location)) {
+      ++result.skipped.invalidRoots;
+      continue;
+    }
 
     struct statx attributes{};
     if (!readStatx(rootDescriptor.get(), attributes)) {
@@ -1269,7 +1274,7 @@ private:
     }
     if (policy_.followSymlinks &&
         !filesystemTargetAllowed(root.descriptor.get(), fileDescriptor.get(),
-                                 policy_.includeHidden, root.exclusions)) {
+                                 policy_.includeHidden, root.exclusions, privatePaths_)) {
       ++report_.skipped.rejectedSymlinkTargets;
       return FilesystemIndexError::None;
     }
@@ -1424,6 +1429,12 @@ private:
     if (cancellation_.stop_requested())
       return FilesystemIndexError::Cancelled;
 
+    const auto location = filesystemDescriptorPath(directory);
+    if (!location || privatePaths_.excludes(*location)) {
+      ++report_.skipped.excludedEntries;
+      return FilesystemIndexError::None;
+    }
+    const QDir physical(*location);
     const auto duplicate = ::dup(directory);
     if (duplicate < 0) {
       ++report_.skipped.accessFailures;
@@ -1472,7 +1483,8 @@ private:
       }
       const auto relativePath =
           parent.isEmpty() ? *name : parent + QLatin1Char('/') + *name;
-      if (std::any_of(root.exclusions.cbegin(), root.exclusions.cend(),
+      if (privatePaths_.excludes(physical.filePath(*name)) ||
+          std::any_of(root.exclusions.cbegin(), root.exclusions.cend(),
                       [&](const QString &prefix) {
                         return exclusionContains(prefix, relativePath);
                       })) {
@@ -1537,7 +1549,7 @@ private:
         if (!resolvedDescriptor ||
             !filesystemTargetAllowed(root.descriptor.get(),
                                      resolvedDescriptor.get(),
-                                     policy_.includeHidden, root.exclusions)) {
+                                     policy_.includeHidden, root.exclusions, privatePaths_)) {
           ++report_.skipped.rejectedSymlinkTargets;
           continue;
         }
@@ -1674,6 +1686,7 @@ private:
   }
 
   sqlite3 *database_ = nullptr;
+  const SecretPaths::Snapshot privatePaths_;
   const FilesystemIndexPolicy &policy_;
   FilesystemIndexBuildReport &report_;
   std::stop_token cancellation_;

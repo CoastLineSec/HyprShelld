@@ -1,4 +1,5 @@
 #include "media_preview.h"
+#include "secret_paths.h"
 
 #include <QCache>
 #include <QDeadlineTimer>
@@ -31,7 +32,7 @@ constexpr int textLimit = 32768;
 int openItem(const QString &path, struct stat &st)
 {
     if (!path.startsWith('/') || path.size() > 4096 || path.contains("/.") || path.contains("//")
-        || path.contains(QChar::Null) || path.startsWith("/run/user/"))
+        || path.contains(QChar::Null) || path.startsWith("/run/user/") || SecretPaths::Snapshot{}.excludes(path))
         return -1;
     const auto name = QFile::encodeName(path);
     if (QFile::decodeName(name) != path)

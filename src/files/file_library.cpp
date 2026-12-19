@@ -1,4 +1,5 @@
 #include "file_library.h"
+#include "secret_paths.h"
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -153,7 +154,8 @@ Results scan(const QString &folder, const QString &needle, const SearchFilter &f
              const std::shared_ptr<std::atomic_bool> &stop)
 {
     Results out;
-    if (!validPath(folder) || !QFileInfo(folder).isDir() || !QFileInfo(folder).isReadable()) {
+    const SecretPaths::Snapshot privatePaths;
+    if (!validPath(folder) || privatePaths.protects(folder) || !QFileInfo(folder).isDir() || !QFileInfo(folder).isReadable()) {
         out.message = FileLibrary::tr("This folder is unavailable.");
         return out;
     }
@@ -162,10 +164,15 @@ Results scan(const QString &folder, const QString &needle, const SearchFilter &f
     int visited = 0;
     while (!pending.empty() && !*stop) {
         const auto dir = pending.takeLast();
+        const auto resolved = QDir(dir).canonicalPath();
+        if (resolved.isEmpty() || privatePaths.excludes(resolved))
+            continue;
         QDirIterator entries(dir, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::NoSymLinks);
         while (!*stop && entries.hasNext()) {
             const auto path = entries.next();
             const auto info = entries.fileInfo();
+            if (info.isDir() && privatePaths.excludes(QDir(resolved).filePath(info.fileName())))
+                continue;
             if (info.isDir() && info.isReadable())
                 pending.append(path);
             if ((info.isFile() || info.isDir()) && info.fileName().contains(needle, Qt::CaseInsensitive)
@@ -276,7 +283,7 @@ bool FileLibrary::store(const QVariantMap &updated)
 bool FileLibrary::save(const QString &kind, const QString &path, const QString &label, const QVariantMap &filters)
 {
     const auto text = label.trimmed();
-    if (!enabled_ || !validPath(path) || text.size() > 160
+    if (!enabled_ || !validPath(path) || SecretPaths::protectedPath(path) || text.size() > 160
         || (kind == "tag" && text.isEmpty()) || (kind != "saved" && !filters.isEmpty())
         || (kind != "favorite" && kind != "tag" && kind != "saved" && !(kind == "recent" && remember())))
         return false;
@@ -368,6 +375,7 @@ void FileLibrary::find(const QString &kind, const QString &folder, const QString
         if (!filters.isEmpty())
             return;
         const auto list = state_.value(requested).toList();
+        const SecretPaths::Snapshot privatePaths;
         for (const auto &entry : list) {
             const auto data = entry.toMap();
             if (requested == "saved" && data.contains("filters")) {
@@ -377,7 +385,8 @@ void FileLibrary::find(const QString &kind, const QString &folder, const QString
                     continue;
                 }
             }
-            if (validPath(data.value("path").toString()) && (data.value("label").toString().contains(needle, Qt::CaseInsensitive)
+            const auto path = data.value("path").toString();
+            if (validPath(path) && !privatePaths.protects(path) && (data.value("label").toString().contains(needle, Qt::CaseInsensitive)
                 || data.value("name").toString().contains(needle, Qt::CaseInsensitive)))
                 results_.append(entry);
         }

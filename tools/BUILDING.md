@@ -44,6 +44,9 @@ The build and checks require:
   `libpulse-mainloop-glib` pkg-config module. The isolated `audio-dbus`
   test also uses `pipewire`, `pipewire-pulse`, `wireplumber`, `pw-cli`, `pacat` and `pactl`
   with a temporary runtime directory and virtual outputs.
+- libcryptsetup 2.6 or newer (`cryptsetup`) for Files. Building with
+  `tpm2-tss` enables optional TPM binding. With `swtpm` installed the test
+  suite also exercises binding and recovery against disposable TPMs.
 - libsecret 0.21 or newer (`libsecret`) for Online Accounts. Runtime
   connections whose credentials are owned by HyprShelld also need a persistent
   Secret Service provider; GNOME Keyring is the reference provider.

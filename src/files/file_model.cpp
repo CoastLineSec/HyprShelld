@@ -1,4 +1,5 @@
 #include "file_model.h"
+#include "secret_paths.h"
 #include "file_preferences.h"
 #include "file_session.h"
 #include <QPointer>
@@ -185,6 +186,12 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const Lis
         return;
     auto fail = [&](int reason) { promise.addResult(Folder{.error = folderError(path, reason)}); };
     Folder folder;
+    const SecretPaths::Snapshot privatePaths;
+    if (privatePaths.protects(path)) {
+        promise.addResult(Folder{.error = FileModel::tr("Open this location from Secret Folder.")});
+        return;
+    }
+    const QDir resolved(QDir(path).canonicalPath());
     DIR *dir = ::opendir(QFile::encodeName(path).constData());
     if (!dir)
         return fail(errno);
@@ -218,6 +225,9 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const Lis
                 folder.items.append(item);
             continue;
         }
+        if ((S_ISDIR(info.st_mode) && privatePaths.excludes(resolved.filePath(item.name)))
+            || (S_ISLNK(info.st_mode) && privatePaths.protects(resolved.filePath(item.name))))
+            continue;
         item.id = {info.st_dev, info.st_ino, info.st_ctim, info.st_mode, info.st_size};
         if (owners) {
             if (!names.contains(info.st_uid)) {
@@ -265,7 +275,8 @@ void scan(QPromise<Folder> &promise, const QString &path, bool hidden, const Lis
 QString writeItem(const QString &path, const std::shared_ptr<DIR> &stream, const Item &source, const QString &name)
 {
     const int fd = ::dirfd(stream.get());
-    if (!sameFolder(path, fd))
+    if (!sameFolder(path, fd) || SecretPaths::protectedPath(QDir(path).filePath(name))
+        || (!source.name.isEmpty() && SecretPaths::protectedTree(QDir(path).filePath(source.name))))
         return changed();
     const auto to = QFile::encodeName(name);
     if (source.name.isEmpty()) {

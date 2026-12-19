@@ -467,6 +467,9 @@ private:
             FilesystemRootWatchReport &report) {
     if (cancellation_.stop_requested())
       return;
+    const auto location = filesystemDescriptorPath(directory);
+    if (!location || privatePaths_.excludes(*location))
+      return;
     if (plan_.watchedDirectories == maximumFilesystemWatchDirectories) {
       markFailure(report, ENOSPC);
       return;
@@ -566,7 +569,7 @@ private:
         continue;
       if (policy_.followSymlinks &&
           !filesystemTargetAllowed(root, child.get(), policy_.includeHidden,
-                                   exclusions))
+                                   exclusions, privatePaths_))
         continue;
       if (attributes.stx_mnt_id != rootMountId &&
           !policy_.includeNestedMounts) {
@@ -613,6 +616,7 @@ private:
     }
   }
 
+  const SecretPaths::Snapshot privatePaths_;
   const FilesystemIndexPolicy &policy_;
   std::stop_token cancellation_;
   FilesystemWatchPlan &plan_;
