@@ -143,7 +143,7 @@ SettingsDialog {
                 Label {
                     id: disclosure
                     anchors.fill: parent; anchors.margins: 12
-                    text: qsTr("HyprShelld authenticates to the exact HTTPS collection and reads only its root metadata, advertised WebDAV capabilities, display name and quota when supplied. It does not list, download, upload, move or delete files. This account will not appear in Files. Mounts, offline copies and Searchd indexing remain off.")
+                    text: qsTr("This check reads the selected HTTPS collection’s root metadata, capabilities and available quota. It does not list or transfer files. Enable Show in Files separately to browse the drive. Mounting, offline copies and Searchd indexing stay off.")
                     color: ShellTheme.primaryContainerForeground
                     wrapMode: Text.Wrap
                 }
