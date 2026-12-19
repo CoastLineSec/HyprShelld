@@ -530,6 +530,14 @@ A failed check leaves the saved message available.
    have. See [filename conflicts](#save-attachments-to-a-folder) for replacement
    and numbering options.
 
+If a file looks like an executable, script or desktop launcher, Emaild asks
+you to review it before choosing a destination. It also warns about some
+mismatches between a filename and the file header, such as a PDF disguised
+as a picture. **Save all…** lists the affected files together. Choose
+**Cancel** to stop the entire save or **Choose destination…** to continue.
+The check examines a small part of the file locally. A file without a warning
+can still be unsafe.
+
 Emaild shows up to **10 files** per message. A file can be up to **10 MiB**
 after decoding. Downloaded copies for the open message can total **25 MiB**.
 An encoded size can include mail formatting overhead. Use **×** to release

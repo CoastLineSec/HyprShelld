@@ -16,6 +16,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtConcurrentRun>
+#include <QtEndian>
 
 namespace HyprShelld {
 namespace {
@@ -66,6 +67,80 @@ Import readFiles(const QList<QUrl> &urls, qint64 used)
     return {files, {}};
 }
 
+QByteArray previewImageFormat(const QByteArray &data)
+{
+    if (data.startsWith("\x89PNG\r\n\x1a\n"))
+        return "png";
+    if (data.startsWith("\xff\xd8\xff"))
+        return "jpeg";
+    if (data.size() >= 12 && data.startsWith("RIFF") && data.sliced(8, 4) == "WEBP")
+        return "webp";
+    return {};
+}
+
+bool desktopLauncher(QByteArrayView header)
+{
+    if (!header.contains("[Desktop Entry]"))
+        return false;
+    if (header.startsWith("\xef\xbb\xbf"))
+        header = header.sliced(3);
+    bool inEntry = false;
+    for (const auto &row : header.toByteArray().split('\n')) {
+        const auto line = row.trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (!inEntry) {
+            if (line != "[Desktop Entry]")
+                return false;
+            inEntry = true;
+        } else if (line.startsWith('[')) {
+            break;
+        } else if (line.startsWith("Exec=") || line == "Type=Application" || line == "Type=Link") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Display hints only. Inspect a bounded prefix without running a decoder or
+// relying on the provider's MIME label. Unknown formats are left unclassified.
+QString attachmentWarning(QStringView name, const QByteArray &data)
+{
+    if (data.isEmpty())
+        return {};
+    const auto header = QByteArrayView(data).left(8192);
+    if (header.startsWith("\x7f" "ELF"))
+        return EmailAttachments::tr("This appears to contain executable code.");
+    if (header.startsWith("MZ") && header.size() >= 64) {
+        const auto offset = qFromLittleEndian<quint32>(header.data() + 60);
+        if (offset >= 64 && offset <= header.size() - 4 && header.sliced(offset, 4) == QByteArrayView("PE\0\0", 4))
+            return EmailAttachments::tr("This appears to contain executable code.");
+    }
+    if (header.startsWith("#!")) {
+        const auto first = header.left(256);
+        const auto newline = first.indexOf('\n');
+        const auto line = newline < 0 ? first : first.left(newline);
+        if (line.sliced(2).trimmed().startsWith('/'))
+            return EmailAttachments::tr("This looks like a script. It could run commands.");
+    }
+    if (desktopLauncher(header))
+        return EmailAttachments::tr("This looks like a desktop launcher. It could start an app.");
+
+    const auto dot = name.lastIndexOf(u'.');
+    if (dot < 0)
+        return {};
+    const auto suffix = name.sliced(dot + 1).trimmed().toString().toLower();
+    const auto image = previewImageFormat(data);
+    const bool gif = header.startsWith("GIF87a") || header.startsWith("GIF89a");
+    if ((suffix == u"pdf" && !header.left(1024).contains("%PDF-"))
+        || (suffix == u"png" && image != "png")
+        || ((suffix == u"jpg" || suffix == u"jpeg") && image != "jpeg")
+        || (suffix == u"webp" && image != "webp") || (suffix == u"gif" && !gif)
+        || ((suffix == u"txt" || suffix == u"ics") && (!image.isEmpty() || gif || header.startsWith("%PDF-"))))
+        return EmailAttachments::tr("The file header does not match the filename.");
+    return {};
+}
+
 QVariantMap makePreview(QByteArray data, int page)
 {
     if (data.startsWith("%PDF-"))
@@ -73,14 +148,7 @@ QVariantMap makePreview(QByteArray data, int page)
 
     // Only decode supported raster formats. A preview never resolves links,
     // opens an external viewer or uses a path from the original file.
-    QByteArray format;
-    if (data.startsWith("\x89PNG\r\n\x1a\n"))
-        format = "png";
-    else if (data.startsWith("\xff\xd8\xff"))
-        format = "jpeg";
-    else if (data.size() >= 12 && data.startsWith("RIFF") && data.sliced(8, 4) == "WEBP")
-        format = "webp";
-
+    const auto format = previewImageFormat(data);
     if (!format.isEmpty()) {
         QBuffer input(&data);
         input.open(QIODevice::ReadOnly);
@@ -156,7 +224,11 @@ QVariantList EmailAttachments::items() const
     QVariantList result;
     for (const auto &file : files_) {
         auto item = file.toMap();
-        item.insert(u"size"_s, qint64(item.take(u"data"_s).toByteArray().size()));
+        const auto data = item.take(u"data"_s).toByteArray();
+        item.insert(u"size"_s, qint64(data.size()));
+        const auto warning = attachmentWarning(item.value(u"name"_s).toString(), data);
+        if (!warning.isEmpty())
+            item.insert(u"warning"_s, warning);
         result.append(item);
     }
     return result;

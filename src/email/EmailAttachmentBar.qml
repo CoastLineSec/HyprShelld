@@ -220,7 +220,8 @@ Item {
                 horizontalPadding: 7
                 verticalPadding: 1
                 Accessible.name: qsTr("Preview %1").arg(entry.modelData.name)
-                Accessible.description: detail.text + " · " + qsTr("Enter to preview and save, Delete to remove")
+                Accessible.description: [entry.modelData.warning, detail.text,
+                    qsTr("Enter to preview and save, Delete to remove")].filter(Boolean).join(" · ")
                 Keys.onReturnPressed: click()
                 Keys.onEnterPressed: click()
                 onClicked: {
@@ -242,11 +243,12 @@ Item {
                         id: detail
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: (root.paged ? qsTr("%1 of %2 · ").arg(root.first + entry.index + 1).arg(root.count) : "")
+                        text: (entry.modelData.warning ? qsTr("Caution · ") : "")
+                            + (root.paged ? qsTr("%1 of %2 · ").arg(root.first + entry.index + 1).arg(root.count) : "")
                             + Qt.locale().formattedDataSize(entry.modelData.size, 1)
                         font.pixelSize: 12
                         elide: Text.ElideRight
-                        color: ShellTheme.onSurfaceMuted
+                        color: entry.modelData.warning ? ShellTheme.warning : ShellTheme.onSurfaceMuted
                     }
                 }
             }

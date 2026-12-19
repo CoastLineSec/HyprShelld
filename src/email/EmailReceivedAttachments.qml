@@ -219,6 +219,7 @@ Item {
                                 enabled: !root.downloading && !root.modal
                                 text: qsTr("Preview")
                                 Accessible.name: qsTr("Preview %1").arg(entry.file.name || "")
+                                Accessible.description: entry.copy?.warning || ""
                                 onClicked: {
                                     root.lastAction = preview;
                                     viewer.showFile(entry.copy);
@@ -231,6 +232,7 @@ Item {
                                 enabled: !root.downloading && !root.modal
                                 text: qsTr("Save as…")
                                 Accessible.name: qsTr("Save %1 as…").arg(entry.file.name || "")
+                                Accessible.description: entry.copy?.warning || ""
                                 onClicked: {
                                     root.lastAction = save;
                                     exporter.saveAs(entry.copy);
@@ -254,6 +256,11 @@ Item {
                                 }
                             }
                         }
+                    }
+                    Detail {
+                        objectName: "emailReceivedWarning-" + entry.index
+                        text: entry.copy?.warning || ""
+                        color: ShellTheme.warning
                     }
                     Detail {
                         id: feedback

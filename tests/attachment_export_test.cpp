@@ -49,6 +49,8 @@ private slots:
     void invalidSelections();
     void messageDestination();
     void messageCopyAndExport();
+    void attachmentWarnings_data();
+    void attachmentWarnings();
     void suggestedMessageNames();
 };
 
@@ -248,6 +250,80 @@ void AttachmentExportTest::messageDestination()
     QVERIFY(!AttachmentExport::plan({item(u"large"_s, large)}, url(u"large.eml"_s), false).error().isEmpty());
     QVERIFY(!AttachmentExport::planMessage(large + 'x', url(u"huge"_s)).error().isEmpty());
     QVERIFY(!AttachmentExport::planMessage({}, url(u"empty"_s)).error().isEmpty());
+}
+
+void AttachmentExportTest::attachmentWarnings_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QByteArray>("data");
+    QTest::addColumn<QString>("caution");
+
+    const auto sample = [](const char *title, const QString &name, const QByteArray &bytes,
+                           const QString &caution = {}) {
+        QTest::newRow(title) << name << bytes << caution;
+    };
+    sample("disguised-program", u"report.pdf"_s, "\x7f" "ELF", u"executable"_s);
+    sample("program", u"program"_s, "\x7f" "ELF", u"executable"_s);
+    QByteArray pe(64, '\0');
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    pe[60] = 64;
+    pe.append("PE\0\0", 4);
+    sample("program-header", u"invoice.exe"_s, pe, u"executable"_s);
+    sample("short-prefix", u"notes.txt"_s, "MZ just initials");
+    sample("script", u"source.sh"_s, "#!/bin/sh\n", u"script"_s);
+    sample("disguised-script", u"image.png"_s, "#! /usr/bin/env python3\n", u"script"_s);
+    sample("launcher", u"example.desktop"_s, "[Desktop Entry]\nType=Application\n", u"launcher"_s);
+    sample("disguised-launcher", u"photo.jpg"_s, "# Example\r\n[Desktop Entry]\r\nType=Link\r\n", u"launcher"_s);
+    sample("directory", u"entry.directory"_s, "[Desktop Entry]\nType=Directory\n");
+    sample("ordinary-comment", u"notes.txt"_s, "#! Reminder\n");
+    sample("unknown", u"archive.bin"_s, QByteArray("a\0b", 3));
+    sample("generic-name", u"download"_s, "%PDF-1.5");
+    sample("empty", u"photo.png"_s, {});
+    sample("pdf", u"paper.PDF"_s, "%PDF-1.7\n");
+    sample("image", u"photo.JPEG"_s, "\xff\xd8\xff");
+    sample("webp", u"image.webp"_s, "RIFF----WEBP");
+    sample("gif", u"image.gif"_s, "GIF89a");
+    sample("text-in-image", u"picture.jpg"_s, "ordinary text", u"header"_s);
+    sample("image-in-pdf", u"note.pdf"_s, "\x89PNG\r\n\x1a\n", u"header"_s);
+    sample("pdf-in-image", u"photo.png"_s, "%PDF-1.5", u"header"_s);
+    sample("image-in-text", u"note.txt"_s, "GIF87a", u"header"_s);
+}
+
+void AttachmentExportTest::attachmentWarnings()
+{
+    QFETCH(QString, name);
+    QFETCH(QByteArray, data);
+    QFETCH(QString, caution);
+    HyprShelld::EmailAttachments store;
+    const auto scope = u"scope"_s;
+    const auto message = u"selection"_s;
+    const auto id = u"9741c863-998a-4a04-b49e-28ce398fad92"_s;
+    auto file = item(name, data);
+    file.insert(u"id"_s, id);
+    QVERIFY(store.appendReceived(scope, message, file));
+    const auto visible = store.items().first().toMap();
+    QCOMPARE(visible.value(u"name"_s).toString(), name);
+    QCOMPARE(visible.value(u"size"_s).toLongLong(), data.size());
+    QVERIFY(!visible.contains(u"data"_s));
+    QCOMPARE(visible.contains(u"warning"_s), !caution.isEmpty());
+    if (!caution.isEmpty())
+        QVERIFY(visible.value(u"warning"_s).toString().contains(caution));
+
+    const auto copies = store.selectedCopies(scope, message, {id});
+    QVERIFY(copies && copies->size() == 1);
+    const auto copy = copies->first().toMap();
+    QCOMPARE(copy.size(), 3);
+    QCOMPARE(copy.value(u"data"_s).toByteArray(), data);
+    QVERIFY(!copy.contains(u"warning"_s));
+    QVERIFY(store.restore(scope, message, *copies));
+    QCOMPARE(store.items().first().toMap().value(u"warning"_s), visible.value(u"warning"_s));
+    const auto saved = store.forSave(scope, message);
+    QVERIFY(saved && saved->size() == 1);
+    QCOMPARE(saved->first().toMap().size(), 1);
+    QVERIFY(saved->first().toMap().contains(u"id"_s));
+    file.insert(u"warning"_s, u"supplied by source"_s);
+    QVERIFY(!store.restore(scope, message, {file}));
 }
 
 void AttachmentExportTest::messageCopyAndExport()

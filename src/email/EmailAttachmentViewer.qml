@@ -123,6 +123,19 @@ ShellAppDialog {
                 color: ShellTheme.onSurfaceMuted
             }
         }
+        Detail {
+            id: caution
+            objectName: "emailAttachmentWarning"
+            visible: !!text
+            text: viewer.file.warning || ""
+            padding: 10
+            color: ShellTheme.warningContainerForeground
+            background: Rectangle {
+                radius: ControlMetrics.fieldRadius
+                color: ShellTheme.warningContainer
+                border.color: ShellTheme.warningOutline
+            }
+        }
         Image {
             objectName: "emailAttachmentImage"
             visible: !!viewer.content.image
@@ -360,7 +373,7 @@ ShellAppDialog {
                 implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding + 2
                 highlighted: true
                 enabled: !viewer.saver.busy
-                Accessible.description: qsTr("Save a copy of this attachment · Ctrl+S")
+                Accessible.description: [caution.text, qsTr("Save a copy of this attachment · Ctrl+S")].filter(Boolean).join(" · ")
                 onClicked: viewer.saver.saveAs(viewer.file)
             }
             EmailButton {

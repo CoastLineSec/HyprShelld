@@ -876,6 +876,30 @@ TestCase {
         tryVerify(() => !window.view.preview);
     }
 
+    function test_localMessageAttachmentWarning() {
+        const window = openWindow({width: 480, height: 480}, false);
+        verify(window.view.openMessage(Qt.resolvedUrl("sample.eml")));
+        const dialog = findChild(window, "emailMessagePreview");
+        tryCompare(dialog, "opened", true);
+        const file = {id: "script", name: "<b>script</b>.sh", size: 20, warning: "This file could run commands."};
+        window.mail.messagePreview.store.items = [file];
+        const summary = findChild(dialog, "emailMessageAttachmentWarnings");
+        compare(summary.textFormat, Text.PlainText);
+        verify(summary.text.includes(file.name) && summary.text.includes(file.warning));
+        findChild(dialog.contentItem, "emailMessageFile_0").click();
+        const viewer = findChild(dialog, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        compare(findChild(viewer, "emailAttachmentWarning").text, file.warning);
+        findChild(viewer, "emailAttachmentSaveAs").click();
+        const review = findChild(dialog, "emailAttachmentWarnings");
+        tryCompare(review, "opened", true);
+        verify(!findChild(dialog, "emailAttachmentSaveFile").visible);
+        keyClick(Qt.Key_Escape);
+        tryCompare(review, "visible", false);
+        verify(viewer.opened);
+        compare(window.mail.writes.length, 0);
+    }
+
     function test_openMessageWithoutAccount() {
         const window = openWindow({width: 480, height: 480}, false);
         const file = Qt.resolvedUrl("sample.eml");
@@ -2654,6 +2678,32 @@ TestCase {
         keyClick(Qt.Key_Delete);
         tryCompare(findChild(window, "emailAttachFiles"), "activeFocus", true);
         compare(files.items.length, 0);
+    }
+
+    function test_attachmentWarningDraft() {
+        const window = draftWindow({width: 480, height: 480});
+        compose(window);
+        const files = window.mail.attachmentStore;
+        files.items = [{id: "one", name: "notes.txt", size: 32},
+            {id: "two", name: "update.sh", size: 81, warning: "This script could run commands."}];
+        findChild(window.contentItem, "emailAttachmentPreview-0").forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Right);
+        tryVerify(() => !!findChild(window.contentItem, "emailAttachmentPreview-1")?.activeFocus);
+        keyClick(Qt.Key_Return);
+        const viewer = findChild(window, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        compare(findChild(viewer, "emailAttachmentWarning").text, files.items[1].warning);
+        keyClick(Qt.Key_Escape);
+        tryCompare(viewer, "visible", false);
+        keyClick(Qt.Key_S, Qt.ControlModifier | Qt.ShiftModifier);
+        const review = findChild(window, "emailAttachmentWarnings");
+        tryCompare(review, "opened", true);
+        compare(review.warnings.length, 1);
+        compare(review.warnings[0].id, "two");
+        verify(!findChild(window, "emailAttachmentSaveFolder").visible);
+        keyClick(Qt.Key_Escape);
+        tryCompare(review, "visible", false);
+        verify(!files.exporting);
     }
 
     function test_attachmentSavePickers() {
@@ -4939,6 +4989,87 @@ TestCase {
         }
         verify(window.view.canClose && !window.view.attachmentModal);
         compare(mail.downloads.length, 0);
+    }
+
+    function test_receivedWarningReview() {
+        const window = receivedWindow({width: 480, height: 480});
+        const mail = window.mail;
+        const files = mail.receivedStore;
+        const panel = findChild(window, "emailReceivedAttachments");
+        const picker = findChild(panel, "emailAttachmentSaveFile");
+        const review = findChild(panel, "emailAttachmentWarnings");
+        const warning = "The file contents do not match the filename.";
+        files.items = [Object.assign({}, mail.reading.attachments[0], {warning}), mail.reading.attachments[1]];
+        compare(findChild(panel, "emailReceivedWarning-0").text, warning);
+        verify(!findChild(panel, "emailReceivedWarning-1").visible);
+        findChild(panel, "emailReceivedSave-0").click();
+        tryCompare(review, "opened", true);
+        tryCompare(findChild(review, "emailAttachmentWarningCancel"), "activeFocus", true);
+        verify(!picker.visible && !window.view.canClose);
+        const name = findChild(review.contentItem, "emailAttachmentWarningName-0");
+        compare(name.textFormat, Text.PlainText);
+        compare(name.text, "<b>notes</b>.pdf");
+        compare(findChild(review.contentItem, "emailAttachmentWarningReason-0").text, warning);
+        keyClick(Qt.Key_Escape);
+        tryCompare(review, "visible", false);
+        verify(!picker.visible && !files.exporting);
+        findChild(panel, "emailReceivedPreview-0").click();
+        const viewer = findChild(panel, "emailAttachmentDialog");
+        tryCompare(viewer, "opened", true);
+        compare(findChild(viewer, "emailAttachmentWarning").text, warning);
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        tryCompare(review, "opened", true);
+        verify(!picker.visible);
+        const proceed = findChild(review, "emailAttachmentWarningContinue");
+        proceed.forceActiveFocus(Qt.TabFocusReason);
+        keyClick(Qt.Key_Return);
+        tryCompare(picker, "visible", true);
+        picker.accept();
+        window.requestActivate();
+        const conflict = findChild(panel, "emailAttachmentConflict");
+        tryCompare(conflict, "opened", true);
+        compare(files.selectedId, "pdf");
+        keyClick(Qt.Key_Escape);
+        tryCompare(conflict, "visible", false);
+        tryCompare(findChild(viewer, "emailAttachmentSaveAs"), "activeFocus", true);
+        keyClick(Qt.Key_Escape);
+        tryCompare(viewer, "visible", false);
+        findChild(panel, "emailReceivedSave-1").click();
+        tryCompare(picker, "visible", true);
+        verify(!review.visible);
+        picker.reject();
+        window.requestActivate();
+    }
+
+    function test_receivedWarningBatch() {
+        const window = receivedWindow({}, true);
+        const mail = window.mail;
+        const files = mail.receivedStore;
+        const panel = findChild(window, "emailReceivedAttachments");
+        const button = findChild(panel, "emailReceivedSaveAll");
+        const folder = findChild(panel, "emailAttachmentSaveFolder");
+        const review = findChild(panel, "emailAttachmentWarnings");
+        button.click();
+        tryCompare(findChild(panel, "emailReceivedConfirm"), "opened", true);
+        findChild(window, "emailReceivedDownloadBatch").click();
+        files.items = mail.reading.attachments.map(file => Object.assign({}, file, {warning: "Unexpected contents"}));
+        mail.transfer = {id: "photo", state: "ready", all: true};
+        tryCompare(review, "opened", true);
+        compare(review.warnings.length, 2);
+        verify(!folder.visible);
+        files.items = [files.items[0], mail.reading.attachments[1]];
+        tryCompare(review, "visible", false);
+        verify(!folder.visible && !files.exporting);
+        button.click();
+        tryCompare(review, "opened", true);
+        compare(review.warnings.length, 1);
+        folder.currentFolder = Qt.resolvedUrl(".");
+        findChild(review, "emailAttachmentWarningContinue").click();
+        tryCompare(folder, "visible", true);
+        files.items = [];
+        tryCompare(folder, "visible", false);
+        window.requestActivate();
+        verify(!files.exporting && !findChild(panel, "emailAttachmentConflict").visible);
     }
 
     function test_receivedSaveAll() {

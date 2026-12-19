@@ -189,6 +189,11 @@ ShellAppDialog {
                     font.weight: Font.DemiBold
                     color: ShellTheme.onSurface
                 }
+                Detail {
+                    objectName: "emailMessageAttachmentWarnings"
+                    text: root.files.filter(file => !!file.warning).map(file => file.name + " · " + file.warning).join("\n")
+                    color: ShellTheme.warning
+                }
                 GridLayout {
                     Layout.fillWidth: true
                     columns: root.narrow || root.files.length === 1 ? 1 : 2
@@ -208,13 +213,17 @@ ShellAppDialog {
                             implicitHeight: 48
                             enabled: !root.busy && !root.lifecycleBlocked
                             Accessible.name: qsTr("Preview %1").arg(modelData.name)
+                            Accessible.description: modelData.warning || ""
                             onClicked: {
                                 root.lastFile = file;
                                 viewer.showFile(modelData);
                             }
                             contentItem: RowLayout {
                                 spacing: 8
-                                EmailIcon { name: "attachment"; color: ShellTheme.accentText }
+                                EmailIcon {
+                                    name: file.modelData.warning ? "junk" : "attachment"
+                                    color: file.modelData.warning ? ShellTheme.warning : ShellTheme.accentText
+                                }
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0

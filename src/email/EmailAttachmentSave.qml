@@ -11,29 +11,55 @@ Item {
 
     required property var store
     required property bool locked
-    readonly property bool busy: filePicker.visible || folderPicker.visible || conflict.visible
+    readonly property bool busy: review.visible || filePicker.visible || folderPicker.visible || conflict.visible
         || (!!store && !!store.exporting)
     readonly property string status: store?.exportStatus || ""
     readonly property bool failed: !!store?.exportFailed
+    readonly property var copies: Array.from(store?.items || [])
+    property bool preparing: false
     signal returnFocus()
 
     function saveAs(file) {
-        if (!store || locked || busy)
-            return;
-        store.cancelExport();
-        filePicker.fileId = file.id;
-        filePicker.selectedFile = store.suggestedFile(file.id);
-        filePicker.open();
+        if (file?.id)
+            beginSave(file.id);
     }
 
     function saveAll() {
+        beginSave("");
+    }
+
+    function beginSave(fileId) {
         if (!store || locked || busy)
             return;
+        // Inspect the downloaded copies, including files added by Save all.
+        const selection = copies.filter(file => !fileId || file.id === fileId);
+        if (!selection.length)
+            return;
         store.cancelExport();
-        folderPicker.open();
+        preparing = true;
+        filePicker.fileId = fileId;
+        review.warnings = selection.filter(file => !!file.warning);
+        if (review.warnings.length)
+            review.open();
+        else
+            chooseDestination();
+    }
+
+    function chooseDestination() {
+        if (!preparing || !store || locked)
+            return;
+        if (filePicker.fileId) {
+            filePicker.selectedFile = store.suggestedFile(filePicker.fileId);
+            filePicker.open();
+        } else {
+            folderPicker.open();
+        }
     }
 
     function cancel() {
+        preparing = false;
+        if (review.visible)
+            review.reject();
         if (filePicker.visible)
             filePicker.close();
         if (folderPicker.visible)
@@ -44,7 +70,14 @@ Item {
             store.cancelExport();
     }
 
-    onBusyChanged: if (!busy && !locked) Qt.callLater(returnFocus)
+    // Never apply an earlier review or picker result to replacement files.
+    onCopiesChanged: if (preparing) cancel()
+    onLockedChanged: if (locked && preparing) cancel()
+    function restoreFocus() {
+        if (!busy && !locked)
+            returnFocus();
+    }
+    onBusyChanged: if (!busy && !locked) Qt.callLater(restoreFocus)
 
     Dialogs.FileDialog {
         id: filePicker
@@ -54,9 +87,12 @@ Item {
         fileMode: Dialogs.FileDialog.SaveFile
         // Use the same Keep both / Replace decision for single and batch saves.
         options: Dialogs.FileDialog.DontConfirmOverwrite | Dialogs.FileDialog.DontResolveSymlinks
+        onRejected: root.preparing = false
         onAccepted: {
-            if (!root.locked && root.store)
+            if (root.preparing && !root.locked && root.store) {
+                root.preparing = false;
                 root.store.saveFile(fileId, selectedFile);
+            }
         }
     }
     Dialogs.FolderDialog {
@@ -64,9 +100,12 @@ Item {
         objectName: "emailAttachmentSaveFolder"
         title: qsTr("Save all attachments")
         acceptLabel: qsTr("Save here")
+        onRejected: root.preparing = false
         onAccepted: {
-            if (!root.locked && root.store)
+            if (root.preparing && !root.locked && root.store) {
+                root.preparing = false;
                 root.store.saveAll(selectedFolder);
+            }
         }
     }
 
@@ -80,6 +119,108 @@ Item {
             conflict.names = Array.from(names);
             conflict.canReplace = canReplace;
             conflict.open();
+        }
+    }
+
+    ShellAppDialog {
+        id: review
+        objectName: "emailAttachmentWarnings"
+        property var warnings: []
+        readonly property string description: warnings.map(file => file.name + " · " + file.warning).join("\n")
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent ? parent.width - 32 : 480)
+        modal: true
+        focus: true
+        title: qsTr("Check attachments before saving")
+        closePolicy: Popup.CloseOnEscape
+        onOpened: {
+            const area = warningScroll.contentItem as Flickable;
+            if (area)
+                area.contentY = area.originY;
+            cancelWarning.forceActiveFocus(Qt.TabFocusReason);
+        }
+        onRejected: root.preparing = false
+        onAccepted: root.chooseDestination()
+        onClosed: warnings = []
+        contentItem: ColumnLayout {
+            spacing: 12
+            Keys.onPressed: event => {
+                const area = warningScroll.contentItem as Flickable;
+                if (!area || (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown))
+                    return;
+                const last = area.originY + Math.max(0, area.contentHeight - area.height);
+                const delta = event.key === Qt.Key_PageUp ? -area.height : area.height;
+                area.contentY = Math.max(area.originY, Math.min(area.contentY + delta, last));
+                event.accepted = true;
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Only open these files if you trust their source and expected to receive them.")
+                wrapMode: Text.Wrap
+                color: ShellTheme.onSurface
+            }
+            ShellScrollView {
+                id: warningScroll
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: Math.min(190, warningRows.implicitHeight)
+                clip: true
+                stableGutter: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Column {
+                    id: warningRows
+                    width: warningScroll.availableWidth
+                    spacing: 8
+                    Repeater {
+                        model: review.warnings
+                        delegate: Column {
+                            id: entry
+                            required property int index
+                            required property var modelData
+                            width: warningRows.width
+                            spacing: 3
+                            Label {
+                                objectName: "emailAttachmentWarningName-" + entry.index
+                                width: entry.width
+                                text: entry.modelData.name
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                                font.weight: Font.DemiBold
+                                color: ShellTheme.onSurface
+                            }
+                            Label {
+                                objectName: "emailAttachmentWarningReason-" + entry.index
+                                width: entry.width
+                                text: entry.modelData.warning
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: ShellTheme.warning
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                EmailButton {
+                    id: cancelWarning
+                    objectName: "emailAttachmentWarningCancel"
+                    text: qsTr("Cancel")
+                    Accessible.description: review.description
+                    onClicked: review.reject()
+                }
+                Item { Layout.fillWidth: true }
+                EmailButton {
+                    objectName: "emailAttachmentWarningContinue"
+                    text: qsTr("Choose destination…")
+                    Accessible.description: review.description
+                    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click(); }
+                    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
+                    onClicked: review.accept()
+                }
+            }
         }
     }
 
