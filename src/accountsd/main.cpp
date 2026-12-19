@@ -1,4 +1,5 @@
 #include "accounts_service.h"
+#include "contact_accounts_service.h"
 #include "accounts1_adaptor.h"
 #include "email_credential_lease_server.h"
 #include <QCoreApplication>
@@ -16,6 +17,14 @@ int main(int argc, char **argv) {
     auto vault = std::make_shared<HyprShelld::Accounts::SecretServiceVault>();
     HyprShelld::AccountsService service(
         bus, HyprShelld::Accounts::AccountStore::defaultPath(), vault);
+    HyprShelld::Accounts::ContactAccountsService contacts(
+        bus, HyprShelld::Accounts::AccountStore::defaultPath(), vault);
+    service.setContactsDependency([&contacts](const QString &account) {
+        return contacts.dependsOn(account);
+    });
+    if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1/Contacts"), &contacts,
+                            QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals))
+        return 1;
     const Accounts1Adaptor adaptor(&service);
     if (!bus.registerObject(QStringLiteral("/org/hyprshelld/Accounts1"), &service, QDBusConnection::ExportAdaptors)) return 1;
 

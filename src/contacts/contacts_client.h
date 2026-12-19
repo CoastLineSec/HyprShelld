@@ -18,6 +18,10 @@ public:
 signals:
     void finished(const QVariantMap &reply);
     void busyChanged();
+    void booksChanged();
+
+private slots:
+    void notifyBooksChanged() { emit booksChanged(); }
 
 private:
     QDBusConnection bus_;

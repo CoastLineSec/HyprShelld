@@ -136,6 +136,12 @@ ShellAppDialog {
                 }
             }
         }
+        EmailButton {
+            text: qsTr("Allow another address book…")
+            visible: !!root.contactBook?.granted
+            enabled: visible && !root.contactBook?.busy && !root.lifecycleBlocked
+            onClicked: root.contactBook.requestAccess()
+        }
         Caption {
             visible: !!root.contactBook
             text: root.contactBook?.error || (root.contactBook?.granted

@@ -128,12 +128,17 @@ int main(int argc, char **argv)
     ApplicationAvailabilityObserver authority(app, bus);
     Contacts::ContactsClient contacts(bus);
     Contacts::ContactsClient mailStore(bus);
+    Contacts::ContactsClient online(bus);
+    bus.connect(Contacts::engineName, Contacts::enginePath, Contacts::engineName, "BooksChanged",
+                &online, SLOT(notifyBooksChanged()));
     Contacts::ContactsPhoto photos;
     Contacts::ContactExchangeClient exchange([bus](const QVariantMap &op) {
         return Contacts::invokeContacts(bus, Contacts::encode(op));
     });
     ContactsLifecycle lifecycle(&authority);
-    lifecycle.setBusyProbe([&] { return contacts.busy() || mailStore.busy() || exchange.busy(); });
+    lifecycle.setBusyProbe([&] { return contacts.busy() || mailStore.busy() || online.busy() || exchange.busy(); });
+    QObject::connect(&online, &Contacts::ContactsClient::busyChanged, &lifecycle,
+                     &ContactsLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&mailStore, &Contacts::ContactsClient::busyChanged, &lifecycle,
                      &ContactsLifecycle::reconcileWindow, Qt::QueuedConnection);
     QObject::connect(&exchange, &Contacts::ContactExchangeClient::busyChanged, &lifecycle,
@@ -156,6 +161,7 @@ int main(int argc, char **argv)
         }
         engine.setInitialProperties({{"mailReview", QVariant::fromValue(&lifecycle)},
                                      {"mailStore", QVariant::fromValue(&mailStore)},
+                                     {"online", QVariant::fromValue(&online)},
                                      {"contactExchange", QVariant::fromValue(&exchange)},
                                      {"contacts", QVariant::fromValue(&contacts)}, {"contactPhoto", QVariant::fromValue(&photos)}});
         engine.loadFromModule("HyprShelld.Contacts", "Main");

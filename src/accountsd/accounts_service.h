@@ -53,6 +53,9 @@ public:
         ICloudDriveAdapter *icloudDrive = nullptr,
         Accounts::EmailConsumerBridge *emailConsumerBridge = nullptr);
     ~AccountsService() override;
+    void setContactsDependency(std::function<bool(const QString &)> check) {
+        contactsDependency_ = std::move(check);
+    }
 
     // Private in-process handoff to the AF_UNIX lease server. This snapshot
     // contains no credential bytes; the lease resolver separately reads the
@@ -195,6 +198,7 @@ private:
                                    const QString &code);
     static QString vaultError(Accounts::VaultStatus status);
 
+    std::function<bool(const QString &)> contactsDependency_;
     QDBusConnection bus_;
     Accounts::AccountStore store_;
     Accounts::AccountSnapshot saved_;

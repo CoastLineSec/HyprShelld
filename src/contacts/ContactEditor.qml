@@ -10,6 +10,7 @@ ColumnLayout {
 
     property var original: null
     property bool company: false
+    property string onlineBook: ""
     property bool dirty: false
     property var photoTool: null
     property string cardPhoto: ""
@@ -73,6 +74,11 @@ ColumnLayout {
             photo: cardPhoto, details: details.values(), lists: lists.values().map(row => row.value),
             emails: emails.values(), phones: phones.values(), addresses: addresses.values()
         };
+        if (onlineBook) {
+            delete card.lists;
+            delete card.favorite;
+            delete card.privateNote;
+        }
         if (original)
             card.id = original.id;
         return card;
@@ -344,6 +350,7 @@ ColumnLayout {
             }
             RowLayout {
                 Layout.fillWidth: true
+                visible: !root.onlineBook
                 Label {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -463,6 +470,7 @@ ColumnLayout {
             }
             Fields {
                 id: lists
+                visible: !root.onlineBook
                 key: "contactLists"
                 listNames: true
                 title: qsTr("Lists")
@@ -482,9 +490,10 @@ ColumnLayout {
                 Accessible.name: qsTr("Notes")
                 onTextChanged: root.dirty = true
             }
-            Heading { text: qsTr("Private note · On this device") }
+            Heading { visible: !root.onlineBook; text: qsTr("Private note · On this device") }
             ShellTextArea {
                 id: privateNote
+                visible: !root.onlineBook
                 objectName: "contactPrivateNote"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0

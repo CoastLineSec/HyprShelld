@@ -1,4 +1,5 @@
 #include "contact_store.h"
+#include "contact_sql.h"
 #include "email_recipients.h"
 #include "protocol.h"
 
@@ -41,38 +42,6 @@ QVariantMap unavailable() {
 QVariantMap stale() {
   return error("This contact changed or is no longer available. Reload it "
                "before editing.");
-}
-
-class Statement final {
-public:
-  Statement(sqlite3 *db, const char *sql) {
-    sqlite3_prepare_v2(db, sql, -1, &s_, nullptr);
-  }
-  ~Statement() { sqlite3_finalize(s_); }
-  Statement(const Statement &) = delete;
-  Statement &operator=(const Statement &) = delete;
-  bool bind(int i, const QByteArray &value) {
-    return s_ && sqlite3_bind_text(s_, i, value.constData(), value.size(),
-                                   SQLITE_TRANSIENT) == SQLITE_OK;
-  }
-  bool bind(int i, int value) {
-    return s_ && sqlite3_bind_int(s_, i, value) == SQLITE_OK;
-  }
-  int step() { return s_ ? sqlite3_step(s_) : SQLITE_ERROR; }
-  int number() { return sqlite3_column_int(s_, 0); }
-  QByteArray text(int column = 0) {
-    const auto *data = sqlite3_column_text(s_, column);
-    return data ? QByteArray(reinterpret_cast<const char *>(data),
-                             sqlite3_column_bytes(s_, column))
-                : QByteArray{};
-  }
-
-private:
-  sqlite3_stmt *s_ = nullptr;
-};
-
-bool execute(sqlite3 *db, const char *sql) {
-  return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
 }
 
 // Never follow a substituted directory, database or journal. Only the final
@@ -200,7 +169,28 @@ bool initialize(sqlite3 *db) {
       COMMIT;
     )SQL"))
       return false;
-  } else if (version != 3)
+    version = 3;
+  }
+  if (version == 3) {
+    if (!execute(db, R"SQL(
+      BEGIN IMMEDIATE;
+      CREATE TABLE books(key TEXT PRIMARY KEY, info TEXT NOT NULL, active INTEGER NOT NULL) STRICT;
+      CREATE TABLE records(
+        id TEXT PRIMARY KEY, book TEXT NOT NULL REFERENCES books(key) ON DELETE CASCADE,
+        remote TEXT NOT NULL, record TEXT NOT NULL, card TEXT NOT NULL, sort_key TEXT NOT NULL,
+        search_key TEXT NOT NULL, deleted INTEGER NOT NULL, pending INTEGER NOT NULL,
+        conflict INTEGER NOT NULL, UNIQUE(book,remote)
+      ) STRICT;
+      CREATE INDEX records_by_name ON records(book,sort_key,id);
+      CREATE TABLE book_grants(
+        profile TEXT NOT NULL, book TEXT NOT NULL REFERENCES books(key) ON DELETE CASCADE,
+        label TEXT NOT NULL, PRIMARY KEY(profile, book)
+      ) STRICT;
+      PRAGMA user_version=4;
+      COMMIT;
+    )SQL"))
+      return false;
+  } else if (version != 4)
     return false;
   return execute(db, "PRAGMA journal_mode=WAL");
 }
@@ -511,7 +501,7 @@ bool catalog(sqlite3 *db, QVariantMap &page, const QString &smartList,
   return true;
 }
 
-QVariantMap listCards(sqlite3 *db, const QJsonObject &r) {
+QVariantMap listCards(sqlite3 *db, const QJsonObject &r, bool onlineReady) {
   const auto offset =
       r.value("offset").isUndefined() ? 0 : r.value("offset").toInt(-1);
   const auto limit =
@@ -551,6 +541,16 @@ QVariantMap listCards(sqlite3 *db, const QJsonObject &r) {
     AND (?5='' OR instr(search_key,?5)>0)
     AND (?6=0 OR c.id IN (SELECT id FROM personal))
   )SQL";
+  if (onlineReady && r.value("unified").toBool() && filter == "all" &&
+      list.isEmpty() && smartList.isEmpty()) {
+    predicate.replace("FROM cards c", R"SQL(FROM (
+        SELECT id,card,deleted,favorite,sort_key,search_key FROM cards
+        UNION ALL
+        SELECT r.id,json_set(r.card,'$.bookKey',b.key,'$.bookLabel',json_extract(b.info,'$.label'),
+          '$.accountLabel',json_extract(b.info,'$.accountLabel')),0,0,r.sort_key,r.search_key
+        FROM records r JOIN books b ON b.key=r.book WHERE b.active=1 AND r.deleted=0
+    ) c)SQL");
+  }
   // A link is presentation metadata. Searches still find each matching
   // source and editing always targets exactly one record.
   if (unified)
@@ -1145,8 +1145,10 @@ QVariantMap ContactStore::transfer(const QJsonObject &request) {
             {"token", preview_.token},
             {"duplicates", duplicates}};
   }
-  if (restore && !execute(db_, "DELETE FROM cards;DELETE FROM "
-                               "smart_lists;DELETE FROM email_grants;"))
+  if (restore &&
+      !execute(db_,
+               "DELETE FROM cards;DELETE FROM "
+               "smart_lists;DELETE FROM email_grants;DELETE FROM book_grants;"))
     return unavailable();
   int imported = 0;
   for (qsizetype i = 0; i < prepared.size(); ++i) {
@@ -1167,11 +1169,52 @@ QVariantMap ContactStore::transfer(const QJsonObject &request) {
   return {{"ok", true}, {"imported", imported}, {"total", imported}};
 }
 
+bool ContactStore::ensureOpen() {
+  if (!db_)
+    db_ = openStore(dataDir_);
+  return db_ != nullptr;
+}
+
+QVariantMap ContactStore::copyLocalCard(const QVariantMap &input) {
+  auto card = importFields(QJsonObject::fromVariantMap(input));
+  QString search;
+  if (auto problem = normalize(card, search))
+    return error(problem);
+  const auto bytes = QJsonDocument(card).toJson(QJsonDocument::Compact);
+  if (bytes.size() > maxCardBytes ||
+      !writeCard(db_, card, search, bytes, true, true))
+    return unavailable();
+  return {{"ok", true}, {"card", card.toVariantMap()}};
+}
+
+QString ContactStore::searchKey(const QString &input) { return fold(input); }
+
+QVariantMap ContactStore::onlineFields(const QVariantMap &input,
+                                       QString *search) {
+  auto card = importFields(QJsonObject::fromVariantMap(input));
+  QString key;
+  if (normalize(card, key) ||
+      QJsonDocument(card).toJson(QJsonDocument::Compact).size() >
+          maxCardBytes - 2048)
+    return {};
+  if (search)
+    *search = key;
+  for (auto field :
+       {"id", "revision", "deleted", "favorite", "lists", "privateNote"})
+    card.remove(field);
+  return card.toVariantMap();
+}
+
 QVariantMap ContactStore::emailSuggestions(const QString &profile,
                                            bool revoke) {
   if (!validEmailProfile(profile))
     return error("Select an active email profile.");
   if (revoke) {
+    if (!ensureOpen())
+      return unavailable();
+    Statement clear(db_, "DELETE FROM book_grants WHERE profile=?1");
+    if (!clear.bind(1, profile.toUtf8()) || clear.step() != SQLITE_DONE)
+      return unavailable();
     const auto result = request(
         {{"action", "shareEmail"}, {"profile", profile}, {"allowed", false}});
     if (!result.value("ok").toBool())
@@ -1181,8 +1224,11 @@ QVariantMap ContactStore::emailSuggestions(const QString &profile,
     db_ = openStore(dataDir_);
   if (!db_)
     return unavailable();
-  Statement grant(db_, "SELECT 1 FROM email_grants WHERE profile=?1");
-  if (!grant.bind(1, profile.toLatin1()))
+  Statement grant(db_,
+                  "SELECT 1 FROM email_grants WHERE profile=?1 UNION ALL "
+                  "SELECT 1 FROM book_grants g JOIN books b ON b.key=g.book "
+                  "WHERE ?2 AND g.profile=?1 AND b.active=1 LIMIT 1");
+  if (!grant.bind(1, profile.toLatin1()) || !grant.bind(2, onlineReady_))
     return unavailable();
   const auto state = grant.step();
   if (state != SQLITE_ROW && state != SQLITE_DONE)
@@ -1194,9 +1240,15 @@ QVariantMap ContactStore::emailSuggestions(const QString &profile,
     // linked sources or expose any other card fields to the composer.
     Statement rows(db_, R"SQL(
       SELECT json_extract(card,'$.displayName'),json_extract(card,'$.emails')
-      FROM cards WHERE deleted=0 AND json_array_length(card,'$.emails')>0
+      FROM (SELECT card,sort_key,id FROM cards WHERE deleted=0 AND EXISTS
+            (SELECT 1 FROM email_grants WHERE profile=?1)
+            UNION ALL SELECT r.card,r.sort_key,r.id FROM records r JOIN books b ON b.key=r.book
+            JOIN book_grants g ON g.book=b.key WHERE ?2 AND g.profile=?1 AND b.active=1 AND r.deleted=0)
+      WHERE json_array_length(card,'$.emails')>0
       ORDER BY sort_key,id LIMIT 2000
     )SQL");
+    if (!rows.bind(1, profile.toLatin1()) || !rows.bind(2, onlineReady_))
+      return unavailable();
     QSet<QString> seen;
     qsizetype bytes = 0;
     while (candidates.size() < maximumEmailCandidates) {
@@ -1272,6 +1324,7 @@ QVariantMap ContactStore::request(const QVariantMap &request) {
     rollback.dismiss();
     return result;
   }
-  return action == "list" ? listCards(db_, r) : changeCard(db_, r);
+  return action == "list" ? listCards(db_, r, onlineReady_)
+                          : changeCard(db_, r);
 }
 } // namespace HyprShelld::Contacts

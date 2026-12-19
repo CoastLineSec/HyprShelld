@@ -10,6 +10,7 @@ ColumnLayout {
 
     required property var card
     property bool combined: false
+    property bool online: false
 
     function formatValue(row) {
         if (!["birthday", "anniversary", "otherDate"].includes(row.type))
@@ -143,7 +144,7 @@ ColumnLayout {
                             sourceComponent: LocationActions {
                                 objectName: "contactLocation" + row.index
                                 destination: row.modelData.value
-                                localAddress: true
+                                localAddress: !root.online
                             }
                         }
                     }

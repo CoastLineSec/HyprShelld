@@ -9,7 +9,9 @@ their sign-in state with their companion. You can connect several accounts,
 including accounts on different Nextcloud servers.
 
 Choose a provider card, then choose the service you want and review its access
-before connecting. Account identity, Calendar, Email and Files are independent:
+before connecting. Account identity, Calendar, Email, Files and Contacts have
+independent permissions. For [Contacts](#connect-an-address-book), use the
+separate CardDAV setup below.
 
 | Provider | Account / Calendar | Email | Files |
 | --- | --- | --- | --- |
@@ -63,13 +65,15 @@ With the qualified CalDAV backend, shared sources are available to
 Email connection remains a metadata/authentication probe until you separately
 enable it for [Emaild](emaild.md). Emaild creates a private profile without
 requesting folders or messages. Choose [Sync inbox](emaild.md#check-your-inbox)
-in Emaild to load the account's folders and Inbox headers. Files has no consumer and
-contacts are not accessed. You do not need a separate HyprShelld cloud account.
+in Emaild to load the account's folders and Inbox headers. Files has no consumer.
+Connecting Email leaves address books alone. You do not need a separate
+HyprShelld cloud account.
 
 ## What applications can use today
 
 | Connection | Available to applications now | What remains separate |
 | --- | --- | --- |
+| Contacts | [Contactsd](contactsd.md) syncs selected Fastmail and custom CardDAV books. Writable books accept offline edits. | Approve suggestions separately for each Emaild sending profile and address book. |
 | Shared CalDAV calendars | Calendard and compatible Evolution Data Server clients can use the exact managed calendar sources after you enable sharing. | Google and Microsoft provider-API calendars are connected but are not yet published to an event-sync consumer. |
 | Email | Enable Emaild separately. Manual refreshes and optional [scheduled inbox checks](emaild.md#schedule-inbox-checks) support IMAP, Proton Mail Bridge, Gmail API, Graph Mail and Fastmail JMAP. [All Inboxes, All Sent and All Trash](emaild.md#check-your-inbox) combine mail across accounts. [Search synced mail](emaild.md#search-synced-mail) checks saved headers and cached text locally. You can [mark messages as read or unread and manage stars](emaild.md#mark-messages-and-manage-stars) individually or in batches. You can also [archive, move and restore messages](emaild.md#organize-messages). | Emaild loads formatted mail on demand with a plain-text fallback and keeps a bounded [offline copy](emaild.md#read-a-message). Remote content stays blocked. You can [download and save received attachments](emaild.md#download-received-attachments) on demand. [Replies and forwards](emaild.md#reply-or-forward-a-message) stay in the selected account’s local drafts. [Default From addresses](emaild.md#choose-a-from-address) are available for Gmail and Fastmail JMAP. Browser-connected Gmail, Microsoft and Fastmail JMAP accounts can [send a confirmed message](emaild.md#send-a-message) and sync its Sent copy. [Send with SMTP](emaild.md#send-with-smtp) using a verified outgoing email address on IMAP/SMTP or Proton Mail Bridge accounts. |
 | Files | No file consumer, mount or offline copy is enabled. The connection check validates only the bounded provider resource or WebDAV root described on its service card. | Listing, opening, transfers, sharing, mounts, conflict handling and offline synchronization belong to the future Files application and its adapters. |
@@ -80,6 +84,37 @@ quiesces its engine and retains its profiles; it does not remove an account or
 disconnect Email. Use the service card's own sharing, Emaild access or
 disconnect control when you intend to change account access. Searchd does not
 index cloud account metadata or content merely because a connection is saved.
+
+## Connect an address book
+
+1. In **Settings → Online Accounts**, choose **Add Contacts account**. If
+   you have already connected address books, choose **Contacts accounts**,
+   then **Add Contacts account**. To link Contacts to an existing Fastmail or
+   compatible custom account, select that account and choose **Connect Contacts**
+   on its Contacts card.
+2. Give the connection a name. For Fastmail, enter your Fastmail username and
+   an app password with Contacts access. For **Custom CardDAV server**, check
+   the HTTPS server or address book URL before entering your username and
+   password. Use a dedicated app password when available.
+3. Choose **Find address books**. Review the book names and edit permissions.
+   Select only the books you want and choose **Connect**. Settings stores the
+   credential in the system keyring.
+4. In [Contacts](contactsd.md), open **Organize → Online address books**.
+   Choose a book and **Sync now**. Sync can upload changes from writable
+   books. Sharing suggestions with Emaild requires a separate approval.
+
+**Contacts accounts** lets you change selected books, pause, resume, reconnect
+or disconnect each Contacts connection. Pausing retains downloaded contacts
+and pending edits. Resuming lets those edits upload during sync. Use
+**Reconnect** to discover additional books or replace a credential. Review
+pending edits first.
+
+Disconnect Contacts before removing a linked account. Disconnecting revokes
+the local grant and queues its credential for removal. A locked keyring can
+delay cleanup. Deselecting or disconnecting a book removes unchanged local
+copies when Contacts refreshes its book list. Recover pending edits with
+**Save a local copy**. Remote contacts stay on the server. For provider-side
+revocation, remove the app password in the provider's account settings.
 
 ## Before connecting
 

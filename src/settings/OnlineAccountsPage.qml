@@ -10,6 +10,17 @@ Page {
     objectName: "onlineAccountsPage"
     font.family: ShellTheme.fontFamily
     property bool serviceAvailable: false
+    property var contactAccounts: null
+    readonly property var contactAccount: contactsDialog.accounts.find(row => row.id === selectedAccountId)
+    readonly property bool canLinkContacts: !!contactAccounts && !!selectedAccount
+        && ["fastmail", "custom", "caldav", "webdav"].includes(selectedAccount.provider)
+
+    AccountContactsDialog {
+        id: contactsDialog
+        client: root.contactAccounts
+        available: !!client && root.serviceAvailable && root.storeReady && root.visible
+        controlsEnabled: root.controlsEnabled
+    }
     property bool storeReady: false
     property bool googleAvailable: false
     property bool microsoftAvailable: false
@@ -852,10 +863,20 @@ Page {
                         highlighted: true
                         onClicked: root.openAdd("")
                     }
+                    ShellButton {
+                        objectName: "onlineAccountsContactsManage"
+                        visible: !!root.contactAccounts
+                        enabled: root.controlsEnabled
+                        text: contactsDialog.accounts.length
+                            ? qsTr("Contacts accounts (%1)…").arg(contactsDialog.accounts.length)
+                            : qsTr("Add Contacts account…")
+                        onClicked: contactsDialog.openFor(null)
+                        onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                    }
                     Label {
                         objectName: "onlineAccountsEmptyState"
                         Layout.fillWidth: true
-                        visible: root.accounts.length === 0
+                        visible: root.accounts.length === 0 && contactsDialog.accounts.length === 0
                         text: qsTr("No accounts connected yet. Calendar sharing is a separate opt-in. You can add Email and Files connections here, but no mail app, file app, mount, sync, transfer, or indexing starts automatically.")
                         font.pixelSize: 12
                         color: ShellTheme.onSurfaceMuted
@@ -1341,6 +1362,31 @@ Page {
                         }
 
                         AccountServiceCard {
+                            objectName: "onlineAccountsContacts"
+                            visible: root.canLinkContacts
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 1
+                            Layout.columnSpan: servicesGrid.columns
+                            title: qsTr("Contacts")
+                            iconName: "contacts"
+                            statusText: !contactsDialog.loaded ? qsTr("Unavailable")
+                                : !root.contactAccount ? qsTr("Not connected")
+                                : root.contactAccount.paused ? qsTr("Paused") : qsTr("Connected")
+                            statusTone: root.contactAccount && !root.contactAccount.paused ? "positive" : "neutral"
+                            summaryText: root.contactAccount
+                                ? qsTr("Sync selected address books in Contacts. Disconnect Contacts before removing this account.")
+                                : qsTr("Choose CardDAV address books with a separate app password.")
+                            ShellButton {
+                                objectName: "onlineAccountsContactsConnect"
+                                text: root.contactAccount ? qsTr("Choose address books…") : qsTr("Connect Contacts…")
+                                enabled: root.selectedUsable && contactsDialog.ready
+                                onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
+                                onClicked: contactsDialog.openFor(root.selectedAccount)
+                            }
+                        }
+
+                        AccountServiceCard {
                             objectName: "onlineAccountsSecurity"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -1526,6 +1572,7 @@ Page {
                                 text: root.selectedAccount && root.selectedAccount.removalPending ? qsTr("Retry removal") : qsTr("Remove from this computer")
                                 implicitHeight: 44
                                 enabled: root.controlsEnabled && root.selectedAccount !== null && !root.selectedAccount.busy
+                                    && !root.contactAccount
                                 onActiveFocusChanged: if (activeFocus) root.revealFocused(this)
                                 onClicked: {
                                     if (!enabled) return;

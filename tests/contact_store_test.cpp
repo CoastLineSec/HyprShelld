@@ -312,6 +312,7 @@ private slots:
     QCOMPARE(
         sqlite3_exec(
             db,
+            "DROP TABLE book_grants; DROP TABLE records; DROP TABLE books; "
             "DROP TABLE email_grants; DROP TABLE smart_lists; DROP TABLE "
             "memberships; DROP TABLE "
             "personal; DROP TABLE links;"

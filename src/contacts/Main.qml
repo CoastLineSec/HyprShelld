@@ -9,6 +9,7 @@ ApplicationWindow {
     id: root
 
     required property var contacts
+    property var online: null
     required property var contactPhoto
     required property var contactExchange
     required property var mailStore
@@ -39,10 +40,29 @@ ApplicationWindow {
         value: CompositorClient.appearanceValues["hyprland.animations.enabled"] !== false
     }
 
+    property bool refreshBooks: false
+    Connections {
+        target: root.online
+        function onBooksChanged() { root.refreshBooks = true; }
+    }
+    Timer {
+        interval: 80
+        running: root.refreshBooks && view.ready && !view.editing && !view.linking
+        onTriggered: {
+            root.refreshBooks = false;
+            if (view.selected?.bookKey) {
+                view.selected = null;
+                view.viewing = false;
+            }
+            view.reload();
+        }
+    }
+
     ContactsView {
         id: view
         anchors.fill: parent
         contacts: root.contacts
+        online: root.online
         photoTool: root.contactPhoto
         exchange: root.contactExchange
         mailStore: root.mailStore

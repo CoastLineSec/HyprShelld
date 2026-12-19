@@ -13,11 +13,29 @@ Item {
     property bool lifecycleBlocked: false
     property var photoTool: null
     property var exchange: null
+    property var online: null
+    function openBooks(card) {
+        if (online && !online.busy && !editing && !linking)
+            booksDialog.show(card);
+    }
+    ContactBooks {
+        id: booksDialog
+        online: root.online
+        photoTool: root.photoTool
+        blocked: root.lifecycleBlocked
+        onClosed: Qt.callLater(() => {
+            if (root.selected?.bookKey) {
+                root.selected = null;
+                root.viewing = false;
+            }
+            root.reload();
+        })
+    }
     property var mailStore: null
     property var mailReview: null
     function manageEmail() { mailSheet.start({action: "manage"}); }
     function reviewEmail(request): bool {
-        if (!mailReview || !mailStore || mailStore.busy || lifecycleBlocked || editing || writing || linking ||
+        if (!mailReview || !mailStore || mailStore.busy || online?.busy || booksDialog.active || lifecycleBlocked || editing || writing || linking ||
             exchanging || library.visible || mailSheet.visible || linkReview.visible || trash.visible)
             return false;
         if (request.action === "import") {
@@ -34,6 +52,7 @@ Item {
 
     ContactMail {
         id: mailSheet
+        online: root.online
         store: root.mailStore
         bridge: root.mailReview
         onShowCard: (card, address) => {
@@ -143,10 +162,10 @@ Item {
     property var pending: null
     property bool closeAfterDiscard: false
     readonly property bool writing: !!pending && pending.action !== "list"
-    readonly property bool unsavedChanges: writing || (editing && editor.dirty)
+    readonly property bool unsavedChanges: writing || (editing && editor.dirty) || booksDialog.unsavedChanges
     readonly property bool compact: width < 760
     readonly property bool threePanes: width >= 1000
-    readonly property bool ready: !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
+    readonly property bool ready: !booksDialog.active && !mailSheet.visible && !root.exchanging && !pending && !contacts.busy && !lifecycleBlocked
         && !discard.visible && !trash.visible && !linkReview.visible && !editor.pickingPhoto
     readonly property var filters: [qsTr("All Contacts"), qsTr("Favorites"), qsTr("Trash"), qsTr("My Card")]
     signal closeRequested()
@@ -165,7 +184,8 @@ Item {
         if (editing || !ready)
             return;
         request({action: "list", filter: ["all", "favorites", "trash", "me"][filterIndex],
-            list: listName, smartList: smartName, unified: !linking,
+            list: listName, smartList: smartName,
+            unified: !linking && filterIndex === 0 && !listName && !smartName,
             query: search.text, offset: offset, limit: 100});
     }
 
@@ -191,7 +211,7 @@ Item {
         if (editing || !ready)
             return;
         if (linking) {
-            if (card.id === linking.id || card.deleted || linking.linkedIds?.includes(card.id)) {
+            if (card.bookKey || card.id === linking.id || card.deleted || linking.linkedIds?.includes(card.id)) {
                 error = qsTr("Choose another active contact outside this group.");
                 return;
             }
@@ -205,7 +225,7 @@ Item {
     }
 
     function edit(card) {
-        if (!ready || editing || card?.deleted || linking || library.visible)
+        if (!ready || editing || card?.bookKey || card?.deleted || linking || library.visible)
             return;
         searchTimer.stop();
         error = "";
@@ -226,7 +246,7 @@ Item {
     }
 
     function requestClose(): bool {
-        if (mailSheet.visible || exchanging || writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
+        if (booksDialog.active || mailSheet.visible || exchanging || writing || discard.visible || trash.visible || editor.pickingPhoto || linkReview.visible || library.visible)
             return false;
         if (!unsavedChanges)
             return true;
@@ -343,7 +363,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: !mailSheet.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
+        enabled: !booksDialog.active && !mailSheet.visible && !root.exchanging && !root.editing && !root.writing && !trash.visible
         onActivated: {
             root.viewing = false;
             search.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -357,7 +377,7 @@ Item {
     }
     Shortcut {
         sequence: "Ctrl+E"
-        enabled: root.ready && !root.editing && !!root.selected && !root.selected.deleted && (!root.linked.length || root.source > 0)
+        enabled: root.ready && !root.editing && !!root.selected && !root.selected.bookKey && !root.selected.deleted && (!root.linked.length || root.source > 0)
             && (!root.compact || root.viewing)
         onActivated: root.edit(root.sourceCard)
     }
@@ -508,6 +528,15 @@ Item {
                             onClicked: root.filterBy(index)
                         }
                     }
+                    ShellItemDelegate {
+                        objectName: "contactsOnlineBooks"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: !!root.online
+                        enabled: root.ready && !root.editing && !root.linking
+                        text: qsTr("Online books…")
+                        onClicked: root.openBooks(null)
+                    }
                     Item { Layout.fillHeight: true }
                     Label {
                         Layout.fillWidth: true
@@ -520,7 +549,7 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: qsTr("These contacts are stored only on this computer.")
+                        text: qsTr("New contacts are local unless you add them in an online book.")
                         color: ShellTheme.onSurfaceMuted
                         wrapMode: Text.Wrap
                     }
@@ -619,7 +648,7 @@ Item {
                                     Label {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        text: person.modelData.organization !== person.modelData.displayName && person.modelData.organization
+                                        text: person.modelData.bookLabel || person.modelData.organization !== person.modelData.displayName && person.modelData.organization
                                             || person.modelData.emails[0]?.value || person.modelData.phones[0]?.value || ""
                                         visible: !!text && text !== person.modelData.displayName
                                         elide: Text.ElideRight
@@ -716,13 +745,32 @@ Item {
                         text: qsTr("Choose a source above to edit or delete a card.")
                         color: ShellTheme.onSurfaceMuted
                     }
+                    RowLayout {
+                        visible: !!root.selected?.bookKey
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: [root.selected?.accountLabel, root.selected?.bookLabel].filter(Boolean).join(" · ")
+                            textFormat: Text.PlainText
+                            color: ShellTheme.onSurfaceMuted
+                        }
+                        ShellButton {
+                            objectName: "contactsOpenBook"
+                            text: qsTr("Open book")
+                            enabled: root.ready && !root.linking
+                            onClicked: root.openBooks(root.selected)
+                        }
+                    }
                     ContactCard {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: 0
                         visible: !root.editing && !!root.selected
                         enabled: root.ready && !root.linking
-                        combined: root.linked.length > 0 && root.source === 0
+                        online: !!root.selected?.bookKey
+                        combined: online || (root.linked.length > 0 && root.source === 0)
                         card: root.displayCard
                         onEditRequested: root.edit(root.sourceCard)
                         onFavoriteRequested: root.request({action: "save",

@@ -23,6 +23,8 @@ target_link_libraries(
 qt_add_executable(
     hyprshelld-settings
     main.cpp
+    contact_accounts_client.cpp
+    contact_accounts_client.h
 )
 
 qt_add_qml_module(
@@ -39,6 +41,7 @@ qt_add_qml_module(
         SettingsSectionBackground.qml
         SettingsTabBar.qml
         SettingsTabButton.qml
+        AccountContactsDialog.qml
         AccountFilesDialog.qml
         AccountICloudDriveDialog.qml
         AccountMailDialog.qml
@@ -184,7 +187,9 @@ qt_add_qml_module(
 target_link_libraries(
     hyprshelld-settings
     PRIVATE
+        Qt6::Concurrent
         Qt6::Gui
+        hyprshelld-application-gate
         Qt6::Qml
         Qt6::Quick
         Qt6::QuickControls2
@@ -196,6 +201,7 @@ target_link_libraries(
 target_compile_definitions(
     hyprshelld-settings
     PRIVATE
+        HYPRSHELLD_ACCOUNTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd"
         HYPRSHELLD_SETTINGS_DESKTOP_ID="${HYPRSHELLD_SETTINGS_DESKTOP_ID}"
 )
 

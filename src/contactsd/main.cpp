@@ -9,10 +9,40 @@
 #include <QDBusContext>
 #include <QDBusServiceWatcher>
 #include <QStandardPaths>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include <QTimer>
 #include <sys/stat.h>
 
 namespace HyprShelld::Contacts {
+
+namespace {
+constexpr auto accountsBus = "org.hyprshelld.Accounts1";
+constexpr auto addressPath = "/org/hyprshelld/Accounts1/Contacts";
+constexpr auto addressInterface = "org.hyprshelld.Accounts.Contacts1";
+
+QVariantMap accountOperation(const QVariantMap &request)
+{
+    auto bus = QDBusConnection::sessionBus();
+    auto *registry = bus.interface();
+    const auto unavailable = failure(QObject::tr("Online Accounts did not confirm the result. Sync again to check the server."));
+    if (!registry || !registry->startService(accountsBus).isValid())
+        return unavailable;
+    const auto owner = registry->serviceOwner(accountsBus).value();
+    if (!isSessionBusPeer(bus,owner,"hyprshelld-accountsd.service",HYPRSHELLD_ACCOUNTSD_PATH))
+        return unavailable;
+    auto call = QDBusMessage::createMethodCall(owner,addressPath,addressInterface,"Transfer");
+    call.setAutoStartService(false);
+    call << encode(request);
+    const auto reply = bus.call(call,QDBus::Block,60000);
+    if (reply.type()!=QDBusMessage::ReplyMessage || reply.signature()!="ay" ||
+        reply.service()!=owner || registry->serviceOwner(accountsBus).value()!=owner)
+        return unavailable;
+    const auto result = Components::parseStrictJsonObject(reply.arguments().first().toByteArray(),{responseLimit,24});
+    if (!result || !result.value->value("ok").isBool()) return unavailable;
+    return result.value->toVariantMap();
+}
+} // namespace
 
 class Engine final : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -20,14 +50,14 @@ class Engine final : public QObject, protected QDBusContext {
 
 public:
     explicit Engine(ApplicationAvailabilityObserver &authority, const QString &directory)
-        : authority_(authority), store_(directory)
+        : authority_(authority), store_(directory), directory_(directory)
     {
         disableTimeout_.setSingleShot(true);
         connect(&disableTimeout_, &QTimer::timeout, &authority_,
                 &ApplicationAvailabilityObserver::refresh);
         idle_.setInterval(120000);
         connect(&idle_, &QTimer::timeout, this, [this] {
-            if (!sharing_)
+            if (!sharing_ && !working_)
                 qApp->quit();
         });
         auto *mail = new QDBusServiceWatcher(emaildBus, QDBusConnection::sessionBus(),
@@ -40,6 +70,23 @@ public:
             }
         });
         connect(&authority_, &ApplicationAvailabilityObserver::changed, this, &Engine::invalidate);
+        auto bus=QDBusConnection::sessionBus();
+        bus.connect(accountsBus,addressPath,addressInterface,"Changed",this,SLOT(accountsChanged()));
+        auto *accounts = new QDBusServiceWatcher(accountsBus,bus,QDBusServiceWatcher::WatchForOwnerChange,this);
+        connect(accounts,&QDBusServiceWatcher::serviceOwnerChanged,this,
+                [this](const QString &,const QString &old,const QString &current) {
+            if (!old.isEmpty()) {
+                store_.setOnlineReady(false);
+                invalidate();
+            }
+            if (!current.isEmpty()) accountsChanged();
+        });
+        connect(&authority_, &ApplicationAvailabilityObserver::changed, this, [this] {
+            if (!started_ && authority_.state().enabled && authority_.state().available) {
+                started_=true;
+                QTimer::singleShot(0,this,&Engine::accountsChanged);
+            }
+        });
         idle_.start();
     }
 
@@ -57,8 +104,22 @@ public slots:
         const auto parsed = Components::parseStrictJsonObject(operation, {requestLimit, 12});
         if (!parsed)
             return encode(failure(tr("Invalid contact request.")));
-        const auto result = store_.request(parsed.value->toVariantMap());
         const auto action = parsed.value->value("action").toString();
+        if (action=="books" || action=="sync" || action.endsWith("Online") || action=="onlineGrants") {
+            if (working_) {
+                if (action=="books" && background_ && waiting_.isEmpty()) {
+                    setDelayedReply(true);
+                    waiting_.append(message());
+                    return {};
+                }
+                return encode(failure(tr("An address book is updating. Try again shortly.")));
+            }
+            setDelayedReply(true);
+            waiting_.append(message());
+            runOnline(parsed.value->toVariantMap(),false);
+            return {};
+        }
+        const auto result = store_.request(parsed.value->toVariantMap());
         if (result.value("ok").toBool() && (action == "save" || action == "trash" || action == "restore"
             || action == "shareEmail" || action == "restoreBackup" || action == "import"))
             invalidate();
@@ -85,7 +146,7 @@ public slots:
 
     bool PrepareDisable()
     {
-        if (!configCaller())
+        if (!configCaller() || working_)
             return false;
         // A failed configuration transaction may never send CancelDisable.
         disableTimeout_.start(15000);
@@ -101,7 +162,56 @@ public slots:
         }
     }
 
+private slots:
+    void accountsChanged()
+    {
+        store_.setOnlineReady(false);
+        invalidate();
+        if (!authority_.state().enabled || disableTimeout_.isActive())
+            return;
+        if (working_) {
+            refreshPending_=true;
+            return;
+        }
+        runOnline({{"action","books"}},true);
+    }
+
 private:
+    void runOnline(const QVariantMap &request, bool background)
+    {
+        working_=true;
+        background_=background;
+        auto *job=new QFutureWatcher<QVariantMap>(this);
+        connect(job,&QFutureWatcher<QVariantMap>::finished,this,[this,job,request] {
+            auto result=job->future().takeResult();
+            job->deleteLater();
+            const auto action=request.value("action").toString();
+            if (action=="books" && !refreshPending_)
+                store_.setOnlineReady(result.value("ok").toBool());
+            auto bus=QDBusConnection::sessionBus();
+            if (!authority_.state().enabled || !authority_.state().available)
+                result=failure(tr("Contacts is unavailable."));
+            auto bytes=encode(result);
+            if (bytes.size()>responseLimit) bytes=encode(failure(tr("Choose a smaller page of contacts.")));
+            for (const auto &call:std::as_const(waiting_))
+                bus.send(call.createReply(QVariant(bytes)));
+            waiting_.clear();
+            working_=false;
+            if (action!="listOnline" && action!="onlineGrants")
+                invalidate();
+            if (background_ && bus.interface()) {
+                const auto app = bus.interface()->serviceOwner(contactsdBus).value();
+                if (!app.isEmpty())
+                    bus.send(QDBusMessage::createTargetedSignal(app,enginePath,engineName,"BooksChanged"));
+            }
+            if (std::exchange(refreshPending_,false)) accountsChanged();
+        });
+        job->setFuture(QtConcurrent::run([dir=directory_,request] {
+            ContactStore worker(dir);
+            return worker.online(request,accountOperation);
+        }));
+    }
+
     void invalidate()
     {
         if (subscriber_.isEmpty())
@@ -121,6 +231,9 @@ private:
     ContactStore store_;
     QTimer disableTimeout_;
     QTimer idle_;
+    QString directory_;
+    QList<QDBusMessage> waiting_;
+    bool started_=false, working_=false, background_=false, refreshPending_=false;
     QString subscriber_;
     bool sharing_ = false;
 };

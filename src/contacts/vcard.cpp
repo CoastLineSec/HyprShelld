@@ -5,6 +5,7 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QSet>
+#include <QUuid>
 #include <algorithm>
 #include <cctype>
 
@@ -579,6 +580,167 @@ QByteArray write(const QVariantMap &card, int version) {
   }
   line("END", "VCARD");
   if (output.size() > maxCardSize || output.contains('\0'))
+    return {};
+  return output;
+}
+
+namespace {
+struct Property {
+  QByteArray line;
+  QString name;
+  QString group;
+  QString category;
+};
+
+QString category(const QString &name) {
+  if (name == "X-ABSHOWAS")
+    return "KIND";
+  if (name == "X-ANNIVERSARY")
+    return "ANNIVERSARY";
+  if (name == "X-PRONOUNS")
+    return "PRONOUNS";
+  if (name == "X-ABRELATEDNAMES")
+    return "RELATED";
+  return name;
+}
+
+// Preserve complete property lines, including unrecognized TYPE parameters,
+// extensions, provider labels and the original photo when it was not edited.
+QList<Property> properties(const QByteArray &data) {
+  if (data.isEmpty() || data.size() > maxCardSize || data.contains('\0') ||
+      !data.isValidUtf8())
+    return {};
+  QByteArray unfolded = data;
+  unfolded.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
+  if (unfolded.contains('\r'))
+    return {};
+  QList<Property> rows;
+  QMap<QString, QString> groups;
+  for (const auto &line : unfolded.split('\n')) {
+    if (line.isEmpty())
+      continue;
+    const auto field =
+        line.left(line.indexOf(':')).split(';').first().toUpper();
+    const auto index = field.indexOf('.');
+    const auto name = QString::fromLatin1(field.mid(index + 1));
+    const auto group =
+        index < 0 ? QString{} : QString::fromLatin1(field.left(index));
+    if (name.isEmpty() || !line.contains(':') || rows.size() >= 514)
+      return {};
+    if (name == "BEGIN" && !rows.isEmpty())
+      return {};
+    if (!rows.isEmpty() && rows.last().name == "END")
+      return {};
+    rows.append({line, name, group, category(name)});
+    if (!group.isEmpty() && name != "X-ABLABEL" && !groups.contains(group))
+      groups.insert(group, category(name));
+  }
+  if (rows.isEmpty() || rows.first().line.toUpper() != "BEGIN:VCARD" ||
+      rows.last().line.toUpper() != "END:VCARD")
+    return {};
+  for (auto &row : rows)
+    if (row.name == "X-ABLABEL")
+      row.category = groups.value(row.group, "X-ABLABEL");
+  return rows;
+}
+
+QMap<QString, QList<QByteArray>> comparable(const QList<Property> &rows) {
+  QMap<QString, QList<QByteArray>> values;
+  for (const auto &row : rows)
+    values[row.category].append(row.group.isEmpty()
+                                    ? row.line
+                                    : row.line.mid(row.line.indexOf('.') + 1));
+  return values;
+}
+} // namespace
+
+QVariantMap providerIdentity(const QByteArray &original) {
+  QString uid;
+  bool group = false;
+  int version = 0;
+  for (const auto &row : properties(original)) {
+    if (row.name == "VERSION") {
+      const auto line = row.line.toUpper();
+      if (version || (line != "VERSION:3.0" && line != "VERSION:4.0"))
+        return {};
+      version = line.endsWith("4.0") ? 4 : 3;
+    } else if (row.name == "UID") {
+      Field field;
+      if (!readField(row.line, field) || !uid.isEmpty())
+        return {};
+      uid = field.raw.trimmed();
+      if (uid.isEmpty() || uid.size() > 1024 || uid.contains('\n'))
+        return {};
+    } else if (row.name == "KIND" || row.name == "X-ADDRESSBOOKSERVER-KIND")
+      group |= row.line.toLower().endsWith(":group");
+  }
+  if (!version || uid.isEmpty())
+    return {};
+  return {{"uid", uid}, {"version", version}, {"group", group}};
+}
+
+QByteArray writeProvider(const QVariantMap &card, int version,
+                         const QByteArray &original, const QString &newUid) {
+  if (original.isEmpty()) {
+    const auto uuid = QUuid::fromString(newUid.mid(9));
+    if (uuid.isNull() ||
+        "urn:uuid:" + uuid.toString(QUuid::WithoutBraces) != newUid)
+      return {};
+    auto data = write(card, version);
+    if (data.isEmpty())
+      return {};
+    data.insert(data.indexOf("\r\nFN:") + 2, "UID:" + newUid.toUtf8() + "\r\n");
+    return data.size() <= maxCardSize ? data : QByteArray{};
+  }
+  const auto identity = providerIdentity(original);
+  if (identity.isEmpty() || identity.value("group").toBool())
+    return {};
+  version = identity.value("version").toInt();
+  const auto previous = parse(original).value("cards").toList();
+  if (previous.size() != 1)
+    return {};
+  const auto canonical = properties(write(previous.first().toMap(), version));
+  const auto desired = properties(write(card, version));
+  if (canonical.isEmpty() || desired.isEmpty())
+    return {};
+  const auto before = comparable(canonical);
+  const auto after = comparable(desired);
+  QSet<QString> changed;
+  for (const auto &name : before.keys() + after.keys())
+    if (before.value(name) != after.value(name))
+      changed.insert(name);
+
+  QByteArray output;
+  QSet<QString> groups;
+  for (const auto &row : properties(original)) {
+    if (row.name == "END" || changed.contains(row.category))
+      continue;
+    groups.insert(row.group);
+    fold(output, QString::fromUtf8(row.line));
+  }
+  QMap<QString, QString> replacements;
+  int counter = 0;
+  for (const auto &row : desired) {
+    if (!changed.contains(row.category))
+      continue;
+    auto line = row.line;
+    if (!row.group.isEmpty()) {
+      if (!replacements.contains(row.group)) {
+        QString name;
+        do {
+          name = "ITEM" + QString::number(++counter);
+        } while (groups.contains(name));
+        groups.insert(name);
+        replacements.insert(row.group, name);
+      }
+      line = replacements.value(row.group).toLatin1() +
+             line.mid(line.indexOf('.'));
+    }
+    fold(output, QString::fromUtf8(line));
+  }
+  output += "END:VCARD\r\n";
+  if (output.size() > maxCardSize || providerIdentity(output) != identity ||
+      parse(output).value("cards").toList().size() != 1)
     return {};
   return output;
 }

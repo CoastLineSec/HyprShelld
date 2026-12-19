@@ -108,3 +108,36 @@ addresses from the approved source are shared. A one-time selection shares
 just the chosen address. Choose **Organize → Emaild access** to review
 profiles or revoke access. Restoring a backup clears approvals. Recent
 recipients and existing drafts are managed separately in Emaild.
+
+## Work with online contacts
+
+Go to **Settings → Online Accounts** to connect Contacts and choose the
+address books you want. Then open **Organize → Online address books**
+in Contacts, select a book and choose **Sync now**. Connecting a book
+checks its metadata. Sync downloads the people. The main All Contacts
+view includes active books and identifies the source of each online card.
+
+Use **New contact** inside a writable book to add someone there. The main
+window's new contact action saves on this device. Book edits and deletions
+are queued locally, including across restarts. Choose **Sync now** again
+to send changes and check the server. A sync processes up to 50 queued
+changes. Check the pending count before disconnecting. A read-only book
+does not allow changes. Sharing a vCard and backing up local contacts do
+not change the server.
+
+If two versions differ, review them before choosing **Use server**,
+**Keep mine**, **Keep both** or **Merge**. The available choices depend
+on whether either version has been deleted. A server edit may change
+the effect of a pending deletion. Review the confirmation before
+applying your choice. Sync again to send any remaining changes.
+
+Pausing a book stops transfers and removes it from suggestions. If you
+disconnect a book with pending work, use **Save a local copy** for each
+pending card. Disconnecting does not delete contacts on the server.
+Local backups exclude online data and access permissions.
+
+To use a book in Emaild, select it when approving the sending profile
+in Contacts. Each approval covers one book. Use **Allow another address
+book** in Emaild to add another. **Organize → Emaild access** lets you
+revoke individual books. Revoking in Emaild removes all book approvals
+for the selected sending profile.

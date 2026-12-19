@@ -199,7 +199,7 @@ bool validCredential(const Credential &credential)
         }
         return true;
     }
-    if (credential.providerId == "webdav-password") {
+    if (credential.providerId == "webdav-password" || credential.providerId == "carddav-password") {
         return credential.authorities.isEmpty() && !credential.issuer.isEmpty()
             && validWebDavRoot(QStringLiteral("webdav"), credential.issuer)
             && credential.refreshToken.isEmpty() && credential.dpopKey.isEmpty()
@@ -487,15 +487,17 @@ VaultResult parseCredential(const QByteArray &bytes)
         return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
                                            : VaultResult{VaultStatus::Invalid, {}};
     }
-    if (object.value("version") == QJsonValue(6)) {
-        if (object.size() != 5 || object.value("provider") != QJsonValue("webdav-password")
+    if (object.value("version") == QJsonValue(6) || object.value("version") == QJsonValue(10)) {
+        const QString provider = object.value("version") == QJsonValue(6)
+            ? QStringLiteral("webdav-password") : QStringLiteral("carddav-password");
+        if (object.size() != 5 || object.value("provider") != QJsonValue(provider)
             || !object.value("loginName").isString() || !object.value("passwordBase64").isString()
             || !object.value("issuer").isString()) return {VaultStatus::Invalid, {}};
         const auto encoded = object.value("passwordBase64").toString().toLatin1();
         const auto decoded = QByteArray::fromBase64Encoding(encoded, QByteArray::AbortOnBase64DecodingErrors);
         if (!decoded || decoded.decoded.toBase64() != encoded) return {VaultStatus::Invalid, {}};
         Credential credential{object.value("loginName").toString(), decoded.decoded};
-        credential.providerId = "webdav-password";
+        credential.providerId = provider;
         credential.issuer = object.value("issuer").toString();
         return validCredential(credential) ? VaultResult{VaultStatus::Ready, credential}
                                            : VaultResult{VaultStatus::Invalid, {}};
@@ -584,8 +586,9 @@ QByteArray serializeCredential(const Credential &credential)
         object = {{"version", 7}, {"provider", "mail-password"}, {"loginName", credential.loginName},
             {"passwordBase64", QString::fromLatin1(credential.password.toBase64())},
             {"authorities", authorities}, {"issuer", ""}};
-    } else if (credential.providerId == "webdav-password") {
-        object = {{"version", 6}, {"provider", "webdav-password"}, {"loginName", credential.loginName},
+    } else if (credential.providerId == "webdav-password" || credential.providerId == "carddav-password") {
+        object = {{"version", credential.providerId == "webdav-password" ? 6 : 10},
+            {"provider", credential.providerId}, {"loginName", credential.loginName},
             {"passwordBase64", QString::fromLatin1(credential.password.toBase64())}, {"issuer", credential.issuer}};
     } else if (credential.providerId == "caldav") {
         object = {{"version", 5}, {"provider", "caldav"}, {"loginName", credential.loginName},

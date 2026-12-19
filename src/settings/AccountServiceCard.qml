@@ -112,6 +112,15 @@ Frame {
                             context.moveTo(3.5, 6); context.lineTo(11, 12);
                             context.lineTo(18.5, 6);
                             context.stroke();
+                        } else if (kind === "contacts") {
+                            context.strokeRect(4, 2.5, 15, 17);
+                            context.beginPath();
+                            context.arc(11.5, 8, 2.5, 0, Math.PI * 2);
+                            context.moveTo(7, 16);
+                            context.bezierCurveTo(7, 11, 16, 11, 16, 16);
+                            context.moveTo(2, 7); context.lineTo(5, 7);
+                            context.moveTo(2, 15); context.lineTo(5, 15);
+                            context.stroke();
                         } else if (kind === "files") {
                             context.beginPath();
                             context.moveTo(2.5, 7); context.lineTo(8.5, 7);

@@ -3113,7 +3113,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4455,3 +4455,30 @@ add_test(NAME email-contacts COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
     "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
     -- "$<TARGET_FILE:hyprshelld-email-contacts-test>")
 set_tests_properties(email-contacts PROPERTIES TIMEOUT 45 LABELS "email;dbus")
+
+foreach(check IN ITEMS online_books contact_accounts carddav_provider contact_accounts_client)
+    string(REPLACE "_" "-" name "${check}")
+    set(target "hyprshelld-${name}-test")
+    qt_add_executable(${target} "${check}_test.cpp")
+    target_link_libraries(${target} PRIVATE Qt6::Test)
+    if(check STREQUAL "online_books")
+        target_link_libraries(${target} PRIVATE hyprshelld-contacts-store)
+    elseif(check STREQUAL "contact_accounts_client")
+        target_sources(${target} PRIVATE ../src/settings/contact_accounts_client.cpp ../src/settings/contact_accounts_client.h)
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+        target_compile_definitions(${target} PRIVATE HYPRSHELLD_ACCOUNTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-accountsd")
+        target_link_libraries(${target} PRIVATE Qt6::DBus Qt6::Concurrent hyprshelld-application-gate)
+        add_test(NAME ${name} COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" -- "$<TARGET_FILE:${target}>")
+        continue()
+    else()
+        target_link_libraries(${target} PRIVATE hyprshelld-accounts-core hyprshelld-vcard Qt6::Gui Qt6::Network)
+    endif()
+    if(check STREQUAL "contact_accounts")
+        add_test(NAME ${name} COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+            "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf" -- "$<TARGET_FILE:${target}>")
+    else()
+        add_test(NAME ${name} COMMAND ${target})
+    endif()
+    set_tests_properties(${name} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()

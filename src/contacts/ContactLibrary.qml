@@ -11,7 +11,7 @@ ShellAppDialog {
     required property var view
     required property string query
     readonly property var current: view.sourceCard
-    readonly property bool hasCard: !!current && !current.deleted && (!view.compact || view.viewing)
+    readonly property bool hasCard: !!current && !current.bookKey && !current.deleted && (!view.compact || view.viewing)
     modal: true
     focus: true
     title: qsTr("Organize contacts")
@@ -53,6 +53,12 @@ ShellAppDialog {
             Section {
                 visible: dialog.hasCard
                 text: dialog.current?.displayName || ""
+            }
+            ShellButton {
+                objectName: "contactsManageBooks"
+                visible: !!dialog.view.online
+                text: qsTr("Online address books…")
+                onClicked: { dialog.close(); dialog.view.openBooks(null); }
             }
             ShellButton {
                 visible: !!dialog.view.mailStore

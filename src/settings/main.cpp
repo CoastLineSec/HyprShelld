@@ -1,4 +1,5 @@
 #include "settings_route_intent.h"
+#include "contact_accounts_client.h"
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -36,7 +37,9 @@ int main(int argc, char *argv[])
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
+    HyprShelld::Settings::ContactAccountsClient contacts(QDBusConnection::sessionBus());
     QQmlApplicationEngine engine;
+    QVariantMap initial{{QStringLiteral("contactAccounts"), QVariant::fromValue(&contacts)}};
     QObject::connect(
         &engine,
         &QQmlApplicationEngine::objectCreationFailed,
@@ -45,7 +48,7 @@ int main(int argc, char *argv[])
         Qt::QueuedConnection
     );
     if (commandLine.route) {
-        engine.setInitialProperties({
+        initial.insert(QVariantMap{
             {QStringLiteral("startupRouteRequested"), true},
             {QStringLiteral("powerInstanceId"), commandLine.route->powerWidgetId},
             {QStringLiteral("startupRouteDestination"),
@@ -54,6 +57,7 @@ int main(int argc, char *argv[])
              commandLine.route->anchorToken},
         });
     }
+    engine.setInitialProperties(initial);
     engine.loadFromModule("HyprShelld.Settings", "Main");
 
     return application.exec();

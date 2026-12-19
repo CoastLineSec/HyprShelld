@@ -1207,25 +1207,49 @@ void openDirectory(const QString &path, bool create, Directory &result)
     result.status = StoreStatus::Ready;
 }
 
-StoreResult readDirectory(int directory)
+std::pair<StoreStatus, QByteArray> readRegistry(int directory, const char *name, qsizetype limit)
 {
-    const int fd = ::openat(directory, "accounts.json", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int fd = ::openat(directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return {errno == ENOENT ? StoreStatus::Ready : StoreStatus::UnsafePath, {}};
     struct stat state {};
     if (::fstat(fd, &state) != 0 || !S_ISREG(state.st_mode) || state.st_uid != ::geteuid()
         || (state.st_mode & 0077) != 0 || state.st_nlink != 1) {
         ::close(fd); return {StoreStatus::UnsafePath, {}};
     }
-    if (state.st_size < 0 || state.st_size > maximumCurrentBytes) {
+    if (state.st_size < 0 || state.st_size > limit) {
         ::close(fd); return {StoreStatus::Invalid, {}};
     }
     QFile file;
     if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
         ::close(fd); return {StoreStatus::IoError, {}};
     }
-    const auto bytes = file.read(maximumCurrentBytes + 1);
+    const auto bytes = file.read(limit + 1);
     if (file.error() != QFileDevice::NoError) return {StoreStatus::IoError, {}};
+    if (bytes.isEmpty() || bytes.size() > limit) return {StoreStatus::Invalid, {}};
+    return {StoreStatus::Ready, bytes};
+}
+
+constexpr qsizetype maximumContactsBytes = 8 * 1024 * 1024;
+
+StoreResult readDirectory(int directory)
+{
+    const auto [status, bytes] = readRegistry(directory, "accounts.json", maximumCurrentBytes);
+    if (status != StoreStatus::Ready || bytes.isEmpty()) return {status, {}};
     return parse(bytes);
+}
+
+StoreStatus writeRegistry(int directory, const QString &name, const QByteArray &bytes)
+{
+    QSaveFile file(QStringLiteral("/proc/self/fd/%1/%2").arg(directory).arg(name));
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        || file.write(bytes) != bytes.size() || !file.flush()) return StoreStatus::IoError;
+    // QSaveFile can commit despite a sync error. Check the staged file before
+    // replacing the registry so a failed write leaves the previous grants intact.
+    if (::fsync(file.handle()) != 0 || !file.commit()) return StoreStatus::IoError;
+    if (::fsync(directory) != 0) return StoreStatus::DurabilityUnknown;
+    return StoreStatus::Ready;
 }
 
 QJsonObject credentialObject(const CredentialReference &reference)
@@ -2336,15 +2360,25 @@ StoreStatus AccountStore::save(const AccountSnapshot &snapshot) const
         {QStringLiteral("emailConsumerBindings"), emailBindings},
         {QStringLiteral("cleanupRecords"), cleanup}}).toJson(QJsonDocument::Compact);
     if (bytes.size() > maximumCurrentBytes) return StoreStatus::Invalid;
-    QSaveFile file(QStringLiteral("/proc/self/fd/%1/accounts.json").arg(directory.fd));
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)
-        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
-        || file.write(bytes) != bytes.size() || !file.flush()) return StoreStatus::IoError;
-    // QSaveFile can commit despite a sync error. Check the staged file before
-    // replacing the registry so a failed write leaves the previous grants intact.
-    if (::fsync(file.handle()) != 0 || !file.commit()) return StoreStatus::IoError;
-    if (::fsync(directory.fd) != 0) return StoreStatus::DurabilityUnknown;
-    return StoreStatus::Ready;
+    return writeRegistry(directory.fd, QStringLiteral("accounts.json"), bytes);
+}
+
+std::pair<StoreStatus, QByteArray> AccountStore::loadContacts() const
+{
+    Directory directory;
+    openDirectory(path_, false, directory);
+    if (directory.status != StoreStatus::Ready || directory.absent) return {directory.status, {}};
+    return readRegistry(directory.fd, "contacts.json", maximumContactsBytes);
+}
+
+StoreStatus AccountStore::saveContacts(const QByteArray &bytes) const
+{
+    if (bytes.isEmpty() || bytes.size() > maximumContactsBytes) return StoreStatus::Invalid;
+    Directory directory;
+    openDirectory(path_, true, directory);
+    if (directory.status != StoreStatus::Ready) return directory.status;
+    const auto status = readRegistry(directory.fd, "contacts.json", maximumContactsBytes).first;
+    if (status != StoreStatus::Ready) return status;
+    return writeRegistry(directory.fd, QStringLiteral("contacts.json"), bytes);
 }
 } // namespace HyprShelld::Accounts

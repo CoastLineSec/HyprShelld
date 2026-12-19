@@ -8,6 +8,7 @@ import HyprShelld.UI
 
 ApplicationWindow {
     id: root
+    property var contactAccounts: null
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
@@ -3226,6 +3227,7 @@ ApplicationWindow {
                 }
 
                 OnlineAccountsPage {
+                    contactAccounts: root.contactAccounts
                     serviceAvailable: AccountsClient.available
                     emaildComponentAvailable: root.emaildComponentState.available
                     emaildComponentEnabled: root.emaildComponentState.enabled

@@ -55,6 +55,8 @@ configure_file(dropbox_registration.h.in dropbox_registration.h @ONLY)
 add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/jwt-cpp" "${CMAKE_CURRENT_BINARY_DIR}/jwt-cpp")
 qt_add_library(hyprshelld-accounts-core STATIC
     account_store.cpp account_store.h credential_vault.cpp credential_vault.h
+    contact_accounts.cpp contact_accounts.h contact_accounts_service.cpp contact_accounts_service.h
+    carddav_provider.cpp carddav_provider.h
     nextcloud_provider.cpp nextcloud_provider.h accounts_service.cpp accounts_service.h
     google_crypto.cpp google_crypto.h google_provider.cpp google_provider.h
     google_callback.cpp google_callback.h oauth_crypto.cpp oauth_crypto.h oauth_provider_utils.h
@@ -70,10 +72,13 @@ qt_add_library(hyprshelld-accounts-core STATIC
     calendar_bridge.cpp calendar_bridge.h
     email_consumer_bridge.cpp email_consumer_bridge.h
     email_credential_lease_server.cpp email_credential_lease_server.h)
+target_compile_definitions(hyprshelld-accounts-core PRIVATE
+    HYPRSHELLD_SETTINGS_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-settings"
+    HYPRSHELLD_CONTACTSD_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-contactsd")
 set_target_properties(hyprshelld-accounts-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hyprshelld-accounts-core PUBLIC "${PROJECT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hyprshelld-accounts-core PUBLIC Qt6::Core Qt6::DBus Qt6::Network
-    hyprshelld-component-core PRIVATE PkgConfig::Secret PkgConfig::ACCOUNTS_EDS
+    hyprshelld-component-core PRIVATE hyprshelld-vcard hyprshelld-application-gate PkgConfig::Secret PkgConfig::ACCOUNTS_EDS
     PkgConfig::ACCOUNTS_CAMEL PkgConfig::Systemd OpenSSL::Crypto hyprshelld-jwt-cpp)
 qt_add_dbus_adaptor(accounts_adaptor_sources
     "${PROJECT_SOURCE_DIR}/interfaces/dbus/org.hyprshelld.Accounts1.xml"

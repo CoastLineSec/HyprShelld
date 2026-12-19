@@ -298,6 +298,10 @@ public:
     static QString defaultPath();
     StoreResult load() const;
     StoreStatus save(const AccountSnapshot &snapshot) const;
+    // Contacts has an independent schema and must not consume slots in the
+    // existing account graph. Both files use the same private directory.
+    std::pair<StoreStatus, QByteArray> loadContacts() const;
+    StoreStatus saveContacts(const QByteArray &bytes) const;
     QString path() const { return path_; }
 
 private:

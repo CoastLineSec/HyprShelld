@@ -9,6 +9,7 @@
       <arg type="b" name="revoke" direction="in"/>
       <arg type="ay" name="result" direction="out"/>
     </method>
+    <signal name="BooksChanged"/>
     <signal name="EmailSuggestionsChanged"/>
     <method name="PrepareDisable">
       <arg type="b" name="ready" direction="out"/>

@@ -22,7 +22,7 @@ QVariantMap invokeContacts(const QDBusConnection &bus, const QByteArray &operati
     auto message = QDBusMessage::createMethodCall(owner, enginePath, engineName, "Request");
     message.setAutoStartService(false);
     message << operation;
-    const auto result = bus.call(message, QDBus::Block, 15000);
+    const auto result = bus.call(message, QDBus::Block, 235000);
     if (result.type() == QDBusMessage::ReplyMessage && result.service() == owner
         && result.signature() == "ay" && registry->serviceOwner(engineName).value() == owner) {
         const auto reply = Components::parseStrictJsonObject(result.arguments().first().toByteArray(),

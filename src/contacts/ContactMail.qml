@@ -8,6 +8,9 @@ import HyprShelld.UI
 ShellAppDialog {
     id: dialog
     required property var store
+    property var online: null
+    property var books: []
+    readonly property string selectedBook: books[bookChoice.currentIndex - 1]?.key || ""
     required property var bridge
     signal showCard(var card, string address)
 
@@ -29,7 +32,7 @@ ShellAppDialog {
     modal: true
     focus: true
     width: Math.min(520, parent ? parent.width - 32 : 520)
-    height: Math.min(selecting ? 580 : action === "access" ? 290 : 390, parent ? parent.height - 32 : 580)
+    height: Math.min(selecting ? 580 : action === "access" ? 375 : 390, parent ? parent.height - 32 : 580)
     title: action === "pick" ? qsTr("Choose an email address")
         : action === "access" ? qsTr("Use Contacts in Emaild?")
         : action === "manage" ? qsTr("Emaild access") : qsTr("Review an email address")
@@ -41,6 +44,8 @@ ShellAppDialog {
                 bridge.finishEmail(false, "");
             return;
         }
+        books = [];
+        bookChoice.currentIndex = 0;
         request = data;
         error = "";
         rows = [];
@@ -48,7 +53,10 @@ ShellAppDialog {
         history = [];
         search.text = data.action === "add" ? "" : data.address || "";
         open();
-        refresh();
+        if (online && (action === "pick" || action === "access"))
+            send({action: "books"});
+        else
+            refresh();
     }
     function send(command) {
         operation = command.action;
@@ -64,7 +72,8 @@ ShellAppDialog {
             send({action: "emailGrants"});
         else if (selecting) {
             lastQuery = search.text;
-            send({action: "list", query: search.text, unified: false, offset, limit: 30});
+            send({action: selectedBook ? "listOnline" : "list", key: selectedBook,
+                query: search.text, unified: false, offset, limit: 30});
         }
     }
     function finish(ok, mailbox) {
@@ -98,9 +107,15 @@ ShellAppDialog {
         function onFinished(reply) {
             if (!dialog.request)
                 return;
+            if (dialog.operation === "books") {
+                dialog.books = (reply.books || []).filter(b => !b.paused && !b.removed);
+                bookChoice.currentIndex = 0;
+                dialog.refresh();
+                return;
+            }
             if (!reply.ok) {
                 dialog.error = reply.error || qsTr("Could not load contacts.");
-            } else if (dialog.operation === "shareEmail") {
+            } else if (["shareEmail", "shareOnline"].includes(dialog.operation)) {
                 if (dialog.action === "access")
                     dialog.finish(true, "");
                 else
@@ -108,7 +123,13 @@ ShellAppDialog {
             } else if (dialog.selecting && search.text !== dialog.lastQuery) {
                 dialog.refresh();
             } else {
-                dialog.rows = reply.items || reply.grants || [];
+                if (dialog.operation === "onlineGrants") {
+                    dialog.rows = dialog.rows.concat(reply.grants || []);
+                    return;
+                }
+                dialog.rows = (reply.items || reply.grants || []).filter(item => !item.deleted);
+                if (dialog.operation === "emailGrants" && dialog.online)
+                    dialog.send({action: "onlineGrants"});
                 dialog.total = reply.total || 0;
                 list.positionViewAtBeginning();
             }
@@ -127,10 +148,25 @@ ShellAppDialog {
         Caption { text: dialog.request?.label || ""; font.weight: Font.DemiBold }
         Caption { text: dialog.request?.mailbox || "" }
         Caption {
-            text: dialog.action === "access" ? qsTr("Allow this sending profile to suggest names and email addresses from On This Device. Emaild can use up to 1,000 addresses until you revoke access. Notes, photos and other details stay in Contacts.")
+            text: dialog.action === "access" ? qsTr("Allow this sending profile to suggest names and email addresses from the selected address book. Emaild can use up to 1,000 addresses until you revoke access. Notes, photos and other details stay in Contacts.")
                 : dialog.action === "pick" ? qsTr("Choose one address for this draft. This does not grant ongoing access.")
-                : dialog.action === "manage" ? qsTr("Profiles allowed to suggest addresses from On This Device. Revoking access leaves existing drafts and recent recipients alone.")
+                : dialog.action === "manage" ? qsTr("Profiles allowed to suggest addresses. Revoking access leaves existing drafts and recent recipients alone.")
                 : qsTr("Review the local card before saving any changes.")
+        }
+        ShellComboBox {
+            id: bookChoice
+            objectName: "mailBookChoice"
+            Layout.fillWidth: true
+            visible: ["pick","access"].includes(dialog.action)
+            enabled: !dialog.busy
+            Accessible.name: qsTr("Address book")
+            model: [qsTr("On This Device")].concat(dialog.books.map(b => b.accountLabel + " · " + b.label))
+            onActivated: {
+                dialog.offset = 0;
+                dialog.history = [];
+                dialog.rows = [];
+                dialog.refresh();
+            }
         }
         Caption { text: dialog.error; color: ShellTheme.error }
         ShellTextField {
@@ -163,7 +199,7 @@ ShellAppDialog {
                 readonly property var emails: modelData.emails || []
                 readonly property bool exists: emails.some(e => e.value.toLowerCase() === dialog.request?.address?.toLowerCase())
                 Caption {
-                    text: entry.modelData.displayName || entry.modelData.label || ""
+                    text: entry.modelData.displayName || (entry.modelData.label + " · " + (entry.modelData.bookLabel || qsTr("On This Device")))
                     font.weight: Font.DemiBold
                 }
                 Caption {
@@ -185,7 +221,7 @@ ShellAppDialog {
                         : entry.exists || dialog.action === "view" ? qsTr("View contact") : qsTr("Add to this card…")
                     onClicked: {
                         if (dialog.action === "manage")
-                            dialog.send({action: "shareEmail", profile: entry.modelData.profile, allowed: false});
+                            dialog.send({action: entry.modelData.key ? "shareOnline" : "shareEmail", key: entry.modelData.key || "", profile: entry.modelData.profile, allowed: false});
                         else
                             dialog.openCard(entry.modelData, !entry.exists && dialog.action !== "view");
                     }
@@ -237,7 +273,7 @@ ShellAppDialog {
             Layout.rightMargin: dialog.padding
             onClicked: {
                 if (dialog.action === "access")
-                    dialog.send({action: "shareEmail", profile: dialog.request.profile, label: dialog.request.label, allowed: true});
+                    dialog.send({action: dialog.selectedBook ? "shareOnline" : "shareEmail", key: dialog.selectedBook, profile: dialog.request.profile, label: dialog.request.label, allowed: true});
                 else
                     dialog.openCard(null, true);
             }

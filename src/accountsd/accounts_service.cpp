@@ -2427,6 +2427,8 @@ bool AccountsService::disconnectService(const QString &id, const QString &accoun
             }
         }
     }
+    if (removesPrimary && !hasRemainingConnection && contactsDependency_ && contactsDependency_(accountId))
+        return reject("DependentService", "Disconnect Contacts before removing the last account service.");
     if (hasRemainingConnection && !hasPrimaryReplacement)
         return reject("DependentService",
             "Disconnect iCloud Drive before removing the last iCloud identity service.");
@@ -4131,6 +4133,9 @@ bool AccountsService::RemoveAccount(const QString &id, const QString &accountId)
     if (!validAccountId(id) || !validAccountId(accountId) || indexOf(accountId) < 0)
         return reject("InvalidRequest", "Choose a saved account.");
     if (!storeReady_) return reject("Unavailable", "The local account records are unavailable.");
+    if (contactsDependency_ && contactsDependency_(accountId))
+        return reject("DependentService",
+            "Disconnect Contacts before removing this Online Account.");
     if (findEmailConsumerBinding(saved_, accountId))
         return reject("DependentService",
             "Remove this account from Emaild before removing its Online Account.");

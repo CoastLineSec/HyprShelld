@@ -333,6 +333,7 @@ set(required_files
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Microphone1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Email1.xml"
+    "${data_root}/hyprshelld/dbus/org.hyprshelld.Accounts.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.Contacts1.xml"
     "${data_root}/hyprshelld/dbus/org.hyprshelld.ContactsApp1.xml"
     "${data_root}/hyprshelld/hyprland/action-catalog-v1.json"
