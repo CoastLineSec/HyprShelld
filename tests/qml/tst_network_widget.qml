@@ -201,6 +201,20 @@ TestCase {
         compare(firewallOpens, 1);
     }
 
+    function test_credentialManagementIsSettingsOnly() {
+        const w = createTemporaryObject(fixture, null, {width: 400, height: 480});
+        verify(waitForRendering(w.contentItem));
+        const button = findChild(w.panel, "openNetworkCredentials");
+        verify(!button.visible);
+        w.panel.settingsPage = true;
+        tryVerify(() => button.visible && button.width > 0);
+        let opens = 0;
+        w.panel.credentialsRequested.connect(() => ++opens);
+        verify(waitForRendering(button));
+        mouseClick(button);
+        compare(opens, 1);
+    }
+
     function test_radiosWiredAndExternalChanges() {
         const w = createTemporaryObject(chooserFixture, null, {height: 800});
         w.wifi.adapters = [];

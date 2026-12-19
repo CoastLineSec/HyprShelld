@@ -46,7 +46,7 @@ Item {
     readonly property bool canEdit: ready && files.valid && !files.busy
     readonly property bool shortcuts: activePane && visible && !browser.previewOpen && !collection.visible && !archive.visible && !storageDialog.active && !driveDialog.visible && ready && !operations.active && !dialogs.active && !recoveryDialogs.active
         && !enteringPath && !drawer.visible && !menu.visible
-    readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error
+    readonly property string issue: details.error || recovery.error || operations.error || opener.error || files.error || storageDialog.warning
     readonly property var selection: browser.selected
     readonly property color chrome: ShellTheme.overlay(ShellTheme.primary, ShellTheme.isLight ? 0.05 : 0.025,
         ShellTheme.isLight ? ShellTheme.floating : ShellTheme.canvas)
@@ -768,6 +768,7 @@ Item {
                             glyph: "close"
                             label: qsTr("Dismiss")
                             onClicked: {
+                                storageDialog.warning = "";
                                 root.files.clearError();
                                 root.opener.clearError();
                                 operations.clearError();

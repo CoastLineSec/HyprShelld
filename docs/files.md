@@ -233,14 +233,41 @@ Choose **Network** in the sidebar to discover nearby SMB servers by name.
 Select a server to see its advertised shares. Select the share you want and
 choose **Connect**. If a server does not advertise, enter its host name,
 address or a location such as `smb://storage/photos`. The system needs
-GVfs and its SMB backend for browsing. Files asks for credentials only
-when needed for a connection and requests no password storage. A mounted
-share must provide a local path through the desktop's mount service.
+GVfs and its SMB backend for browsing. A mounted share must provide a
+local path through the desktop's mount service.
 
 Choose **Devices** to see volumes and mounts. Select a volume to mount,
 unlock or open it. Finish active transfers before choosing **Unmount** or
 **Eject**. Available actions depend on the device and installed services.
 If the device is busy, close files using it and try again.
+
+### Remember a network sign-in
+
+Check the SMB server and share in the prompt before entering credentials.
+If a server asks for an account just to show its shares, that sign-in is
+separate from the sign-in for a particular share.
+
+| Choice | What happens after a successful sign-in |
+|---|---|
+| **Never remember** | The default. Files leaves the keyring unchanged. |
+| **Remember until logout** | Files uses the session collection of your desktop keyring. The keyring may clear it earlier if it restarts. |
+| **Remember permanently** | Files uses the default persistent collection until you update or forget the entry. |
+
+The next time this location asks for credentials, select a saved account
+and choose **Connect**, or choose **Enter a password**. Discovery alone
+does not submit a password. Different host names, ports and shares have
+separate entries. Saving again with the same location, username, domain
+and lifetime updates that entry. Changing the lifetime leaves the other
+entry in place. **Never remember** leaves any previous entries intact.
+
+Guest access and device unlock prompts do not offer these choices. If
+the keyring is locked or unavailable, enter your password for this
+connection. Files will report a failed save and will not switch a
+session choice to permanent storage. If the share was already mounted,
+reopening it may not require another sign-in.
+
+Use [Saved network credentials](settings.md#manage-saved-network-credentials)
+to update or forget entries.
 
 ## Browse an online drive
 

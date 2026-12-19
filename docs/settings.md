@@ -64,6 +64,7 @@ Windows & Layout previews become compact so the controls remain reachable.
 | Screen sharing, screenshot tests and file dialog availability | **[Screen sharing](#check-screen-sharing-and-capture)** |
 | Bluetooth adapters, visibility, pairing, trust, blocked devices, names and battery levels | **[Bluetooth](#choose-a-bluetooth-adapter)** |
 | Display brightness, battery health, charge limits, notifications, power profiles and session actions | **[Power](#choose-what-appears-in-the-power-menu)** |
+| Passwords saved by Files for SMB servers and shares | **[Network → Saved network credentials](#manage-saved-network-credentials)** |
 | Auto-connect and forgetting a Wi-Fi profile | **[Network → Saved Wi-Fi networks](#manage-saved-wi-fi-networks)** |
 | IP addresses, DNS servers, gateways and routes | **[Network → IP and DNS settings](#change-ip-addresses-dns-and-routes)** |
 | Live traffic and optional 30-day usage history | **Network → Performance and usage** |
@@ -316,6 +317,33 @@ The confirmation warns you when it detects a connected keyboard or mouse.
 
 To allow connections again, find the device marked **Blocked** and choose
 **⋯ → Unblock device…**, then **Unblock**. Choose **Connect** if needed.
+
+## Manage saved network credentials
+
+Open **Settings → Network → Saved network credentials**. Each entry
+shows the SMB location, account, optional domain and storage lifetime.
+Choose **Refresh** after changing a sign-in elsewhere or unlocking
+the keyring.
+
+- **Update password…** replaces the saved password for the selected entry.
+  Enter the current server password and choose **Update**. This leaves
+  the password on the server unchanged.
+- **Forget…** removes that entry after confirmation. Other shares,
+  accounts and lifetimes are independent.
+
+These changes take effect at the next sign-in. To end an active connection,
+unmount it in **Files → Devices** after finishing transfers.
+
+[Files](files.md#remember-a-network-sign-in) uses the desktop Secret Service,
+including platformd-secretd when selected. Passwords are keyring secrets.
+Locations, usernames, domains and lifetimes are searchable keyring metadata.
+The session option needs a separate temporary collection. With
+platformd-secretd, it clears when the last eligible login ends or the
+daemon restarts. If your keyring lacks one collection, you can still
+manage entries in the other available collection.
+
+This page lists only SMB sign-ins saved by Files. Manage cloud services
+in [Online Accounts](online-accounts.md) and Wi-Fi profiles below.
 
 ## Manage saved Wi-Fi networks
 

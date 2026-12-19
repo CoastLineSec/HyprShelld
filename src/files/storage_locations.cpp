@@ -1,6 +1,7 @@
 #include <gio/gio.h>
 
 #include "storage_locations.h"
+#include "network/share_credentials.h"
 
 #include <QDir>
 #include <QFile>
@@ -179,6 +180,11 @@ struct StorageLocations::State {
     QString location;
     QUrl server;
     QVariantMap prompt;
+    QUrl authenticationTarget;
+    QList<Shares::Account> saved;
+    Shares::Account pending;
+    Shares::Secret passwordToSave;
+    int challenge = 0;
     QList<Entry> entries;
     QVariantList rows;
     std::shared_ptr<GVolumeMonitor> monitor;
@@ -221,6 +227,11 @@ struct StorageLocations::State {
         if (cancellable)
             g_cancellable_cancel(cancellable.get());
         cancellable.reset();
+        ++challenge;
+        saved.clear();
+        pending = {};
+        passwordToSave.reset();
+        authenticationTarget.clear();
         prompt.clear();
         location.clear();
     }
@@ -345,13 +356,144 @@ struct StorageLocations::State {
         auto *self = static_cast<State *>(data);
         g_signal_stop_emission_by_name(op, "ask-password");
         self->deadline.stop();
+        ++self->challenge;
+        self->saved.clear();
+        self->pending = {};
+        self->passwordToSave.reset();
+        g_mount_operation_set_password(op, "");
+        // Keep a fixed username or domain byte-for-byte. Display-name
+        // cleanup can collapse distinct identities into the same account.
+        const auto exactUser = QString::fromUtf8(user);
+        const auto exactDomain = QString::fromUtf8(domain);
+        const bool askUser = flags & G_ASK_PASSWORD_NEED_USERNAME;
+        const bool askDomain = flags & G_ASK_PASSWORD_NEED_DOMAIN;
+        const Shares::Account fixed{self->authenticationTarget, askUser ? QStringLiteral("-") : exactUser,
+                                    askDomain ? QString() : exactDomain, "session", {}};
+        const bool canRemember = (flags & G_ASK_PASSWORD_NEED_PASSWORD) && fixed.valid()
+            && (askUser || exactUser.toUtf8() == user) && (askDomain || !domain || exactDomain.toUtf8() == domain);
         self->prompt = {{"target", self->location},
-                        {"user", cleanName(user)}, {"domain", cleanName(domain)},
+                        {"user", exactUser}, {"domain", exactDomain},
+                        {"canRemember", canRemember}, {"challenge", self->challenge},
                         {"needsUser", bool(flags & G_ASK_PASSWORD_NEED_USERNAME)},
                         {"needsPassword", bool(flags & G_ASK_PASSWORD_NEED_PASSWORD)},
                         {"needsDomain", bool(flags & G_ASK_PASSWORD_NEED_DOMAIN)},
                         {"guest", bool(flags & G_ASK_PASSWORD_ANONYMOUS_SUPPORTED)}};
+        if (canRemember)
+            self->listSaved();
         emit self->owner->changed();
+    }
+
+    void listSaved()
+    {
+        Shares::Account query;
+        query.target = authenticationTarget;
+        auto *watcher = new QFutureWatcher<Shares::Result>(owner);
+        QObject::connect(watcher, &QFutureWatcher<Shares::Result>::finished, owner,
+                         [this, watcher, token = challenge] {
+            watcher->deleteLater();
+            if (token != challenge || prompt.isEmpty())
+                return;
+            const auto result = watcher->result();
+            QVariantList choices;
+            for (const auto &row : result.accounts) {
+                if ((!prompt.value("needsUser").toBool() && row.user != prompt.value("user"))
+                    || (!prompt.value("needsDomain").toBool() && row.domain != prompt.value("domain")))
+                    continue;
+                saved.append(row);
+                choices.append(row.display());
+            }
+            prompt.insert("accounts", choices);
+            if (!result.error.isEmpty())
+                prompt.insert("keyringError", result.error);
+            emit owner->changed();
+        });
+        watcher->setFuture(QtConcurrent::run([query, cancel = cancellable] {
+            return Shares::execute(Shares::Action::List, query, {}, cancel.get());
+        }));
+    }
+
+    void answer(const QString &user, const QString &domain, const Shares::Secret &password, bool guest)
+    {
+        auto *op = operation.get();
+        // Files owns its scoped records. Do not let the mount backend write
+        // a second copy that Settings could not update or forget.
+        g_mount_operation_set_password_save(op, G_PASSWORD_SAVE_NEVER);
+        g_mount_operation_set_anonymous(op, guest);
+        if (!guest) {
+            if (prompt.value("needsUser").toBool())
+                g_mount_operation_set_username(op, user.toUtf8().constData());
+            if (prompt.value("needsDomain").toBool())
+                g_mount_operation_set_domain(op, domain.toUtf8().constData());
+            if (prompt.value("needsPassword").toBool())
+                g_mount_operation_set_password(op, password->bytes.constData());
+        }
+        ++challenge;
+        prompt.clear();
+        saved.clear();
+        deadline.start(30000);
+        g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
+        emit owner->changed();
+    }
+
+    void readSaved(const Shares::Account &account)
+    {
+        prompt.insert("reading", true);
+        deadline.start(30000);
+        auto *watcher = new QFutureWatcher<Shares::Result>(owner);
+        QObject::connect(watcher, &QFutureWatcher<Shares::Result>::finished, owner,
+                         [this, watcher, account, token = challenge] {
+            watcher->deleteLater();
+            if (token != challenge || prompt.isEmpty())
+                return;
+            const auto result = watcher->result();
+            if (result.password) {
+                answer(account.user, account.domain, result.password, false);
+                return;
+            }
+            deadline.stop();
+            saved.clear();
+            prompt.remove("reading");
+            prompt.remove("accounts");
+            prompt.insert("keyringError", result.error);
+            emit owner->changed();
+        });
+        watcher->setFuture(QtConcurrent::run([account, cancel = cancellable] {
+            return Shares::execute(Shares::Action::Read, account, {}, cancel.get());
+        }));
+        emit owner->changed();
+    }
+
+    void saveAfterMount(Task task, const QUrl &address, GFile *file)
+    {
+        const auto account = pending;
+        const auto password = passwordToSave;
+        begin();
+        deadline.stop();
+        auto *watcher = new QFutureWatcher<Shares::Result>(owner);
+        const auto finish = [this, task, address, file = take(g_object_ref(file)), current = serial](const QString &warning) {
+            if (current != serial)
+                return;
+            reset();
+            if (!warning.isEmpty())
+                emit owner->credentialWarning(warning);
+            if (task == ListShares)
+                listNetwork(address, false);
+            else
+                open(file.get());
+        };
+        // A keyring outage must not prevent use of an established mount.
+        QTimer::singleShot(10000, watcher, [finish] {
+            finish(tr("Connected. The keyring timed out. Check Saved network credentials in Settings before retrying."));
+        });
+        QObject::connect(watcher, &QFutureWatcher<Shares::Result>::finished, owner, [watcher, finish] {
+            watcher->deleteLater();
+            const auto error = watcher->result().error;
+            finish(error.isEmpty() ? QString() : tr("Connected, but saving the sign-in failed. %1").arg(error));
+        });
+        watcher->setFuture(QtConcurrent::run([account, password, cancel = cancellable] {
+            return Shares::execute(Shares::Action::Save, account, password, cancel.get());
+        }));
+        emit owner->changed();
     }
 
     static void busyDevice(GMountOperation *op, const char *, GArray *, const char **, gpointer data)
@@ -365,6 +507,7 @@ struct StorageLocations::State {
     void perform(const Entry &entry, Task task, const QUrl &address = {})
     {
         begin();
+        authenticationTarget = address;
         location = address.isEmpty() ? entry.name : address.toDisplayString();
         operation = take(g_mount_operation_new());
         g_signal_connect(operation.get(), "ask-password", G_CALLBACK(askPassword), this);
@@ -404,8 +547,15 @@ struct StorageLocations::State {
         auto *self = request->owner->d.get();
         if (self->serial != request->serial)
             return;
+        if (ok && self->passwordToSave && (request->task == Connect || request->task == ListShares)) {
+            self->saveAfterMount(request->task, request->address, G_FILE(source));
+            return;
+        }
+        const bool alreadyMounted = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED);
+        if (alreadyMounted && self->passwordToSave)
+            emit self->owner->credentialWarning(tr("Already connected. The new sign-in was not verified or saved."));
         self->reset();
-        if (!ok && !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) {
+        if (!ok && !alreadyMounted) {
             if (self->error.isEmpty())
                 self->error = message(error);
         } else if (request->task == ListShares) {
@@ -523,31 +673,42 @@ void StorageLocations::activate(int id, const QString &action)
     emit changed();
 }
 
-void StorageLocations::authenticate(const QString &user, const QString &domain,
-                                     const QString &password, bool guest)
+void StorageLocations::authenticate(const QString &user, const QString &domain, const QString &password,
+                                    bool guest, const QString &lifetime)
 {
-    if (!d->enabled || !d->operation || d->prompt.isEmpty())
+    if (!d->enabled || !d->operation || d->prompt.isEmpty() || d->prompt.value("reading").toBool())
         return;
-    auto *op = d->operation.get();
+    const auto name = d->prompt.value("needsUser").toBool() ? user : d->prompt.value("user").toString();
+    const auto group = d->prompt.value("needsDomain").toBool() ? domain : d->prompt.value("domain").toString();
     if ((guest && !d->prompt.value("guest").toBool())
-        || (!guest && d->prompt.value("needsUser").toBool() && user.trimmed().isEmpty())
-        || user.contains(QChar::Null) || domain.contains(QChar::Null) || password.contains(QChar::Null))
+        || (!guest && d->prompt.value("needsUser").toBool() && name.trimmed().isEmpty())
+        || name.contains(QChar::Null) || group.contains(QChar::Null) || password.contains(QChar::Null))
         return;
-
-    g_mount_operation_set_anonymous(op, guest);
-    g_mount_operation_set_password_save(op, G_PASSWORD_SAVE_NEVER);
-    if (!guest) {
-        if (d->prompt.value("needsUser").toBool())
-            g_mount_operation_set_username(op, user.trimmed().toUtf8().constData());
-        if (d->prompt.value("needsDomain").toBool())
-            g_mount_operation_set_domain(op, domain.toUtf8().constData());
-        if (d->prompt.value("needsPassword").toBool())
-            g_mount_operation_set_password(op, password.toUtf8().constData());
+    const auto secret = std::make_shared<Shares::Password>(password.toUtf8());
+    if (!guest && lifetime != "never") {
+        Shares::Account account{d->authenticationTarget, name, group, lifetime, {}};
+        if (!d->prompt.value("canRemember").toBool() || !account.valid() || !secret->valid()) {
+            d->prompt.insert("keyringError", tr("Check the username and password or choose Never remember."));
+            emit changed();
+            return;
+        }
+        d->pending = account;
+        d->passwordToSave = secret;
     }
-    d->prompt.clear();
-    d->deadline.start(30000);
-    g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
-    emit changed();
+    d->answer(name, group, secret, guest);
+}
+
+void StorageLocations::useSaved(const QString &id)
+{
+    if (!d->enabled || !d->operation || !d->prompt.value("canRemember").toBool()
+        || d->prompt.value("reading").toBool() || id.isEmpty())
+        return;
+    for (const auto &account : std::as_const(d->saved)) {
+        if (account.id == id && account.target == d->authenticationTarget) {
+            d->readSaved(account);
+            return;
+        }
+    }
 }
 
 void StorageLocations::cancel()

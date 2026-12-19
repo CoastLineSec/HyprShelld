@@ -29,12 +29,14 @@ public:
     Q_INVOKABLE void connectAddress(const QString &address);
     Q_INVOKABLE void activate(int id, const QString &action);
     Q_INVOKABLE void authenticate(const QString &user, const QString &domain,
-                                  const QString &password, bool guest);
+                                  const QString &password, bool guest, const QString &lifetime = QStringLiteral("never"));
+    Q_INVOKABLE void useSaved(const QString &id);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void close();
 
 signals:
     void changed();
+    void credentialWarning(const QString &message);
     void openRequested(const QString &path);
 
 private:

@@ -3114,7 +3114,7 @@ set_tests_properties(
 
 # Keep the generic Basic style in coverage: its larger controls exposed real
 # minimum-window layout loops and clicks outside the scroll viewport.
-foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
+foreach(page IN ITEMS locations keyboard_layout_catalog keyboard_layout_preview keyboard_layouts keyboard_layout_widget keep_awake_widget night_light_widget system_monitor_widget active_window_widget active_window_panel media_widget bluetooth_widget authentication screen_sharing power_widget power_settings bar_popout_focus bar_surface_styles bar_widget_styles bar_panel_styles notification_center audio_osd audio_widget audio_settings playback_mixer microphone_widget network_widget network_traffic network_sharing network_ip_page network_credentials storage_credentials firewall_settings incoming_firewall system_tray color_palette control_style_picker control_styles settings_styles settings_controls settings_dialogs settings_dropdowns settings_focus settings_numbers settings_selectors hyprtoolkit_card launcher_settings_page settings_page gesture_editor_geometry binding_semantics permission_semantics wallpaper_page time_settings lock_login lock_login_review idle_locking login_settings shared_typography online_accounts contact_accounts calendard email email_recipients email_attachment_reminder calendar_views calendar_editor)
     string(REPLACE "_" "-" test_page "${page}")
     add_test(
         NAME "qml-${test_page}-basic"
@@ -4561,9 +4561,13 @@ endforeach()
 
 target_link_libraries(hyprshelld-files-archive-test PRIVATE libzip::zip)
 
-qt_add_executable(hyprshelld-files-storage-test storage_locations_test.cpp)
-target_link_libraries(hyprshelld-files-storage-test PRIVATE hyprshelld-files-core Qt6::Test PkgConfig::CalendarAppGio)
-add_test(NAME files-storage COMMAND hyprshelld-files-storage-test)
+qt_add_executable(hyprshelld-files-storage-test storage_locations_test.cpp
+    ../src/settings/network_credentials.cpp ../src/settings/network_credentials.h)
+target_link_libraries(hyprshelld-files-storage-test PRIVATE hyprshelld-files-core Qt6::Concurrent Qt6::Test PkgConfig::CalendarAppGio)
+add_test(NAME files-storage COMMAND "${HYPRSHELLD_DBUS_RUN_SESSION_EXECUTABLE}"
+    "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/no_activation_session.conf"
+    -- "${CMAKE_COMMAND}" -E env "HSD_TEST_NO_KEYRING=1" "$<TARGET_FILE:hyprshelld-files-storage-test>")
+set_tests_properties(files-storage PROPERTIES TIMEOUT 40 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
 qt_add_executable(hyprshelld-files-view-test files_view_test.cpp)
 target_link_libraries(hyprshelld-files-view-test PRIVATE

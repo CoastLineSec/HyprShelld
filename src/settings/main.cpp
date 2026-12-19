@@ -1,5 +1,6 @@
 #include "settings_route_intent.h"
 #include "contact_accounts_client.h"
+#include "network_credentials.h"
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -38,8 +39,10 @@ int main(int argc, char *argv[])
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     HyprShelld::Settings::ContactAccountsClient contacts(QDBusConnection::sessionBus());
+    HyprShelld::Settings::NetworkCredentials networkCredentials;
     QQmlApplicationEngine engine;
     QVariantMap initial{{QStringLiteral("contactAccounts"), QVariant::fromValue(&contacts)}};
+    initial.insert(QStringLiteral("networkCredentials"), QVariant::fromValue(&networkCredentials));
     QObject::connect(
         &engine,
         &QQmlApplicationEngine::objectCreationFailed,

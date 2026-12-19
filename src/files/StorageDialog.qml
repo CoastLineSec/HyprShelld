@@ -13,10 +13,18 @@ Item {
     readonly property bool active: panel.visible
     readonly property bool editing: active && !!storage.prompt.target
     property bool network: false
+    property string warning: ""
+    readonly property var saved: storage.prompt.accounts ?? []
+    readonly property bool remembering: editing && network && !!storage.prompt.canRemember && !guest.checked
+    readonly property var account: remembering && accountChoice.currentIndex > 0
+        ? saved[accountChoice.currentIndex - 1] : null
+    readonly property int challenge: storage.prompt.challenge ?? 0
+    readonly property bool reading: !!storage.prompt.reading
     readonly property var current: storage.items[locations.currentIndex]
     readonly property bool detaching: !network && !!(current?.canUnmount || current?.canEject)
 
     function showNetwork() {
+        warning = "";
         network = true;
         panel.open();
         storage.discover();
@@ -28,7 +36,7 @@ Item {
     }
     function cancelEdit() {
         storage.cancel();
-        password.clear();
+        password.text = "";
     }
     function connectToAddress() {
         if (editing || storage.busy || !address.text.trim())
@@ -48,19 +56,28 @@ Item {
     Connections {
         target: root.storage
         enabled: panel.visible
+        function onCredentialWarning(message) { root.warning = message; }
         function onOpenRequested(path) {
             panel.close();
             root.files.navigate(path);
         }
     }
 
-    onEditingChanged: {
-        password.clear();
+    onChallengeChanged: {
+        lifetime.currentIndex = 0;
+        accountChoice.currentIndex = 0;
+        password.text = "";
         guest.checked = false;
-        user.text = editing ? storage.prompt.user : "";
-        domain.text = editing ? storage.prompt.domain : "";
-        if (editing)
-            Qt.callLater(() => (user.visible && !user.text ? user : password).forceActiveFocus());
+        user.text = storage.prompt.user ?? "";
+        domain.text = storage.prompt.domain ?? "";
+        if (challenge && storage.prompt.target)
+            Qt.callLater(() => {
+                if (editing && !guest.checked && !account && !reading) {
+                    const target = user.visible && !user.text ? user : password;
+                    if (target.visible)
+                        target.forceActiveFocus();
+                }
+            });
     }
 
     component Line: Label {
@@ -86,7 +103,7 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onOpened: locations.forceActiveFocus()
         onClosed: {
-            password.clear();
+            password.text = "";
             user.clear();
             domain.clear();
             address.clear();
@@ -130,7 +147,7 @@ Item {
             Line {
                 visible: !root.editing && !!text
                 objectName: "storageError"
-                text: root.storage.error
+                text: root.storage.error || root.warning
                 color: ShellTheme.error
                 Accessible.role: Accessible.AlertMessage
             }
@@ -224,20 +241,48 @@ Item {
                         font.weight: Font.DemiBold
                     }
                     Line {
-                        text: qsTr("Check this location before signing in. Files does not save your password.")
+                        visible: root.network
+                        text: qsTr("Check the server and share before signing in.")
                         color: ShellTheme.onSurfaceMuted
+                    }
+                    Line {
+                        objectName: "storageKeyringError"
+                        visible: root.remembering && !!text
+                        text: root.storage.prompt.keyringError ?? ""
+                        color: ShellTheme.error
+                        Accessible.role: Accessible.AlertMessage
                     }
                     ShellCheckBox {
                         id: guest
                         visible: !!root.storage.prompt.guest
                         text: qsTr("Connect as guest")
-                        onCheckedChanged: password.clear()
+                        objectName: "storageGuest"
+                        enabled: !root.reading
+                        onCheckedChanged: {
+                            password.text = "";
+                            accountChoice.currentIndex = 0;
+                            lifetime.currentIndex = 0;
+                        }
+                    }
+                    ShellComboBox {
+                        id: accountChoice
+                        objectName: "storageAccount"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: root.remembering && root.saved.length > 0
+                        enabled: !root.reading
+                        Accessible.name: qsTr("Sign in as")
+                        model: [qsTr("Enter a password")].concat(root.saved.map(entry => {
+                            const userName = entry.domain ? entry.domain + "\\" + entry.user : entry.user;
+                            return userName + "  ·  " + (entry.lifetime === "session" ? qsTr("Until logout") : qsTr("Permanent"));
+                        }))
+                        onActivated: password.text = ""
                     }
                     ShellTextField {
                         id: user
                         objectName: "storageUser"
                         Layout.fillWidth: true
-                        visible: !!root.storage.prompt.needsUser && !guest.checked
+                        visible: !!root.storage.prompt.needsUser && !guest.checked && !root.account
                         Accessible.name: qsTr("Username")
                         placeholderText: Accessible.name
                         maximumLength: 256
@@ -245,7 +290,7 @@ Item {
                     ShellTextField {
                         id: domain
                         Layout.fillWidth: true
-                        visible: !!root.storage.prompt.needsDomain && !guest.checked
+                        visible: !!root.storage.prompt.needsDomain && !guest.checked && !root.account
                         Accessible.name: qsTr("Domain")
                         placeholderText: Accessible.name
                         maximumLength: 256
@@ -254,13 +299,30 @@ Item {
                         id: password
                         objectName: "storagePassword"
                         Layout.fillWidth: true
-                        visible: !!root.storage.prompt.needsPassword && !guest.checked
+                        visible: !!root.storage.prompt.needsPassword && !guest.checked && !root.account
                         Accessible.name: qsTr("Password")
                         placeholderText: Accessible.name
                         echoMode: TextInput.Password
+                        passwordMaskDelay: 0
                         inputMethodHints: Qt.ImhSensitiveData | Qt.ImhHiddenText | Qt.ImhNoPredictiveText
                         maximumLength: 4096
                         onAccepted: if (signIn.enabled) signIn.submit()
+                    }
+                    ShellComboBox {
+                        id: lifetime
+                        objectName: "storageLifetime"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        visible: root.remembering && !root.account
+                        model: [qsTr("Never remember"), qsTr("Remember until logout"), qsTr("Remember permanently")]
+                        Accessible.name: qsTr("Remember this sign-in")
+                    }
+                    Line {
+                        visible: root.remembering
+                        color: ShellTheme.onSurfaceMuted
+                        text: root.account ? qsTr("Use this saved sign-in for the location above.")
+                            : lifetime.currentIndex === 0 ? qsTr("Existing saved sign-ins stay unchanged.")
+                            : qsTr("After sign-in, save or update this account in the desktop keyring. Manage it in Settings → Network.")
                     }
                 }
             }
@@ -331,11 +393,18 @@ Item {
                     objectName: "storageSignIn"
                     Layout.fillWidth: true
                     highlighted: true
-                    text: root.network ? qsTr("Connect") : qsTr("Unlock")
-                    enabled: root.editing && (!user.visible || !!user.text.trim())
+                    text: root.reading ? qsTr("Connecting…") : root.network ? qsTr("Connect") : qsTr("Unlock")
+                    enabled: root.editing && !root.reading && (!user.visible || !!user.text.trim())
+                        && (!lifetime.visible || lifetime.currentIndex === 0 || password.text.length > 0)
                     function submit() {
-                        root.storage.authenticate(user.text, domain.text, password.text, guest.checked);
-                        password.clear();
+                        if (root.account) {
+                            root.storage.useSaved(root.account.id);
+                            return;
+                        }
+                        const choice = lifetime.visible ? lifetime.currentIndex : 0;
+                        root.storage.authenticate(user.text, domain.text, password.text, guest.checked,
+                            choice === 1 ? "session" : choice === 2 ? "permanent" : "never");
+                        password.text = "";
                     }
                     onClicked: submit()
                 }

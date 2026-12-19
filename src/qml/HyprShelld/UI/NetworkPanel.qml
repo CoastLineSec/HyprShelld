@@ -17,6 +17,7 @@ FocusScope {
     signal settingsRequested()
     signal trafficRequested()
     signal sharingRequested(string section)
+    signal credentialsRequested()
     signal firewallRequested()
     signal ipRequested()
     focus: true
@@ -108,6 +109,11 @@ FocusScope {
             ShellButton {
                 text: qsTr("Wi-Fi hotspot")
                 onClicked: root.sharingRequested("hotspot")
+            }
+            ShellButton {
+                objectName: "openNetworkCredentials"
+                text: qsTr("Saved network credentials")
+                onClicked: root.credentialsRequested()
             }
             ShellButton {
                 objectName: "openFirewallSettings"

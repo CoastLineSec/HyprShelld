@@ -25,6 +25,8 @@ qt_add_executable(
     main.cpp
     contact_accounts_client.cpp
     contact_accounts_client.h
+    network_credentials.cpp
+    network_credentials.h
 )
 
 qt_add_qml_module(
@@ -99,6 +101,7 @@ qt_add_qml_module(
         IncomingFirewallCard.qml
         FirewallPage.qml
         NetworkIpPage.qml
+        NetworkCredentialsPage.qml
         PowerSettingsPage.qml
         BluetoothSettingsPage.qml
         AuthenticationPage.qml
@@ -190,6 +193,8 @@ target_link_libraries(
         Qt6::Concurrent
         Qt6::Gui
         hyprshelld-application-gate
+        hyprshelld-share-credentials
+        PkgConfig::NetworkGio
         Qt6::Qml
         Qt6::Quick
         Qt6::QuickControls2

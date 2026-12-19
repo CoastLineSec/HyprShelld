@@ -9,6 +9,7 @@ import HyprShelld.UI
 ApplicationWindow {
     id: root
     property var contactAccounts: null
+    property var networkCredentials: null
 
     Binding { target: ShellTheme; property: "appearanceProvider"; value: ConfigClient }
     Binding { target: ShellTheme; property: "paletteProvider"; value: ColorClient }
@@ -3442,7 +3443,7 @@ ApplicationWindow {
                         id: networkPages
                         sourceComponent: ({
                             ip: ipPage, traffic: trafficPage, firewall: firewallPage,
-                            vpn: sharingPage, hotspot: sharingPage
+                            vpn: sharingPage, hotspot: sharingPage, credentials: credentialsPage
                         })[root.networkSection] ?? connectionsPage
                         Component {
                             id: connectionsPage
@@ -3451,10 +3452,18 @@ ApplicationWindow {
                                 settingsPage: true
                                 network: NetworkClient { active: true }
                                 wifi: WifiClient { active: true }
+                                onCredentialsRequested: root.networkSection = "credentials"
                                 onFirewallRequested: root.networkSection = "firewall"
                                 onTrafficRequested: root.networkSection = "traffic"
                                 onSharingRequested: section => root.networkSection = section
                                 onIpRequested: root.networkSection = "ip"
+                            }
+                        }
+                        Component {
+                            id: credentialsPage
+                            NetworkCredentialsPage {
+                                credentials: root.networkCredentials
+                                onBackRequested: root.networkSection = ""
                             }
                         }
                         Component {

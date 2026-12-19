@@ -1,6 +1,9 @@
 #include <gio/gio.h>
 
 #include "files/storage_locations.h"
+#include "settings/network_credentials.h"
+
+#include <QUuid>
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -21,6 +24,10 @@ bool guest = false;
 bool mounted = false;
 bool busy = false;
 bool ejected = false;
+bool reject = false;
+bool alreadyMounted = false;
+QByteArray fixedUser;
+QByteArray expected;
 
 void reply(GMountOperation *op, GMountOperationResult result, gpointer data)
 {
@@ -29,6 +36,10 @@ void reply(GMountOperation *op, GMountOperationResult result, gpointer data)
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Cancelled");
     } else if (g_mount_operation_get_password_save(op) != G_PASSWORD_SAVE_NEVER) {
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Unexpected persistence");
+    } else if (alreadyMounted) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED, "Already mounted");
+    } else if (reject || (!expected.isEmpty() && expected != g_mount_operation_get_password(op))) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Denied");
     } else {
         guest = g_mount_operation_get_anonymous(op);
         if (G_IS_VOLUME(g_task_get_source_object(task)))
@@ -47,7 +58,9 @@ void ask(gpointer source, GMountOperation *op, GCancellable *cancel,
     int flags = G_ASK_PASSWORD_NEED_PASSWORD;
     if (!volume)
         flags |= G_ASK_PASSWORD_NEED_DOMAIN | G_ASK_PASSWORD_NEED_USERNAME | G_ASK_PASSWORD_ANONYMOUS_SUPPORTED;
-    g_signal_emit_by_name(op, "ask-password", "Untrusted prompt", "", "", flags);
+    if (!fixedUser.isEmpty())
+        flags &= ~G_ASK_PASSWORD_NEED_USERNAME;
+    g_signal_emit_by_name(op, "ask-password", "Untrusted prompt", fixedUser.constData(), "", flags);
 }
 
 struct Node { const char *name; const char *target; };
@@ -210,6 +223,10 @@ private slots:
     void init()
     {
         mounts = 0;
+        expected.clear();
+        alreadyMounted = false;
+        fixedUser.clear();
+        reject = false;
         listed = false;
         mounted = false;
         ejected = false;
@@ -283,6 +300,155 @@ private slots:
         QCOMPARE(opened.count(), 0);
     }
 
+    void credentialValidation()
+    {
+        Shares::Account row{QUrl("smb://storage.example.test/Photos"), "person", {}, "session", {}};
+        QVERIFY(row.valid());
+        for (const auto *location : {"smb://user@server/Photos", "smb://server/Photos/other",
+                                     "smb://server/a%2Fb", "file:///home", "smb://server/a?key=1",
+                                     "smb://server/..", "smb://server/%0A"}) {
+            auto invalid = row;
+            invalid.target = QUrl(location);
+            QVERIFY(!invalid.valid());
+        }
+        row.lifetime = "never";
+        QVERIFY(!row.valid());
+        QVERIFY(!Shares::Password({}).valid());
+        QVERIFY(!Shares::Password(QByteArray("a\0b", 3)).valid());
+    }
+
+    void fixedSignInAndExistingMount()
+    {
+        StorageLocations model;
+        model.setEnabled(true);
+        model.discover();
+        QTRY_VERIFY(!model.busy());
+        QSignalSpy warnings(&model, &StorageLocations::credentialWarning);
+        QSignalSpy opened(&model, &StorageLocations::openRequested);
+        fixedUser = "Test  Account";
+        model.connectAddress("smb://server.example.test/Share");
+        QCOMPARE(model.prompt().value("user").toString(), "Test  Account");
+        QVERIFY(model.prompt().value("canRemember").toBool());
+        alreadyMounted = true;
+        model.authenticate({}, {}, QUuid::createUuid().toString(), false, "permanent");
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(warnings.count(), 1);
+        for (const auto &invalid : {QByteArray(257, 'a'), QByteArray("Test\nAccount"), QByteArray("\xff")}) {
+            fixedUser = invalid;
+            model.connectAddress("smb://server.example.test/Share");
+            QVERIFY(!model.prompt().isEmpty());
+            QVERIFY(!model.prompt().value("canRemember").toBool());
+            model.cancel();
+        }
+    }
+
+    void rememberedSignIns()
+    {
+        // The normal CTest bus has no providers. Qualify successful storage
+        // only on an explicitly supplied, disposable Secret Service bus.
+        const auto testBus = qgetenv("HSD_TEST_PRIVATE_KEYRING");
+        const bool provider = !testBus.isEmpty() && testBus == qgetenv("DBUS_SESSION_BUS_ADDRESS");
+        if (!provider)
+            QVERIFY(qEnvironmentVariableIsSet("HSD_TEST_NO_KEYRING"));
+
+        StorageLocations model;
+        model.setEnabled(true);
+        model.discover();
+        QTRY_VERIFY(!model.busy());
+        QSignalSpy warnings(&model, &StorageLocations::credentialWarning);
+        QSignalSpy opened(&model, &StorageLocations::openRequested);
+        const auto share = "smb://" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".example.test/Photos";
+        const auto entries = [&] { return model.prompt().value("accounts").toList(); };
+        const auto prompt = [&](const QString &target) {
+            model.connectAddress(target);
+            QTRY_VERIFY(model.prompt().contains("accounts"));
+            QVERIFY(model.prompt().value("canRemember").toBool());
+        };
+        expected = QUuid::createUuid().toByteArray();
+        const auto manual = [&](const QString &lifetime) {
+            model.authenticate("person", "group", QString::fromUtf8(expected), false, lifetime);
+            QTRY_VERIFY(!model.busy());
+        };
+        for (const auto *lifetime : {"session", "permanent"}) {
+            prompt(share);
+            QVERIFY(entries().isEmpty());
+            reject = true;
+            manual(lifetime);
+            QVERIFY(!model.error().isEmpty());
+            reject = false;
+        }
+        prompt(share);
+        QVERIFY(entries().isEmpty());
+        manual("never");
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(warnings.count(), 0);
+        prompt(share);
+        QVERIFY(entries().isEmpty());
+        model.authenticate("person", "group", QString::fromUtf8(expected), false, "session");
+        model.cancel();
+        prompt(share);
+        QVERIFY(entries().isEmpty());
+        manual("session");
+        QCOMPARE(opened.count(), 2);
+        if (!provider) {
+            QCOMPARE(warnings.count(), 1);
+            prompt(share);
+            manual("permanent");
+            QCOMPARE(warnings.count(), 2);
+            QCOMPARE(opened.count(), 3);
+            Settings::NetworkCredentials settings;
+            settings.refresh();
+            QTRY_VERIFY(!settings.busy());
+            QVERIFY(settings.items().isEmpty() && !settings.error().isEmpty());
+            return;
+        }
+
+        QCOMPARE(warnings.count(), 0);
+        prompt(share + "-other");
+        QVERIFY(entries().isEmpty());
+        model.cancel();
+        prompt(share);
+        QCOMPARE(entries().size(), 1);
+        auto entry = entries().first().toMap();
+        QCOMPARE(entry.value("lifetime").toString(), "session");
+        QVERIFY(!entry.contains("password"));
+        const auto id = entry.value("id").toString();
+        model.useSaved(id + "stale");
+        QVERIFY(!model.prompt().value("reading").toBool());
+        model.useSaved(id);
+        QTRY_COMPARE(opened.count(), 3);
+        prompt(share);
+        expected = QUuid::createUuid().toByteArray();
+        manual("permanent");
+        prompt(share);
+        QCOMPARE(entries().size(), 2);
+        Settings::NetworkCredentials settings;
+        settings.refresh();
+        QTRY_VERIFY(!settings.busy());
+        QVERIFY2(settings.error().isEmpty(), qPrintable(settings.error()));
+        QCOMPARE(settings.items().size(), 2);
+        expected = QUuid::createUuid().toByteArray();
+        settings.updatePassword(id, QString::fromUtf8(expected));
+        QTRY_VERIFY(!settings.busy());
+        QVERIFY2(settings.error().isEmpty(), qPrintable(settings.error()));
+        model.useSaved(id);
+        QTRY_COMPARE(opened.count(), 5);
+        prompt(share);
+        settings.forget(id);
+        QTRY_VERIFY(!settings.busy());
+        QCOMPARE(settings.items().size(), 1);
+        model.useSaved(id);
+        QTRY_VERIFY(!model.prompt().value("keyringError").toString().isEmpty());
+        QCOMPARE(opened.count(), 5);
+        model.cancel();
+        auto permanent = settings.items().first().toMap();
+        QCOMPARE(permanent.value("lifetime").toString(), "permanent");
+        settings.forget(permanent.value("id").toString());
+        QTRY_VERIFY(!settings.busy());
+        QVERIFY(settings.items().isEmpty());
+        QCOMPARE(warnings.count(), 0);
+    }
+
     void volume()
     {
         StorageLocations model;
@@ -295,6 +461,9 @@ private slots:
         model.activate(disk.value("id").toInt(), "mount");
         QVERIFY(model.prompt().value("needsPassword").toBool());
         QVERIFY(!model.prompt().value("guest").toBool());
+        QVERIFY(!model.prompt().value("canRemember").toBool());
+        model.authenticate("person", "", "", false, "session");
+        QVERIFY(!model.prompt().isEmpty());
         model.authenticate("", "", "", false);
         QTRY_COMPARE(opened.count(), 1);
         model.devices();
