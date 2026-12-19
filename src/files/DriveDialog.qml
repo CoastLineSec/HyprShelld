@@ -35,6 +35,12 @@ ShellAppDialog {
     focus: true
     closePolicy: locked ? Popup.NoAutoClose : Popup.CloseOnEscape
 
+    function describe(entry, fullPath) {
+        if (!entry)
+            return "";
+        const name = fullPath ? entry.path : entry.name;
+        return entry.duplicateName ? qsTr("%1  ·  ID %2").arg(name).arg(entry.id) : name;
+    }
     function showDrives() {
         clearSelection();
         open();
@@ -186,7 +192,7 @@ ShellAppDialog {
             visible: !panel.action
             ShellButton { text: qsTr("Up"); visible: !!panel.drive; enabled: !panel.locked; onClicked: panel.up() }
             Line {
-                text: panel.drive ? panel.current.path : qsTr("Choose a drive")
+                text: panel.drive ? panel.describe(panel.current, true) : qsTr("Choose a drive")
                 maximumLineCount: 2
                 elide: Text.ElideMiddle
             }
@@ -223,7 +229,7 @@ ShellAppDialog {
                 height: 48
                 selectedOption: list.currentIndex === index
                 objectName: "driveEntry-" + index
-                Accessible.name: modelData.name
+                Accessible.name: panel.describe(modelData, false)
                 onClicked: {
                     list.currentIndex = index;
                     if (!panel.drive)
@@ -243,7 +249,7 @@ ShellAppDialog {
                         Layout.preferredHeight: 24
                     }
                     Line {
-                        text: row.modelData.name
+                        text: panel.describe(row.modelData, false)
                         maximumLineCount: 1
                         elide: Text.ElideMiddle
                     }
@@ -267,7 +273,7 @@ ShellAppDialog {
             ShellButton { text: qsTr("Save a copy"); enabled: !!panel.selected && !panel.selected.folder && panel.selected.downloadable !== false; onClicked: panel.prepare("download") }
             ShellButton { text: qsTr("Rename"); enabled: !!panel.selected; onClicked: panel.prepare("rename") }
             ShellButton { text: qsTr("Move"); enabled: !!panel.selected; onClicked: panel.prepare("move") }
-            ShellButton { text: qsTr("Copy"); enabled: !!panel.selected; onClicked: panel.prepare("copy") }
+            ShellButton { text: qsTr("Copy"); enabled: !!panel.selected && !(panel.drive?.provider === "google" && panel.selected.folder); onClicked: panel.prepare("copy") }
             ShellButton {
                 visible: panel.drive?.adapter === "webdav"
                 text: qsTr("Keep offline…")
@@ -275,14 +281,15 @@ ShellAppDialog {
                 objectName: "chooseOffline"
                 onClicked: offline.select(panel.selected)
             }
-            ShellButton { text: qsTr("Delete…"); enabled: !!panel.selected && !(panel.drive?.provider === "dropbox" && panel.selected.folder); onClicked: panel.prepare("delete") }
+            ShellButton { text: panel.drive?.provider === "google" ? qsTr("Move to Trash…") : qsTr("Delete…"); enabled: !!panel.selected && !(panel.drive?.provider === "dropbox" && panel.selected.folder); onClicked: panel.prepare("delete") }
         }
         ColumnLayout {
             visible: !!panel.action
             Layout.fillWidth: true
             Layout.fillHeight: true
             Line {
-                text: panel.action === "delete" ? qsTr("Delete %1 on %2? This may permanently remove the original and all contents.").arg(panel.subject?.path ?? "").arg(panel.label)
+                text: panel.action === "delete" && panel.drive?.provider === "google" ? qsTr("Move %1 to Google Drive Trash?").arg(panel.describe(panel.subject, true))
+                    : panel.action === "delete" ? qsTr("Delete %1 on %2? This may permanently remove the original and all contents.").arg(panel.subject?.path ?? "").arg(panel.label)
                     : panel.action === "download" || panel.action === "open" ? qsTr("Save a separate copy in %1. Edits stay local.").arg(panel.files.path)
                     : panel.action === "upload" ? qsTr("Upload %1 to %2").arg(panel.subject?.path ?? "").arg(panel.current.path)
                     : panel.action === "copy" || panel.action === "move" ? qsTr("Enter the destination path on this drive, including the name.")
@@ -321,7 +328,7 @@ ShellAppDialog {
                 objectName: "driveApply"
                 visible: !!panel.action
                 enabled: !panel.locked
-                text: panel.action === "delete" ? qsTr("Delete on drive") : panel.action === "open" ? qsTr("Save and open") : qsTr("Confirm")
+                text: panel.action === "delete" ? (panel.drive?.provider === "google" ? qsTr("Move to Trash") : qsTr("Delete on drive")) : panel.action === "open" ? qsTr("Save and open") : qsTr("Confirm")
                 onClicked: panel.submitOperation()
             }
         }

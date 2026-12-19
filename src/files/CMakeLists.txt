@@ -9,6 +9,7 @@ target_link_libraries(hyprshelld-drive-access PUBLIC hyprshelld-application-gate
 qt_add_executable(hyprshelld-filesd worker_main.cpp drive_sync.cpp drive_sync.h drive_dispatch.cpp drive_dispatch.h
     graph_drive.cpp graph_drive.h drive_http.cpp drive_http.h
     dropbox_drive.cpp dropbox_drive.h
+    google_drive.cpp google_drive.h
     dav_drive.cpp dav_drive.h drive_local.h)
 target_compile_definitions(hyprshelld-filesd PRIVATE HYPRSHELLD_FILES_PATH="${CMAKE_INSTALL_FULL_BINDIR}/hyprshelld-files")
 target_link_libraries(hyprshelld-filesd PRIVATE Qt6::Concurrent Qt6::Network hyprshelld-transfers hyprshelld-drive-access)

@@ -580,7 +580,7 @@ void GoogleProvider::completeService(const QJsonObject &object) {
       : serviceKind_ == QStringLiteral("calendar") ? QStringLiteral("google-calendar-api")
       : serviceKind_ == QStringLiteral("email") ? QStringLiteral("gmail-api") : QStringLiteral("google-drive-api");
   authorization.details = details;
-  if (contacts || (refresh_ && serviceKind_ == QStringLiteral("email"))) {
+  if (contacts || (refresh_ && (serviceKind_ == "email" || serviceKind_ == "files"))) {
     authorization.mailAccessToken = std::move(accessToken_);
     authorization.mailAccessExpiresAtUnixMs = accessExpiresAtUnixMs_;
   }

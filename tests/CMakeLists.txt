@@ -4533,6 +4533,11 @@ target_link_libraries(hyprshelld-dropbox-drive-test PRIVATE Qt6::Test Qt6::Netwo
 target_include_directories(hyprshelld-dropbox-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 add_test(NAME dropbox-drive COMMAND hyprshelld-dropbox-drive-test)
 
+qt_add_executable(hyprshelld-google-drive-test google_drive_test.cpp ../src/files/google_drive.cpp ../src/files/drive_http.cpp)
+target_link_libraries(hyprshelld-google-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
+target_include_directories(hyprshelld-google-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+add_test(NAME google-drive COMMAND hyprshelld-google-drive-test)
+
 qt_add_executable(hyprshelld-dav-drive-test dav_drive_test.cpp ../src/files/dav_drive.cpp)
 target_link_libraries(hyprshelld-dav-drive-test PRIVATE Qt6::Test Qt6::Network hyprshelld-transfers)
 target_include_directories(hyprshelld-dav-drive-test PRIVATE "${PROJECT_SOURCE_DIR}/src")
